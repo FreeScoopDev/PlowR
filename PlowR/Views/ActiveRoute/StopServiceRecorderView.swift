@@ -550,25 +550,29 @@ struct StopServiceRecorderView: View {
         }
         guard case .stop(let stop) = subject else { return }
         let recording = recording
+        var attempt = StopRecordingAttempt(stop, of: client, run: runID, startedAt: stopStartedAt, in: modelContext)
         let record = ServiceLog.saveRecording(recording, notes: notes, for: stop, of: client, run: runID,
                                               operatorID: operatorID, startedAt: stopStartedAt, in: modelContext)
+        attempt.record = record
 
         let added = insertPhotos(clientID: client.id.uuidString, routeID: stop.route?.id.uuidString ?? "",
                                  recordID: record.id.uuidString)
+        attempt.photos = added.inserted
 
         // Billed as its contract says: nothing for work it covers, its price per visit.
         if choice != .none, ServiceLog.invoice(of: record, in: modelContext) == nil,
            let proposal = ServiceLog.invoice(record, recording: recording, under: coveringContract(client),
                                              client: client, operatorID: operatorID, notes: notes, in: modelContext) {
+            attempt.invoice = proposal
             if choice == .sent {
                 DocumentSent.markSent(proposal, in: modelContext)
             }
         }
         // Saved before it says done: it used to buzz and close with nothing saved.
-        // On a failure the photos this attempt added are taken back, so
-        // trying again doesn't add them twice.
+        // On a failure what this attempt wrote is taken back (StopRecordingAttempt),
+        // so trying again, or leaving, doesn't keep it.
         if let failure = SaveOrAlert.save(modelContext, line: Self.notSavedLine,
-                                          undo: { added.inserted.forEach { modelContext.delete($0) } }) {
+                                          undo: { attempt.undo(in: modelContext) }) {
             saveFailure = failure
             return
         }
@@ -628,7 +632,14 @@ struct StopServiceRecorderView: View {
                                                                    hasServices: !record.lines.isEmpty))
             }
         }
-        try? modelContext.save()
+        // As a stop's: saved before it says done; on a failure the alert, and
+        // the sheet stays open. Its photos are taken back, so trying again
+        // doesn't add them twice.
+        if let failure = SaveOrAlert.save(modelContext, line: Self.notSavedLine,
+                                          undo: { added.inserted.forEach { modelContext.delete($0) } }) {
+            saveFailure = failure
+            return
+        }
         Haptics.success()
         PlowRTips.done(RecordServicesTip(), RecordServicesTip.servicesRecorded)
         closeTellingOfPhotos(added.notAdded) {

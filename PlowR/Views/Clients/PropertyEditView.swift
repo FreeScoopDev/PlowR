@@ -31,8 +31,9 @@ struct PropertyEditView: View {
     /// The pin was set on the map here: saved as it is, not looked up.
     @State private var pinnedByHand = false
     private let originalAddress: String
-    /// What it opened with: Cancel asks only if the draft differs.
-    private let openedDraft: PropertyEditing.Draft
+    /// What it opened with: Cancel asks only if the draft differs. `@State`,
+    /// so it's taken once: the parent re-creates this view on its re-renders.
+    @State private var openedDraft: PropertyEditing.Draft
 
     init(client: Client, property: Property?) {
         self.client = client
@@ -40,7 +41,7 @@ struct PropertyEditView: View {
         let draft = property.map { PropertyEditing.Draft($0) } ?? PropertyEditing.Draft()
         _draft = State(initialValue: draft)
         originalAddress = draft.address
-        openedDraft = draft
+        _openedDraft = State(initialValue: draft)
     }
 
     private var services: [ServiceItem] {

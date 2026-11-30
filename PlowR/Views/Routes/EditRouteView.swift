@@ -8,10 +8,10 @@ struct EditRouteView: View {
     @Query private var allClients: [Client]
 
     let route: PlowRoute
-    private let originalStopIDs: Set<UUID>
-    /// What the sheet opened with: Cancel asks only if it differs.
-    private let openedName: String
-    private let openedOrder: [UUID]
+    /// What the sheet opened with, kept in `@State` so it is taken once:
+    /// the parent re-creates this view when iCloud changes the route, and a
+    /// fresh copy then wouldn't match `stops` (RouteEdit.Opened).
+    @State private var opened: RouteEdit.Opened
 
     @State private var routeName: String
     @State private var stops: [RouteStop]
@@ -19,16 +19,13 @@ struct EditRouteView: View {
 
     init(route: PlowRoute) {
         self.route = route
-        self.originalStopIDs = Set((route.stops ?? []).map { $0.id })
         _routeName = State(initialValue: route.name)
-        let sorted = route.sortedStops
-        _stops = State(initialValue: sorted)
-        openedName = route.name
-        openedOrder = sorted.map(\.id)
+        _stops = State(initialValue: route.sortedStops)
+        _opened = State(initialValue: RouteEdit.Opened(route))
     }
 
     private var hasChanges: Bool {
-        RouteEdit.hasChanges(name: routeName, stops: stops, openedName: openedName, openedOrder: openedOrder)
+        RouteEdit.hasChanges(name: routeName, stops: stops, opened: opened)
     }
 
     var availableClients: [Client] {
@@ -109,7 +106,7 @@ struct EditRouteView: View {
     }
 
     private func saveChanges() {
-        RouteEdit.save(route, name: routeName, stops: stops, openedWith: originalStopIDs, in: modelContext)
+        RouteEdit.save(route, name: routeName, stops: stops, opened: opened, in: modelContext)
         dismiss()
     }
 }
