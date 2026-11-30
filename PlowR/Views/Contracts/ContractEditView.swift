@@ -12,12 +12,17 @@ struct ContractEditView: View {
     @Environment(\.modelContext) private var modelContext
     @Query private var allServiceItems: [ServiceItem]
     @State private var draft: Contracts.Draft
+    /// What it opened with: Cancel asks only if the draft differs. `@State`,
+    /// so it's taken once: the parent re-creates this view on its re-renders.
+    @State private var openedDraft: Contracts.Draft
     @State private var gate: ProGate?
 
     init(client: Client, contract: Contract?) {
         self.client = client
         self.contract = contract
-        _draft = State(initialValue: contract.map { Contracts.Draft($0) } ?? Contracts.Draft(for: client))
+        let draft = contract.map { Contracts.Draft($0) } ?? Contracts.Draft(for: client)
+        _draft = State(initialValue: draft)
+        _openedDraft = State(initialValue: draft)
     }
 
     /// A new contract starting from `draft`: made from a proposal, or a renewal.
@@ -25,6 +30,7 @@ struct ContractEditView: View {
         self.client = client
         self.contract = nil
         _draft = State(initialValue: draft)
+        _openedDraft = State(initialValue: draft)
     }
 
     private var services: [ServiceItem] {
@@ -91,10 +97,8 @@ struct ContractEditView: View {
             .proGateSheet($gate)
             .navigationBarTitleDisplayMode(.inline)
             .scrollDismissesKeyboard(.interactively)
+            .asksBeforeDiscarding(hasChanges: draft != openedDraft) { dismiss() }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         Contracts.save(draft, to: contract, of: client, in: modelContext)

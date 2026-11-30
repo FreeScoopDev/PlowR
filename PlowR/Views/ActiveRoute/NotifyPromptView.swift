@@ -49,6 +49,9 @@ struct NotifyPromptView: View {
     /// an ETA or a position arriving meanwhile can't make them differ.
     @State private var sending: (body: String, logged: String)?
     @State private var customNote: String = ""
+    /// Messages said the text failed: shown once its sheet is gone.
+    @State private var textFailed = false
+    @State private var showingTextFailed = false
     @State private var selectedPresetIDs: Set<UUID> = []
     @AppStorage("notifyIncludeLocation") private var includeLocation: Bool = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -143,11 +146,18 @@ struct NotifyPromptView: View {
         .task(id: locationManager.currentLocation != nil) {
             estimatedMinutes = await locationManager.calculateETA(to: stop)
         }
-        .sheet(isPresented: $showingMessageComposer) {
+        .sheet(isPresented: $showingMessageComposer, onDismiss: {
+            if textFailed {
+                textFailed = false
+                showingTextFailed = true
+            }
+        }) {
             MessageComposer(recipients: [stop.clientPhone], body: sending?.body ?? fullMessage) { outcome in
                 // Cancelled or failed: back to this prompt, where the other button moves on
-                // without a text. It used to move on as if the text had gone.
+                // without a text. It used to move on as if the text had gone. A failure
+                // is said (it read as a Cancel).
                 guard outcome == .sent else {
+                    textFailed = outcome == .failed
                     showingMessageComposer = false
                     return
                 }
@@ -155,6 +165,12 @@ struct NotifyPromptView: View {
                 onAdvance()
                 dismiss()
             }
+        }
+        .alert("Text Didn't Send", isPresented: $showingTextFailed) {
+            Button("Try Again") { showingMessageComposer = true }
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text("Messages couldn't send it to \(stop.clientName). Try again, or carry on here without a text.")
         }
     }
 

@@ -8,7 +8,10 @@ struct EditRouteView: View {
     @Query private var allClients: [Client]
 
     let route: PlowRoute
-    private let originalStopIDs: Set<UUID>
+    /// What the sheet opened with, kept in `@State` so it is taken once:
+    /// the parent re-creates this view when iCloud changes the route, and a
+    /// fresh copy then wouldn't match `stops` (RouteEdit.Opened).
+    @State private var opened: RouteEdit.Opened
 
     @State private var routeName: String
     @State private var stops: [RouteStop]
@@ -16,9 +19,13 @@ struct EditRouteView: View {
 
     init(route: PlowRoute) {
         self.route = route
-        self.originalStopIDs = Set((route.stops ?? []).map { $0.id })
         _routeName = State(initialValue: route.name)
         _stops = State(initialValue: route.sortedStops)
+        _opened = State(initialValue: RouteEdit.Opened(route))
+    }
+
+    private var hasChanges: Bool {
+        RouteEdit.hasChanges(name: routeName, stops: stops, opened: opened)
     }
 
     var availableClients: [Client] {
@@ -51,10 +58,8 @@ struct EditRouteView: View {
                             }
                         }
                     }
-                    .onMove { from, to in
-                        stops.move(fromOffsets: from, toOffset: to)
-                        for index in stops.indices { stops[index].order = index }
-                    }
+                    // The order is the sheet's until Save (RouteEdit).
+                    .onMove { from, to in RouteEdit.move(&stops, from: from, to: to) }
                     .onDelete { offsets in
                         stops.remove(atOffsets: offsets)
                     }
@@ -76,10 +81,8 @@ struct EditRouteView: View {
             .navigationTitle("Edit Route")
             .navigationBarTitleDisplayMode(.inline)
             .environment(\.editMode, .constant(.active))
+            .asksBeforeDiscarding(hasChanges: hasChanges) { dismiss() }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { saveChanges() }
                         .disabled(routeName.isEmpty || stops.isEmpty)
@@ -103,24 +106,7 @@ struct EditRouteView: View {
     }
 
     private func saveChanges() {
-        route.name = routeName
-
-        let currentStopIDs = Set(stops.map { $0.id })
-
-        // Delete stops that were removed
-        for stop in (route.stops ?? []) where !currentStopIDs.contains(stop.id) {
-            modelContext.delete(stop)
-        }
-
-        // Update order and insert any newly added stops
-        for (index, stop) in stops.enumerated() {
-            stop.order = index
-            if !originalStopIDs.contains(stop.id) {
-                modelContext.insert(stop)
-            }
-        }
-
-        route.stops = stops
+        RouteEdit.save(route, name: routeName, stops: stops, opened: opened, in: modelContext)
         dismiss()
     }
 }

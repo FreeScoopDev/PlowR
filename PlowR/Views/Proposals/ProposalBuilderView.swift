@@ -48,6 +48,8 @@ struct ProposalBuilderView: View {
     /// onAppear waits for it to scroll into view, and runs again after it
     /// was cleared on purpose.
     @State private var seeded = false
+    /// What the form held once filled in: Cancel asks only if it differs.
+    @State private var openedFields: ProposalFields?
 
     private struct CustomLineItem: Identifiable {
         let id = UUID()
@@ -78,6 +80,16 @@ struct ProposalBuilderView: View {
             .filter { $0.operatorID == authManager.userID && $0.isActive }
             .sorted { $0.sortOrder < $1.sortOrder }
     }
+
+    private var fields: ProposalFields {
+        ProposalFields(selections: selections, amounts: amounts, lineNotes: lineNotes,
+                       customLines: customItems.map { .init(name: $0.name, amount: $0.amount, notes: $0.notes) },
+                       notes: notes, discount: discountAmount, taxRate: taxRateString, disclaimer: disclaimer,
+                       validUntilEnabled: validUntilEnabled, validUntil: validUntil,
+                       invoiceDueDate: invoiceDueDate, grouped: grouped)
+    }
+
+    private var hasChanges: Bool { openedFields.map { $0 != fields } ?? false }
 
     private var hasContent: Bool {
         !selections.isEmpty || customItems.contains { !$0.name.isEmpty }
@@ -113,13 +125,12 @@ struct ProposalBuilderView: View {
                     taxExempt: DocumentDraft.isTaxExempt(onScreen: taxExempt, saved: client.taxExempt))
                 disclaimer = profile?.defaultDisclaimer ?? ""
                 invoiceDueDate = InvoiceTerms.dueDate(from: Date(), profile: profile)
+                openedFields = fields
             }
             .navigationTitle(isInvoiceMode ? "New Invoice" : "New Proposal")
             .navigationBarTitleDisplayMode(.inline)
+            .asksBeforeDiscarding(hasChanges: hasChanges) { dismiss() }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Menu {
                         Button { buildAndPreview() } label: {

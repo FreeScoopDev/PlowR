@@ -149,7 +149,8 @@ enum TriggerChecks {
     @discardableResult
     static func passBelowTrigger(_ stop: RouteStop, of client: Client, store: ActiveRouteStore, routeName: String,
                                  operatorID: String, note: String, photos: [CapturedPhoto], in context: ModelContext,
-                                 now: Date = .now, calendar: Calendar = .current) -> PassOutcome {
+                                 now: Date = .now, calendar: Calendar = .current,
+                                 photosNotAdded: (Int) -> Void = { _ in }) -> PassOutcome {
         if store.isBehindCurrentStop(stop.id) { return .alreadyPast }
         let arrivedAt = store.currentStopID == stop.id ? store.site.arrivedAt : nil
         let run = store.runID
@@ -165,14 +166,20 @@ enum TriggerChecks {
         let check = checkAtStop(stop, of: client, run: run, routeName: routeName,
                                 arrivedAt: outcome == .routeChanged ? nil : arrivedAt, day: day, note: note,
                                 operatorID: operatorID, in: context, now: now, calendar: calendar)
+        // A photo that can't be stored is counted, for the sheet to say so.
+        var notAdded = 0
         for captured in photos {
             guard let photo = StopPhoto.make(from: captured, isBefore: true, operatorID: operatorID,
                                              clientID: client.id.uuidString, routeID: stop.route?.id.uuidString ?? "",
-                                             recordID: "") else { continue }
+                                             recordID: "") else {
+                notAdded += 1
+                continue
+            }
             photo.checkID = check.id.uuidString
             context.insert(photo)
         }
         try? context.save()
+        if notAdded > 0 { photosNotAdded(notAdded) }
         return outcome
     }
 

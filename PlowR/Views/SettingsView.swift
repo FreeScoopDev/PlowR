@@ -12,6 +12,8 @@ struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openURL) private var openURL
     @Environment(\.access) private var access
+    @Environment(\.dismiss) private var dismiss
+    @State private var showingSignOutConfirmation = false
     @State private var gate: ProGate?
     @State private var showingPaywall = false
     @State private var showingManage = false
@@ -54,6 +56,11 @@ struct SettingsView: View {
     }
 
     @State private var tips = TipGroup(.ordered) { RequestLinkTip() }
+
+    /// Signing out deletes only the sign-in (AuthManager.signOut): every
+    /// record stays in the store, syncing as before, and shows again on
+    /// signing back in with the same Apple ID, which takes a connection.
+    static let signOutMessage = "You'll need a connection to sign back in with Apple. Your data stays on this device, and in iCloud if it's on, and comes back when you sign in with the same Apple ID."
 
     var body: some View {
         Form {
@@ -241,7 +248,6 @@ struct SettingsView: View {
                 if !authManager.operatorName.isEmpty {
                     LabeledContent("Name", value: authManager.operatorName)
                 }
-                LabeledContent("Account", value: "Apple ID")
                 // The role chosen on PlowR's first screen, changeable: looking
                 // for a service yourself. Nothing of the business changes;
                 // client mode's menu switches back.
@@ -250,31 +256,10 @@ struct SettingsView: View {
                 } label: {
                     Label("Switch to Client Mode", systemImage: "arrow.left.arrow.right")
                 }
-            }
-            .listRowBackground(PlowRColor.surface)
-
-            Section {
                 Button(role: .destructive) {
-                    authManager.signOut()
+                    showingSignOutConfirmation = true
                 } label: {
                     Text("Sign Out")
-                }
-
-                Button(role: .destructive) {
-                    showingDeleteConfirmation = true
-                } label: {
-                    Text("Delete Account & Data")
-                }
-            } footer: {
-                if !deleteFailures.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Not everything was deleted. Left: \(deleteFailures.map(\.step).joined(separator: ", ")). You're still signed in, so you can try again.")
-                        // Only the user can fix this one, so say how.
-                        if let calendar = deleteFailures.first(where: { $0.step == AccountEraser.calendarStep }) {
-                            Text(calendar.reason)
-                        }
-                    }
-                    .foregroundStyle(PlowRColor.Status.overdue.text)
                 }
             }
             .listRowBackground(PlowRColor.surface)
@@ -316,13 +301,44 @@ struct SettingsView: View {
             }
             .listRowBackground(PlowRColor.surface)
             #endif
+
+            // Last in Settings, on its own: it was directly under Sign Out.
+            Section {
+                Button(role: .destructive) {
+                    showingDeleteConfirmation = true
+                } label: {
+                    Text("Delete Account & Data")
+                }
+            } footer: {
+                if !deleteFailures.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Not everything was deleted. Left: \(deleteFailures.map(\.step).joined(separator: ", ")). You're still signed in, so you can try again.")
+                        // Only the user can fix this one, so say how.
+                        if let calendar = deleteFailures.first(where: { $0.step == AccountEraser.calendarStep }) {
+                            Text(calendar.reason)
+                        }
+                    }
+                    .foregroundStyle(PlowRColor.Status.overdue.text)
+                }
+            }
+            .listRowBackground(PlowRColor.surface)
         }
         .plowRGrouped()
         .navigationTitle("Settings")
         .toolbar {
+            // Settings is a sheet: Done closes it (pushed pages keep Back).
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Done") { dismiss() }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 HelpToolbarButton(screen: .settings)
             }
+        }
+        .confirmationDialog("Sign Out?", isPresented: $showingSignOutConfirmation, titleVisibility: .visible) {
+            Button("Sign Out", role: .destructive) { authManager.signOut() }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text(Self.signOutMessage)
         }
         .proGateSheet($gate)
         .task { await readGetStarted() }

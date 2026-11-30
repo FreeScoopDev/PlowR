@@ -22,6 +22,7 @@ struct ClientPhotoGalleryView: View {
     /// When the pending photo was taken (PhotoCapture), if known.
     @State private var pendingCapture: CapturedPhoto?
     @State private var showingPhotoTypePrompt = false
+    @State private var saveFailure: SaveOrAlert.Failure?
 
     private var clientPhotos: [StopPhoto] {
         allPhotos
@@ -62,6 +63,7 @@ struct ClientPhotoGalleryView: View {
             }
         }
         .photosPicker(isPresented: $showingLibraryPicker, selection: $selectedPickerItem, matching: .images)
+        .saveFailureAlert($saveFailure)
         .sheet(item: $selectedPhoto) { photo in
             PhotoDetailView(photo: photo)
         }
@@ -209,6 +211,10 @@ struct ClientPhotoGalleryView: View {
         modelContext.insert(photo)
         pendingImageData = nil
         pendingCapture = nil
+        // Saved now, and said if it can't be: a photo left for autosave
+        // could be lost without a word.
+        saveFailure = SaveOrAlert.save(modelContext, line: "The photo wasn't added.",
+                                       undo: { modelContext.delete(photo) })
     }
 }
 
