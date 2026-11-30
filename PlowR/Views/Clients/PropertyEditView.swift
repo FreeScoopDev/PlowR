@@ -31,6 +31,8 @@ struct PropertyEditView: View {
     /// The pin was set on the map here: saved as it is, not looked up.
     @State private var pinnedByHand = false
     private let originalAddress: String
+    /// What it opened with: Cancel asks only if the draft differs.
+    private let openedDraft: PropertyEditing.Draft
 
     init(client: Client, property: Property?) {
         self.client = client
@@ -38,6 +40,7 @@ struct PropertyEditView: View {
         let draft = property.map { PropertyEditing.Draft($0) } ?? PropertyEditing.Draft()
         _draft = State(initialValue: draft)
         originalAddress = draft.address
+        openedDraft = draft
     }
 
     private var services: [ServiceItem] {
@@ -115,14 +118,10 @@ struct PropertyEditView: View {
             // While the address is looked up: nothing changes under it, and
             // Cancel can't close a sheet whose save then lands anyway.
             .disabled(isSaving)
-            .interactiveDismissDisabled(isSaving)
             .navigationTitle(property == nil ? "New Property" : "Edit Property")
             .navigationBarTitleDisplayMode(.inline)
+            .asksBeforeDiscarding(hasChanges: draft != openedDraft, isBusy: isSaving) { dismiss() }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                        .disabled(isSaving)
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     if isSaving {
                         ProgressView()

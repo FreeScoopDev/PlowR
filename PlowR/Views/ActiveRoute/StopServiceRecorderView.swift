@@ -79,6 +79,12 @@ struct StopServiceRecorderView: View {
     /// What was on screen once the saved record was loaded: Skip asks only
     /// if something differs from it.
     @State private var saved: Snapshot?
+    /// Photos picked or taken that couldn't be added (a library photo that
+    /// didn't load, one that couldn't be stored): said before it closes.
+    @State private var photosNotAdded = 0
+    /// After a save with photos not added: what to say, then what to do on OK.
+    @State private var photoNotice: (message: String, then: () -> Void)?
+    @State private var saveFailure: SaveOrAlert.Failure?
 
     init(stop: RouteStop, client: Client?, operatorID: String, runID: UUID?, stopStartedAt: Date? = nil) {
         self.subject = .stop(stop)
@@ -348,6 +354,17 @@ struct StopServiceRecorderView: View {
                 Text("Photos, services and notes you haven't saved will be lost.")
             }
             .interactiveDismissDisabled(hasUnsavedWork)
+            .saveFailureAlert($saveFailure)
+            .alert(photoNotice?.message ?? "", isPresented: Binding(get: { photoNotice != nil },
+                                                                     set: { if !$0 { photoNotice = nil } })) {
+                Button("OK") {
+                    let then = photoNotice?.then
+                    photoNotice = nil
+                    then?()
+                }
+            } message: {
+                Text("The rest of what you recorded is saved.")
+            }
             .onAppear(perform: loadRecord)
             .onChange(of: beforePickerItems) { _, items in
                 loadImages(from: items) { beforeImages.append($0) }
@@ -460,6 +477,9 @@ struct StopServiceRecorderView: View {
             item.loadTransferable(type: Data.self) { result in
                 if case .success(let data) = result, let data, let photo = PhotoCapture.fromLibrary(data) {
                     DispatchQueue.main.async { appending(photo) }
+                } else {
+                    // Counted, and said before the sheet closes (it was dropped without a word).
+                    DispatchQueue.main.async { photosNotAdded += 1 }
                 }
             }
         }
@@ -533,16 +553,8 @@ struct StopServiceRecorderView: View {
         let record = ServiceLog.saveRecording(recording, notes: notes, for: stop, of: client, run: runID,
                                               operatorID: operatorID, startedAt: stopStartedAt, in: modelContext)
 
-        let clientID = client.id.uuidString
-        let routeID = stop.route?.id.uuidString ?? ""
-        for (images, isBefore) in [(beforeImages, true), (afterImages, false)] {
-            for captured in images {
-                guard let photo = StopPhoto.make(from: captured, isBefore: isBefore, operatorID: operatorID,
-                                                 clientID: clientID, routeID: routeID,
-                                                 recordID: record.id.uuidString) else { continue }
-                modelContext.insert(photo)
-            }
-        }
+        let added = insertPhotos(clientID: client.id.uuidString, routeID: stop.route?.id.uuidString ?? "",
+                                 recordID: record.id.uuidString)
 
         // Billed as its contract says: nothing for work it covers, its price per visit.
         if choice != .none, ServiceLog.invoice(of: record, in: modelContext) == nil,
@@ -552,9 +564,48 @@ struct StopServiceRecorderView: View {
                 DocumentSent.markSent(proposal, in: modelContext)
             }
         }
+        // Saved before it says done: it used to buzz and close with nothing saved.
+        // On a failure the photos this attempt added are taken back, so
+        // trying again doesn't add them twice.
+        if let failure = SaveOrAlert.save(modelContext, line: Self.notSavedLine,
+                                          undo: { added.inserted.forEach { modelContext.delete($0) } }) {
+            saveFailure = failure
+            return
+        }
         Haptics.success()
         PlowRTips.done(RecordServicesTip(), RecordServicesTip.servicesRecorded)
-        dismiss()
+        closeTellingOfPhotos(added.notAdded) { dismiss() }
+    }
+
+    /// What the save-failed alert says before the system's message.
+    static let notSavedLine = "What you recorded wasn't saved, and the sheet is still open to try again."
+
+    /// The sheet's photos as records of this work. Returns those inserted,
+    /// and how many couldn't be (StopPhoto.make couldn't store them).
+    private func insertPhotos(clientID: String, routeID: String,
+                              recordID: String) -> (inserted: [StopPhoto], notAdded: Int) {
+        var inserted: [StopPhoto] = []
+        var notAdded = 0
+        for (images, isBefore) in [(beforeImages, true), (afterImages, false)] {
+            for captured in images {
+                guard let photo = StopPhoto.make(from: captured, isBefore: isBefore, operatorID: operatorID,
+                                                 clientID: clientID, routeID: routeID, recordID: recordID) else {
+                    notAdded += 1
+                    continue
+                }
+                modelContext.insert(photo)
+                inserted.append(photo)
+            }
+        }
+        return (inserted, notAdded)
+    }
+
+    /// Closes, first saying how many photos couldn't be added, if any
+    /// (these, and library photos that never loaded).
+    private func closeTellingOfPhotos(_ notStored: Int, close: @escaping () -> Void) {
+        let count = notStored + photosNotAdded
+        guard count > 0 else { close(); return }
+        photoNotice = (PhotoNotice.message(notAdded: count), close)
     }
 
     /// A visit's save: `ServiceLog.saveVisitRecording` (completing a scheduled
@@ -564,14 +615,7 @@ struct StopServiceRecorderView: View {
         let recording = recording
         let record = ServiceLog.saveVisitRecording(recording, notes: notes, for: visit, client: client,
                                                    operatorID: operatorID, in: modelContext)
-        for (images, isBefore) in [(beforeImages, true), (afterImages, false)] {
-            for captured in images {
-                guard let photo = StopPhoto.make(from: captured, isBefore: isBefore, operatorID: operatorID,
-                                                 clientID: client.id.uuidString, routeID: "",
-                                                 recordID: record.id.uuidString) else { continue }
-                modelContext.insert(photo)
-            }
-        }
+        let added = insertPhotos(clientID: client.id.uuidString, routeID: "", recordID: record.id.uuidString)
         var outcome = VisitSaveOutcome.saved
         if choice != .none, ServiceLog.invoice(of: record, in: modelContext) == nil {
             let contract = coveringContract(client)
@@ -587,8 +631,10 @@ struct StopServiceRecorderView: View {
         try? modelContext.save()
         Haptics.success()
         PlowRTips.done(RecordServicesTip(), RecordServicesTip.servicesRecorded)
-        onVisitSave?(outcome)
-        dismiss()
+        closeTellingOfPhotos(added.notAdded) {
+            onVisitSave?(outcome)
+            dismiss()
+        }
     }
 }
 

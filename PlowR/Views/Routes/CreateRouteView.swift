@@ -67,10 +67,10 @@ struct CreateRouteView: View {
             .navigationTitle("New Route")
             .navigationBarTitleDisplayMode(.inline)
             .environment(\.editMode, .constant(.active))
+            // Untouched (no name typed, no stop added), Cancel and the swipe close at once.
+            .asksBeforeDiscarding(hasChanges: RouteEdit.hasChanges(name: routeName, stops: selectedStops,
+                                                                   openedName: "", openedOrder: [])) { dismiss() }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { saveRoute() }
                         .disabled(routeName.isEmpty || selectedStops.isEmpty)

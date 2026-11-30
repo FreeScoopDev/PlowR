@@ -9,13 +9,18 @@ struct BelowTriggerSheet: View {
     let clientName: String
     let triggerLabel: String
     /// Saves the check with this note and these photos, and moves on.
-    let save: (String, [CapturedPhoto]) -> Void
+    /// Returns how many of the photos couldn't be stored.
+    let save: (String, [CapturedPhoto]) -> Int
 
     @Environment(\.dismiss) private var dismiss
     @State private var note = ""
     @State private var photos: [CapturedPhoto] = []
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showingCamera = false
+    /// Library photos that didn't load: counted, and said before it closes.
+    @State private var photosNotLoaded = 0
+    /// Saved, with photos not added: said, then it closes.
+    @State private var photoNotice: String?
 
     var body: some View {
         NavigationStack {
@@ -83,9 +88,10 @@ struct BelowTriggerSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save & Move On") {
-                        save(note, photos)
-                        dismiss()
+                        let notAdded = save(note, photos) + photosNotLoaded
+                        if notAdded > 0 { photoNotice = PhotoNotice.message(notAdded: notAdded) } else { dismiss() }
                     }
+                    .disabled(photoNotice != nil)
                     .fontWeight(.semibold)
                 }
             }
@@ -99,12 +105,23 @@ struct BelowTriggerSheet: View {
                     item.loadTransferable(type: Data.self) { result in
                         if case .success(let data) = result, let data, let photo = PhotoCapture.fromLibrary(data) {
                             DispatchQueue.main.async { photos.append(photo) }
+                        } else {
+                            DispatchQueue.main.async { photosNotLoaded += 1 }
                         }
                     }
                 }
                 pickerItems = []
             }
-            .interactiveDismissDisabled(!note.isEmpty || !photos.isEmpty)
+            .interactiveDismissDisabled(!note.isEmpty || !photos.isEmpty || photoNotice != nil)
+            .alert(photoNotice ?? "", isPresented: Binding(get: { photoNotice != nil },
+                                                           set: { if !$0 { photoNotice = nil } })) {
+                Button("OK") {
+                    photoNotice = nil
+                    dismiss()
+                }
+            } message: {
+                Text("The check is saved with the rest.")
+            }
         }
     }
 }

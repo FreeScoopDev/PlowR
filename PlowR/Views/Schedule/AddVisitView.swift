@@ -85,6 +85,9 @@ struct AddVisitView: View {
     @State private var showingAddClientSheet = false
     @State private var gate: ProGate?
     @State private var showingRecurringEditDialog = false
+    /// What the form held once it opened (the client and reason resolved):
+    /// Cancel asks only if it differs.
+    @State private var openedFields: VisitFields?
 
     // Create new visit
     init(initialDate: Date = Date()) {
@@ -184,6 +187,17 @@ struct AddVisitView: View {
 
     private var isValid: Bool { selectedClient != nil }
 
+    private var fields: VisitFields {
+        VisitFields(clientID: selectedClient?.id.uuidString, placeID: selectedPlaceID, date: scheduledDate,
+                    minutes: estimatedMinutes, notes: notes, isAfterHours: isAfterHours,
+                    afterHoursMultiplier: afterHoursMultiplier, reasonPreset: selectedReasonPreset,
+                    customReason: customReason, serviceIDs: selectedServiceIDs, isRecurring: isRecurring,
+                    recurrenceType: recurrenceType, recurrenceInterval: recurrenceInterval, hasEndDate: hasEndDate,
+                    recurrenceEndDate: recurrenceEndDate, recurrenceWeekdays: recurrenceWeekdays)
+    }
+
+    private var hasChanges: Bool { openedFields.map { $0 != fields } ?? false }
+
     private var intervalLabel: String {
         switch recurrenceType {
         case .daily:    return "Every \(recurrenceInterval) day\(recurrenceInterval == 1 ? "" : "s")"
@@ -216,10 +230,8 @@ struct AddVisitView: View {
             .plowRGrouped()
             .navigationTitle(editing == nil ? "Schedule Visit" : "Edit Visit")
             .navigationBarTitleDisplayMode(.inline)
+            .asksBeforeDiscarding(hasChanges: hasChanges) { dismiss() }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(editing == nil ? "Add" : "Save") {
                         if editing?.isRecurring == true && !(editing?.seriesID.isEmpty ?? true) {
@@ -237,11 +249,13 @@ struct AddVisitView: View {
             }
         }
         .onAppear {
+            guard openedFields == nil else { return }
             if let e = editing {
                 selectedClient = myClients.first { $0.id.uuidString == e.clientID }
                 (selectedReasonPreset, customReason) = Self.pickerSelection(for: e.visitReason,
                                                                             presets: allReasonPresets)
             }
+            openedFields = fields
         }
         .onChange(of: selectedClient) { _, client in
             // Another client's place isn't this one's: their own address

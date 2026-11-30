@@ -1353,12 +1353,16 @@ struct ActiveRouteView: View {
 
     /// Below Trigger, saved (TriggerChecks.passBelowTrigger). What follows
     /// waits for the sheet to close.
-    private func passBelowTrigger(_ stop: RouteStop, note: String, photos: [CapturedPhoto]) {
-        guard let client = client(for: stop) else { return }
+    /// Returns how many photos couldn't be stored, for the sheet to say.
+    private func passBelowTrigger(_ stop: RouteStop, note: String, photos: [CapturedPhoto]) -> Int {
+        guard let client = client(for: stop) else { return 0 }
         belowTriggerPassedID = stop.id
+        var notAdded = 0
         belowTriggerOutcome = TriggerChecks.passBelowTrigger(stop, of: client, store: store, routeName: route.name,
                                                              operatorID: route.operatorID, note: note,
-                                                             photos: photos, in: modelContext)
+                                                             photos: photos, in: modelContext,
+                                                             photosNotAdded: { notAdded = $0 })
+        return notAdded
     }
 
     private func belowTriggerDismissed() {

@@ -59,6 +59,18 @@ struct BusinessProfileView: View {
     @State private var logoItem: PhotosPickerItem?
     @State private var logoImage: Image?
     @State private var logoData: Data?
+    /// What the form held once loaded: Back asks only if it differs.
+    @State private var openedFields: BusinessProfileFields?
+
+    private var fields: BusinessProfileFields {
+        BusinessProfileFields(companyName: companyName, phone: phone, email: email, tagline: tagline,
+                              licenseNumber: licenseNumber, address: address, paymentTerms: paymentTerms,
+                              seasonStartMonth: seasonStartMonth, defaultDisclaimer: defaultDisclaimer,
+                              defaultTaxRate: defaultTaxRate, colorPDFs: colorPDFs, accentHex: accentColor.hexString,
+                              compactHeader: compactHeader, logoData: logoData)
+    }
+
+    private var hasChanges: Bool { openedFields.map { $0 != fields } ?? false }
 
     private var profile: BusinessProfile? {
         BusinessProfiles.current(profiles, operatorID: authManager.userID)
@@ -100,7 +112,7 @@ struct BusinessProfileView: View {
             }
             .listRowBackground(PlowRColor.surface)
 
-            Section(title: "Business Info") {
+            Section {
                 GrowingTextField("Company Name", text: $companyName)
                 GrowingTextField("Phone", text: $phone)
                     .keyboardType(.phonePad)
@@ -110,6 +122,13 @@ struct BusinessProfileView: View {
                     .textContentType(.emailAddress)
                     .autocapitalization(.none)
                 GrowingTextField("Tagline (optional)", text: $tagline)
+            } header: {
+                SectionTitle("Business Info")
+            } footer: {
+                // Save is off without a name: say so once there's something to save.
+                if let opened = openedFields, fields.needsNameNote(comparedWith: opened) {
+                    SectionNote("Add a company name to save. It's on every proposal and invoice.")
+                }
             }
             .listRowBackground(PlowRColor.surface)
 
@@ -206,10 +225,19 @@ struct BusinessProfileView: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") { save() }
-                    .disabled(companyName.isEmpty || Proposal.readTaxRate(defaultTaxRate) == nil)
+                    .disabled(!fields.canSave)
             }
         }
-        .onAppear { loadProfile() }
+        .asksBeforeLeaving(hasChanges: hasChanges, isBusy: false, canSave: fields.canSave,
+                           message: "Your changes to the business profile haven't been saved.",
+                           cantSaveMessage: fields.cantSaveMessage ?? "",
+                           save: save, discard: { dismiss() })
+        .onAppear {
+            // Once: a second appear would type the saved profile over edits.
+            guard openedFields == nil else { return }
+            loadProfile()
+            openedFields = fields
+        }
         .onChange(of: logoItem) { _, newItem in
             Task {
                 if let original = try? await newItem?.loadTransferable(type: Data.self),

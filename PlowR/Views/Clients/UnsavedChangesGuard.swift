@@ -51,3 +51,42 @@ private struct UnsavedChangesGuard: ViewModifier {
             }
     }
 }
+
+extension View {
+    /// A sheet's Cancel, and its swipe down. While `hasChanges` (the form
+    /// differs from what it opened with) the swipe is off and Cancel asks
+    /// "Discard Changes?"; untouched, both close at once. While `isBusy` (a
+    /// save underway) neither closes it. `close` closes the sheet; it runs
+    /// for Cancel untouched and for Discard Changes. Five editors used to
+    /// drop everything typed on a stray swipe or Cancel.
+    func asksBeforeDiscarding(hasChanges: Bool, isBusy: Bool = false,
+                              close: @escaping () -> Void) -> some View {
+        modifier(SheetDiscardGuard(hasChanges: hasChanges, isBusy: isBusy, close: close))
+    }
+}
+
+private struct SheetDiscardGuard: ViewModifier {
+    let hasChanges: Bool
+    let isBusy: Bool
+    let close: () -> Void
+    @State private var asking = false
+
+    func body(content: Content) -> some View {
+        content
+            .interactiveDismissDisabled(hasChanges || isBusy)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        if hasChanges { asking = true } else { close() }
+                    }
+                    .disabled(isBusy)
+                }
+            }
+            .confirmationDialog("Discard Changes?", isPresented: $asking, titleVisibility: .visible) {
+                Button("Discard Changes", role: .destructive) { close() }
+                Button("Keep Editing", role: .cancel) {}
+            } message: {
+                Text("What you changed here hasn't been saved.")
+            }
+    }
+}
