@@ -49,16 +49,17 @@ struct ClientPageTests {
     // MARK: - Invoice and Proposal tiles
 
     @Test func noDocumentsOpensTheBuilder() {
-        let invoiceTile = ClientPageRules.newDocument(invoice: true, among: [], contracts: [])
-        let proposalTile = ClientPageRules.newDocument(invoice: false, among: [], contracts: [])
+        let invoiceTile = ClientPageRules.newDocument(invoice: true, among: [])
+        let proposalTile = ClientPageRules.newDocument(invoice: false, among: [])
         #expect(invoiceTile == .builder)
         #expect(proposalTile == .builder)
     }
 
+    /// The newer comes first in the input, so taking the last would fail.
     @Test func aDraftInvoiceIsOfferedTheNewestFirst() {
         let older = invoice("INV-1001", daysAgo: 3)
         let newer = invoice("INV-1002", daysAgo: 1)
-        let outcome = ClientPageRules.newDocument(invoice: true, among: [older, newer], contracts: [])
+        let outcome = ClientPageRules.newDocument(invoice: true, among: [newer, older])
         #expect(outcome == .askAbout(newer))
         #expect(ClientPageRules.openDraftTitle(newer) == "Open Draft INV-1002")
     }
@@ -66,7 +67,7 @@ struct ClientPageTests {
     @Test func aSentInvoiceIsARecordSoTheBuilderOpens() {
         let sent = invoice("INV-1001")
         sent.invoiceSentAt = Date()
-        let outcome = ClientPageRules.newDocument(invoice: true, among: [sent], contracts: [])
+        let outcome = ClientPageRules.newDocument(invoice: true, among: [sent])
         #expect(outcome == .builder)
     }
 
@@ -76,28 +77,55 @@ struct ClientPageTests {
         let paid = invoice("INV-1001")
         paid.invoicePaidAt = Date()
         #expect(InvoiceRecords.canEditInPlace(paid))
-        let outcome = ClientPageRules.newDocument(invoice: true, among: [paid], contracts: [])
+        let outcome = ClientPageRules.newDocument(invoice: true, among: [paid])
         #expect(outcome == .builder)
     }
 
     @Test func aVoidInvoiceIsNotOffered() {
         let void = invoice("INV-1001")
         void.voidedAt = Date()
-        let outcome = ClientPageRules.newDocument(invoice: true, among: [void], contracts: [])
+        let outcome = ClientPageRules.newDocument(invoice: true, among: [void])
         #expect(outcome == .builder)
     }
 
-    /// Each tile looks only at its own kind.
-    @Test func eachTileOffersItsOwnKind() {
+    /// The Invoice tile looks only at invoices: a proposal, open, void or
+    /// made into a contract, is never offered as a draft invoice, even the
+    /// newest document.
+    @Test func theInvoiceTileOffersOnlyADraftInvoice() {
+        let draftInvoice = invoice("INV-1001", daysAgo: 2)
+        let openProposal = proposal()
+        let voidProposal = proposal()
+        voidProposal.voidedAt = Date()
+        let contracted = proposal()
+        let contract = Contract(name: "Season", startDate: Date(), endDate: Date().addingTimeInterval(86_400 * 90),
+                                operatorID: "op")
+        contract.sourceProposalID = contracted.id.uuidString
+        #expect(Contracts.madeFrom(contracted, among: [contract]) === contract)
+        let documents = [openProposal, voidProposal, contracted, draftInvoice]
+        let outcome = ClientPageRules.newDocument(invoice: true, among: documents)
+        #expect(outcome == .askAbout(draftInvoice))
+        let onlyProposals = ClientPageRules.newDocument(invoice: true, among: [openProposal, voidProposal, contracted])
+        #expect(onlyProposals == .builder)
+    }
+
+    /// A proposal records no sending, so an unfinished one can't be told
+    /// from one emailed weeks ago: the Proposal tile always opens the
+    /// builder, whatever proposals (open, void, made into a contract) or
+    /// draft invoices the client has.
+    @Test func theProposalTileAlwaysOpensTheBuilder() {
         let draftInvoice = invoice("INV-1001")
         let openProposal = proposal()
-        let invoiceTile = ClientPageRules.newDocument(invoice: true, among: [openProposal, draftInvoice], contracts: [])
-        let proposalTile = ClientPageRules.newDocument(invoice: false, among: [openProposal, draftInvoice], contracts: [])
-        #expect(invoiceTile == .askAbout(draftInvoice))
-        #expect(proposalTile == .askAbout(openProposal))
-        #expect(ClientPageRules.openDraftTitle(openProposal) == "Open Draft Proposal")
-        let onlyInvoices = ClientPageRules.newDocument(invoice: false, among: [draftInvoice], contracts: [])
-        #expect(onlyInvoices == .builder)
+        let oldProposal = proposal(daysAgo: 30)
+        let voidProposal = proposal()
+        voidProposal.voidedAt = Date()
+        let contracted = proposal()
+        let contract = Contract(name: "Season", startDate: Date(), endDate: Date().addingTimeInterval(86_400 * 90),
+                                operatorID: "op")
+        contract.sourceProposalID = contracted.id.uuidString
+        for documents in [[openProposal], [oldProposal], [voidProposal], [contracted], [draftInvoice],
+                          [openProposal, oldProposal, voidProposal, contracted, draftInvoice]] {
+            #expect(ClientPageRules.newDocument(invoice: false, among: documents) == .builder)
+        }
     }
 
     // MARK: - Preferred Payment
@@ -143,11 +171,40 @@ struct ClientPageTests {
     }
 
     /// Recording a payment starts at the client's preferred method, a
-    /// chosen method's label included.
+    /// chosen method's label included, while the business still has it.
     @Test func aChosenMethodIsThePreferredMethod() {
-        #expect(Payments.method(forPreferred: "Venmo") == "Venmo")
-        #expect(Payments.method(forPreferred: "cash") == "Cash")
-        #expect(Payments.method(forPreferred: "") == "")
+        let venmo = PaymentMethod(operatorID: "op", label: "Venmo", value: "@pat", methodType: "link")
+        let listed = Payments.methods([venmo])
+        #expect(Payments.method(forPreferred: "Venmo", among: listed) == "Venmo")
+        #expect(Payments.method(forPreferred: "cash", among: listed) == "Cash")
+        #expect(Payments.method(forPreferred: "", among: listed) == "")
+    }
+
+    /// A preferred method since deleted (or turned off) isn't one of Paid
+    /// By's choices: it starts on Not Recorded (""), its default, and Mark
+    /// Paid records none, rather than a label the picker can't show. The
+    /// older stored values ("zelle") are still named.
+    @Test func aDeletedPreferredMethodFallsBackToNotRecorded() throws {
+        let listed = Payments.methods([])
+        #expect(Payments.method(forPreferred: "Venmo", among: listed) == "")
+        #expect(Payments.method(forPreferred: "zelle", among: listed) == "Zelle")
+        #expect(Payments.method(forPreferred: "card", among: listed) == "Card")
+
+        let venmo = PaymentMethod(operatorID: "op", label: "Venmo", value: "@pat", methodType: "link")
+        venmo.isActive = false
+        let paypal = PaymentMethod(operatorID: "op", label: "PayPal", value: "", methodType: "link")
+        let theirs = PaymentMethod(operatorID: "other", label: "Venmo", value: "", methodType: "link")
+        context.insert(venmo)
+        context.insert(paypal)
+        context.insert(theirs)
+        let bill = invoice("INV-1001")
+        try context.save()
+        pat.preferredPayment = "Venmo"
+        #expect(Payments.preferredMethod(for: bill, in: context) == "")
+        pat.preferredPayment = "PayPal"
+        #expect(Payments.preferredMethod(for: bill, in: context) == "PayPal")
+        pat.preferredPayment = "check"
+        #expect(Payments.preferredMethod(for: bill, in: context) == "Check")
     }
 
     // MARK: - Default Discount
@@ -177,6 +234,48 @@ struct ClientPageTests {
         #expect(ClientPageRules.discountText(0) == "")
         #expect(ClientPageRules.discountText(10) == "10")
         #expect(ClientPageRules.discountText(7.5) == "7.5")
+        #expect(ClientPageRules.discountText(33.33) == "33.33")
+    }
+
+    /// A typed discount keeps two decimal places, and shows as many.
+    @Test func aTypedDiscountIsRoundedToTwoPlaces() {
+        let thirds = ClientPageRules.discount(typed: "33.33333")
+        let up = ClientPageRules.discount(typed: "12,346")
+        #expect(thirds == 33.33)
+        #expect(up == 12.35)
+    }
+
+    /// Typed, saved and reopened, the discount reads as unchanged.
+    @Test func aSavedDiscountReopensUnchanged() throws {
+        for typed in ["33.33333", "7,5", "12.345", "0.004", "100"] {
+            var draft = ClientDraft(pat)
+            let percent = try #require(ClientPageRules.discount(typed: typed))
+            draft.defaultDiscountPercent = percent
+            draft.applyExceptAddressAndActive(to: pat)
+            let reopened = ClientDraft(pat)
+            #expect(reopened == draft, "\(typed)")
+            let text = ClientPageRules.discountText(pat.defaultDiscountPercent)
+            #expect(!ClientPageRules.hasChanges(reopened, saved: ClientDraft(pat), discountText: text), "\(typed)")
+            #expect(ClientPageRules.discount(typed: text) == pat.defaultDiscountPercent, "\(typed)")
+        }
+    }
+
+    /// Comped hides the discount field: text left there that can't be read
+    /// neither holds Save off nor counts as a change.
+    @Test func compedIgnoresTheDiscountText() {
+        pat.defaultDiscountPercent = 10
+        let saved = ClientDraft(pat)
+        #expect(!ClientPageRules.canSave(saved, discountText: "abc"))
+        var comped = saved
+        comped.isComped = true
+        #expect(ClientPageRules.canSave(comped, discountText: "abc"))
+        #expect(ClientPageRules.discount(of: comped, typed: "abc") == 10)
+        // Comped itself is the change; the text adds none.
+        #expect(ClientPageRules.hasChanges(comped, saved: saved, discountText: "abc"))
+        pat.isComped = true
+        let savedComped = ClientDraft(pat)
+        #expect(!ClientPageRules.hasChanges(savedComped, saved: savedComped, discountText: "abc"))
+        #expect(ClientPageRules.hasChanges(saved, saved: saved, discountText: "abc"))
     }
 
     @Test func theClientExportKeepsTheDiscountsDecimals() {

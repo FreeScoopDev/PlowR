@@ -80,13 +80,12 @@ private struct ClientDetailsForm: View {
         _discountText = State(initialValue: ClientPageRules.discountText(client.defaultDiscountPercent))
     }
 
-    private var typedDiscount: Double? { ClientPageRules.discount(typed: discountText) }
-
     private var hasUnsavedChanges: Bool {
         ClientPageRules.hasChanges(draft, saved: ClientDraft(client), discountText: discountText)
     }
 
-    private var canSave: Bool { draft.canSave && typedDiscount != nil }
+    /// Comped ignores the discount text (ClientPageRules.canSave).
+    private var canSave: Bool { ClientPageRules.canSave(draft, discountText: discountText) }
 
     // MARK: - Body
 
@@ -335,11 +334,11 @@ private struct ClientDetailsForm: View {
                     Text("%")
                         .foregroundStyle(PlowRColor.inkSecondary)
                 }
-            }
-            if typedDiscount == nil {
-                Text("Enter a discount from 0 to 100%.")
-                    .font(.caption)
-                    .foregroundStyle(PlowRColor.Status.overdue.text)
+                if ClientPageRules.discount(typed: discountText) == nil {
+                    Text("Enter a discount from 0 to 100%.")
+                        .font(.caption)
+                        .foregroundStyle(PlowRColor.Status.overdue.text)
+                }
             }
         } header: {
             Text("Billing & Preferences")

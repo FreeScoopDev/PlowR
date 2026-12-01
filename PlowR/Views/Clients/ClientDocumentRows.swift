@@ -210,27 +210,35 @@ struct ClientDocumentRow: View {
     }
 }
 
-/// See All on the client's page: every document of the client's, newest first.
+/// See All on the client's page: every document of the client's, newest
+/// first, but any a delete is holding for its Undo (UndoCenter), as the
+/// page leaves them out, so its count matches the page's.
 struct ClientDocumentsListView: View {
     let client: Client
-    @Query private var documents: [Proposal]
+    @Environment(UndoCenter.self) private var undoCenter
+    @Query private var allDocuments: [Proposal]
     @State private var actions = ClientDocumentActions()
+
+    private var documents: [Proposal] {
+        allDocuments.filter { !undoCenter.isPendingDeletion($0) }
+    }
 
     init(client: Client) {
         self.client = client
         let clientID = client.id.uuidString
-        _documents = Query(filter: #Predicate<Proposal> { $0.clientID == clientID },
-                           sort: \Proposal.createdAt, order: .reverse)
+        _allDocuments = Query(filter: #Predicate<Proposal> { $0.clientID == clientID },
+                              sort: \Proposal.createdAt, order: .reverse)
     }
 
     var body: some View {
         List {
+            let shown = documents
             Section {
-                ForEach(documents) { document in
+                ForEach(shown) { document in
                     ClientDocumentRow(document: document, actions: actions)
                 }
             } header: {
-                Text("\(documents.count) document\(documents.count == 1 ? "" : "s")")
+                Text("\(shown.count) document\(shown.count == 1 ? "" : "s")")
                     .foregroundStyle(PlowRColor.inkSecondary)
             }
             .listRowBackground(PlowRColor.surface)

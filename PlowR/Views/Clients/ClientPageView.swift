@@ -36,13 +36,16 @@ private struct ClientPage: View {
 
     @Query private var clientDocuments: [Proposal]
     @Query private var clientVisits: [ScheduledVisit]
+    /// The gallery's own query (ClientPhotoGalleryView.photos(of:)), so the
+    /// two agree; image data is stored apart and isn't loaded to count.
+    @Query private var clientPhotos: [StopPhoto]
 
     // Sheets
     @State private var editingDetails: ClientDetailsSheet.Start?
     @State private var showingPropertyScanner = false
     @State private var showingProposalBuilder = false
     @State private var showingInvoiceBuilder = false
-    /// A draft was found for the Invoice or Proposal tile: open it, or start new.
+    /// A draft invoice was found for the Invoice tile: open it, or start new.
     @State private var draftOffer: Proposal?
     @State private var showingAddVisit = false
     /// Log Work, as Service History's + opens it.
@@ -73,6 +76,7 @@ private struct ClientPage: View {
                                  sort: \Proposal.createdAt, order: .reverse)
         _clientVisits = Query(filter: #Predicate<ScheduledVisit> { $0.clientID == clientID },
                               sort: \ScheduledVisit.scheduledDate)
+        _clientPhotos = Query(ClientPhotoGalleryView.photos(of: clientID))
     }
 
     /// The Service Report's tip, above Service History.
@@ -170,10 +174,11 @@ private struct ClientPage: View {
         } message: {
             Text("Apple Maps doesn't have Street View coverage for this location.")
         }
-        // The Invoice tile and New Invoice (or the Proposal tile and New
-        // Proposal) found a draft: open it, or start a new one.
+        // The Invoice tile and New Invoice found a draft invoice: open it, or
+        // start a new one. (A proposal records no sending, so the Proposal
+        // tile never asks: ClientPageRules.newDocument.)
         .confirmationDialog(
-            draftOffer?.isInvoice == false ? "A proposal isn't finished" : "An invoice isn't sent yet",
+            "An invoice isn't sent yet",
             isPresented: Binding(
                 get: { draftOffer != nil },
                 set: { if !$0 { draftOffer = nil } }
@@ -185,15 +190,13 @@ private struct ClientPage: View {
                 documentActions.editing = draft
                 draftOffer = nil
             }
-            Button(draft.isInvoice ? "New Invoice" : "New Proposal") {
-                if draft.isInvoice { showingInvoiceBuilder = true } else { showingProposalBuilder = true }
+            Button("New Invoice") {
+                showingInvoiceBuilder = true
                 draftOffer = nil
             }
             Button("Cancel", role: .cancel) { draftOffer = nil }
-        } message: { draft in
-            Text(draft.isInvoice
-                 ? "Open the draft to finish it, or start a new invoice."
-                 : "Open the proposal to finish it, or start a new one.")
+        } message: { _ in
+            Text("Open the draft to finish it, or start a new invoice.")
         }
         .confirmationDialog(
             "Mark \(client.name) Inactive?",
@@ -504,9 +507,9 @@ private struct ClientPage: View {
     }
 
     /// The Invoice tile and New Invoice, the Proposal tile and New Proposal:
-    /// a draft still open is offered first (ClientPageRules.newDocument).
+    /// a draft invoice still open is offered first (ClientPageRules.newDocument).
     private func startDocument(invoice: Bool) {
-        switch ClientPageRules.newDocument(invoice: invoice, among: liveDocuments, contracts: client.contracts ?? []) {
+        switch ClientPageRules.newDocument(invoice: invoice, among: liveDocuments) {
         case .askAbout(let draft):
             draftOffer = draft
         case .builder:
@@ -738,11 +741,10 @@ private struct ClientPage: View {
 
     // MARK: - Photos
 
-    /// Counted by the store: no photo's image data is loaded here.
+    /// The photos the gallery shows: any a delete is holding for its Undo
+    /// left out, as the gallery leaves them out.
     private var photoCount: Int {
-        let clientID = client.id.uuidString
-        let descriptor = FetchDescriptor<StopPhoto>(predicate: #Predicate { $0.clientID == clientID })
-        return (try? modelContext.fetchCount(descriptor)) ?? 0
+        clientPhotos.count(where: { !undoCenter.isPendingDeletion($0) })
     }
 
     private var photosSection: some View {
