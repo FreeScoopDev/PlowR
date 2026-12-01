@@ -43,6 +43,9 @@ struct StopServiceRecorderView: View {
     /// When the stop was started, if it's the current one: which day's
     /// visit it is doesn't change if the sheet is saved after midnight.
     @State private var stopStartedAt: Date
+    /// When the stop's run started: the day its work is matched to a visit
+    /// by (ServiceLog.matchDay). nil for a visit, or an old checkpoint.
+    @State private var runStartedAt: Date?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -86,7 +89,8 @@ struct StopServiceRecorderView: View {
     @State private var photoNotice: (message: String, then: () -> Void)?
     @State private var saveFailure: SaveOrAlert.Failure?
 
-    init(stop: RouteStop, client: Client?, operatorID: String, runID: UUID?, stopStartedAt: Date? = nil) {
+    init(stop: RouteStop, client: Client?, operatorID: String, runID: UUID?, stopStartedAt: Date? = nil,
+         runStartedAt: Date? = nil) {
         self.subject = .stop(stop)
         self.client = client
         self.operatorID = operatorID
@@ -94,6 +98,7 @@ struct StopServiceRecorderView: View {
         onVisitSave = nil
         _runID = State(initialValue: runID ?? UUID())
         _stopStartedAt = State(initialValue: stopStartedAt ?? Date())
+        _runStartedAt = State(initialValue: runStartedAt)
         _selectedServiceIDs = State(initialValue: Set(stop.completedServiceIDs))
         _notes = State(initialValue: stop.completedNotes)
     }
@@ -500,9 +505,9 @@ struct StopServiceRecorderView: View {
         }
         guard case .stop(let stop) = subject else { return }
         invoicedAs = ServiceLog.invoiceForStop(stop, of: client, run: runID, startedAt: stopStartedAt,
-                                               in: modelContext)?.invoiceNumber
+                                               runStartedAt: runStartedAt, in: modelContext)?.invoiceNumber
         guard let record = ServiceLog.existingRecordForStop(stop, of: client, run: runID, startedAt: stopStartedAt,
-                                                            in: modelContext)
+                                                            runStartedAt: runStartedAt, in: modelContext)
         else { return }
         hadRecord = true
         servicesLocked = ServiceLog.servicesLocked(record, in: modelContext)
@@ -550,9 +555,11 @@ struct StopServiceRecorderView: View {
         }
         guard case .stop(let stop) = subject else { return }
         let recording = recording
-        var attempt = StopRecordingAttempt(stop, of: client, run: runID, startedAt: stopStartedAt, in: modelContext)
+        var attempt = StopRecordingAttempt(stop, of: client, run: runID, startedAt: stopStartedAt,
+                                           runStartedAt: runStartedAt, in: modelContext)
         let record = ServiceLog.saveRecording(recording, notes: notes, for: stop, of: client, run: runID,
-                                              operatorID: operatorID, startedAt: stopStartedAt, in: modelContext)
+                                              operatorID: operatorID, startedAt: stopStartedAt,
+                                              runStartedAt: runStartedAt, in: modelContext)
         attempt.record = record
 
         let added = insertPhotos(clientID: client.id.uuidString, routeID: stop.route?.id.uuidString ?? "",

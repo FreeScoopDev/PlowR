@@ -43,6 +43,10 @@ struct NotifyPromptView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @State private var estimatedMinutes: Int?
+    /// The estimate has been asked for and answered, whatever the answer:
+    /// nil then means none can be given (no pin, no fix, location off, no
+    /// network), not "still working". The spinner never stopped before.
+    @State private var etaTried = false
     @State private var showingMessageComposer = false
     /// The text as Send Message took it: what Messages gets, and (without
     /// the location link) what the client's Timeline keeps. Taken once, so
@@ -144,7 +148,9 @@ struct NotifyPromptView: View {
         // Again when a fresh fix arrives: opened as the app comes back, the
         // phone's position comes a moment later (LocationManager.stopTracking).
         .task(id: locationManager.currentLocation != nil) {
+            etaTried = false
             estimatedMinutes = await locationManager.calculateETA(to: stop)
+            etaTried = true
         }
         .sheet(isPresented: $showingMessageComposer, onDismiss: {
             if textFailed {
@@ -197,9 +203,17 @@ struct NotifyPromptView: View {
     private var etaRow: some View {
         HStack(spacing: 8) {
             Image(systemName: "clock.fill").foregroundStyle(PlowRColor.brand)
-            if estimatedMinutes == nil {
+            if estimatedMinutes == nil && !etaTried {
                 ProgressView().scaleEffect(0.8)
                 Text("Calculating ETA…").foregroundStyle(PlowRColor.inkSecondary)
+            } else if estimatedMinutes == nil {
+                // The text's own fallback (etaText), said here so it's no surprise.
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("ETA unavailable").font(.headline)
+                    Text("The text will say \u{201C}\(etaText) out\u{201D}.")
+                        .font(.caption)
+                        .foregroundStyle(PlowRColor.inkSecondary)
+                }
             } else {
                 Text(etaText + " away").font(.headline)
             }

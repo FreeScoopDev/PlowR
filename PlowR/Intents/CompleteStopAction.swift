@@ -41,6 +41,9 @@ enum CompleteStopAction {
         guard role == UserRole.business else { return nil }
         let reply = run(in: store, expecting: stopID)
         if reply.completed { PlowRTips.done(SiriTip(), SiriTip.completedFromOutside) }
+        // A route left running: the route screen, which the control opens,
+        // asks itself whether to continue it.
+        if store.isLongRunQuestionOpen { return nil }
         return reply.completed || !store.isActive ? nil : reply.text
     }
 
@@ -50,6 +53,12 @@ enum CompleteStopAction {
     static func run(in store: ActiveRouteStore, expecting stopID: UUID?) -> Reply {
         store.validate()
         guard store.isActive else { return noRoute }
+        // Running for hours (LongRun): the driver says first, in PlowR,
+        // whether it goes on. Completing now would record those hours.
+        store.checkLongRun()
+        if store.isLongRunQuestionOpen {
+            return Reply(text: LongRun.siriReply(runStartedAt: store.runStartedAt), completed: false)
+        }
         // Moved on another device since the user last looked: completing now
         // would credit whoever is current, maybe not the client they're at.
         guard !store.stopChangedUnseen else { return changed }

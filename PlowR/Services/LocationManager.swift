@@ -41,8 +41,15 @@ final class LocationManager: NSObject, CLLocationManagerDelegate {
     /// No distance filter until a fresh fix arrives: the first one iOS
     /// hands over can be stale and skipped, and with the filter on, a fresh
     /// one within 20 m of it might not come until the truck moves.
+    ///
+    /// Never paused by iOS: with automatic pausing on, iOS stops updates when
+    /// the phone sits still for a while (a long stop) and, in the foreground,
+    /// may not resume them when the truck moves on, leaving the map's dot and
+    /// "min away" stuck. This tracker runs only while the route screen is in
+    /// front, so leaving it on costs little.
     func startTracking() {
         manager.activityType = .automotiveNavigation
+        manager.pausesLocationUpdatesAutomatically = false
         manager.distanceFilter = kCLDistanceFilterNone
         manager.startUpdatingLocation()
     }

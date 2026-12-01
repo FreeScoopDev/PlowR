@@ -9,10 +9,21 @@ final class SystemRouteSurfaces: RouteSurfaces {
 
     func start(_ progress: RouteProgress) {
         writeWidget(progress, isActive: true)
-        // One route Live Activity at a time: end any left from an earlier route.
+        requestActivity(progress)
+    }
+
+    /// A new Live Activity for `progress`, ending any other first (one route
+    /// Live Activity at a time). A request that fails (Live Activities off,
+    /// the app not in front) leaves none, silently: the next update tries again.
+    ///
+    /// No `staleDate`: the content isn't out of date by the clock. A stop can
+    /// rightly take hours, and the store updates the activity on every
+    /// change, so a set time would only grey out a correct "current stop".
+    private func requestActivity(_ progress: RouteProgress) {
         for stray in Activity<PlowRRouteAttributes>.activities {
             Task { await stray.end(nil, dismissalPolicy: .immediate) }
         }
+        activity = nil
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         activity = try? Activity<PlowRRouteAttributes>.request(
             attributes: PlowRRouteAttributes(routeID: progress.routeID.uuidString, routeName: progress.routeName),
@@ -20,9 +31,16 @@ final class SystemRouteSurfaces: RouteSurfaces {
         )
     }
 
+    /// Updates the Live Activity, or starts a new one when it's gone: the
+    /// system ends one after about 8 hours, and the user can dismiss it from
+    /// the Lock Screen. It used to keep updating that ended one, and the
+    /// Lock Screen froze for the rest of the route.
     func update(_ progress: RouteProgress) {
         writeWidget(progress, isActive: true)
-        guard let activity else { return }
+        guard let activity, !LiveActivityCandidate.needsReplacing(activity.activityState) else {
+            requestActivity(progress)
+            return
+        }
         let content = ActivityContent(state: state(progress), staleDate: nil)
         Task { await activity.update(content) }
     }
@@ -50,17 +68,25 @@ final class SystemRouteSurfaces: RouteSurfaces {
 
     func end(_ progress: RouteProgress) {
         writeWidget(progress, isActive: false)
-        var final = progress
-        final.currentStopName = "Route Complete"
-        final.currentStopAddress = ""
-        final.currentStopNumber = progress.totalStops
-        let content = ActivityContent(state: state(final), staleDate: nil)
+        let content = ActivityContent(state: state(Self.finalProgress(progress)), staleDate: nil)
         let ending = activity.map { [$0] } ?? Activity<PlowRRouteAttributes>.activities
             .filter { $0.attributes.routeID == progress.routeID.uuidString }
         activity = nil
         for activity in ending {
             Task { await activity.end(content, dismissalPolicy: .after(.now + 30)) }
         }
+    }
+
+    /// What the Live Activity shows once the route is ended: "Route Complete"
+    /// only when every stop was done; ended early, "Route ended · 3 of 10".
+    /// It said "Route Complete", with every stop counted, either way.
+    static func finalProgress(_ progress: RouteProgress) -> RouteProgress {
+        var final = progress
+        final.currentStopName = TodayRouteWidgetData.endedLine(completed: progress.completedStops,
+                                                               total: progress.totalStops)
+        final.currentStopAddress = ""
+        final.currentStopNumber = min(progress.completedStops, progress.totalStops)
+        return final
     }
 
     func clear() {
@@ -91,12 +117,14 @@ final class SystemRouteSurfaces: RouteSurfaces {
 
     /// What the widget is given for `p`. Once every stop is done there is no
     /// next stop: the widget showed "All stops complete" as the next client.
+    /// Ended, the real count of stops done: it wrote every stop as done,
+    /// and a route ended early read "Route Complete".
     static func widgetData(_ p: RouteProgress, isActive: Bool, now: Date = Date()) -> TodayRouteWidgetData {
         let working = isActive && p.completedStops < p.totalStops
         return TodayRouteWidgetData(
             routeName: p.routeName,
             totalStops: p.totalStops,
-            completedStops: isActive ? p.completedStops : p.totalStops,
+            completedStops: min(p.completedStops, p.totalStops),
             nextStopName: working ? p.currentStopName : "",
             nextStopAddress: working ? p.currentStopAddress : "",
             isActive: isActive,
@@ -112,6 +140,17 @@ nonisolated struct LiveActivityCandidate: Equatable {
     var id: String
     var routeID: String
     var isRunning: Bool
+
+    /// Whether an activity in `state` must be replaced by a new one to keep
+    /// showing the route: ended (the system's limit of about 8 hours),
+    /// dismissed from the Lock Screen, or stale. Not one still pending.
+    static func needsReplacing(_ state: ActivityState) -> Bool {
+        switch state {
+        case .active, .pending: false
+        case .ended, .dismissed, .stale: true
+        @unknown default: true
+        }
+    }
 
     /// The first still-running activity for `routeID`, or nil.
     static func toAdopt(from candidates: [LiveActivityCandidate], routeID: String) -> String? {

@@ -1,0 +1,303 @@
+//
+//  RouteRecordsTests.swift
+//  PlowRTests
+//
+
+import ActivityKit
+import CoreLocation
+import Foundation
+import SwiftData
+import Testing
+@testable import PlowR
+
+/// A route recording the right thing and showing it: the night a stop belongs
+/// to, a route left running for hours, the count shown when a route ends
+/// early, who Message All texts, the "min away" refresh and the review prompt.
+@MainActor
+struct RouteRecordsTests {
+    typealias Harness = ActiveRouteStoreTests.Harness
+
+    // MARK: - A stop belongs to the night its route started
+
+    /// A visit for `client` on the day `offset` days from the clock's.
+    private func visit(for client: Client, daysFrom offset: Int, in h: Harness) throws -> ScheduledVisit {
+        let day = try #require(Calendar.current.date(byAdding: .day, value: offset,
+                                                      to: Calendar.current.startOfDay(for: h.clock)))
+        let visit = ScheduledVisit(operatorID: "op", clientID: client.id.uuidString, clientName: client.name,
+                                   clientAddress: client.address, scheduledDate: day.addingTimeInterval(12 * 3600))
+        h.context.insert(visit)
+        return visit
+    }
+
+    /// 10 pm on the clock's day.
+    private func tenPM(_ h: Harness) -> Date {
+        Calendar.current.startOfDay(for: h.clock).addingTimeInterval(22 * 3600)
+    }
+
+    // Started 10 pm; the second stop begins 12:30 am and is completed 12:40 am.
+    // Its client has a visit that night and one the next day: the night's is
+    // completed, the next day's is left alone. It completed the next day's.
+    @Test func aStopReachedAfterMidnightCompletesTheNightItStarted() throws {
+        let h = try Harness()
+        let tonight = try visit(for: h.clients[1], daysFrom: 0, in: h)
+        let tomorrow = try visit(for: h.clients[1], daysFrom: 1, in: h)
+        try h.context.save()
+        let start = tenPM(h)
+        h.clock = start
+        let store = h.makeStore()
+        store.start(h.route)
+        h.clock += 2.5 * 3600                     // 12:30 am
+        store.completeShownStop()
+        h.clock += 10 * 60                        // 12:40 am
+        #expect(store.completeShownStop() == .advanced(nextStopIndex: 2))
+        #expect(tonight.status == .completed)
+        #expect(tomorrow.status == .scheduled)
+        // The record keeps the real clock times, and is the night's visit's.
+        let runID = try #require(store.runID)
+        let record = try #require(ServiceLog.runRecord(run: runID, stop: h.route.sortedStops[1].id, in: h.context))
+        #expect(record.visitID == tonight.id.uuidString)
+        #expect(record.performedAt == h.clock)
+        #expect(record.startedAt == start.addingTimeInterval(2.5 * 3600))
+    }
+
+    // A checkpoint from before the run's start was kept: the day the stop
+    // was started is all there is, as before.
+    @Test func anOldCheckpointWithNoRunStartMatchesTheStopsOwnDay() throws {
+        let h = try Harness()
+        let tonight = try visit(for: h.clients[1], daysFrom: 0, in: h)
+        let tomorrow = try visit(for: h.clients[1], daysFrom: 1, in: h)
+        try h.context.save()
+        let stop = h.route.sortedStops[1]
+        let stopStart = tenPM(h).addingTimeInterval(2.5 * 3600)
+        let old = ActiveRouteStore.Checkpoint(routeID: h.route.id, currentStopIndex: 1, currentStopID: stop.id,
+                                              stopStartedAt: stopStart, runID: UUID())
+        h.defaults.set(try JSONEncoder().encode(old), forKey: ActiveRouteStore.checkpointKey)
+        h.clock = stopStart.addingTimeInterval(10 * 60)
+        let store = h.makeStore()
+        #expect(store.currentStopID == stop.id)
+        store.completeShownStop()
+        #expect(tomorrow.status == .completed)
+        #expect(tonight.status == .scheduled)
+    }
+
+    // Record Services, opened before the stop is completed, finds the same
+    // visit completing will: the night's.
+    @Test func recordServicesAfterMidnightFindsTheNightsVisit() throws {
+        let h = try Harness()
+        let tonight = try visit(for: h.clients[0], daysFrom: 0, in: h)
+        _ = try visit(for: h.clients[0], daysFrom: 1, in: h)
+        try h.context.save()
+        let start = tenPM(h)
+        let afterMidnight = start.addingTimeInterval(3 * 3600)
+        let target = ServiceLog.targetForStop(h.route.sortedStops[0], of: h.clients[0], run: UUID(),
+                                              startedAt: afterMidnight, runStartedAt: start, in: h.context)
+        #expect(target.visit?.id == tonight.id)
+    }
+
+    // MARK: - A route still running after 12 hours asks
+
+    @Test func theTwelveHourRule() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let hour: TimeInterval = 3600
+        #expect(!LongRun.needsAsking(runStartedAt: start, continuedAt: nil, now: start + 12 * hour))
+        #expect(LongRun.needsAsking(runStartedAt: start, continuedAt: nil, now: start + 12 * hour + 1))
+        // Answered Continue: only 12 hours after that.
+        let continued = start + 13 * hour
+        #expect(!LongRun.needsAsking(runStartedAt: start, continuedAt: continued, now: continued + 11 * hour))
+        #expect(LongRun.needsAsking(runStartedAt: start, continuedAt: continued, now: continued + 13 * hour))
+        // No known start: never asked.
+        #expect(!LongRun.needsAsking(runStartedAt: nil, continuedAt: nil, now: start + 100 * hour))
+    }
+
+    /// A route started, then the app relaunched `hours` later.
+    private func relaunched(after hours: Double, _ h: Harness) -> ActiveRouteStore {
+        let before = h.makeClosedAppStore()
+        before.start(h.route)
+        h.clock += hours * 3600
+        return h.makeStore()
+    }
+
+    @Test func relaunchedAfterTwelveHoursItAsks() throws {
+        let h = try Harness()
+        #expect(relaunched(after: 13, h).isLongRunQuestionOpen)
+        let h2 = try Harness()
+        #expect(!relaunched(after: 11, h2).isLongRunQuestionOpen)
+    }
+
+    // While the question is open, Siri and Control Center complete nothing.
+    @Test func siriAndControlCenterCompleteNothingWhileItAsks() throws {
+        let h = try Harness()
+        let store = relaunched(after: 13, h)
+        let stop = try #require(store.currentStopID)
+        let reply = CompleteStopAction.siri(in: store, role: UserRole.business)
+        #expect(!reply.completed)
+        #expect(reply.text.contains("Open PlowR to continue it or end it"))
+        // Control Center opens the app, whose route screen asks: nothing to say.
+        #expect(CompleteStopAction.controlCenter(stopID: stop, in: store, role: UserRole.business) == nil)
+        #expect(store.currentStopIndex == 0)
+        #expect(h.clients[0].totalVisits == 0)
+        #expect(h.route.sortedStops[0].actualMinutes == 0)
+    }
+
+    // Suspended, not ended, for 13 hours: Siri asks itself, and completes nothing.
+    @Test func siriAsksEvenWithoutARelaunch() throws {
+        let h = try Harness()
+        let store = h.makeStore()
+        store.start(h.route)
+        h.clock += 13 * 3600
+        #expect(!CompleteStopAction.siri(in: store, role: UserRole.business).completed)
+        #expect(store.isLongRunQuestionOpen)
+        #expect(store.currentStopIndex == 0)
+    }
+
+    // Continue starts the stop's timer again: the 13 hours aren't recorded.
+    @Test func continueRestartsTheStopTimer() throws {
+        let h = try Harness()
+        let store = relaunched(after: 13, h)
+        store.continueLongRun()
+        #expect(!store.isLongRunQuestionOpen)
+        #expect(store.stopStartedAt == h.clock)
+        h.clock += 10 * 60
+        #expect(CompleteStopAction.siri(in: store, role: UserRole.business).completed)
+        #expect(h.route.sortedStops[0].actualMinutes == 10)
+        // Asked again only 12 hours after Continue, and kept over a relaunch.
+        h.clock += 11 * 3600
+        let again = h.makeStore()
+        #expect(!again.isLongRunQuestionOpen)
+        h.clock += 2 * 3600
+        again.checkLongRun()
+        #expect(again.isLongRunQuestionOpen)
+    }
+
+    // An arrival GPS saw 13 hours ago isn't kept, and none is made up.
+    @Test func continueDropsAnOldArrivalWithoutMakingOneUp() throws {
+        let h = try Harness()
+        let store = h.makeStore()
+        store.start(h.route)
+        let stop = try #require(store.currentStopID)
+        h.clock += 60
+        store.siteEntered(stop.uuidString, at: h.clock)
+        #expect(store.site.arrivedAt != nil)
+        h.clock += 13 * 3600
+        store.checkLongRun()
+        store.continueLongRun()
+        #expect(store.site.arrivedAt == nil)
+        #expect(store.site.arrivalUnseen)
+    }
+
+    // Coming back to the front asks, and the Live Activity is updated (it
+    // starts a new one when the system has ended it).
+    @Test func becomingActiveAsksAndRefreshesTheLiveActivity() throws {
+        let h = try Harness()
+        let surfaces = FakeRouteSurfaces()
+        let store = h.makeStore(surfaces)
+        store.start(h.route)
+        surfaces.calls = []
+        h.clock += 13 * 3600
+        store.sceneBecameActive()
+        #expect(store.isLongRunQuestionOpen)
+        #expect(surfaces.calls == ["update"])
+    }
+
+    // MARK: - Ending early doesn't say "Route Complete"
+
+    private func progress(done: Int, of total: Int) -> RouteProgress {
+        RouteProgress(routeID: UUID(), routeName: "Tuesday", currentStopName: "Client \(done)",
+                      currentStopAddress: "", currentStopNumber: min(done + 1, total), totalStops: total,
+                      completedStops: done)
+    }
+
+    @Test func anEarlyEndWritesTheRealCount() {
+        let data = SystemRouteSurfaces.widgetData(progress(done: 3, of: 10), isActive: false)
+        #expect(data.completedStops == 3)
+        #expect(data.isEndedEarly)
+        #expect(!data.isComplete)
+        let line = TodayRouteWidgetData.endedLine(completed: data.completedStops, total: data.totalStops)
+        #expect(line == "Route ended · 3 of 10")
+        let final = SystemRouteSurfaces.finalProgress(progress(done: 3, of: 10))
+        #expect(final.currentStopName == "Route ended · 3 of 10")
+        #expect(final.currentStopNumber == 3)
+    }
+
+    @Test func everyStopDoneStillSaysRouteComplete() {
+        let data = SystemRouteSurfaces.widgetData(progress(done: 10, of: 10), isActive: false)
+        #expect(data.isComplete)
+        #expect(!data.isEndedEarly)
+        #expect(SystemRouteSurfaces.finalProgress(progress(done: 10, of: 10)).currentStopName == "Route Complete")
+    }
+
+    // The store ends with what was really done.
+    @Test func endingAfterOneStopEndsWithOneDone() throws {
+        let h = try Harness()
+        let surfaces = FakeRouteSurfaces()
+        let store = h.makeStore(surfaces)
+        store.start(h.route)
+        store.completeShownStop()
+        store.end()
+        #expect(surfaces.calls.last == "end")
+        #expect(surfaces.last?.completedStops == 1)
+        #expect(surfaces.last?.totalStops == 3)
+    }
+
+    // What 1.10 wrote at an end (every stop counted as done) still reads.
+    @Test func widgetDataFromTheLastVersionStillReads() throws {
+        let json = #"{"routeName":"Tuesday","totalStops":8,"completedStops":8,"nextStopName":"","nextStopAddress":"","isActive":false,"lastUpdated":0}"#
+        let data = try JSONDecoder().decode(TodayRouteWidgetData.self, from: Data(json.utf8))
+        #expect(data.isComplete)
+        #expect(!data.isEndedEarly)
+    }
+
+    @Test func anEndedOrDismissedLiveActivityIsReplaced() {
+        #expect(!LiveActivityCandidate.needsReplacing(.active))
+        #expect(!LiveActivityCandidate.needsReplacing(.pending))
+        #expect(LiveActivityCandidate.needsReplacing(.ended))
+        #expect(LiveActivityCandidate.needsReplacing(.dismissed))
+        #expect(LiveActivityCandidate.needsReplacing(.stale))
+    }
+
+    // MARK: - Message All means everyone still ahead
+
+    @Test func messageAllIsTheCurrentStopAndThoseAfter() throws {
+        let h = try Harness()
+        let store = h.makeStore()
+        store.start(h.route)
+        store.completeShownStop()
+        let ahead = store.stopsAhead.map(\.id)
+        let expected = Array(h.route.sortedStops.dropFirst()).map(\.id)
+        #expect(ahead == expected)
+        store.completeShownStop()
+        store.completeShownStop()
+        #expect(store.stopsAhead.isEmpty)
+    }
+
+    // MARK: - The "min away" refresh
+
+    @Test func theETARefreshesOnlyAfterTimeAndDistance() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let here = CLLocation(latitude: 45.0, longitude: -75.0)
+        let near = CLLocation(latitude: 45.001, longitude: -75.0)    // about 110 m
+        let far = CLLocation(latitude: 45.005, longitude: -75.0)     // about 555 m
+        #expect(ETARefresh.isDue(lastAt: start, lastFrom: here, now: start + 91, location: far, isActive: true))
+        // Too soon.
+        #expect(!ETARefresh.isDue(lastAt: start, lastFrom: here, now: start + 60, location: far, isActive: true))
+        // Not far enough.
+        #expect(!ETARefresh.isDue(lastAt: start, lastFrom: here, now: start + 600, location: near, isActive: true))
+        // In the background, never.
+        #expect(!ETARefresh.isDue(lastAt: start, lastFrom: here, now: start + 600, location: far, isActive: false))
+        // The stop's first estimate is the screen's own.
+        #expect(!ETARefresh.isDue(lastAt: nil, lastFrom: nil, now: start, location: far, isActive: true))
+    }
+
+    // MARK: - The review prompt waits for a finished route
+
+    @Test func theReviewPromptCountsOnlyAFinishedRouteOnce() {
+        let run = UUID()
+        #expect(ReviewPrompt.counts(stopCount: 5, allStopsDone: true, runID: run, lastCountedRunID: ""))
+        // End Route tapped mid-route, or Back and End again.
+        #expect(!ReviewPrompt.counts(stopCount: 5, allStopsDone: false, runID: run, lastCountedRunID: ""))
+        #expect(!ReviewPrompt.counts(stopCount: 5, allStopsDone: true, runID: run,
+                                     lastCountedRunID: run.uuidString))
+        // A short route.
+        #expect(!ReviewPrompt.counts(stopCount: 4, allStopsDone: true, runID: run, lastCountedRunID: ""))
+    }
+}

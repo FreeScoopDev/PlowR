@@ -141,7 +141,8 @@ nonisolated enum OneTapServices {
             var nothingRecorded = false
             if let client, let run = store.runID, let startedAt = store.stopStartedAt {
                 nothingRecorded = ServiceLog.hasNothingRecorded(for: stop, of: client, run: run,
-                                                                startedAt: startedAt, in: context)
+                                                                startedAt: startedAt,
+                                                                runStartedAt: store.runStartedAt, in: context)
             }
             let services = servicesToName(expected: expected, active: active, zones: zones,
                                           hasClient: client != nil, nothingRecorded: nothingRecorded)

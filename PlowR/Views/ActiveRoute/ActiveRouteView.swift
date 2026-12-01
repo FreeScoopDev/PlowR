@@ -37,6 +37,9 @@ struct ActiveRouteView: View {
     /// The weather is the stops', fetched without GPS: a GPS fix replaces it.
     @State private var weatherFromStops = false
     @State private var etaMinutes: Int? = nil
+    /// When and from where "min away" was last asked for (ETARefresh).
+    @State private var etaAskedAt: Date?
+    @State private var etaAskedFrom: CLLocation?
     @State private var showingNavPicker = false
     @State private var navStop: RouteStop? = nil
     /// The stop the service recorder opened for, pinned like the notify
@@ -89,6 +92,8 @@ struct ActiveRouteView: View {
     @State private var showingNotRecordedAlert = false
 
     @AppStorage("completedRoutesCount") private var completedRoutesCount = 0
+    /// The run last counted towards the review prompt: counted once per run.
+    @AppStorage("reviewCountedRunID") private var reviewCountedRunID = ""
     /// The completion the Undo bar offers, while its window is open
     /// (ActiveRouteStore.undoOffer); cleared when the window ends.
     @State private var shownUndo: ActiveRouteStore.UndoOffer?
@@ -182,7 +187,8 @@ struct ActiveRouteView: View {
         // Held while something else is up: iOS won't present an alert over a
         // sheet, and shows it once the sheet has closed.
         .alert("Complete Stop", isPresented: Binding(
-            get: { RouteSessionManager.shared.completeStopMessage != nil && !isPresentingSomething },
+            get: { RouteSessionManager.shared.completeStopMessage != nil && !isPresentingSomething
+                && !store.isLongRunQuestionOpen },
             set: { if !$0 { RouteSessionManager.shared.completeStopMessage = nil } }
         )) {
             Button("OK", role: .cancel) {}
@@ -200,15 +206,33 @@ struct ActiveRouteView: View {
             default: break
             }
         }
+        // Only a route that really ended: every stop completed, passed or
+        // can't-serviced, once per run. End Route tapped by mistake, or the
+        // recap opened again after Back, doesn't count (ReviewPrompt).
         .onChange(of: showingRouteRecap) { _, showing in
-            guard showing, sortedStops.count >= 5 else { return }
+            guard showing, let runID = store.runID,
+                  ReviewPrompt.counts(stopCount: sortedStops.count, allStopsDone: store.allStopsDone,
+                                      runID: runID, lastCountedRunID: reviewCountedRunID) else { return }
+            reviewCountedRunID = runID.uuidString
             completedRoutesCount += 1
-            if completedRoutesCount >= 2 {
+            if completedRoutesCount >= ReviewPrompt.askAfterRoutes {
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 1_500_000_000)
                     requestReview()
                 }
             }
+        }
+        // A route left running for hours (LongRun): asked before anything
+        // more is completed, once nothing else is up. End Route opens the
+        // recap; Back from it asks again.
+        .alert("Route Still Running", isPresented: Binding(
+            get: { store.isLongRunQuestionOpen && !isPresentingSomething },
+            set: { _ in }
+        )) {
+            Button("Continue") { store.continueLongRun() }
+            Button("End Route", role: .destructive) { showingRouteRecap = true }
+        } message: {
+            Text(LongRun.question(runStartedAt: store.runStartedAt ?? .now))
         }
         .alert("Not Recorded", isPresented: $showingNotRecordedAlert) {
             Button("OK", role: .cancel) { notRecordedNote = nil }
@@ -390,12 +414,17 @@ struct ActiveRouteView: View {
         // Again when the first fix arrives: the screen opens before it does.
         .task(id: "\(currentStopIndex)-\(locationManager.currentLocation != nil)") {
             etaMinutes = nil
+            etaAskedAt = nil
+            etaAskedFrom = nil
             if let stop = currentStop {
+                etaAskedAt = .now
+                etaAskedFrom = locationManager.currentLocation
                 etaMinutes = await locationManager.calculateETA(to: stop)
             }
         }
         .onChange(of: locationManager.currentLocation) { _, loc in
             guard let loc else { return }
+            refreshETAIfDue(from: loc)
             // GPS weather wins over the stops' (location switched back on).
             if weather == nil || weatherFromStops {
                 Task {
@@ -435,6 +464,7 @@ struct ActiveRouteView: View {
         // Siri's "Notify next client", once nothing else is up.
         .onChange(of: RouteSessionManager.shared.textRequest) { _, _ in openRequestedText() }
         .onChange(of: isPresentingSomething) { _, _ in openRequestedText() }
+        .onChange(of: store.isLongRunQuestionOpen) { _, _ in openRequestedText() }
         // Each sheet, dialog and alert on this screen is in isPresentingSomething.
         .sheet(item: $textOnlyStop) { stop in
             // A text only: Send, No Text and Cancel complete nothing.
@@ -477,12 +507,15 @@ struct ActiveRouteView: View {
                         client: client(for: stop),
                         operatorID: route.operatorID,
                         runID: store.runID,
-                        stopStartedAt: stop.id == store.currentStopID ? store.stopStartedAt : store.runStartedAt
+                        stopStartedAt: stop.id == store.currentStopID ? store.stopStartedAt : store.runStartedAt,
+                        runStartedAt: store.runStartedAt
                     )
                 }
         )
         .sheet(isPresented: $showingMassMessage) {
-            MassMessageView(stops: sortedStops, allClients: allClients)
+            // Everyone still ahead: the current stop and those after it, not
+            // the clients already done (ActiveRouteStore.stopsAhead).
+            MassMessageView(stops: store.stopsAhead, allClients: allClients)
         }
         .proGateSheet($gate)
         .sheet(item: $belowTriggerStop, onDismiss: belowTriggerDismissed) { stop in
@@ -1250,13 +1283,30 @@ struct ActiveRouteView: View {
     /// Opens the text Siri asked for, when nothing else is up, if it's still
     /// wanted (NotifyNextAction.stopToOpen). Asked again while that text is
     /// already open, it's dropped rather than reopened after it's sent.
+    /// "min away" again while the screen is in front, as the truck moves
+    /// (ETARefresh: every 90 s at most, after 300 m). A failed estimate keeps
+    /// the last number; one that arrives after the stop changed is dropped.
+    private func refreshETAIfDue(from location: CLLocation) {
+        guard let stop = currentStop,
+              ETARefresh.isDue(lastAt: etaAskedAt, lastFrom: etaAskedFrom, now: .now, location: location,
+                               isActive: scenePhase == .active) else { return }
+        etaAskedAt = .now
+        etaAskedFrom = location
+        let stopID = stop.id
+        Task {
+            guard let minutes = await locationManager.calculateETA(to: stop), store.currentStopID == stopID
+            else { return }
+            etaMinutes = minutes
+        }
+    }
+
     private func openRequestedText() {
         guard let request = RouteSessionManager.shared.textRequest else { return }
         if request.stopID == textOnlyStop?.id {
             RouteSessionManager.shared.textRequest = nil
             return
         }
-        guard !isPresentingSomething else { return }
+        guard !isPresentingSomething, !store.isLongRunQuestionOpen else { return }
         RouteSessionManager.shared.textRequest = nil
         textOnlyStop = NotifyNextAction.stopToOpen(request, in: store)
     }
@@ -1318,6 +1368,7 @@ struct ActiveRouteView: View {
         if let client = client(for: stop), let run = store.runID {
             hasRecord = ServiceLog.existingRecordForStop(stop, of: client, run: run,
                                                          startedAt: store.stopStartedAt ?? store.runStartedAt ?? .now,
+                                                         runStartedAt: store.runStartedAt,
                                                          in: modelContext) != nil
         }
         return CantService.isWorkRecorded(completedServiceIDs: stop.completedServiceIDs, hasRunRecord: hasRecord)

@@ -42,6 +42,9 @@ final class ActiveRouteStore {
         /// `site`, kept. nil when nothing was seen yet, or in a checkpoint
         /// from before it existed.
         var site: SiteTimes?
+        /// `longRunContinuedAt`, kept. nil until the driver answers Continue,
+        /// or in a checkpoint from before it existed.
+        var longRunContinuedAt: Date?
     }
 
     /// What completing the current stop did, so callers (the screen, Siri,
@@ -168,6 +171,15 @@ final class ActiveRouteStore {
     /// client. A route restored after a relaunch does not offer it again.
     var isFirstStopPromptPending = false
 
+    /// The route has run past `LongRun.askAfter` (found at launch, when the
+    /// app comes to the front, or when Siri or Control Center try to
+    /// complete), and the driver hasn't said whether to continue it or end
+    /// it. While it's open, Siri and Control Center complete nothing.
+    private(set) var isLongRunQuestionOpen = false
+    /// When the driver last answered Continue: asked again only
+    /// `LongRun.askAfter` after it. nil until then.
+    private(set) var longRunContinuedAt: Date?
+
     /// The current stop changed without the user (iCloud removed or moved the
     /// stop they were at) and they haven't seen the new one on the route
     /// screen yet. Siri and Control Center won't complete a stop the user
@@ -229,6 +241,13 @@ final class ActiveRouteStore {
     }
 
     var isLastStop: Bool { currentStopIndex == sortedStops.count - 1 }
+    /// The current stop and every stop after it: who Message All texts from
+    /// the route screen. Stops already completed or passed aren't in it.
+    var stopsAhead: [RouteStop] {
+        let stops = sortedStops
+        guard currentStopIndex < stops.count else { return [] }
+        return Array(stops[max(0, currentStopIndex)...])
+    }
     var allStopsDone: Bool { isActive && currentStopIndex >= sortedStops.count }
 
     /// The completion the route screen can offer to undo, until `expiresAt`.
@@ -322,6 +341,8 @@ final class ActiveRouteStore {
         site = SiteTimes()
         isFirstStopPromptPending = true
         stopChangedUnseen = false
+        isLongRunQuestionOpen = false
+        longRunContinuedAt = nil
         lastCompletion = nil
         saveCheckpoint()
         lastProgress = progress
@@ -516,6 +537,49 @@ final class ActiveRouteStore {
         updateSites()
         try? context?.save()
         return .undone
+    }
+
+    // MARK: - A route left running
+
+    /// Opens the long-run question if the run has gone past `LongRun.askAfter`
+    /// since it started or since the last Continue. Called at launch (restore),
+    /// when the app comes to the front, and before Siri or Control Center
+    /// complete a stop.
+    func checkLongRun() {
+        guard isActive, !isLongRunQuestionOpen,
+              LongRun.needsAsking(runStartedAt: runStartedAt, continuedAt: longRunContinuedAt, now: now())
+        else { return }
+        isLongRunQuestionOpen = true
+    }
+
+    /// Continue, answered to the long-run question: the run goes on, and the
+    /// current stop's timer starts again from now, so the hours it sat aren't
+    /// recorded as time at the stop. An arrival GPS saw before is dropped
+    /// with them, and none is made up: if the crew had already arrived, the
+    /// stop's arrival reads as not caught. Asked again only `LongRun.askAfter`
+    /// from now.
+    func continueLongRun() {
+        guard isActive, isLongRunQuestionOpen else { return }
+        isLongRunQuestionOpen = false
+        longRunContinuedAt = now()
+        if stopStartedAt != nil { stopStartedAt = now() }
+        var fresh = SiteTimes()
+        fresh.arrivalUnseen = site.arrivedAt != nil || site.arrivalUnseen
+        site = fresh
+        // An Undo from before can't still be in its window; dropped all the same.
+        lastCompletion = nil
+        saveCheckpoint()
+    }
+
+    /// The app came to the front: re-checks the route (`validate()`), asks
+    /// about a route left running, and brings back a Live Activity the system
+    /// ended (after about 8 hours) or the user dismissed.
+    func sceneBecameActive() {
+        validate()
+        guard isActive else { return }
+        checkLongRun()
+        lastProgress = progress
+        surfaces.update(progress)
     }
 
     /// The route screen showed the current stop, with the app in front.
@@ -748,7 +812,9 @@ final class ActiveRouteStore {
         client.lastServiceDate = finishedAt
         guard let runID else { return }
         // What the record and visit were before, read the way recordStop finds them.
-        let target = ServiceLog.targetForStop(stop, of: client, run: runID, startedAt: startedAt, in: context)
+        // Matched to the visit of the day the run started (ServiceLog.matchDay).
+        let target = ServiceLog.targetForStop(stop, of: client, run: runID, startedAt: startedAt,
+                                              runStartedAt: runStartedAt, in: context)
         undo.recordBefore = target.record.map { ServiceRecord.Fields(of: $0) }
         let seriesBefore = target.visit.map { Set(ServiceLog.series(of: $0, in: context).map(\.id)) }
         if let visit = target.visit {
@@ -763,12 +829,13 @@ final class ActiveRouteStore {
         // isn't added at $0 (OneTapServices.stillPriced).
         let priced = OneTapServices.stillPriced(services, at: stop, of: client, in: context)
         let addingServices = !priced.isEmpty
-            && ServiceLog.hasNothingRecorded(for: stop, of: client, run: runID, startedAt: startedAt, in: context)
+            && ServiceLog.hasNothingRecorded(for: stop, of: client, run: runID, startedAt: startedAt,
+                                             runStartedAt: runStartedAt, in: context)
         if addingServices { stop.completedServiceIDs = priced }
         let record = ServiceLog.recordStop(stop, of: client, run: runID,
                                            operatorID: route?.operatorID ?? client.operatorID,
-                                           startedAt: startedAt, finishedAt: finishedAt, minutes: minutes,
-                                           in: context)
+                                           startedAt: startedAt, runStartedAt: runStartedAt,
+                                           finishedAt: finishedAt, minutes: minutes, in: context)
         if addingServices {
             // Only what made it onto the record: a service deleted from the
             // catalog since the button was drawn has no line, and mustn't
@@ -810,6 +877,8 @@ final class ActiveRouteStore {
         site = SiteTimes()
         isFirstStopPromptPending = false
         stopChangedUnseen = false
+        isLongRunQuestionOpen = false
+        longRunContinuedAt = nil
         defaults.removeObject(forKey: Self.checkpointKey)
     }
 
@@ -830,7 +899,8 @@ final class ActiveRouteStore {
                                     stopChangedUnseen: stopChangedUnseen, runID: runID,
                                     runStartedAt: runStartedAt,
                                     skippedStopIDs: skippedStopIDs.isEmpty ? nil : Array(skippedStopIDs),
-                                    site: site == SiteTimes() ? nil : site)
+                                    site: site == SiteTimes() ? nil : site,
+                                    longRunContinuedAt: longRunContinuedAt)
         if let data = try? JSONEncoder().encode(checkpoint) {
             defaults.set(data, forKey: Self.checkpointKey)
         }
@@ -873,6 +943,9 @@ final class ActiveRouteStore {
         // Changed now, or before the app was ended and not seen since.
         stopChangedUnseen = stopChanged || (checkpoint.stopChangedUnseen ?? false)
         isFirstStopPromptPending = false
+        longRunContinuedAt = checkpoint.longRunContinuedAt
+        isLongRunQuestionOpen = false
+        checkLongRun()
         lastProgress = progress
         surfaces.resume(progress)
         saveCheckpoint()
