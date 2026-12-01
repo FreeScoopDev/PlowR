@@ -810,7 +810,7 @@ struct DashboardView: View {
                     let client = allClients.first { $0.id.uuidString == visit.clientID }
                     let rowContent = upcomingVisitRow(visit)
                     if let client {
-                        NavigationLink { EditClientView(client: client) } label: { rowContent }
+                        NavigationLink { ClientPageView(client: client) } label: { rowContent }
                             .buttonStyle(.plain)
                     } else {
                         rowContent
