@@ -214,8 +214,10 @@ struct StopServiceRecorderView: View {
         ServiceLog.activeServices(allServices, operatorID: operatorID)
     }
 
-    /// The contract covering this stop on the day it started (a visit: the
-    /// day it's scheduled), as billing will find it (Contracts.contract(coveringPlace:)).
+    /// The contract covering this stop at the stop's real start (a visit: the
+    /// day it's scheduled), as Bill Unbilled Work finds it (Contracts.contract(covering:)).
+    /// The visit belongs to the night the route started (`runStartedAt`); the
+    /// contract used for billing goes by when the stop really started.
     private func coveringContract(_ client: Client) -> Contract? {
         Contracts.contract(coveringPlace: Place.id(of: client, propertyID: propertyID), of: client.id.uuidString,
                            on: stopStartedAt, among: Contracts.all(in: modelContext))

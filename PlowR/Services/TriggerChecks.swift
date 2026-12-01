@@ -141,6 +141,10 @@ enum TriggerChecks {
         /// Another device changed the route: the check is kept (it's about the
         /// place), but the route didn't move on.
         case routeChanged
+        /// The long-run question is open: nothing moved on and no check was
+        /// kept (after Continue the stop is still current, and Below Trigger
+        /// saved again would make a second one). The screen asks first.
+        case longRunQuestionOpen
     }
 
     /// Below Trigger, saved at `stop`: moves the route past it without
@@ -159,6 +163,7 @@ enum TriggerChecks {
         let outcome: PassOutcome
         switch result {
         case .noActiveRoute, .allStopsAlreadyDone: return .alreadyPast
+        case .longRunQuestionOpen: return .longRunQuestionOpen
         case .stopChanged: outcome = .routeChanged
         case .finishedLastStop: outcome = .finishedRoute
         case .advanced: outcome = .movedOn

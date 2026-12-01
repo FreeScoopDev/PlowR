@@ -57,6 +57,11 @@ final class ActiveRouteStore {
         /// The stop the caller meant is no longer the current one (it was
         /// deleted or moved on another device). Nothing was recorded.
         case stopChanged
+        /// The long-run question is open (`isLongRunQuestionOpen`): the
+        /// route has been running for hours, and completing now would record
+        /// them as time at the stop. Nothing was recorded; the screen asks
+        /// first, and after Continue or End Route it works as before.
+        case longRunQuestionOpen
     }
 
     /// What `undoLastCompletion(expecting:)` did.
@@ -398,7 +403,7 @@ final class ActiveRouteStore {
             stop.cantServiceAt = now()
             // Saved now, as moveOn saves: not left to autosave.
             try? context?.save()
-        case .noActiveRoute, .allStopsAlreadyDone, .stopChanged: break
+        case .noActiveRoute, .allStopsAlreadyDone, .stopChanged, .longRunQuestionOpen: break
         }
         return result
     }
@@ -407,6 +412,10 @@ final class ActiveRouteStore {
                         crewWasThere: Bool = true) -> CompletionResult {
         validate()
         guard isActive else { return .noActiveRoute }
+        // A sheet opened before the question (the text sheet, Can't Service,
+        // Below Trigger) can still be saved under it: nothing moves on until
+        // the driver says whether the run goes on.
+        guard !isLongRunQuestionOpen else { return .longRunQuestionOpen }
         guard let stop = currentStop else {
             // Past the end. Either the caller's stop really was completed
             // (a double tap), or it was the last stop and was deleted elsewhere.

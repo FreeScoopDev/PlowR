@@ -86,6 +86,8 @@ enum CompleteStopAction {
             return noRoute
         case .stopChanged:
             return changed
+        case .longRunQuestionOpen:
+            return Reply(text: LongRun.siriReply(runStartedAt: store.runStartedAt), completed: false)
         }
     }
 

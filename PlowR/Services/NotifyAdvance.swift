@@ -13,6 +13,9 @@ enum NotifyAdvance {
         case confirmed
         /// The stop changed on another device; nothing was recorded.
         case stopChanged
+        /// The long-run question is open: nothing was completed or
+        /// recorded, and the screen asks it once the sheet has closed.
+        case longRunQuestionOpen
     }
 
     /// `completing`: the stop to complete, or nil for a heads-up only.
@@ -24,7 +27,11 @@ enum NotifyAdvance {
         // Completed meanwhile by Siri or Control Center, with the notify sheet
         // up: done, not "changed on another device".
         if store.isBehindCurrentStop(stopID) { return .movedOn }
-        return store.completeCurrentStop(expecting: stopID, recordingServices: services) == .stopChanged ? .stopChanged : .movedOn
+        switch store.completeCurrentStop(expecting: stopID, recordingServices: services) {
+        case .stopChanged: return .stopChanged
+        case .longRunQuestionOpen: return .longRunQuestionOpen
+        case .advanced, .finishedLastStop, .noActiveRoute, .allStopsAlreadyDone: return .movedOn
+        }
     }
 
     /// Which stop, and which services, a completion from the route screen
@@ -101,15 +108,15 @@ enum NotifyAdvance {
         /// measured area was removed (`OneTapServices.stillPriced`), or Siri
         /// or Control Center completed the stop first. Empty when all were
         /// recorded, when none were named (a button's sheet says nothing,
-        /// the button did), and on `.stopChanged`, which the screen already
-        /// reports. It goes by what is on the stop afterwards, whoever put it
-        /// there: a service Record Services saved while the sheet was up is
+        /// the button did), on `.stopChanged`, which the screen already
+        /// reports, and on `.longRunQuestionOpen`, which recorded nothing.
+        /// It goes by what is on the stop afterwards, whoever put it there: a service Record Services saved while the sheet was up is
         /// recorded, and saying it wasn't would be untrue.
         @MainActor
         func runNotingUnrecorded(store: ActiveRouteStore) -> (outcome: Outcome, notRecorded: [String]) {
             let stop = stopID.flatMap { id in store.sortedStops.first { $0.id == id } }
             let outcome = run(store: store)
-            guard notice != nil, !serviceIDs.isEmpty, outcome != .stopChanged else { return (outcome, []) }
+            guard notice != nil, !serviceIDs.isEmpty, outcome == .movedOn else { return (outcome, []) }
             let onStop = stop?.completedServiceIDs ?? []
             return (outcome, Self.notRecorded(ids: serviceIDs, names: serviceNames, recorded: onStop))
         }

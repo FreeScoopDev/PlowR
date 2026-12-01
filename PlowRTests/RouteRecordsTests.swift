@@ -185,6 +185,57 @@ struct RouteRecordsTests {
         #expect(store.site.arrivalUnseen)
     }
 
+    // A sheet left open overnight (the text sheet after Done, Can't Service,
+    // Below Trigger) and saved under the question: nothing moves on, and no
+    // time, visit or record is written. It recorded about 13 hours.
+    @Test func nothingMovesOnFromASheetWhileItAsks() throws {
+        let h = try Harness()
+        let tonight = try visit(for: h.clients[0], daysFrom: 0, in: h)
+        try h.context.save()
+        let store = relaunched(after: 13, h)
+        let shown = try #require(store.currentStopID)
+        #expect(store.isLongRunQuestionOpen)
+        let completed = store.completeCurrentStop(expecting: shown, recordingServices: [])
+        #expect(completed == .longRunQuestionOpen)
+        let passed = store.passCurrentStop(expecting: shown)
+        #expect(passed == .longRunQuestionOpen)
+        let skipped = store.skipCurrentStop(expecting: shown, reason: "Gate locked")
+        #expect(skipped == .longRunQuestionOpen)
+        // The text sheet's Send or Complete Without Text.
+        let sent = NotifyAdvance.Completion.button(drawnStop: shown, recording: []).run(store: store)
+        #expect(sent == .longRunQuestionOpen)
+        // Below Trigger: nothing kept, the stop is still current after Continue.
+        let below = TriggerChecks.passBelowTrigger(h.route.sortedStops[0], of: h.clients[0], store: store,
+                                                   routeName: "", operatorID: "op", note: "", photos: [],
+                                                   in: h.context, now: h.clock)
+        #expect(below == .longRunQuestionOpen)
+        #expect(try h.context.fetch(FetchDescriptor<TriggerCheck>()).isEmpty)
+        let stop = h.route.sortedStops[0]
+        #expect(store.currentStopIndex == 0)
+        #expect(store.currentStopID == shown)
+        #expect(stop.actualMinutes == 0)
+        #expect(stop.cantServiceReason.isEmpty)
+        #expect(h.clients[0].totalVisits == 0)
+        #expect(tonight.status == .scheduled)
+        #expect(try h.context.fetch(FetchDescriptor<ServiceRecord>()).isEmpty)
+        #expect(store.isLongRunQuestionOpen)
+    }
+
+    // After Continue the same sheet completes the stop, timed from Continue.
+    @Test func afterContinueTheStopCompletesTimedFromContinue() throws {
+        let h = try Harness()
+        let store = relaunched(after: 13, h)
+        let shown = try #require(store.currentStopID)
+        #expect(store.completeCurrentStop(expecting: shown) == .longRunQuestionOpen)
+        store.continueLongRun()
+        h.clock += 10 * 60
+        let sent = NotifyAdvance.Completion.button(drawnStop: shown, recording: []).run(store: store)
+        #expect(sent == .movedOn)
+        #expect(store.currentStopIndex == 1)
+        #expect(h.route.sortedStops[0].actualMinutes == 10)
+        #expect(h.clients[0].totalVisits == 1)
+    }
+
     // Coming back to the front asks, and the Live Activity is updated (it
     // starts a new one when the system has ended it).
     @Test func becomingActiveAsksAndRefreshesTheLiveActivity() throws {
@@ -226,7 +277,8 @@ struct RouteRecordsTests {
         #expect(SystemRouteSurfaces.finalProgress(progress(done: 10, of: 10)).currentStopName == "Route Complete")
     }
 
-    // The store ends with what was really done.
+    // Ended after one stop of three: the widget and the Live Activity's last
+    // state say so, not "Route Complete".
     @Test func endingAfterOneStopEndsWithOneDone() throws {
         let h = try Harness()
         let surfaces = FakeRouteSurfaces()
@@ -235,8 +287,17 @@ struct RouteRecordsTests {
         store.completeShownStop()
         store.end()
         #expect(surfaces.calls.last == "end")
-        #expect(surfaces.last?.completedStops == 1)
-        #expect(surfaces.last?.totalStops == 3)
+        let ended = try #require(surfaces.last)
+        // What the widget and the Live Activity are given at the end: it
+        // counted every stop as done and read "Route Complete".
+        let widget = SystemRouteSurfaces.widgetData(ended, isActive: false)
+        #expect(widget.completedStops == 1)
+        #expect(widget.totalStops == 3)
+        #expect(widget.isEndedEarly)
+        #expect(!widget.isComplete)
+        let final = SystemRouteSurfaces.finalProgress(ended)
+        #expect(final.currentStopName == "Route ended · 1 of 3")
+        #expect(final.currentStopNumber == 1)
     }
 
     // What 1.10 wrote at an end (every stop counted as done) still reads.

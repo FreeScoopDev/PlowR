@@ -986,8 +986,8 @@ struct ActiveRouteView: View {
             showingRouteChangedAlert = true
         case .advanced:
             didAdvance()   // a stop was added after this one elsewhere; it's next
-        case .noActiveRoute:
-            break
+        case .noActiveRoute, .longRunQuestionOpen:
+            break          // the long-run question shows: nothing was completed
         }
     }
 
@@ -1280,9 +1280,6 @@ struct ActiveRouteView: View {
         openNotifyPrompt(completion)
     }
 
-    /// Opens the text Siri asked for, when nothing else is up, if it's still
-    /// wanted (NotifyNextAction.stopToOpen). Asked again while that text is
-    /// already open, it's dropped rather than reopened after it's sent.
     /// "min away" again while the screen is in front, as the truck moves
     /// (ETARefresh: every 90 s at most, after 300 m). A failed estimate keeps
     /// the last number; one that arrives after the stop changed is dropped.
@@ -1300,6 +1297,9 @@ struct ActiveRouteView: View {
         }
     }
 
+    /// Opens the text Siri asked for, when nothing else is up, if it's still
+    /// wanted (NotifyNextAction.stopToOpen). Asked again while that text is
+    /// already open, it's dropped rather than reopened after it's sent.
     private func openRequestedText() {
         guard let request = RouteSessionManager.shared.textRequest else { return }
         if request.stopID == textOnlyStop?.id {
@@ -1348,6 +1348,8 @@ struct ActiveRouteView: View {
             if showingNotifyPrompt { routeChangedAfterSheet = true } else { showingRouteChangedAlert = true }
             return
         }
+        // Nothing completed: the long-run question shows once the sheet closes.
+        if result.outcome == .longRunQuestionOpen { return }
         didAdvance()
     }
 
@@ -1398,7 +1400,8 @@ struct ActiveRouteView: View {
             hapticSuccess()
             showingRouteRecap = true
         case .stopChanged: showingRouteChangedAlert = true
-        case .noActiveRoute, .allStopsAlreadyDone, nil: break
+        // Nothing was skipped: the long-run question shows now the sheet has closed.
+        case .noActiveRoute, .allStopsAlreadyDone, .longRunQuestionOpen, nil: break
         }
     }
 
@@ -1430,7 +1433,8 @@ struct ActiveRouteView: View {
             hapticSuccess()
             showingRouteRecap = true
         case .routeChanged: showingBelowTriggerChangedAlert = true
-        case .alreadyPast, nil: break
+        // Nothing kept: the long-run question shows now the sheet has closed.
+        case .alreadyPast, .longRunQuestionOpen, nil: break
         }
     }
 
