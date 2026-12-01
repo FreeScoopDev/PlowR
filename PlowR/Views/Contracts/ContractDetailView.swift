@@ -24,6 +24,8 @@ struct ContractDetailView: View {
     @State private var confirmingDelete = false
     @State private var confirmingSign = false
     @State private var confirmingBook = false
+    /// The payment whose deleted invoice Make Invoice asks to make again.
+    @State private var makingAgain: ContractInstallments.Installment?
 
     private var status: Contracts.Status { Contracts.status(of: contract) }
 
@@ -153,6 +155,16 @@ struct ContractDetailView: View {
             }
             Button("Keep It", role: .cancel) {}
         }
+        .confirmationDialog("Make this payment's invoice again?", isPresented: Binding(
+            get: { makingAgain != nil }, set: { if !$0 { makingAgain = nil } }
+        ), titleVisibility: .visible, presenting: makingAgain) { installment in
+            Button("Make Invoice") {
+                ContractInstallments.makeInvoiceAgain(for: installment, of: contract, in: modelContext)
+            }
+            Button("Not Now", role: .cancel) {}
+        } message: { _ in
+            Text("Its earlier invoice was deleted, so this payment hasn't been billed.")
+        }
     }
 
     @ViewBuilder
@@ -211,14 +223,18 @@ struct ContractDetailView: View {
     private var paymentsSection: some View {
         let ledger = ContractInstallments.ledger(of: contract, in: modelContext)
         let due = ContractInstallments.due(contract, now: .now)
+        let deleted = ContractInstallments.deletedInvoices(contract, now: .now)
         if !ledger.isEmpty {
             Section {
                 ForEach(ledger, id: \.installment.index) { entry in
-                    if let invoice = entry.invoice {
+                    switch ContractInstallments.row(for: entry, due: due, deleted: deleted) {
+                    case .invoice(let invoice):
                         NavigationLink { ProposalDetailView(proposal: invoice) } label: { paymentRow(entry.installment, invoice) }
-                    } else if due.contains(entry.installment) {
+                    case .makeInvoice(let voided):
+                        // Never invoiced, or its invoice was voided: due (again).
                         HStack {
-                            paymentRow(entry.installment, nil)
+                            paymentRow(entry.installment, nil,
+                                       note: voided.map { "\($0.invoiceNumber) voided: due again" })
                             Button("Make Invoice") {
                                 $gate.unless(ProGate.edit(access)) {
                                     ContractInstallments.makeInvoice(for: entry.installment, of: contract, in: modelContext)
@@ -227,7 +243,17 @@ struct ContractDetailView: View {
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                         }
-                    } else {
+                    case .makeAgain:
+                        // Its invoice was deleted ("Invoice deleted"): made again only after asking.
+                        HStack {
+                            paymentRow(entry.installment, nil)
+                            Button("Make Invoice") {
+                                $gate.unless(ProGate.edit(access)) { makingAgain = entry.installment }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    case .plain:
                         paymentRow(entry.installment, nil)
                     }
                 }
@@ -241,11 +267,12 @@ struct ContractDetailView: View {
         }
     }
 
-    private func paymentRow(_ installment: ContractInstallments.Installment, _ invoice: Proposal?) -> some View {
+    private func paymentRow(_ installment: ContractInstallments.Installment, _ invoice: Proposal?,
+                            note: String? = nil) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(installment.date.formatted(.dateTime.month(.abbreviated).day().year()))
-                Text(invoice.map { $0.invoiceNumber } ?? paymentNote(installment))
+                Text(invoice.map { $0.invoiceNumber } ?? note ?? paymentNote(installment))
                     .font(.caption).foregroundStyle(PlowRColor.inkSecondary)
             }
             Spacer()

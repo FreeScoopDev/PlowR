@@ -9,6 +9,9 @@ struct ServiceCatalogView: View {
     @State private var showingAddService = false
     @State private var serviceToEdit: ServiceItem?
     @State private var standardServicesFirst = false
+    /// Swiped to delete: the question is up while this isn't empty.
+    @State private var servicesToDelete: [ServiceItem] = []
+    @State private var deleteUsage = ServiceUsage.Counts()
 
     private var myServices: [ServiceItem] {
         allServices
@@ -58,7 +61,7 @@ struct ServiceCatalogView: View {
                         }
                     }
                     .onDelete { offsets in
-                        offsets.map { group.items[$0] }.forEach { modelContext.delete($0) }
+                        askToDelete(offsets.map { group.items[$0] })
                     }
                 }
                 .listRowBackground(PlowRColor.surface)
@@ -91,6 +94,36 @@ struct ServiceCatalogView: View {
         .sheet(item: $serviceToEdit) { item in
             ServiceItemEditView(item: item, operatorID: authManager.userID)
         }
+        // Every delete asks (Joe: warn, don't block). Contracts and the
+        // rest hold services by ID, so what still uses it is said first,
+        // with Turn Off Instead, which keeps it.
+        .confirmationDialog(deleteTitle, isPresented: Binding(get: { !servicesToDelete.isEmpty },
+                                                              set: { if !$0 { servicesToDelete = [] } }),
+                            titleVisibility: .visible) {
+            if !deleteUsage.isUnused {
+                Button("Turn Off Instead") {
+                    servicesToDelete.forEach { $0.isActive = false }
+                    servicesToDelete = []
+                }
+            }
+            Button(deleteUsage.isUnused ? "Delete" : "Delete Anyway", role: .destructive) {
+                servicesToDelete.forEach { modelContext.delete($0) }
+                servicesToDelete = []
+            }
+            Button("Cancel", role: .cancel) { servicesToDelete = [] }
+        } message: {
+            if !deleteUsage.isUnused { Text(ServiceUsage.warning(deleteUsage)) }
+        }
+    }
+
+    private func askToDelete(_ items: [ServiceItem]) {
+        deleteUsage = ServiceUsage.counts(of: Set(items.map(\.id.uuidString)), operatorID: authManager.userID,
+                                          in: modelContext)
+        servicesToDelete = items
+    }
+
+    private var deleteTitle: String {
+        servicesToDelete.count == 1 ? "Delete \(servicesToDelete[0].name)?" : "Delete \(servicesToDelete.count) Services?"
     }
 }
 

@@ -191,20 +191,26 @@ struct ProposalDetailView: View {
         }
         .sheet(isPresented: $showingEditView, onDismiss: { generatePDF() }) {
             ProposalEditView(proposal: proposal,
-                             termsDays: DocumentEdits.termsDays(for: proposal, profiles: allProfiles))
+                             termsDays: DocumentEdits.termsDays(for: proposal, profiles: allProfiles),
+                             client: proposalClient)
         }
         // An invoice that's out is a record: changed by a revision, or voided
         // (InvoiceRecords). Never edited under its number, never deleted.
-        .confirmationDialog("Revise or Void \(proposal.invoiceNumber)", isPresented: $showingReviseDialog,
-                            titleVisibility: .visible) {
-            Button("Create Revision") { createRevision() }
+        // A revision is made for a client on file: with theirs deleted (kept
+        // records), Revise isn't offered and only Void is, saying why.
+        .confirmationDialog(proposalClient == nil ? "Void \(proposal.invoiceNumber)"
+                                                  : "Revise or Void \(proposal.invoiceNumber)",
+                            isPresented: $showingReviseDialog, titleVisibility: .visible) {
+            if proposalClient != nil { Button("Create Revision") { createRevision() } }
             Button("Void Invoice", role: .destructive) {
                 InvoiceRecords.void(proposal, note: "Voided", in: modelContext)
                 generatePDF()
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("A revision is a new invoice that replaces this one: what was paid moves to it, and this one is kept as void. Void takes it back with no replacement: it stays on record and owes nothing, and if nothing was paid on it, its work can be billed again.")
+            Text(proposalClient == nil
+                 ? "Its client was deleted, so it can't be revised. Void takes it back with no replacement: it stays on record and owes nothing, and if nothing was paid on it, its work can be billed again."
+                 : "A revision is a new invoice that replaces this one: what was paid moves to it, and this one is kept as void. Void takes it back with no replacement: it stays on record and owes nothing, and if nothing was paid on it, its work can be billed again.")
         }
     }
 
@@ -266,7 +272,8 @@ struct ProposalDetailView: View {
 
         case .paid:
             Button { $gate.unless(ProGate.edit(access)) { showingReviseDialog = true } } label: {
-                Label("Revise", systemImage: "doc.badge.plus")
+                Label(proposalClient == nil ? "Void" : "Revise",
+                      systemImage: proposalClient == nil ? "xmark.circle" : "doc.badge.plus")
             }
             .buttonStyle(.plowRSecondary)
 
@@ -303,7 +310,8 @@ struct ProposalDetailView: View {
 
         case .sent, .overdue:
             Button { $gate.unless(ProGate.edit(access)) { showingReviseDialog = true } } label: {
-                Label("Revise", systemImage: "doc.badge.plus")
+                Label(proposalClient == nil ? "Void" : "Revise",
+                      systemImage: proposalClient == nil ? "xmark.circle" : "doc.badge.plus")
             }
             .buttonStyle(.plowRSecondary)
 

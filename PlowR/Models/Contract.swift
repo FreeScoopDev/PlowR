@@ -45,7 +45,9 @@ final class Contract {
     /// The proposal it was made from, if any.
     var sourceProposalID: String = ""
     /// The installments (1, 2, …) whose invoice has been made: each is made
-    /// once, so one deleted on purpose isn't made again.
+    /// once. Deleting its draft, or a plain void, takes it back off
+    /// (InvoiceRecords.givePaymentBack), so the payment is due again; it was
+    /// kept on when drafts were made in the background, which is gone.
     var installmentsMade: [Int] = []
     var createdAt: Date = Date()
     var client: Client?

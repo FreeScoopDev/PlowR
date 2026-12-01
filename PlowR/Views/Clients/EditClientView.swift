@@ -197,7 +197,8 @@ struct EditClientView: View {
         }
         .sheet(item: $editingProposal) { proposal in
             ProposalEditView(proposal: proposal,
-                             termsDays: DocumentEdits.termsDays(for: proposal, profiles: allProfiles))
+                             termsDays: DocumentEdits.termsDays(for: proposal, profiles: allProfiles),
+                             client: client)
         }
         .sheet(isPresented: $showingProposalBuilder) {
             NavigationStack { ProposalBuilderView(client: client, isInvoiceMode: false, taxExempt: draft.taxExempt,

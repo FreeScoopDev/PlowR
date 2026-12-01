@@ -13,9 +13,11 @@ struct ProposalEditView: View {
     /// `termsDays`: the business's terms (`DocumentEdits.termsDays`), from
     /// the presenting screen's profiles: this init runs on every redraw of
     /// that screen, so it reads nothing from the database.
-    init(proposal: Proposal, termsDays: Int) {
+    /// `client`: the document's, nil when deleted: their Default Discount
+    /// can follow the lines (DocumentEdits.followedPercent).
+    init(proposal: Proposal, termsDays: Int, client: Client?) {
         self.proposal = proposal
-        _edits = State(initialValue: DocumentEdits(editing: proposal, termsDays: termsDays))
+        _edits = State(initialValue: DocumentEdits(editing: proposal, termsDays: termsDays, client: client))
     }
 
     // Done, Mark Sent and a swipe down all save, so the total shown is the
@@ -40,8 +42,8 @@ struct ProposalEditView: View {
             .plowRGrouped()
             .navigationTitle(proposal.invoiceNumber)
             .navigationBarTitleDisplayMode(.inline)
-            // Line amounts save as they're typed; a swipe down must keep the
-            // discount, tax and due date changed here too, not just Done.
+            // A swipe down must keep the line amounts, discount, tax and due
+            // date changed here too, not just Done.
             .onDisappear { applyEdits() }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -88,10 +90,10 @@ struct ProposalEditView: View {
                     if !typeSize.isAccessibilitySize { Spacer() }
                     HStack(spacing: 2) {
                         Text("$").foregroundStyle(PlowRColor.inkSecondary).font(.subheadline)
-                        // Shown and kept to the cent it's billed and printed at.
-                        TextField("0.00", value: Binding(get: { InvoiceLines.roundedToCent(item.lineTotal) },
-                                                         set: { item.lineTotal = InvoiceLines.lineAmount($0) }),
-                                  format: .number.precision(.fractionLength(2)))
+                        // Read as the other money fields are (DocumentEdits.lineTexts):
+                        // what can't be read is said, and the Total follows while typing.
+                        TextField("0.00", text: Binding(get: { edits.lineTexts[item.id.uuidString] ?? "" },
+                                                        set: { edits.lineTexts[item.id.uuidString] = $0 }))
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
                             .frame(width: typeSize.isAccessibilitySize ? nil : 72)
@@ -120,10 +122,15 @@ struct ProposalEditView: View {
             HStack {
                 Text("Discount $")
                 Spacer()
-                TextField("0.00", text: $edits.discountText)
+                TextField("0.00", text: discountField)
                     .keyboardType(.decimalPad)
                     .multilineTextAlignment(.trailing)
                     .frame(width: 80)
+            }
+            if let percent = edits.followedPercent, edits.followsLines {
+                Text("\(Proposal.percentText(percent))% client discount")
+                    .font(.caption)
+                    .foregroundStyle(PlowRColor.inkSecondary)
             }
             HStack {
                 Text("Tax")
@@ -147,6 +154,19 @@ struct ProposalEditView: View {
             }
         }
         .listRowBackground(PlowRColor.surface)
+    }
+
+    /// The Discount field: while a client discount follows the lines it
+    /// shows what it comes to now; typing in it makes it the user's.
+    private var discountField: Binding<String> {
+        Binding(get: {
+            guard edits.followsLines else { return edits.discountText }
+            return String(format: "%.2f", edits.discount(of: proposal))
+        }, set: { text in
+            if edits.followsLines, text == String(format: "%.2f", edits.discount(of: proposal)) { return }
+            edits.discountTyped = true
+            edits.discountText = text
+        })
     }
 
     private var markSentSection: some View {

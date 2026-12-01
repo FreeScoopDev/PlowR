@@ -20,10 +20,50 @@ struct BillWorkView: View {
     /// nil until first looked up.
     @State private var works: [WorkBilling.ClientWork]?
     @State private var outcome: WorkBilling.Outcome?
+    /// Jobs done with no services recorded: listed apart, never billed.
+    @State private var needsServices: [ServiceRecord] = []
+    @Query private var allProfiles: [BusinessProfile]
+    @Query private var allClients: [Client]
 
     private func loadWorks() {
         works = WorkBilling.unbilledWork(in: period.range(now: .now), operatorID: authManager.userID,
                                          clientID: onlyClient?.id.uuidString, in: modelContext)
+        needsServices = WorkBilling.jobsNeedingServices(in: period.range(now: .now), operatorID: authManager.userID,
+                                                        clientID: onlyClient?.id.uuidString, in: modelContext)
+    }
+
+    /// Any of the chosen clients' invoices will charge tax.
+    private func chargesTax(_ chosen: [WorkBilling.ClientWork]) -> Bool {
+        let profile = BusinessProfiles.current(allProfiles, operatorID: authManager.userID)
+        return WorkBilling.chargesTax(chosen, defaultTaxRate: profile?.defaultTaxRate)
+    }
+
+    /// "N jobs need services": each opens the job, to record what was done.
+    @ViewBuilder private var needsServicesSection: some View {
+        if !needsServices.isEmpty {
+            Section {
+                ForEach(needsServices) { record in
+                    NavigationLink {
+                        ServiceRecordDetailView(record: record,
+                                                client: allClients.first { $0.id.uuidString == record.clientID })
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(allClients.first { $0.id.uuidString == record.clientID }?.name ?? "Job")
+                                .font(.subheadline.weight(.semibold))
+                            Text(WorkBilling.day(record.performedAt, now: .now))
+                                .font(.caption)
+                                .foregroundStyle(PlowRColor.inkSecondary)
+                        }
+                    }
+                }
+            } header: {
+                Text(needsServices.count == 1 ? "1 Job Needs Services" : "\(needsServices.count) Jobs Need Services")
+                    .foregroundStyle(PlowRColor.Status.owed.text)
+            } footer: {
+                SectionNote("Done, with nothing recorded, so there's nothing to bill. Open each to record its services.")
+            }
+            .listRowBackground(PlowRColor.surface)
+        }
     }
 
     // PlowR Pro: read only, this editor shows why instead (EditsNeedPro).
@@ -56,6 +96,7 @@ struct BillWorkView: View {
                         Text("No work in this period is waiting to be billed. Jobs come from completed stops and visits, and from Log Work.")
                     }
                     .listRowBackground(Color.clear)   // the empty state sits on the page
+                    needsServicesSection
                 } else {
                     Section {
                         ForEach(works) { work in
@@ -65,6 +106,7 @@ struct BillWorkView: View {
                         SectionNote("One draft invoice per client ticked, a line per service done with its day. Check and send them from Documents.")
                     }
                     .listRowBackground(PlowRColor.surface)
+                    needsServicesSection
                 }
             }
             .plowRGrouped()
@@ -84,9 +126,8 @@ struct BillWorkView: View {
                         if let outcome { PlowRTips.billed(outcome) }
                         loadWorks()
                     } label: {
-                        Text(chosen.isEmpty ? "Choose Clients to Bill"
-                             : "Create \(chosen.count) Draft Invoice\(chosen.count == 1 ? "" : "s") · "
-                                + Money.text(total))
+                        Text(WorkBilling.createTitle(count: chosen.count, total: total,
+                                                     beforeTax: chargesTax(chosen)))
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.plowRAction)
@@ -96,6 +137,8 @@ struct BillWorkView: View {
                 }
             }
             .task(id: period) { loadWorks() }
+            // Back from a job opened to record its services: list it afresh.
+            .onAppear { if self.works != nil { loadWorks() } }
             .alert(outcome?.stoppedShort == true ? "Not All Invoices Were Made"
                    : outcome?.invoices.isEmpty == true ? "Nothing Left to Bill" : "Draft Invoices Created",
                    isPresented: Binding(get: { outcome != nil }, set: { if !$0 { outcome = nil } })) {
