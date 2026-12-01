@@ -246,7 +246,11 @@ struct CantServiceTests {
     @Test func onlyTheRouteScreenSkips() throws {
         let screen = try Self.source("PlowR/Views/ActiveRoute/ActiveRouteView.swift")
         #expect(screen.contains("store.skipCurrentStop(expecting: stop.id, reason: reason)"))
-        #expect(screen.contains("guard let client = client(for: stop), !isWorkRecorded(at: stop) else { return nil }"))
+        // Below Trigger isn't offered beside work already recorded: the rule
+        // lives with the screen's memoized checks (StopChecks).
+        let checks = try Self.source("PlowR/Services/StopChecks.swift")
+        #expect(checks.contains("if let client, !recorded {"))
+        #expect(screen.contains("stopChecks(for: stop).belowTrigger"))
         #expect(screen.contains("if !isWorkRecorded(at: stop) {"))
         let paths = ["PlowR/Intents", "PlowRWidgets", "PlowR/Activity"]
         for folder in paths {

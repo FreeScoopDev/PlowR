@@ -20,6 +20,11 @@ final class Contract {
     var placeIDs: [String] = []
     /// The catalog services it covers.
     var serviceIDs: [String] = []
+    /// A signed contract's copy of its services' names, in catalog order,
+    /// written when it's signed (Contracts.sign): what it shows and prints,
+    /// so a service later deleted from the catalog still reads. Empty on a
+    /// draft, which reads the catalog. Coverage still goes by `serviceIDs`.
+    var serviceNames: [String] = []
     /// Contracts.Pricing.
     var pricingRaw: String = "season"
     /// The season's total, the price per visit, or the monthly amount.

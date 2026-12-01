@@ -9,7 +9,7 @@ struct ClientVisitSummaryView: View {
     // MARK: - Computed Properties
 
     private var clientInvoices: [Proposal] {
-        allProposals.filter { $0.clientID == client.id.uuidString && $0.isInvoice }
+        ClientMoney.invoices(of: client.id.uuidString, operatorID: client.operatorID, in: allProposals)
     }
 
     private var outstanding: Double {

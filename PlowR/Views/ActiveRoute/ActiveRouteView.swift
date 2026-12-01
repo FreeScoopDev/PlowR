@@ -95,6 +95,8 @@ struct ActiveRouteView: View {
     /// The copper button's last form, kept between redraws (each GPS fix
     /// redraws the screen) until the stop, its services or the database change.
     @State private var buttonMemo = MainButtonMemo()
+    /// The same for Below Trigger and Can't Service (StopChecks).
+    @State private var stopChecksMemo = StopChecksMemo()
     /// Counts the database's saves and synced changes, for `buttonMemo`.
     @State private var dataVersion = 0
     /// The client the notify prompt opened for, pinned so a sync change can't
@@ -1559,23 +1561,21 @@ struct ActiveRouteView: View {
     /// Record Services already saved work there this run: that record (and
     /// any invoice) would stand beside a "not cleared" check.
     private func belowTrigger(for stop: RouteStop) -> StormWatch.Trigger? {
-        guard let client = client(for: stop), !isWorkRecorded(at: stop) else { return nil }
-        return TriggerChecks.trigger(for: stop, client: client, on: store.runStartedAt ?? .now,
-                                     contracts: allContracts, services: allServices)
+        stopChecks(for: stop).belowTrigger
     }
 
     /// Whether Record Services already saved work at `stop` this run (services
     /// on the stop, or its Service Log record): then neither Below Trigger nor
     /// Can't Service is offered (CantService.isWorkRecorded).
     private func isWorkRecorded(at stop: RouteStop) -> Bool {
-        var hasRecord = false
-        if let client = client(for: stop), let run = store.runID {
-            hasRecord = ServiceLog.existingRecordForStop(stop, of: client, run: run,
-                                                         startedAt: store.stopStartedAt ?? store.runStartedAt ?? .now,
-                                                         runStartedAt: store.runStartedAt,
-                                                         in: modelContext) != nil
-        }
-        return CantService.isWorkRecorded(completedServiceIDs: stop.completedServiceIDs, hasRunRecord: hasRecord)
+        stopChecks(for: stop).isWorkRecorded
+    }
+
+    /// Both, kept until something they depend on changes (StopChecksMemo):
+    /// a GPS fix redraws without reading the database.
+    private func stopChecks(for stop: RouteStop) -> StopChecks.Answer {
+        StopChecks.answer(for: stop, client: client(for: stop), store: store, contracts: allContracts,
+                          services: allServices, in: modelContext, memo: stopChecksMemo, dataVersion: dataVersion)
     }
 
     /// Can't Service, saved: the store skips the stop the sheet opened for,

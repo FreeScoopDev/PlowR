@@ -56,6 +56,17 @@ struct AddVisitView: View {
         return presets.contains(reason) ? (reason, "") : (otherReason, reason)
     }
 
+    /// The series visits "This & all future" changes: from the edited
+    /// visit's date on, those still scheduled, and the edited visit itself
+    /// whatever its status. A visit completed, cancelled or skipped is a
+    /// record, and keeps what it was.
+    static func futureVisitsToChange(_ series: [ScheduledVisit], editing: ScheduledVisit) -> [ScheduledVisit] {
+        series.filter { visit in
+            visit.scheduledDate >= editing.scheduledDate
+                && (visit.id == editing.id || visit.status == .scheduled)
+        }
+    }
+
     // MARK: - Mode
     var editing: ScheduledVisit?
 
@@ -156,7 +167,7 @@ struct AddVisitView: View {
 
     private var myClients: [Client] {
         allClients.filter { $0.operatorID == authManager.userID }
-            .sorted { $0.name < $1.name }
+            .sorted { ClientSearch.byName($0, $1) }
     }
 
     private var myServices: [ServiceItem] {
@@ -605,7 +616,6 @@ struct AddVisitView: View {
         let cal = Calendar.current
         let newHour = cal.component(.hour, from: scheduledDate)
         let newMinute = cal.component(.minute, from: scheduledDate)
-        let cutoff = existing.scheduledDate
         let sid = existing.seriesID
 
         let descriptor = FetchDescriptor<ScheduledVisit>(
@@ -616,7 +626,7 @@ struct AddVisitView: View {
             return
         }
 
-        for visit in seriesVisits where visit.scheduledDate >= cutoff {
+        for visit in Self.futureVisitsToChange(seriesVisits, editing: existing) {
             ClientVisits.book(visit, for: client, at: selectedPlaceID)
             if visit.id == existing.id {
                 visit.scheduledDate = scheduledDate

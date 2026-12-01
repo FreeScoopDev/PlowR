@@ -91,7 +91,7 @@ enum SeasonReport {
         .sorted { a, b in
             (a.visits, a.collected) != (b.visits, b.collected)
                 ? (a.visits, a.collected) > (b.visits, b.collected)
-                : a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+                : ClientSearch.nameOrder(a.name, b.name) == .orderedAscending
         }
 
         return Figures(period: period, clientCount: rows.count, visits: visits.count,
