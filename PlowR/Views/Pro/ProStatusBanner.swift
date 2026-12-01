@@ -1,7 +1,10 @@
+import StoreKit
 import SwiftUI
 
-/// The Dashboard's line after a subscription ends: read only (it stays), or
-/// the free tier (until closed). Nothing for anyone else.
+/// The Dashboard's line when a renewal charge is failing (it stays until the
+/// payment is fixed), or after a subscription ends: read only (it stays), or
+/// the free tier (until closed). Nothing for anyone else. At most one shows:
+/// a failing charge is Pro, the other two aren't.
 struct ProStatusBanner: View {
     @Environment(\.access) private var access
     /// The free-tier note was closed. Shown again after a later lapse: the
@@ -10,22 +13,39 @@ struct ProStatusBanner: View {
     static let closedKey = "freeAfterCancellingClosed"
     @AppStorage(closedKey) private var closed = false
     @State private var showingPaywall = false
+    @State private var showingManage = false
+
+    /// Settings' plan line says the same (`ProSettingsSection`).
+    static let paymentTitle = "Payment problem"
+    static let paymentMessage = "The App Store couldn't charge your PlowR Pro subscription. Update your payment method to keep Pro."
 
     var body: some View {
         Group {
-            if access.tier == .readOnly {
+            if access.needsPaymentFix {
+                banner(icon: "creditcard.trianglebadge.exclamationmark",
+                       title: Self.paymentTitle,
+                       message: Self.paymentMessage,
+                       button: "Update Payment",
+                       closable: false) { showingManage = true }
+            } else if access.tier == .readOnly {
                 banner(icon: "lock.shield.fill",
                        title: "Your subscription ended",
                        message: ProGate.readOnly.message,
-                       closable: false)
+                       button: "Subscribe Again",
+                       closable: false) { showingPaywall = true }
             } else if access.isFreeAfterCancelling && !closed {
                 banner(icon: "star.circle",
                        title: "You're on the free tier",
                        message: "Your subscription ended, and with \(Access.freeClientLimit) clients or fewer PlowR stays free: up to \(Access.freeClientLimit) clients and one route.",
-                       closable: true)
+                       button: "See PlowR Pro",
+                       closable: true) { showingPaywall = true }
             }
         }
         .sheet(isPresented: $showingPaywall) { ProPaywallView() }
+        // Apple's own sheet, where the payment method is updated. A fixed
+        // payment reaches the plan through StoreKit's updates or the next
+        // read when the app comes back, and the banner goes.
+        .manageSubscriptionsSheet(isPresented: $showingManage)
     }
 
     /// For an always-present view to run when the plan changes.
@@ -33,7 +53,8 @@ struct ProStatusBanner: View {
         if plan == .pro { defaults.set(false, forKey: closedKey) }
     }
 
-    private func banner(icon: String, title: String, message: String, closable: Bool) -> some View {
+    private func banner(icon: String, title: String, message: String, button: String, closable: Bool,
+                        action: @escaping () -> Void) -> some View {
         // The Dashboard's card (surface, hairline) and type, like the iCloud
         // note above it: this was the system's grouped grey with larger text.
         PlowRCard {
@@ -47,7 +68,7 @@ struct ProStatusBanner: View {
                     Text(message)
                         .font(.caption)
                         .foregroundStyle(PlowRColor.inkSecondary)
-                    Button(closable ? "See PlowR Pro" : "Subscribe Again") { showingPaywall = true }
+                    Button(button, action: action)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(PlowRColor.brand)
                         .padding(.top, PlowRLayout.space1)

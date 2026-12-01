@@ -330,8 +330,8 @@ struct PaymentsTests {
         let off = PaymentMethod(operatorID: "op", label: "PayPal", value: "", methodType: "link")
         off.isActive = false
         #expect(Payments.methods([venmo, cash, off]) == ["Cash", "Check", "Card", "Zelle", "Venmo", "Bank Transfer", "Other"])
-        #expect(Payments.method(forPreferred: "check") == "Check")
-        #expect(Payments.method(forPreferred: "") == "")
+        #expect(Payments.method(forPreferred: "check", among: Payments.methods([])) == "Check")
+        #expect(Payments.method(forPreferred: "", among: Payments.methods([])) == "")
     }
 
     // MARK: - Where payments show

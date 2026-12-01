@@ -235,7 +235,7 @@ struct LocationAdjustView: View {
             // are saved); it keeps the client's address when given none.
             onSave(centerCoordinate, address ?? "")
         } else {
-            // Direct SwiftData model update (EditClientView path)
+            // Direct SwiftData model update (as Edit details saves)
             client.latitude = centerCoordinate.latitude
             client.longitude = centerCoordinate.longitude
             if let address { client.address = address }

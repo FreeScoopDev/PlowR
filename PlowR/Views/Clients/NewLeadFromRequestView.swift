@@ -58,7 +58,7 @@ struct NewLeadFromRequestView: View {
             if let existing {
                 Section {
                     Label("\(existing.name) already has this phone number.", systemImage: "person.crop.circle.badge.checkmark")
-                    NavigationLink("Open \(existing.name)") { EditClientView(client: existing) }
+                    NavigationLink("Open \(existing.name)") { ClientPageView(client: existing) }
                 } footer: {
                     SectionNote("A returning client, or someone who asked before. Save Lead adds a new lead anyway.")
                 }
