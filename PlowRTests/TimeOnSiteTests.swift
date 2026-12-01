@@ -226,7 +226,7 @@ struct TimeOnSiteTests {
     }
 
     @Test func bothWaysInGoThroughTheGate() throws {
-        let opens = ["Clients/EditClientView.swift": "showingServiceReport = true",
+        let opens = ["Clients/ClientPageView.swift": "showingServiceReport = true",
                      "ServiceLog/ClientServiceHistoryView.swift": "showingProof = true"]
         for (file, open) in opens {
             let text = try source(file)
