@@ -88,6 +88,9 @@ struct PlowRApp: App {
             // background when the crew reaches or leaves a job site, and holds
             // the crossing until PlowR's monitor is open to take it.
             SiteMonitor.shared.start()
+            // Before launch finishes: a tap on a notification goes to its
+            // delegate, and reminders follow iCloud's changes.
+            AppNotifications.shared.start(context: container.mainContext)
             // The service area's weather and storm alert: on coming to the
             // front and in a background refresh (its handler must be in place
             // before launch ends).
@@ -228,7 +231,15 @@ struct PlowRApp: App {
         .modelContainer(container)
         // Signed in after the app came to the front (the launch check
         // answers later): the rest of a long list carries on then.
-        .onChange(of: authManager.userID) { lookUpImportPins() }
+        .onChange(of: authManager.userID) {
+            lookUpImportPins()
+            if !Self.isRunningUnderTests { AppNotifications.shared.rebuild(for: authManager) }
+        }
+        // The launch's sign-in check answered: a launch that ends signed out
+        // (userID never changes then) clears the reminders left from before.
+        .onChange(of: authManager.isChecking) {
+            if !Self.isRunningUnderTests { AppNotifications.shared.rebuild(for: authManager) }
+        }
         .onChange(of: scenePhase) { _, phase in
             // iCloud may have deleted or reordered the route while the app was away.
             if phase == .active {
@@ -255,10 +266,11 @@ struct PlowRApp: App {
             if phase == .background {
                 UndoCenter.shared.sceneDidEnterBackground()
             }
-            // Follow-up reminders from what's on file now: on the way in,
-            // and on the way out, so what's due while away is right.
+            // Follow-up and overdue reminders from what's on file now: on
+            // the way in, and on the way out, so what's due while away is
+            // right (NotificationPlanner).
             if (phase == .active || phase == .background) && !Self.isRunningUnderTests {
-                FollowUpReminders.refresh(operatorID: authManager.userID, in: container.mainContext)
+                AppNotifications.shared.rebuild(for: authManager)
             }
             // The screens leave saving to autosave, which took up to half a
             // minute on a simulator, and a sync waiting for it doesn't run

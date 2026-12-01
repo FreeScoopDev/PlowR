@@ -6,6 +6,9 @@ import Foundation
 nonisolated enum PlowRLink: Equatable {
     /// The route in progress.
     case activeRoute
+    /// A visit (`plowr://visit/<id>`): every calendar event carries one
+    /// (VisitCalendar), and the app opens the visit from it.
+    case visit(UUID)
 
     static let scheme = "plowr"
 
@@ -15,6 +18,9 @@ nonisolated enum PlowRLink: Equatable {
         switch self {
         case .activeRoute:
             components.host = "activeRoute"
+        case .visit(let id):
+            components.host = "visit"
+            components.path = "/" + id.uuidString
         }
         return components.url
     }
@@ -24,6 +30,10 @@ nonisolated enum PlowRLink: Equatable {
         switch url.host {
         case "activeRoute":
             self = .activeRoute
+        case "visit":
+            let parts = url.pathComponents.filter { $0 != "/" }
+            guard parts.count == 1, let id = UUID(uuidString: parts[0]) else { return nil }
+            self = .visit(id)
         default:
             return nil
         }

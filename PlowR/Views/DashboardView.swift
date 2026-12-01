@@ -131,9 +131,6 @@ struct DashboardView: View {
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    /// For the overdue reminder: sample clients' invoices never count (SampleData).
-    private var overdueCount: Int { NotificationService.overdueReminderCount(myProposals, clients: myClients) }
-
     // MARK: - Today, first (Joe, 2026-10-11)
 
     /// Can the plan start `route` (Access: free runs only the oldest).
@@ -282,7 +279,6 @@ struct DashboardView: View {
             // with why: the alert used to appear the moment Home did.
             alertsUndecided = await UNUserNotificationCenter.current().notificationSettings()
                 .authorizationStatus == .notDetermined
-            NotificationService.shared.scheduleOverdueReminder(count: overdueCount)
             // The store refreshes the service area when the app comes to the
             // front; Home asks only when there's none yet (just signed in).
             if serviceArea == nil { await WeatherRefresh.shared.refreshServiceArea() }
@@ -391,7 +387,7 @@ struct DashboardView: View {
                            },
                            alertsUndecided: $alertsUndecided,
                            alertsAllowed: {
-                               NotificationService.shared.scheduleOverdueReminder(count: overdueCount)
+                               AppNotifications.shared.rebuild(for: authManager)
                                NotificationService.shared.scheduleWeatherAlert(for: forecastDays, storm: storm)
                            })
         }

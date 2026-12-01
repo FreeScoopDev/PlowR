@@ -68,8 +68,13 @@ struct ProposalListView: View {
         }
     }
 
-    init(initialFilter: FilterStatus = .all) {
+    /// Set to show the Overdue filter (a tapped overdue reminder); cleared
+    /// once shown.
+    @Binding var showOverdue: Bool
+
+    init(initialFilter: FilterStatus = .all, showOverdue: Binding<Bool> = .constant(false)) {
         _filterStatus = State(initialValue: initialFilter)
+        _showOverdue = showOverdue
     }
 
     // MARK: - Computed Properties
@@ -182,6 +187,13 @@ struct ProposalListView: View {
         .background(PlowRColor.ground)
         .navigationTitle(filterStatus == .all ? "Documents" : filterStatus.rawValue)
         .searchable(text: $searchText, prompt: "Search Documents")
+        // A tapped overdue reminder: the invoices it's about.
+        .onChange(of: showOverdue, initial: true) {
+            guard showOverdue else { return }
+            searchText = ""
+            filterStatus = .overdue
+            showOverdue = false
+        }
         .proGateSheet($gate)
         .markPaidConfirmation($invoiceToMarkPaid)
         // What the money tips wait on.

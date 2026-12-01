@@ -102,34 +102,12 @@ final class NotificationService {
         return UNNotificationRequest(identifier: "weather_alert", content: content, trigger: trigger)
     }
 
-    /// Schedule or cancel a repeating daily 9 AM overdue invoice reminder.
-    func scheduleOverdueReminder(count: Int) {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: ["overdue_invoices"])
-        if let request = Self.overdueReminderRequest(count: count) { center.add(request) }
-    }
-
-    /// How many invoices the overdue reminder counts: overdue ones, except
-    /// those of a sample client (SampleData.isSample), so made-up invoices
-    /// never send a reminder.
+    /// How many invoices are overdue, except those of a sample client
+    /// (SampleData.isSample): made-up invoices never send a reminder
+    /// (NotificationPlanner.wanted leaves them out the same way).
     static func overdueReminderCount(_ proposals: [Proposal], clients: [Client]) -> Int {
         let sample = Set(clients.filter { SampleData.isSample($0) }.map(\.id.uuidString))
         return proposals.filter { $0.invoiceStatus == .overdue && !sample.contains($0.clientID) }.count
-    }
-
-    /// The daily 9 AM reminder for `count` overdue invoices, or nil when none
-    /// are overdue: then the old reminder is only cancelled, never replaced.
-    static func overdueReminderRequest(count: Int) -> UNNotificationRequest? {
-        guard count > 0 else { return nil }
-        let content = UNMutableNotificationContent()
-        content.title = "Overdue Invoices"
-        content.body = overdueBody(count: count)
-        content.sound = .default
-        var components = DateComponents()
-        components.hour = 9
-        components.minute = 0
-        let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
-        return UNNotificationRequest(identifier: "overdue_invoices", content: content, trigger: trigger)
     }
 }
 

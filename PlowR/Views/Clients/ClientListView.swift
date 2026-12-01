@@ -46,6 +46,12 @@ struct ClientListView: View {
     @State private var moneyMemo = ClientMoneyMemo()
     /// Counts the database's saves and synced changes, for `moneyMemo`.
     @State private var dataVersion = 0
+    /// A client a tapped follow-up reminder opens (IncomingDestinations).
+    @Binding var clientToOpen: Client?
+
+    init(clientToOpen: Binding<Client?> = .constant(nil)) {
+        _clientToOpen = clientToOpen
+    }
 
     private var availableTags: [String] {
         let mine = allClients.filter { $0.operatorID == authManager.userID }
@@ -339,6 +345,7 @@ struct ClientListView: View {
                 .accessibilityValue(isFiltered ? "On" : "Off")
             }
         }
+        .navigationDestination(item: $clientToOpen) { ClientPageView(client: $0) }
         .sheet(isPresented: $showingAddClient) {
             AddClientView()
         }

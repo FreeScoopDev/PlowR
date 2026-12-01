@@ -56,7 +56,10 @@ areas, see below), `ActiveRouteStore`
 relaunch; Live Activity and widget via `SystemRouteSurfaces`),
 `RouteSessionManager` (what Siri and Control Center hand the route screen:
 a text to open, a message to show),
-`NotificationService` (weather alerts, overdue invoices), `CalendarSync`
+`NotificationService` (weather alerts), `NotificationPlanner` (follow-up and
+overdue reminders, rebuilt as a set from the model by `AppNotifications`;
+taps and `plowr://visit/<id>` open through `IncomingDestinations`; a
+visit shows in `DestinationWindow`, over any sheet already open), `CalendarSync`
 (Settings switch, off by default: keeps a "PlowR" calendar in step with the
 schedule through EventKit; `VisitCalendar` works out the changes),
 `WeatherService` (Apple WeatherKit; its attribution must show wherever weather does, `WeatherAttribution`),

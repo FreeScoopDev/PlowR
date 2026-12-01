@@ -10,6 +10,11 @@ struct ContentView: View {
     @AppStorage(DeviceSync.removeKey) private var removalPending = false
     @State private var incomingLinks = IncomingLinks.shared
     @State private var leadWindow = LeadRequestWindow.shared
+    @Environment(ActiveRouteStore.self) private var activeRoute
+    /// A tapped notification or a visit link, kept until it can open.
+    @State private var destinations = IncomingDestinations.shared
+    /// Where a visit, or "no longer exists", shows: over any sheet open.
+    @State private var destinationWindow = DestinationWindow.shared
     /// The sign-in alert was seen: the link waits quietly for the sign-in.
     @State private var signInAcknowledged = false
     @Query private var profiles: [BusinessProfile]
@@ -94,8 +99,12 @@ struct ContentView: View {
         // opens in a window of its own over whatever is on screen
         // (LeadRequestWindow); where no business can take it, an alert says so.
         .onChange(of: route, initial: true) { showLeadWindow() }
+        // A tapped notification or visit link opens once it can: signed in,
+        // with the tabs up and no route running (IncomingDestinations).
+        .onChange(of: destinationKey, initial: true) { openDestination() }
         // A request that came in while another was open opens once it closes.
         .onChange(of: leadWindow.isShowing) { showLeadWindow() }
+        .onChange(of: destinationWindow.isShowing) { showLeadWindow() }
         .alert(rootAlert?.title ?? "", isPresented: Binding(get: { rootAlert != nil },
                                                            set: { if !$0 { dismissRootAlert() } })) {
             Button("OK", role: .cancel) {}
@@ -104,20 +113,92 @@ struct ContentView: View {
         }
     }
 
-    /// A link that opened the app: the route in progress, or Add to PlowR
-    /// (kept until it can be acted on).
+    /// A link that opened the app: the route in progress, a visit (kept
+    /// until it can be opened), or Add to PlowR (kept until it can be acted on).
     private func open(_ url: URL) {
-        if PlowRLink(url) == .activeRoute {
+        switch PlowRLink(url) {
+        case .activeRoute:
             selectedTab = 2
-        } else if RequestLink.isLeadLink(url) {
-            incomingLinks.pending = url
-            signInAcknowledged = false
+        case .visit(let id):
+            destinations.receive(.visit(id))
+        case nil:
+            if RequestLink.isLeadLink(url) {
+                incomingLinks.pending = url
+                signInAcknowledged = false
+            }
         }
+    }
+
+    /// The tabs are what's on screen (not setup, sign-in or another role).
+    private var showsTabs: Bool {
+        !removalPending && userRole == UserRole.business && authManager.isSignedIn && !needsSetup
+    }
+
+    /// Everything a destination's decision depends on.
+    private struct DestinationKey: Equatable {
+        let pending: UUID?
+        let role: String
+        let isChecking: Bool
+        let isSignedIn: Bool
+        let removalPending: Bool
+        let showsTabs: Bool
+        let routeActive: Bool
+        let windowShowing: Bool
+    }
+
+    private var destinationKey: DestinationKey {
+        DestinationKey(pending: destinations.pending?.id, role: userRole, isChecking: authManager.isChecking,
+                       isSignedIn: authManager.isSignedIn, removalPending: removalPending, showsTabs: showsTabs,
+                       routeActive: activeRoute.isActive, windowShowing: windowShowing)
+    }
+
+    /// One of PlowR's own windows is up: a destination waits for it to close.
+    private var windowShowing: Bool { destinationWindow.isShowing || leadWindow.isShowing }
+
+    /// Opens the destination waiting, or says it's gone, once it can
+    /// (IncomingDestinations.decide).
+    private func openDestination() {
+        guard let pending = destinations.pending else { return }
+        let operatorID = authManager.userID
+        let context = modelContext
+        let decision = IncomingDestinations.decide(
+            pending, now: .now, role: userRole, isChecking: authManager.isChecking,
+            isSignedIn: authManager.isSignedIn, removalPending: removalPending, showsTabs: showsTabs,
+            routeActive: activeRoute.isActive, windowShowing: windowShowing) { destination in
+                switch destination {
+                case .client(let id): IncomingDestinations.client(id, operatorID: operatorID, in: context) != nil
+                case .visit(let id): IncomingDestinations.visit(id, operatorID: operatorID, in: context) != nil
+                case .overdueInvoices, .home: true
+                }
+            }
+        switch decision {
+        case .wait:
+            return
+        case .drop:
+            break
+        case .missing(let missing):
+            if missing == .client { selectedTab = 1 }
+            destinationWindow.show(.missing(missing), container: context.container, authManager: authManager)
+        case .open(.home):
+            selectedTab = 0
+        case .open(.overdueInvoices):
+            selectedTab = 3
+            destinations.showOverdue = true
+        case .open(.client(let id)):
+            selectedTab = 1
+            destinations.clientToOpen = IncomingDestinations.client(id, operatorID: operatorID, in: context)
+        case .open(.visit(let id)):
+            if let visit = IncomingDestinations.visit(id, operatorID: operatorID, in: context) {
+                destinationWindow.show(.visit(visit), container: context.container, authManager: authManager)
+            }
+        }
+        destinations.pending = nil
     }
 
     /// The New Lead screen, or why a link can't be read, when one is due.
     private func showLeadWindow() {
-        guard let route, route.opensWindow, !leadWindow.isShowing else { return }
+        // One window at a time: a link that arrives while a visit is open waits for it.
+        guard let route, route.opensWindow, !leadWindow.isShowing, !destinationWindow.isShowing else { return }
         leadWindow.show(route, container: modelContext.container, authManager: authManager)
     }
 
