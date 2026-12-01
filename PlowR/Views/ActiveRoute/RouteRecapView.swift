@@ -39,6 +39,8 @@ struct RouteRecapView: View {
     @State private var planMemo = RecapPlanMemo()
     /// Counts the database's saves and synced changes, for `planMemo`.
     @State private var dataVersion = 0
+    /// All work not billed yet, for the offer above End Route.
+    @State private var unbilledWork: WorkBilling.Summary?
 
     init(route: PlowRoute, stops: [RouteStop], allClients: [Client], onEndRoute: @escaping () -> Void,
          runID: UUID? = nil, runStartedAt: Date? = nil) {
@@ -137,6 +139,8 @@ struct RouteRecapView: View {
                     .listRowBackground(PlowRColor.surface)
                 }
 
+                UnbilledWorkRecapSection(summary: unbilledWork)
+
                 Section {
                     Button {
                         dismiss()
@@ -152,6 +156,9 @@ struct RouteRecapView: View {
                 .listRowBackground(PlowRColor.surface)
             }
             .plowRGrouped()
+            // Follows saves, so the figure moves when Record Expected
+            // Services records its jobs; a hidden recap never fetches.
+            .unbilledWorkSummary($unbilledWork)
             // The widget's tip is for someone without the widget.
             .task { await PlowRTips.checkRouteWidget() }
             // Delivered later on the main queue, as the route screen's: a

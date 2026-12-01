@@ -137,6 +137,72 @@ enum WorkBilling {
         works.contains { DocumentDraft.startingTaxRate(rate: defaultTaxRate, taxExempt: $0.client.taxExempt) > 0 }
     }
 
+    /// What `works`' invoices will come to before tax, all together: each
+    /// client's total (after their discount), added up and rounded once. The
+    /// bulk button's figure, and Home's and the route recap's (`summary`), so
+    /// they can't disagree.
+    static func total(of works: [ClientWork]) -> Double {
+        InvoiceLines.roundedToCent(works.reduce(0) { $0 + $1.total })
+    }
+
+    /// All the work not billed yet, in one line: Home's Needs You row and the
+    /// route recap's offer, both opening Bill Unbilled Work.
+    struct Summary: Equatable {
+        /// Clients with work to bill (Bill Unbilled Work's rows).
+        var clients = 0
+        /// Their jobs.
+        var jobs = 0
+        /// What Bill Unbilled Work's button says for All Unbilled with every
+        /// client ticked (`total(of:)`).
+        var amount: Double = 0
+        /// Any of those invoices will charge tax (`chargesTax`).
+        var beforeTax = false
+        /// Jobs done with nothing recorded (`jobsNeedingServices`): nothing
+        /// in the amount, pointed out apart.
+        var jobsNeedingServices = 0
+
+        /// Worth showing: money waiting to be billed.
+        var hasWork: Bool { amount > 0 }
+
+        /// "6 clients", "1 client".
+        var clientsText: String { clients == 1 ? "1 client" : "\(clients) clients" }
+
+        /// "2 jobs need services", or nil with none.
+        var needsServicesText: String? {
+            switch jobsNeedingServices {
+            case ...0: nil
+            case 1: "1 job needs services"
+            default: "\(jobsNeedingServices) jobs need services"
+            }
+        }
+
+        /// The route recap's button: "Bill Unbilled Work · $1,240.00 · 6 clients".
+        var recapButtonTitle: String {
+            "Bill Unbilled Work · " + Money.text(amount) + " · " + clientsText
+        }
+    }
+
+    /// The summary of `works` (the All Unbilled list).
+    static func summary(of works: [ClientWork], jobsNeedingServices: Int = 0,
+                        defaultTaxRate: Double?) -> Summary {
+        Summary(clients: works.count, jobs: works.reduce(0) { $0 + $1.records.count },
+                amount: total(of: works), beforeTax: chargesTax(works, defaultTaxRate: defaultTaxRate),
+                jobsNeedingServices: jobsNeedingServices)
+    }
+
+    /// All of this business's work not billed yet, as Bill Unbilled Work
+    /// lists it for All Unbilled, with the business's tax rate deciding
+    /// "before tax" as its button does. Fetches every job: work it out off
+    /// the body (UnbilledWorkSummary).
+    static func summary(operatorID: String, now: Date = .now, in context: ModelContext) -> Summary {
+        let range = Period.everything.range(now: now)
+        let works = unbilledWork(in: range, operatorID: operatorID, in: context)
+        let needing = jobsNeedingServices(in: range, operatorID: operatorID, in: context).count
+        let profiles = (try? context.fetch(FetchDescriptor<BusinessProfile>())) ?? []
+        let rate = BusinessProfiles.current(profiles, operatorID: operatorID)?.defaultTaxRate
+        return summary(of: works, jobsNeedingServices: needing, defaultTaxRate: rate)
+    }
+
     /// The bulk button: "Create 5 Draft Invoices · $1,200.00", with "before
     /// tax" when any of them will charge tax.
     static func createTitle(count: Int, total: Double, beforeTax: Bool) -> String {
