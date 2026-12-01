@@ -120,19 +120,24 @@ struct InvoicePDFLayoutTests {
 
     @Test func sixtyWrappedLinesNeverOverlapOrRunIntoTheFooter() throws {
         let lines = (1...60).map { n in
-            ProposalLineItem(serviceName: String(format: "Driveway and Walkway Clear No. %02d", n), zoneLabel: "Property",
+            ProposalLineItem(serviceName: String(format: "Row %02d Front Driveway and Walkway Clear", n), zoneLabel: "Property",
                              quantity: 1, unitType: "flat", unitPrice: 10, sortOrder: n,
                              itemNotes: String(format: "Done Nov 3, 2026 (%02d)", n))
         }
+        // Every name wraps to a second line.
+        let row = PDFGenerator.lineRow(name: "Row 01 Front Driveway and Walkway Clear", note: "Done",
+                                       zone: "Property", contentW: contentW)
+        #expect(row.noteOffset > 14)
         let document = try render(invoice(lines: lines))
         #expect(document.pageCount == 6)
         var previousNote: (page: Int, bounds: CGRect)?
         for n in 1...60 {
-            let name = try find(String(format: "No. %02d", n), in: document)
+            let name = try find(String(format: "Row %02d", n), in: document)   // the name's first line
             let note = try find(String(format: "(%02d)", n), in: document)
-            // The note under its name's last line, on the same page.
+            // The note under its name's second line (a line's room below
+            // the first), on the same page.
             #expect(note.page == name.page)
-            #expect(note.bounds.maxY <= name.bounds.minY)
+            #expect(name.bounds.minY - note.bounds.maxY >= 10)
             #expect(note.bounds.minY >= lowestContentY)
             // Each row below the one before it.
             if let previous = previousNote, previous.page == name.page {
@@ -142,17 +147,20 @@ struct InvoicePDFLayoutTests {
         }
         // The totals share their page with the last line.
         let total = try find("TOTAL DUE", in: document)
-        let last = try find("No. 60", in: document)
+        let last = try find("Row 60", in: document)
         #expect(total.page == last.page)
     }
 
     @Test func aFortyLineNoteRunsOnToTheNextPage() throws {
-        let notes = (1...40).map { String(format: "Note line %02d: the crew clears the walk and salts the steps.", $0) }
+        // Each line wraps once: eighty printed lines, more than a page holds.
+        let notes = (1...40).map {
+            String(format: "Note line %02d: the crew clears the front walk, salts the steps and the side path, then sweeps the porch.", $0)
+        }
             .joined(separator: "\n")
         let lines = [ProposalLineItem(serviceName: "Roof Rake", zoneLabel: "Property", quantity: 1,
                                       unitType: "flat", unitPrice: 60)]
         let document = try render(invoice(lines: lines, notes: notes))
-        #expect(document.pageCount == 2)
+        #expect(document.pageCount == 3)
         for n in 1...40 {
             let line = try find(String(format: "Note line %02d:", n), in: document)
             #expect(line.bounds.minY >= lowestContentY)
