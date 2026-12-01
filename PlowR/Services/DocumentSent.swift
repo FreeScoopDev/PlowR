@@ -33,14 +33,11 @@ enum DocumentSent {
         if wasDraft, InvoiceDates.followsSendDay(proposal) {
             proposal.invoiceDate = now
         }
-        proposal.invoiceSentAt = now
-        if let due = proposal.invoiceDueDate {
-            if wasDraft, calendar.startOfDay(for: due) < calendar.startOfDay(for: now) {
-                proposal.invoiceDueDate = InvoiceTerms.dueDate(from: now, days: 0, calendar: calendar)
-            }
-        } else {
-            proposal.invoiceDueDate = InvoiceTerms.dueDate(from: now, operatorID: proposal.operatorID, in: context)
+        // Before it's marked sent: the rule reads whether it was a draft.
+        if let due = InvoiceDates.dueOnSend(proposal, now: now, calendar: calendar, in: context) {
+            proposal.invoiceDueDate = due
         }
+        proposal.invoiceSentAt = now
         awaitResponse(clientID: proposal.clientID, in: context, now: now)
     }
 
@@ -74,6 +71,22 @@ enum DocumentSent {
                              in context: ModelContext) -> (_ toClient: Bool, _ activity: UIActivity.ActivityType?) -> Void {
         { toClient, activity in
             shared(proposal, toClient: toClient, via: DocumentSends.channel(for: activity), in: context)
+            // Kept now, not left to autosave: the send and the sent mark.
+            if toClient { try? context.save() }
+        }
+    }
+
+    /// Email or Text went (Mail or Messages said sent, or their share-sheet
+    /// stand-in sent it): sent to the client, as `shared` with the switch on.
+    /// A document sharing can't mark (an invoice credit paid in full while
+    /// it was being sent) changes nothing, but the send is still kept: the
+    /// client has it.
+    static func sentToClient(_ proposal: Proposal, via channel: DocumentSendChannel, recipient: String,
+                             in context: ModelContext, now: Date = .now) {
+        if shareCanMark(proposal.invoiceStatus) {
+            shared(proposal, toClient: true, via: channel, recipient: recipient, in: context, now: now)
+        } else {
+            DocumentSends.record(proposal, via: channel, recipient: recipient, in: context, now: now)
         }
     }
 
@@ -261,9 +274,16 @@ struct DocumentShareView: View {
 extension DocumentShareView {
     /// Sharing a saved document: its status and client, and what a send
     /// does (DocumentSent.shareHandler), all from the document.
-    init(url: URL, document: Proposal, message: DocumentMessage.Message? = nil, in context: ModelContext) {
+    /// `afterSend` runs after a share to the client is recorded (it ends
+    /// an Undo of credit applied just before: the client has the amount).
+    init(url: URL, document: Proposal, message: DocumentMessage.Message? = nil, in context: ModelContext,
+         afterSend: (() -> Void)? = nil) {
+        let handler = DocumentSent.shareHandler(for: document, in: context)
         self.init(url: url, status: document.invoiceStatus, clientName: document.clientName, message: message,
-                  onSent: DocumentSent.shareHandler(for: document, in: context))
+                  onSent: { toClient, activity in
+                      handler(toClient, activity)
+                      if toClient { afterSend?() }
+                  })
     }
 }
 
@@ -303,14 +323,20 @@ struct DocumentShareSheet: UIViewControllerRepresentable {
 
         func activityViewControllerPlaceholderItem(_ controller: UIActivityViewController) -> Any { message.body }
 
+        /// Only Mail and Messages take the message: a file saved or
+        /// AirDropped is the PDF alone.
+        nonisolated static func takesMessage(_ activity: UIActivity.ActivityType?) -> Bool {
+            activity == .mail || activity == .message
+        }
+
         func activityViewController(_ controller: UIActivityViewController,
                                     itemForActivityType activityType: UIActivity.ActivityType?) -> Any? {
-            message.body
+            Self.takesMessage(activityType) ? message.body : nil
         }
 
         func activityViewController(_ controller: UIActivityViewController,
                                     subjectForActivityType activityType: UIActivity.ActivityType?) -> String {
-            message.subject
+            Self.takesMessage(activityType) ? message.subject : ""
         }
     }
 }

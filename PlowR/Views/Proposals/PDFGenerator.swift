@@ -930,7 +930,7 @@ struct PDFGenerator {
         }
 
         var bottom = curY
-        if let payLink, let qrImg = makeQRCode(from: qrPayload(for: payLink), size: qrSize) {
+        if payLink != nil, let qrImg = paymentQRCode(for: methods, size: qrSize) {
             if !measuring {
                 qrImg.draw(in: CGRect(x: margin + listW + 20, y: y + 28, width: qrSize, height: qrSize))
             }
@@ -999,6 +999,13 @@ struct PDFGenerator {
     /// What an invoice's QR code encodes: the pay link with its scheme, so
     /// a phone's camera opens it as a web page.
     static func qrPayload(for payLink: URL) -> String { payLink.absoluteString }
+
+    /// The QR code Payment Options draws for `methods`: the pay link's, or
+    /// nil with none.
+    static func paymentQRCode(for methods: [PaymentMethod], size: CGFloat) -> UIImage? {
+        guard let payLink = PayLink.url(in: methods) else { return nil }
+        return makeQRCode(from: qrPayload(for: payLink), size: size)
+    }
 
     private static func makeQRCode(from string: String, size: CGFloat) -> UIImage? {
         QRCode.image(for: string, size: size)

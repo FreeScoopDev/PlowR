@@ -236,7 +236,7 @@ struct ProposalDetailView: View {
         // awaiting a response.
         .sheet(isPresented: $showingShare) {
             if let url = shareURL {
-                DocumentShareView(url: url, document: proposal, in: modelContext)
+                DocumentShareView(url: url, document: proposal, in: modelContext) { undoCenter.endCreditUndo() }
                     .presentationDetents([.medium, .large])
             }
         }
@@ -577,7 +577,7 @@ struct ProposalDetailView: View {
             let isEmail = route == .email
             let canSend = isEmail ? MailComposer.canSend : MessageComposer.canSendDocument
             let recipient = isEmail ? (proposalClient?.email ?? "")
-                                    : (proposalClient?.phone ?? proposal.clientPhone)
+                                    : DocumentSends.phone(onFile: proposalClient?.phone, copy: proposal.clientPhone)
             composing = Composing(kind: canSend ? (isEmail ? .mail : .messages) : .shareSheet,
                                   channel: isEmail ? .email : .text, url: url, data: data, message: message,
                                   recipient: recipient.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -598,8 +598,19 @@ struct ProposalDetailView: View {
                             attachment: attachment) { outcome in finished(ComposerResult(outcome), compose) }
                 .ignoresSafeArea()
         case .shareSheet:
-            DocumentShareView(url: compose.url, document: proposal, message: compose.message, in: modelContext)
-                .presentationDetents([.medium, .large])
+            // Standing in for Mail or Messages: a send to the client is kept
+            // even on an invoice credit paid meanwhile (DocumentSent.sentToClient).
+            // The plan was checked when Email or Text was tapped; not again here.
+            DocumentShareView(url: compose.url, status: proposal.invoiceStatus, clientName: proposal.clientName,
+                              message: compose.message) { toClient, activity in
+                guard toClient else { return }
+                DocumentSent.sentToClient(proposal, via: DocumentSends.channel(for: activity), recipient: "",
+                                          in: modelContext)
+                try? modelContext.save()
+                undoCenter.endCreditUndo()
+                generatePDF()
+            }
+            .presentationDetents([.medium, .large])
         }
     }
 
@@ -609,6 +620,7 @@ struct ProposalDetailView: View {
         if DocumentSends.composerFinished(result, document: proposal, via: compose.channel,
                                           recipient: compose.recipient, body: compose.message.body,
                                           in: modelContext) {
+            undoCenter.endCreditUndo()
             Haptics.success()
             generatePDF()
         } else if result == .failed {

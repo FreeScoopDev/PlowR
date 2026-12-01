@@ -50,8 +50,18 @@ enum DocumentSends {
     /// (ClientCredits). Returns the offer to ask first, or nil when it can
     /// go now. Either way the PDF is written after this, so the one sent
     /// shows both.
-    static func prepare(_ document: Proposal, in context: ModelContext) -> ClientCredits.SendOffer? {
-        InvoiceDates.prepareToShare(document)
+    ///
+    /// A draft's due date is settled here too (InvoiceDates.dueOnSend): one
+    /// with none takes the business's terms, one already past is due today.
+    /// Marking it sent used to do that after the PDF and the message were
+    /// made, so the client was told a date the invoice no longer had.
+    static func prepare(_ document: Proposal, in context: ModelContext, now: Date = .now,
+                        calendar: Calendar = .current) -> ClientCredits.SendOffer? {
+        InvoiceDates.prepareToShare(document, now: now, calendar: calendar)
+        if document.invoiceStatus(now: now, calendar: calendar) == .draft,
+           let due = InvoiceDates.dueOnSend(document, now: now, calendar: calendar, in: context) {
+            document.invoiceDueDate = due
+        }
         return ClientCredits.offerBeforeSending(document, in: context)
     }
 
@@ -76,13 +86,20 @@ enum DocumentSends {
                                  recipient: String, body: String, in context: ModelContext,
                                  now: Date = .now) -> Bool {
         guard result == .sent, !document.isDeleted else { return false }
-        DocumentSent.shared(document, toClient: true, via: channel, recipient: recipient, in: context, now: now)
+        DocumentSent.sentToClient(document, via: channel, recipient: recipient, in: context, now: now)
         if channel == .text, let id = UUID(uuidString: document.clientID) {
             TextLog.record(.document, body: body, to: [id], in: context, now: now)   // saves
         } else {
             try? context.save()
         }
         return true
+    }
+
+    /// The number to text: the client's on file, or the document's copy when
+    /// that's empty or the client is gone.
+    nonisolated static func phone(onFile: String?, copy: String) -> String {
+        let onFile = (onFile ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return onFile.isEmpty ? copy.trimmingCharacters(in: .whitespacesAndNewlines) : onFile
     }
 
     /// What a share sheet's activity was: Mail an email, Messages a text,

@@ -11,9 +11,8 @@ import Testing
 import UIKit
 @testable import PlowR
 
-/// Email and Text on a document's page (PlowR/feat/send-invoice.md): the
-/// message, the pay link, the sends kept on the document, and the printed
-/// link.
+/// Email and Text on a document's page: the message, the pay link, the
+/// sends kept on the document, and the printed link.
 @MainActor
 struct SendInvoiceTests {
     let container: ModelContainer
@@ -192,9 +191,153 @@ struct SendInvoiceTests {
         #expect(PayLink.url(from: typed) == nil)
     }
 
+    /// The image Payment Options draws, read back by a QR reader.
     @Test func theQRCodeEncodesTheLinkWithItsScheme() throws {
-        let url = try #require(PayLink.url(from: "venmo.com/u/green"))
-        #expect(PDFGenerator.qrPayload(for: url) == "https://venmo.com/u/green")
+        let methods = [link("Handle", "@green", order: 0), link("Venmo", "venmo.com/u/green", order: 1)]
+        let image = try #require(PDFGenerator.paymentQRCode(for: methods, size: 400))
+        let cgImage = try #require(image.cgImage)
+        let detector = try #require(CIDetector(ofType: CIDetectorTypeQRCode, context: nil,
+                                               options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]))
+        let found = detector.features(in: CIImage(cgImage: cgImage)).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
+        #expect(found == ["https://venmo.com/u/green"])
+        #expect(PDFGenerator.paymentQRCode(for: [link("Handle", "@green", order: 0)], size: 400) == nil)
+    }
+
+    /// The figure the message asks for is printed on the PDF it's sent with.
+    @Test func theMessagesAmountIsPrintedOnThePDF() throws {
+        let partPaid = document(price: 149.5)
+        let payment = Payment(amount: 45.25, method: "Cash", receivedAt: day(2026, 12, 1), operatorID: "op")
+        context.insert(payment)
+        payment.invoice = partPaid
+        let withCredit = document(price: 88)
+        let credit = ClientCredit(kind: .applied, amount: 12.34, clientID: dana.id.uuidString, clientName: dana.name,
+                                  operatorID: "op", date: day(2026, 12, 1))
+        context.insert(credit)
+        credit.invoice = withCredit
+        for (invoice, expected) in [(partPaid, "$104.25"), (withCredit, "$75.66")] {
+            let body = message(invoice).body
+            #expect(body.contains("with a balance of \(expected),"))
+            let data = PDFGenerator.generate(proposal: invoice, profile: nil, forceIsInvoice: true, madeWithPlowR: false)
+            let pdf = try #require(PDFDocument(data: data))
+            let text = (0..<pdf.pageCount).compactMap { pdf.page(at: $0)?.string }.joined(separator: "\n")
+            #expect(text.contains("BALANCE DUE"))
+            #expect(text.contains(expected))
+        }
+    }
+
+    // MARK: - Credit that pays it in full while it's being sent
+
+    private func paidByCredit() throws -> Proposal {
+        let invoice = document()
+        _ = ClientCredits.give(120, kind: .goodwill, date: day(2026, 11, 1), to: dana, in: context)
+        let offer = try #require(DocumentSends.prepare(invoice, in: context))
+        #expect(offer.amount == 120)
+        #expect(ClientCredits.apply(offer.amount, to: invoice, in: context) != nil)
+        #expect(invoice.invoiceStatus == .paid)
+        return invoice
+    }
+
+    @Test func anInvoiceCreditPaidInFullSaysSoWithNoLink() throws {
+        let invoice = try paidByCredit()
+        let body = message(invoice, payLink: try #require(URL(string: "https://venmo.com/u/x"))).body
+        #expect(body.hasPrefix("Hi Dana, here's invoice INV-0042 for $120.00, paid in full."))
+        #expect(!body.contains("$0.00"))
+        #expect(!body.contains("Pay online"))
+        #expect(!body.contains("due"))
+    }
+
+    @Test func aSendOfAnInvoiceCreditPaidInFullIsStillKept() throws {
+        let invoice = try paidByCredit()
+        let paidAt = invoice.invoicePaidAt
+        #expect(!DocumentSends.composerFinished(.cancelled, document: invoice, via: .email, recipient: "dana@example.com",
+                                                body: "Hi", in: context))
+        #expect(DocumentSends.history(of: invoice).isEmpty)
+        #expect(DocumentSends.composerFinished(.sent, document: invoice, via: .email, recipient: "dana@example.com",
+                                               body: "Hi", in: context))
+        #expect(DocumentSends.history(of: invoice).map(\.channel) == ["email"])
+        // Still paid, its dates as they were.
+        #expect(invoice.invoiceStatus == .paid)
+        #expect(invoice.invoicePaidAt == paidAt)
+        #expect(invoice.invoiceSentAt == nil)
+    }
+
+    // MARK: - The due date the client is told
+
+    @Test func preparingADraftDueInThePastMakesItDueToday() {
+        let now = Date()
+        let invoice = document(due: Calendar.current.date(byAdding: .day, value: -3, to: now))
+        #expect(DocumentSends.prepare(invoice, in: context, now: now) == nil)
+        let due = invoice.invoiceDueDate
+        #expect(due.map { Calendar.current.isDate($0, inSameDayAs: now) } == true)
+        let today = now.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale))
+        #expect(DocumentMessage.make(for: invoice, companyName: "", payLink: nil, locale: locale)
+            .body.contains("due \(today)."))
+        // Marking it sent then changes nothing more.
+        DocumentSent.markSent(invoice, in: context, now: now)
+        #expect(invoice.invoiceDueDate == due)
+    }
+
+    @Test func preparingADraftWithNoDueDateGivesItTheTerms() {
+        let now = Date()
+        let invoice = document()
+        invoice.invoiceDueDate = nil
+        _ = DocumentSends.prepare(invoice, in: context, now: now)
+        let due = InvoiceTerms.dueDate(from: now, operatorID: "op", in: context)
+        #expect(invoice.invoiceDueDate == due)
+        let text = due.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale))
+        #expect(DocumentMessage.make(for: invoice, companyName: "", payLink: nil, locale: locale)
+            .body.contains("due \(text)."))
+    }
+
+    @Test func preparingLeavesASentInvoicesDueDate() {
+        let now = Date()
+        let past = Calendar.current.date(byAdding: .day, value: -3, to: now)
+        let sent = document(due: past)
+        sent.invoiceSentAt = Calendar.current.date(byAdding: .day, value: -10, to: now)
+        _ = DocumentSends.prepare(sent, in: context, now: now)
+        #expect(sent.invoiceDueDate == past)
+        let proposal = document(invoice: false)
+        _ = DocumentSends.prepare(proposal, in: context, now: now)
+        #expect(proposal.invoiceDueDate == nil)
+    }
+
+    /// Sent after credit was applied: that Undo ends (the client was told
+    /// the lower balance), and the credit stays. Another Undo is left alone.
+    @Test func aSendEndsOnlyTheCreditUndo() throws {
+        let invoice = document()
+        _ = ClientCredits.give(20, kind: .goodwill, date: day(2026, 11, 1), to: dana, in: context)
+        let undo = UndoCenter(sleep: nil, announce: { _ in })
+        undo.configure(context: context)
+        #expect(undo.applyCredit(20, to: invoice))
+        #expect(undo.offer != nil)
+        undo.endCreditUndo()
+        #expect(undo.offer == nil)
+        #expect(undo.undo() == .nothingToUndo)
+        #expect(invoice.creditApplied == 20)
+
+        undo.offer(title: "Skipped Pat", systemImage: "arrow.right", accessibilityLabel: "Undo skipping Pat") { .undone }
+        undo.endCreditUndo()
+        #expect(undo.offer?.title == "Skipped Pat")
+    }
+
+    @Test func theFallbackSheetGivesTheMessageOnlyToMailAndMessages() {
+        #expect(DocumentShareSheet.MessageItem.takesMessage(.mail))
+        #expect(DocumentShareSheet.MessageItem.takesMessage(.message))
+        #expect(!DocumentShareSheet.MessageItem.takesMessage(.airDrop))
+        #expect(!DocumentShareSheet.MessageItem.takesMessage(nil))
+    }
+
+    @Test func aClientWithNoPhoneFallsBackToTheDocumentsCopy() {
+        #expect(DocumentSends.phone(onFile: "", copy: " 555-0199 ") == "555-0199")
+        #expect(DocumentSends.phone(onFile: nil, copy: "555-0199") == "555-0199")
+        #expect(DocumentSends.phone(onFile: "555-0100", copy: "555-0199") == "555-0100")
+    }
+
+    @Test func aShareToTheClientIsSaved() throws {
+        let invoice = document()
+        try context.save()
+        DocumentSent.shareHandler(for: invoice, in: context)(true, .mail)
+        #expect(!context.hasChanges)
     }
 
     @Test func thePrintedLinksAreRealLinks() throws {

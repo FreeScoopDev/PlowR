@@ -39,12 +39,23 @@ extension UndoCenter {
               let applied = ClientCredits.apply(amount, to: invoice, in: context, now: now) else { return false }
         try? context.save()
         offer(title: applied.title, systemImage: PlowRSymbol.payment.name,
-              accessibilityLabel: "Undo applying credit",
+              accessibilityLabel: Self.applyingCreditLabel,
               undo: { [weak self] in
                   guard let context = self?.context else { return .nothingToUndo }
                   return ClientCredits.undo(applied, in: context)
               })
         return true
+    }
+
+    /// The Undo of credit applied: its toast's VoiceOver label.
+    static let applyingCreditLabel = "Undo applying credit"
+
+    /// A document went to its client after credit was applied: that Undo
+    /// ends, since the client has been told the lower balance. Any other
+    /// offer is left as it is.
+    func endCreditUndo() {
+        guard offer?.accessibilityLabel == Self.applyingCreditLabel else { return }
+        end()
     }
 
     /// Takes the credit off `invoice` (Remove): the client's again. Undo

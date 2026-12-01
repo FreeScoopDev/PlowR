@@ -335,7 +335,7 @@
           "steps": [
             "Go to **Settings → Payment Methods** and tap **+**.",
             "Add how you take payment: a Venmo, PayPal, Square or Cash App link, a Zelle handle, check or cash.",
-            "Your invoices list them, and each payment link is a link your client can tap. The first link in your list also prints as a code your client can scan to pay, and goes in invoices you email or text.",
+            "Your invoices list them, and each payment link is a link your client can tap. The first one in your list that's a web address also prints as a code your client can scan to pay, and goes in invoices you email or text.",
             "In **Settings → Business Profile**, add your **Mailing Address**: it prints on your documents and under a check payment, so clients know where to mail it.",
             "There too, choose your **Payment Terms**: **Due on receipt**, or **Net 7** to **Net 60** days. New invoices are due that many days after they're made, and their PDFs say so. You can still change the due date on any invoice; invoices already made keep theirs.",
             "Add your **Tax ID** there too if you want it printed on your invoices. Left empty, nothing is shown, and proposals never show it."

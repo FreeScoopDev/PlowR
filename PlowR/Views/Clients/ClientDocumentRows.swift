@@ -69,7 +69,9 @@ private struct ClientDocumentActionsModifier: ViewModifier {
             // Sent to the client from the share sheet (Mark Sent on): they're
             // awaiting a response.
             .sheet(item: $actions.share) { share in
-                DocumentShareView(url: share.url, document: share.proposal, in: modelContext)
+                DocumentShareView(url: share.url, document: share.proposal, in: modelContext) {
+                    undoCenter.endCreditUndo()
+                }
                     .presentationDetents([.medium, .large])
             }
             .onChange(of: actions.sharing) { _, proposal in

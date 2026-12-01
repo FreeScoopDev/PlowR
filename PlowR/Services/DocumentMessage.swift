@@ -31,7 +31,12 @@ enum DocumentMessage {
         let rows = PDFGenerator.closingRows(for: document, isInvoice: isInvoice) ?? []
         let amount = Money.text(rows.last?.value ?? 0)
         var opening = "\(greeting(document.clientName)), "
-        if isInvoice {
+        if isInvoice, document.invoicePaidAt != nil, document.voidedAt == nil {
+            // Paid in full (credit can pay it while it's being sent): its
+            // total, as the PDF's Total row prints it, and nothing to pay.
+            let total = Money.text(rows.first?.value ?? document.total)
+            opening += "here's invoice \(number) for \(total), paid in full"
+        } else if isInvoice {
             // Paid in part or with credit used: the balance, as the PDF's
             // BALANCE DUE row says it.
             let balance = rows.count > 1 && rows.last?.label == "BALANCE DUE"
@@ -44,7 +49,7 @@ enum DocumentMessage {
         }
         var lines = [opening + "."]
         // A proposal isn't paid yet: no pay link.
-        if isInvoice, let payLink { lines.append("Pay online: \(payLink.absoluteString)") }
+        if isInvoice, document.balanceDue > 0, let payLink { lines.append("Pay online: \(payLink.absoluteString)") }
         lines.append(company.isEmpty ? "Thank you!" : "Thank you, \(company)")
         return Message(subject: subject, body: lines.joined(separator: "\n\n"))
     }
