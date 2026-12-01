@@ -191,7 +191,8 @@ enum TriggerChecks {
         let result = store.passCurrentStop(expecting: stop.id)
         let outcome: PassOutcome
         switch result {
-        case .noActiveRoute, .allStopsAlreadyDone: return .alreadyPast
+        // .tooSoon: a pass doesn't guard a repeat; never returned here.
+        case .noActiveRoute, .allStopsAlreadyDone, .tooSoon: return .alreadyPast
         case .longRunQuestionOpen: outcome = .longRunQuestionOpen
         case .stopChanged: outcome = .routeChanged
         case .finishedLastStop: outcome = .finishedRoute

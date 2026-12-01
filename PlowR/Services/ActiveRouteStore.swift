@@ -46,8 +46,9 @@ final class ActiveRouteStore {
         /// or in a checkpoint from before it existed.
         var longRunContinuedAt: Date?
         /// `heldCheck`'s ID: a Below Trigger check a completion contradicted,
-        /// kept only while that completion could be undone. Undo can't
-        /// outlive a relaunch, so a restore deletes it.
+        /// kept only while that completion could be undone, or deleted and
+        /// that delete not saved yet. Undo can't outlive a relaunch, so a
+        /// restore deletes it.
         var heldCheckID: UUID?
     }
 
@@ -66,6 +67,11 @@ final class ActiveRouteStore {
         /// them as time at the stop. Nothing was recorded; the screen asks
         /// first, and after Continue or End Route it works as before.
         case longRunQuestionOpen
+        /// Asked with `guardingRepeat` inside `CompletionLockout.duration`
+        /// of the route moving on: taken as a bounce or double tap of the
+        /// tap before, landing on a button now drawn for the next stop.
+        /// Nothing was recorded.
+        case tooSoon
     }
 
     /// What `undoLastCompletion(expecting:)` did.
@@ -208,6 +214,15 @@ final class ActiveRouteStore {
     /// with its photos, so it's deleted only once the completion can no
     /// longer be undone (`settleHeldCheck`).
     private var heldCheck: (check: TriggerCheck, stopID: UUID)?
+    /// A held check deleted while its delete couldn't be saved at once
+    /// (settled inside a save, or the save failed): its ID stays in the
+    /// checkpoint until a save stores the delete, so a relaunch still
+    /// removes the check if the app ends first.
+    private var unsavedHeldDeleteID: UUID?
+    /// When the route last moved on, for taps that may be a bounce of the
+    /// one before (`completeCurrentStop(guardingRepeat:)`). Not kept in the
+    /// checkpoint: it lasts about a second.
+    private(set) var completionLockout = CompletionLockout()
 
     private var context: ModelContext?
     private let defaults: UserDefaults
@@ -241,6 +256,8 @@ final class ActiveRouteStore {
     // MARK: - Derived
 
     var isActive: Bool { route != nil }
+    /// The store's clock (tests set it): what `completionLockout` is read against.
+    var currentTime: Date { now() }
     /// This run's stops, in order: the route's, less any left out of the run.
     var sortedStops: [RouteStop] {
         (route?.sortedStops ?? []).filter { !skippedStopIDs.contains($0.id) }
@@ -384,9 +401,15 @@ final class ActiveRouteStore {
     /// services, prices or custom items already there, or touch a bill.
     /// Undo takes them back off. Siri, Control Center and Below Trigger pass
     /// none: they don't show which services would be recorded.
+    /// `guardingRepeat`: the tap came from a control that stays put and
+    /// redraws for the next stop (the route screen's pinned button, Control
+    /// Center's Complete Stop); inside `completionLockout` it completes
+    /// nothing (`.tooSoon`). Siri and the text sheet don't pass it.
     @discardableResult
-    func completeCurrentStop(expecting stopID: UUID, recordingServices serviceIDs: [String] = []) -> CompletionResult {
-        moveOn(expecting: stopID, recording: true, services: serviceIDs)
+    func completeCurrentStop(expecting stopID: UUID, recordingServices serviceIDs: [String] = [],
+                             guardingRepeat: Bool = false) -> CompletionResult {
+        if guardingRepeat, !completionLockout.allows(at: now()) { return .tooSoon }
+        return moveOn(expecting: stopID, recording: true, services: serviceIDs)
     }
 
     /// Moves past the current stop without recording a visit: no time, no
@@ -414,8 +437,8 @@ final class ActiveRouteStore {
             stop.cantServiceReason = reason
             stop.cantServiceAt = now()
             // Saved now, as moveOn saves: not left to autosave.
-            try? context?.save()
-        case .noActiveRoute, .allStopsAlreadyDone, .stopChanged, .longRunQuestionOpen: break
+            saveNow()
+        case .noActiveRoute, .allStopsAlreadyDone, .stopChanged, .longRunQuestionOpen, .tooSoon: break
         }
         return result
     }
@@ -461,6 +484,7 @@ final class ActiveRouteStore {
         }
         currentStopIndex += 1
         currentStopID = currentStop?.id
+        completionLockout.movedOn(at: now())
         stopStartedAt = now()
         site = SiteTimes()
         stopChangedUnseen = false
@@ -477,7 +501,7 @@ final class ActiveRouteStore {
         settleHeldCheck(saving: false)
         // Saved now, not left to autosave: Siri completes stops with the app
         // in the background, which may be suspended before autosave runs.
-        try? context?.save()
+        saveNow()
         guard currentStop != nil else { return .finishedLastStop }
         return .advanced(nextStopIndex: currentStopIndex)
     }
@@ -568,11 +592,13 @@ final class ActiveRouteStore {
         stopStartedAt = undo.stopStartedAt
         site = undo.site
         stopChangedUnseen = undo.stopChangedUnseen
+        // The stop is current again: completing it is a fresh choice.
+        completionLockout.reset()
         saveCheckpoint()
         lastProgress = progress
         surfaces.update(progress)
         updateSites()
-        try? context?.save()
+        saveNow()
         return .undone
     }
 
@@ -647,6 +673,10 @@ final class ActiveRouteStore {
         // The next route isn't the first: the route screen's tip is done.
         PlowRTips.routeRan()
         surfaces.end(progress)
+        // Undo ends here: a check held for it goes, saved now, before the
+        // checkpoint that names it is removed (clearState).
+        lastCompletion = nil
+        settleHeldCheck()
         clearState()
         updateSites()
     }
@@ -766,6 +796,7 @@ final class ActiveRouteStore {
             surfaces.end(lastProgress ?? progress)
             clearState()
             updateSites()
+            saveHeldDeleteSoon()
             return
         }
         let beforeProgress = lastProgress
@@ -776,8 +807,10 @@ final class ActiveRouteStore {
             lastCompletion = nil
         }
         // Past its window, or dropped just above: a held check goes. Not
-        // saved here: this runs inside saves; the next one stores it.
+        // saved here, as this runs inside saves: saved just after, and its
+        // ID stays in the checkpoint until then.
         settleHeldCheck(saving: false)
+        saveHeldDeleteSoon()
         if stopChanged {
             stopStartedAt = now()
             site = SiteTimes()
@@ -912,8 +945,10 @@ final class ActiveRouteStore {
     private func clearState() {
         lastCompletion = nil
         // Not saved here (validate() ends a deleted route through this,
-        // inside a save); the next save, or autosave, stores it.
+        // inside a save, and saves it just after); end() has settled it,
+        // saved, already.
         settleHeldCheck(saving: false)
+        completionLockout.reset()
         route = nil
         routeID = nil
         routeName = ""
@@ -946,16 +981,46 @@ final class ActiveRouteStore {
     /// (`heldCheck`), with its photos, once that completion can no longer be
     /// undone: none to undo, another stop's, or past `undoWindow`. Kept
     /// while Undo can still bring it back.
+    /// `saving: false` leaves the save to the caller (moveOn saves just
+    /// after; validate() saves once out of the save it runs in): until a
+    /// save stores the delete, the check's ID stays in the checkpoint
+    /// (`unsavedHeldDeleteID`), so a relaunch still removes it.
     private func settleHeldCheck(saving: Bool = true) {
         guard let held = heldCheck else { return }
         if let undo = lastCompletion, undo.stopID == held.stopID,
            now().timeIntervalSince(undo.completedAt) <= Self.undoWindow { return }
         heldCheck = nil
         if let context, !held.check.isDeleted {
+            unsavedHeldDeleteID = held.check.id
             TriggerChecks.delete(held.check, in: context)
-            if saving { try? context.save() }
+            if saving { saveNow() }
         }
         saveCheckpoint()
+    }
+
+    /// Saves the store's work now (not left to autosave). Once saved, a held
+    /// check's delete is stored, and the checkpoint stops naming it.
+    private func saveNow() {
+        guard let context else { return }
+        do {
+            try context.save()
+        } catch {
+            Self.log.error("Route not saved: \(error.localizedDescription, privacy: .public)")
+            return
+        }
+        guard unsavedHeldDeleteID != nil else { return }
+        unsavedHeldDeleteID = nil
+        saveCheckpoint()
+    }
+
+    /// A held check's delete made inside a save (validate()): saved once
+    /// that save is over, on the main actor.
+    private func saveHeldDeleteSoon() {
+        guard unsavedHeldDeleteID != nil else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.unsavedHeldDeleteID != nil else { return }
+            self.saveNow()
+        }
     }
 
     private func saveCheckpoint() {
@@ -967,7 +1032,7 @@ final class ActiveRouteStore {
                                     skippedStopIDs: skippedStopIDs.isEmpty ? nil : Array(skippedStopIDs),
                                     site: site == SiteTimes() ? nil : site,
                                     longRunContinuedAt: longRunContinuedAt,
-                                    heldCheckID: heldCheck?.check.id)
+                                    heldCheckID: heldCheck?.check.id ?? unsavedHeldDeleteID)
         if let data = try? JSONEncoder().encode(checkpoint) {
             defaults.set(data, forKey: Self.checkpointKey)
         }

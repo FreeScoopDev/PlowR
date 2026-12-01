@@ -39,7 +39,9 @@ enum CompleteStopAction {
     /// signed in on this device.
     static func controlCenter(stopID: UUID, in store: ActiveRouteStore, role: String?) -> String? {
         guard role == UserRole.business else { return nil }
-        let reply = run(in: store, expecting: stopID)
+        // The control stays put and redraws for the next stop: a second tap
+        // a moment after the first may be a bounce (CompletionLockout).
+        let reply = run(in: store, expecting: stopID, guardingRepeat: true)
         if reply.completed { PlowRTips.done(SiriTip(), SiriTip.completedFromOutside) }
         // A route left running: the route screen, which the control opens,
         // asks itself whether to continue it.
@@ -50,7 +52,8 @@ enum CompleteStopAction {
     /// Completes the current stop if it's `stopID`, the one the caller saw
     /// (Siri: the store's current stop; Control Center: the one the widget
     /// showed), and says what happened, for Siri to read out.
-    static func run(in store: ActiveRouteStore, expecting stopID: UUID?) -> Reply {
+    /// `guardingRepeat`: Control Center's (`completeCurrentStop(guardingRepeat:)`).
+    static func run(in store: ActiveRouteStore, expecting stopID: UUID?, guardingRepeat: Bool = false) -> Reply {
         store.validate()
         guard store.isActive else { return noRoute }
         // Running for hours (LongRun): the driver says first, in PlowR,
@@ -73,7 +76,7 @@ enum CompleteStopAction {
             return Reply(text: "Every stop on this route is already done.", completed: false)
         }
         let done = stop.clientName.isEmpty ? "That stop" : stop.clientName
-        switch store.completeCurrentStop(expecting: stopID) {
+        switch store.completeCurrentStop(expecting: stopID, guardingRepeat: guardingRepeat) {
         case .advanced:
             let next = store.currentStop?.clientName ?? ""
             return Reply(text: next.isEmpty ? "\(done) is done." : "\(done) is done. Next: \(next).", completed: true)
@@ -88,6 +91,9 @@ enum CompleteStopAction {
             return changed
         case .longRunQuestionOpen:
             return Reply(text: LongRun.siriReply(runStartedAt: store.runStartedAt), completed: false)
+        case .tooSoon:
+            return Reply(text: "A stop was completed a moment ago, so \(done) wasn't. Tap again to complete it.",
+                         completed: false)
         }
     }
 

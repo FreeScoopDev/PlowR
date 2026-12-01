@@ -477,7 +477,11 @@ enum ServiceLog {
         record.notes = notes
         if locked { return false }
         if invoice(of: record, in: context) == nil { record.invoiceID = "" }
-        record.lines = recording.recordLines
+        // Only when they differ: written again equal (a photo-only save),
+        // the encoded lines can come out in another order, a change that
+        // iCloud would sync for nothing.
+        let lines = recording.recordLines
+        if record.lines != lines { record.lines = lines }
         return true
     }
 

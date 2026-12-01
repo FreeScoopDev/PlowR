@@ -52,6 +52,9 @@ struct ActiveRouteView: View {
     @State private var shownCameraNotSaved: SaveOrAlert.Failure?
     /// "Completed <client>" over the stop card, briefly, after this screen completed a stop.
     @State private var completedFlash: CompletedFlash?
+    /// The pinned buttons look disabled while `store.completionLockout`
+    /// holds them (a tap then is ignored anyway, DoneTap).
+    @State private var completionLockedOut = false
     /// The completion the heads-up sheet offers to undo (after Done), while
     /// its window is open: the Undo bar is under the sheet.
     @State private var promptUndo: ActiveRouteStore.UndoOffer?
@@ -992,6 +995,7 @@ struct ActiveRouteView: View {
                 mainButtonLabel(main)
             }
             .buttonStyle(.plowRAction)
+            .disabled(completionLockedOut)
 
             // "Done:" records the services it names; this completes as the
             // ordinary button would, with nothing recorded (the work wasn't
@@ -1001,6 +1005,7 @@ struct ActiveRouteView: View {
                     Label("Complete Without Services", systemImage: PlowRSymbol.complete.name)
                 }
                 .buttonStyle(.plowRSecondary)
+                .disabled(completionLockedOut)
                 .accessibilityHint(isLastStop ? "Completes the route without recording services."
                                    : "Completes the stop without recording services.")
             }
@@ -1010,6 +1015,21 @@ struct ActiveRouteView: View {
         .background(PlowRColor.ground)
         .overlay(alignment: .top) {
             Rectangle().fill(PlowRColor.line).frame(height: 1)
+        }
+        // Disabled for the lockout after the route moves on, then back.
+        .task(id: store.completionLockout) {
+            guard let ends = store.completionLockout.endsAt else {
+                completionLockedOut = false
+                return
+            }
+            let wait = ends.timeIntervalSince(store.currentTime)
+            guard wait > 0 else {
+                completionLockedOut = false
+                return
+            }
+            completionLockedOut = true
+            do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+            completionLockedOut = false
         }
     }
 
@@ -1048,37 +1068,38 @@ struct ActiveRouteView: View {
     /// once, with the services the button named (Joe, 2.0); the text to the
     /// next client is offered afterwards, completing nothing. `services`:
     /// what "Done:" named.
+    /// What to do is DoneTap's (tested there): a second tap of a stop
+    /// already done, or a tap inside the lockout, does nothing.
     private func complete(_ stop: RouteStop, recording services: [String]) {
-        // A second tap of the same button, already done: nothing more.
-        guard !store.isBehindCurrentStop(stop.id) else { return }
-        switch store.completeCurrentStop(expecting: stop.id, recordingServices: services) {
-        case .finishedLastStop, .allStopsAlreadyDone:
-            hapticSuccess()
-            showingRouteRecap = true
-        case .stopChanged:
-            showingRouteChangedAlert = true
-        case .advanced:
-            completedHere(stop)
-        case .noActiveRoute, .longRunQuestionOpen:
-            break          // the long-run question shows: nothing was completed
-        }
+        let then = DoneTap.run(stop.id, recording: services, in: store) { canText($0) }
+        if then.successHaptic { hapticSuccess() }
+        if then.opensRecap { showingRouteRecap = true }
+        if then.showsRouteChanged { showingRouteChangedAlert = true }
+        if then.showsCompletedCheck { completedHere(stop, headsUp: then.headsUp) }
     }
 
-    /// After this screen completed `stop` and moved on: the success haptic
-    /// (only), a brief "Completed <client>" over the card, then the heads-up
-    /// text to the client now current, if there's one to offer. It
-    /// completes nothing (`offerHeadsUp`), and carries the Undo.
-    private func completedHere(_ stop: RouteStop) {
-        hapticSuccess()
+    /// Whether `stop`'s client can be sent the heads-up text: they haven't
+    /// said no, have a number, and the device texts.
+    private func canText(_ stop: RouteStop) -> Bool {
+        MFMessageComposeViewController.canSendText() && client(for: stop)?.skipNotificationPrompt != true
+            && !stop.clientPhone.isEmpty
+    }
+
+    /// After this screen completed `stop` and moved on: a brief "Completed
+    /// <client>" over the card, then the heads-up text to the client now
+    /// current, if `headsUp` offers one. It completes nothing
+    /// (`offerHeadsUp`), and carries the Undo when `headsUp` says so.
+    private func completedHere(_ stop: RouteStop, headsUp: DoneTap.HeadsUp) {
         let flash = CompletedFlash(clientName: stop.clientName)
         completedFlash = flash
         let passedID = stop.id
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(0.8))
+            try? await Task.sleep(for: .seconds(DoneTap.checkShownFor))
             if completedFlash == flash { completedFlash = nil }
+            guard case .offer(let withUndo) = headsUp else { return }
             // Not over something opened meanwhile, or the long-run question.
             guard !isPresentingSomething, !store.isLongRunQuestionOpen else { return }
-            _ = offerHeadsUp(after: passedID, playsHaptic: false)
+            _ = offerHeadsUp(after: passedID, playsHaptic: false, withUndo: withUndo)
         }
     }
 
@@ -1485,14 +1506,12 @@ struct ActiveRouteView: View {
     /// nothing, even if iCloud brings the passed stop back. After Done it
     /// carries that completion's Undo while its window is open. Returns
     /// whether it was offered.
-    private func offerHeadsUp(after passedID: UUID, playsHaptic: Bool = true) -> Bool {
-        guard MFMessageComposeViewController.canSendText(),
-              let next = currentStop, !showingNotifyPrompt, store.isBehindCurrentStop(passedID),
-              client(for: next)?.skipNotificationPrompt != true,
-              !next.clientPhone.isEmpty else { return false }
+    private func offerHeadsUp(after passedID: UUID, playsHaptic: Bool = true, withUndo: Bool = true) -> Bool {
+        guard let next = currentStop, !showingNotifyPrompt, store.isBehindCurrentStop(passedID),
+              canText(next) else { return false }
         promptCompletion = .headsUp
         promptNextStop = next
-        promptUndo = store.undoOffer.flatMap { $0.stopID == passedID ? $0 : nil }
+        promptUndo = withUndo ? store.undoOffer.flatMap { $0.stopID == passedID ? $0 : nil } : nil
         if playsHaptic { haptic(.light) }
         showingNotifyPrompt = true
         return true
@@ -1578,7 +1597,7 @@ struct ActiveRouteView: View {
         case .stopChanged: showingRouteChangedAlert = true
         // Nothing was skipped: the long-run question shows now the sheet has
         // closed. The reason is kept (cantServiceDraft) for the sheet reopened.
-        case .noActiveRoute, .allStopsAlreadyDone, .longRunQuestionOpen, nil: break
+        case .noActiveRoute, .allStopsAlreadyDone, .longRunQuestionOpen, .tooSoon, nil: break
         }
     }
 

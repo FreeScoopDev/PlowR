@@ -931,6 +931,7 @@ struct OneTapServicesTests {
         store.start(h.route)
         let stops = h.route.sortedStops
         #expect(CompleteStopAction.siri(in: store, role: UserRole.business).completed)
+        h.clock += CompletionLockout.duration   // Control Center's tap isn't a bounce of Siri's
         #expect(CompleteStopAction.controlCenter(stopID: stops[1].id, in: store, role: UserRole.business) == nil)
         #expect(store.currentStopID == stops[2].id)
         #expect(stops[0].completedServiceIDs.isEmpty && stops[1].completedServiceIDs.isEmpty)

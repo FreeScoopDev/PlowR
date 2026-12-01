@@ -53,9 +53,10 @@ struct RouteOneTapDoneTests {
 
     // MARK: - Done completes at once
 
-    // Done on a middle stop records the visit and the services it named
-    // straight away, with no sheet involved; the text offered after it
-    // (the heads-up) completes nothing.
+    // Done on a middle stop, through what the screen runs (DoneTap):
+    // the visit and the services it named are recorded straight away,
+    // before any sheet; then the check, one success haptic, and the
+    // heads-up with the Undo. The heads-up completes nothing.
     @Test func doneOnAMiddleStopCompletesItAtOnceAndTheOfferCompletesNothing() throws {
         let h = try Harness(stopCount: 3)
         let mow = item(h, "Mow", price: 40)
@@ -67,8 +68,19 @@ struct RouteOneTapDoneTests {
         let middle = try #require(store.currentStop)
         h.clock += 5 * 60
 
-        let result = store.completeCurrentStop(expecting: middle.id, recordingServices: [mow.id.uuidString])
-        #expect(result == .advanced(nextStopIndex: 2))
+        // A tap, whoever is next and whether they can be texted: complete now.
+        #expect(DoneTap.onTap(stopIsBehind: false, lockedOut: false) == .completeNow)
+        var askedToText: [UUID] = []
+        let then = DoneTap.run(middle.id, recording: [mow.id.uuidString], in: store) { next in
+            // Asked only once the stop is completed: no sheet comes first.
+            #expect(store.isBehindCurrentStop(middle.id))
+            askedToText.append(next.id)
+            return true
+        }
+        #expect(store.currentStopIndex == 2)
+        #expect(askedToText == [h.route.sortedStops[2].id])
+        #expect(then == DoneTap.Then(successHaptic: true, showsCompletedCheck: true,
+                                     headsUp: .offer(withUndo: true)))
         #expect(middle.completedServiceIDs == [mow.id.uuidString])
         let record = try #require(ServiceLog.runRecord(run: run, stop: middle.id, in: h.context))
         let names = record.lines.map(\.name)
@@ -86,8 +98,9 @@ struct RouteOneTapDoneTests {
         #expect(ServiceLog.runRecord(run: run, stop: h.route.sortedStops[2].id, in: h.context) == nil)
     }
 
-    // The sheet's Undo is the bar's: the stop is current again, its services
-    // and record come off, and no heads-up follows for the stop undone.
+    // The sheet offered after Done carries the Undo, and it's the bar's:
+    // the stop is current again, its services and record come off, and no
+    // heads-up follows for the stop undone.
     @Test func undoFromTheSheetTakesTheCompletionBack() throws {
         let h = try Harness(stopCount: 3)
         let mow = item(h, "Mow", price: 40)
@@ -96,8 +109,9 @@ struct RouteOneTapDoneTests {
         store.start(h.route)
         let run = try #require(store.runID)
         let first = try #require(store.currentStop)
-        #expect(store.completeCurrentStop(expecting: first.id, recordingServices: [mow.id.uuidString])
-                == .advanced(nextStopIndex: 1))
+        let then = DoneTap.run(first.id, recording: [mow.id.uuidString], in: store) { _ in true }
+        #expect(then.headsUp == .offer(withUndo: true))
+        #expect(store.currentStopIndex == 1)
         let offer = try #require(store.undoOffer)
         let window = offer.expiresAt.timeIntervalSince(h.clock)
         #expect(window == ActiveRouteStore.undoWindow)
@@ -111,6 +125,129 @@ struct RouteOneTapDoneTests {
         // What offerHeadsUp checks first: the stop undone isn't behind any more.
         #expect(!store.isBehindCurrentStop(first.id))
         #expect(store.undoOffer == nil)
+    }
+
+    // What follows each answer from the store.
+    @Test func whatFollowsATapIsDoneTaps() {
+        #expect(DoneTap.onTap(stopIsBehind: true, lockedOut: false) == .ignore)
+        #expect(DoneTap.onTap(stopIsBehind: false, lockedOut: true) == .ignore)
+        let advanced = ActiveRouteStore.CompletionResult.advanced(nextStopIndex: 1)
+        // No one to text (said no, no number, no texting): the check only.
+        #expect(DoneTap.after(advanced, canTextNext: false, undoOpen: true)
+                == DoneTap.Then(successHaptic: true, showsCompletedCheck: true, headsUp: .none))
+        #expect(DoneTap.after(advanced, canTextNext: true, undoOpen: false).headsUp == .offer(withUndo: false))
+        #expect(DoneTap.after(.finishedLastStop, canTextNext: true, undoOpen: false)
+                == DoneTap.Then(successHaptic: true, opensRecap: true))
+        #expect(DoneTap.after(.stopChanged, canTextNext: true, undoOpen: false) == DoneTap.Then(showsRouteChanged: true))
+        #expect(DoneTap.after(.tooSoon, canTextNext: true, undoOpen: true) == .nothing)
+        #expect(DoneTap.after(.longRunQuestionOpen, canTextNext: true, undoOpen: true) == .nothing)
+        // The button is back only once the check has gone.
+        #expect(CompletionLockout.duration >= DoneTap.checkShownFor)
+    }
+
+    // MARK: - A second tap doesn't complete the next stop
+
+    @Test func theLockoutHoldsForItsDurationOnly() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var lockout = CompletionLockout()
+        #expect(lockout.allows(at: t0))
+        #expect(lockout.endsAt == nil)
+        lockout.movedOn(at: t0)
+        #expect(!lockout.allows(at: t0))
+        #expect(!lockout.allows(at: t0 + 0.8))
+        #expect(!lockout.allows(at: t0 + CompletionLockout.duration - 0.01))
+        #expect(lockout.allows(at: t0 + CompletionLockout.duration))
+        #expect(lockout.endsAt == t0 + CompletionLockout.duration)
+        // A clock set back doesn't hold the button for that long.
+        #expect(lockout.allows(at: t0 - 60))
+        lockout.reset()
+        #expect(lockout.allows(at: t0 + 0.1))
+        #expect((1.0...1.5).contains(CompletionLockout.duration))
+    }
+
+    // A glove double tap: the second tap lands on the button now drawn for
+    // the next stop. It completes nothing, the first stop's Undo stays.
+    @Test func aSecondTapInsideTheLockoutDoesNothing() throws {
+        let h = try Harness(stopCount: 3)
+        let store = h.makeStore()
+        store.start(h.route)
+        let stops = h.route.sortedStops
+        h.clock += 60
+        #expect(DoneTap.run(stops[0].id, recording: [], in: store) { _ in true }.showsCompletedCheck)
+        #expect(store.currentStopID == stops[1].id)
+
+        h.clock += 0.4
+        // The same button's second tap, after the redraw: for the next stop.
+        #expect(DoneTap.run(stops[1].id, recording: [], in: store) { _ in true } == .nothing)
+        // And at the store, for any caller that guards a repeat.
+        #expect(store.completeCurrentStop(expecting: stops[1].id, guardingRepeat: true) == .tooSoon)
+        // Complete Without Services, under the main button, the same.
+        #expect(DoneTap.run(stops[1].id, recording: [], in: store) { _ in true } == .nothing)
+        #expect(store.currentStopID == stops[1].id)
+        #expect(h.clients[1].totalVisits == 0)
+        #expect(store.undoOffer?.stopID == stops[0].id)
+    }
+
+    // After the lockout the next stop completes as usual.
+    @Test func aTapAfterTheLockoutCompletes() throws {
+        let h = try Harness(stopCount: 3)
+        let store = h.makeStore()
+        store.start(h.route)
+        let stops = h.route.sortedStops
+        _ = DoneTap.run(stops[0].id, recording: [], in: store) { _ in false }
+        h.clock += CompletionLockout.duration
+        let then = DoneTap.run(stops[1].id, recording: [], in: store) { _ in false }
+        #expect(then == DoneTap.Then(successHaptic: true, showsCompletedCheck: true, headsUp: .none))
+        #expect(store.currentStopID == stops[2].id)
+        #expect(h.clients[1].totalVisits == 1)
+    }
+
+    // Undo isn't held back, and the stop it brings back can be completed again.
+    @Test func undoWorksInsideTheLockout() throws {
+        let h = try Harness(stopCount: 3)
+        let store = h.makeStore()
+        store.start(h.route)
+        let first = h.route.sortedStops[0]
+        _ = DoneTap.run(first.id, recording: [], in: store) { _ in true }
+        h.clock += 0.3
+        #expect(!store.completionLockout.allows(at: store.currentTime))
+        #expect(store.undoLastCompletion(expecting: first.id) == .undone)
+        #expect(store.currentStopID == first.id)
+        #expect(h.clients[0].totalVisits == 0)
+        h.clock += 0.2
+        #expect(DoneTap.run(first.id, recording: [], in: store) { _ in true }.showsCompletedCheck)
+        #expect(h.clients[0].totalVisits == 1)
+    }
+
+    // Can't Service and Below Trigger move on too: the button under the
+    // closing sheet is held as well.
+    @Test func aPassStartsTheLockoutToo() throws {
+        let h = try Harness(stopCount: 3)
+        let store = h.makeStore()
+        store.start(h.route)
+        let stops = h.route.sortedStops
+        #expect(store.skipCurrentStop(expecting: stops[0].id, reason: "Gate locked") == .advanced(nextStopIndex: 1))
+        h.clock += 0.5
+        #expect(DoneTap.run(stops[1].id, recording: [], in: store) { _ in true } == .nothing)
+        #expect(store.currentStopID == stops[1].id)
+    }
+
+    // Control Center's button redraws in place too: guarded. Siri isn't
+    // tapped, so it isn't.
+    @Test func controlCenterIsGuardedAndSiriIsNot() throws {
+        let h = try Harness(stopCount: 4)
+        let store = h.makeStore()
+        store.start(h.route)
+        store.markCurrentStopSeen()
+        let stops = h.route.sortedStops
+        _ = DoneTap.run(stops[0].id, recording: [], in: store) { _ in true }
+        h.clock += 0.3
+        let said = CompleteStopAction.controlCenter(stopID: stops[1].id, in: store, role: UserRole.business)
+        #expect(said?.contains("a moment ago") == true)
+        #expect(store.currentStopID == stops[1].id)
+        let siri = CompleteStopAction.siri(in: store, role: UserRole.business)
+        #expect(siri.completed)
+        #expect(store.currentStopID == stops[2].id)
     }
 
     // MARK: - Navigate remembers the map app
@@ -188,13 +325,11 @@ struct RouteOneTapDoneTests {
                                                   in: h.context)
         #expect(outcome.failure == nil)
         #expect(outcome.record.id == record.id)
-        // The lines are written again, equal; JSONEncoder's key order can
-        // differ between two encodings of the same lines, so they're
-        // compared as lines, and every other field as it was.
+        // Not even written again: the stored lines are byte for byte as they
+        // were, so iCloud has nothing to sync (every field as it was).
+        #expect(record.servicesData == before.servicesData)
+        #expect(ServiceRecord.Fields(of: record) == before)
         #expect(record.lines == linesBefore)
-        var after = ServiceRecord.Fields(of: record)
-        after.servicesData = before.servicesData
-        #expect(after == before)
         let prices = record.lines.map(\.price)
         #expect(prices == [55, 10])
         #expect(record.notes == "Icy steps")
@@ -287,32 +422,31 @@ struct RouteOneTapDoneTests {
 
     // MARK: - A failed visit save takes back everything
 
-    /// Record Services' visit-mode save, as the sheet does it, with an
-    /// invoice marked sent and a photo, ending with the save that failed.
+    /// Record Services' visit-mode save, the sheet's own
+    /// (`StopRecordingSave.saveVisit`), with an invoice marked sent and a
+    /// photo, and a save that fails.
     private func failedVisitSave(_ h: Harness, _ visit: ScheduledVisit, items: [ServiceItem],
                                  visitsWhileSaving: Int) throws {
-        let recording = screen(items)
-        var attempt = VisitRecordingAttempt(visit, of: h.client, in: h.context)
-        let record = ServiceLog.saveVisitRecording(recording, notes: "Gate", for: visit, client: h.client,
-                                                   operatorID: "op", now: h.clock, in: h.context)
-        attempt.record = record
-        let added = StopRecordingSave.insert([StopRecordingSave.Photo(captured: captured(h), isBefore: true)],
-                                             operatorID: "op", clientID: h.client.id.uuidString, routeID: "",
-                                             recordID: record.id.uuidString, in: h.context)
-        attempt.photos = added.inserted
-        let invoice = try #require(ServiceLog.invoice(record, recording: recording, under: nil, client: h.client,
-                                                      operatorID: "op", notes: "Gate", now: h.clock, in: h.context))
-        attempt.invoice = invoice
-        DocumentSent.markSent(invoice, in: h.context, now: h.clock)
-        // What the save did before it failed: the completion, the series'
-        // next visit, the invoice linked, the client awaiting a response.
-        #expect(visit.status == .completed)
-        #expect(try count(ScheduledVisit.self, h) == visitsWhileSaving)
-        #expect(!visit.proposalID.isEmpty)
-        #expect(h.client.lastMessageSentAt == h.clock)
-        let failure = SaveOrAlert.attempt(line: "Not saved.", save: { throw SaveFailed() },
-                                          undo: { attempt.undo(in: h.context) })
-        #expect(failure != nil)
+        var reachedSave = false
+        let outcome = StopRecordingSave.saveVisit(
+            screen(items), notes: "Gate", photos: [StopRecordingSave.Photo(captured: captured(h), isBefore: true)],
+            invoice: .sent, contract: nil, for: visit, of: h.client, operatorID: "op", now: h.clock, in: h.context,
+            save: { context in
+                // What the save did before it failed: the completion, the
+                // series' next visit, the invoice linked, the client
+                // awaiting a response, the photo.
+                #expect(visit.status == .completed)
+                #expect(try context.fetchCount(FetchDescriptor<ScheduledVisit>()) == visitsWhileSaving)
+                #expect(!visit.proposalID.isEmpty)
+                #expect(h.client.lastMessageSentAt == h.clock)
+                #expect(try context.fetchCount(FetchDescriptor<StopPhoto>()) == 1)
+                reachedSave = true
+                throw SaveFailed()
+            })
+        #expect(reachedSave)
+        #expect(outcome.invoice != nil)
+        let failure = try #require(outcome.failure)
+        #expect(failure.message.hasPrefix(StopRecordingSave.notSavedLine))
     }
 
     @Test func aFailedVisitSaveTakesBackTheCompletionAndAllItMade() throws {
@@ -340,9 +474,11 @@ struct RouteOneTapDoneTests {
         #expect(h.client.lastMessageSentAt == nil)
 
         // Try Again after changing the services saves the new lines.
-        let record = ServiceLog.saveVisitRecording(screen([edge]), notes: "Gate", for: visit, client: h.client,
-                                                   operatorID: "op", now: h.clock, in: h.context)
-        try h.context.save()
+        let again = StopRecordingSave.saveVisit(screen([edge]), notes: "Gate", photos: [], invoice: .none,
+                                                contract: nil, for: visit, of: h.client, operatorID: "op",
+                                                now: h.clock, in: h.context)
+        #expect(again.failure == nil)
+        let record = again.record
         let lines = record.lines.map(\.name)
         #expect(lines == ["Edge"])
         #expect(visit.status == .completed)
@@ -372,6 +508,36 @@ struct RouteOneTapDoneTests {
         #expect(visit.completedAt == completedAt)
         #expect(try count(Proposal.self, h) == 0)
         #expect(try count(ServiceRecord.self, h) == 1)
+    }
+
+    // The same save, working: the invoice asked for, or nothing to bill.
+    @Test func aVisitSaveThatSavesKeepsItsInvoice() throws {
+        let h = try Harness(stopCount: 0)
+        let mow = item(h, "Mow", price: 40)
+        let visit = ScheduledVisit(operatorID: "op", clientID: h.client.id.uuidString, clientName: h.client.name,
+                                   clientAddress: h.client.address, scheduledDate: h.clock)
+        h.context.insert(visit)
+        try h.context.save()
+        let saved = StopRecordingSave.saveVisit(screen([mow]), notes: "", photos: [], invoice: .draft, contract: nil,
+                                                for: visit, of: h.client, operatorID: "op", now: h.clock,
+                                                in: h.context)
+        #expect(saved.failure == nil)
+        let invoice = try #require(saved.invoice)
+        #expect(!saved.nothingToBill)
+        #expect(visit.status == .completed)
+        #expect(visit.proposalID == invoice.id.uuidString)
+        #expect(invoice.invoiceSentAt == nil)
+        #expect(!h.context.hasChanges)
+
+        let other = ScheduledVisit(operatorID: "op", clientID: h.client.id.uuidString, clientName: h.client.name,
+                                   clientAddress: h.client.address, scheduledDate: h.clock)
+        h.context.insert(other)
+        let empty = StopRecordingSave.saveVisit(screen([]), notes: "", photos: [], invoice: .draft, contract: nil,
+                                                for: other, of: h.client, operatorID: "op", now: h.clock,
+                                                in: h.context)
+        #expect(empty.invoice == nil)
+        #expect(empty.nothingToBill)
+        #expect(other.status == .completed)
     }
 
     // MARK: - ServiceRecord.Fields can't miss a field
@@ -460,6 +626,57 @@ struct RouteOneTapDoneTests {
         _ = try keptCheck(at: stop, of: h.clients[0], store, h)
         #expect(store.completeShownStop() == .finishedLastStop)
         #expect(try count(TriggerCheck.self, h) == 0)
+    }
+
+    // End Route inside the Undo window: the held check goes, and the
+    // delete is saved before the checkpoint naming it is removed.
+    @Test func endingTheRouteInsideTheUndoWindowSavesTheChecksDelete() throws {
+        let h = try Harness(stopCount: 3)
+        let store = h.makeStore()
+        store.start(h.route)
+        let stop = try #require(store.currentStop)
+        _ = try keptCheck(at: stop, of: h.clients[0], store, h)
+        store.completeShownStop()
+        #expect(store.undoOffer != nil)
+        h.clock += 5
+
+        store.end()
+        #expect(!h.context.hasChanges)
+        // Read from another context: in the store, not only in this one.
+        let fresh = ModelContext(h.container)
+        #expect(try fresh.fetchCount(FetchDescriptor<TriggerCheck>()) == 0)
+        #expect(try fresh.fetchCount(FetchDescriptor<StopPhoto>()) == 0)
+        #expect(h.defaults.data(forKey: ActiveRouteStore.checkpointKey) == nil)
+    }
+
+    // Settled inside a save (validate(), after the window): the checkpoint
+    // keeps naming the check until the delete is saved, just after.
+    @Test func aCheckSettledInsideASaveIsSavedJustAfter() async throws {
+        let h = try Harness(stopCount: 3)
+        let store = h.makeStore()
+        store.start(h.route)
+        let stop = try #require(store.currentStop)
+        let kept = try keptCheck(at: stop, of: h.clients[0], store, h)
+        store.completeShownStop()
+        h.clock += ActiveRouteStore.undoWindow + 1
+
+        store.validate()
+        #expect(h.context.hasChanges)   // deleted, not saved yet
+        let named = try checkpoint(h)?.heldCheckID
+        #expect(named == kept.check.id)
+        for _ in 0..<100 where h.context.hasChanges {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!h.context.hasChanges)
+        let fresh = ModelContext(h.container)
+        #expect(try fresh.fetchCount(FetchDescriptor<TriggerCheck>()) == 0)
+        #expect(try checkpoint(h)?.heldCheckID == nil)
+        #expect(store.isActive)
+    }
+
+    private func checkpoint(_ h: Harness) throws -> ActiveRouteStore.Checkpoint? {
+        guard let data = h.defaults.data(forKey: ActiveRouteStore.checkpointKey) else { return nil }
+        return try JSONDecoder().decode(ActiveRouteStore.Checkpoint.self, from: data)
     }
 
     // Undo doesn't outlive the app: a check held when it was ended goes at

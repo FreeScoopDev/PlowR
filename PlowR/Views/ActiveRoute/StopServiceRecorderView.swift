@@ -623,44 +623,28 @@ struct StopServiceRecorderView: View {
         photoNotice = (PhotoNotice.message(notAdded: count), close)
     }
 
-    /// A visit's save: `ServiceLog.saveVisitRecording` (completing a scheduled
-    /// visit as Complete does), its photos, and the invoice asked for, made
-    /// by the same `ServiceLog.invoice` a stop's is.
+    /// A visit's save, shared and tested (`StopRecordingSave.saveVisit`):
+    /// saved before it says done; on a failure the alert, the sheet stays
+    /// open, and everything the save did is taken back.
     private func saveVisit(_ visit: ScheduledVisit, client: Client, invoice choice: StopRecordingSave.Invoice) {
-        let recording = recording
-        var attempt = VisitRecordingAttempt(visit, of: client, in: modelContext)
-        let record = ServiceLog.saveVisitRecording(recording, notes: notes, for: visit, client: client,
-                                                   operatorID: operatorID, in: modelContext)
-        attempt.record = record
-        let added = StopRecordingSave.insert(sheetPhotos, operatorID: operatorID, clientID: client.id.uuidString,
-                                             routeID: "", recordID: record.id.uuidString, in: modelContext)
-        attempt.photos = added.inserted
-        var outcome = VisitSaveOutcome.saved
-        if choice != .none, ServiceLog.invoice(of: record, in: modelContext) == nil {
-            let contract = coveringContract(client)
-            if let proposal = ServiceLog.invoice(record, recording: recording, under: contract, client: client,
-                                                 operatorID: operatorID, notes: notes, in: modelContext) {
-                attempt.invoice = proposal
-                if choice == .sent { DocumentSent.markSent(proposal, in: modelContext) }
-                outcome = .invoiced(proposal)
-            } else if invoiceOnSave {
-                outcome = .nothingToBill(Self.nothingToBillMessage(contractName: contract?.name,
-                                                                   hasServices: !record.lines.isEmpty))
-            }
-        }
-        // As a stop's: saved before it says done; on a failure the alert, and
-        // the sheet stays open. Everything this save did is taken back
-        // (VisitRecordingAttempt): the completion, the series' next visit,
-        // the record, the invoice, the sent mark and the photos, so Try
-        // Again saves what's on screen then.
-        if let failure = SaveOrAlert.save(modelContext, line: StopRecordingSave.notSavedLine,
-                                          undo: { attempt.undo(in: modelContext) }) {
+        let contract = choice == .none ? nil : coveringContract(client)
+        let saved = StopRecordingSave.saveVisit(recording, notes: notes, photos: sheetPhotos, invoice: choice,
+                                                contract: contract, for: visit, of: client, operatorID: operatorID,
+                                                in: modelContext)
+        if let failure = saved.failure {
             saveFailure = failure
             return
         }
+        var outcome = VisitSaveOutcome.saved
+        if let proposal = saved.invoice {
+            outcome = .invoiced(proposal)
+        } else if saved.nothingToBill, invoiceOnSave {
+            outcome = .nothingToBill(Self.nothingToBillMessage(contractName: contract?.name,
+                                                               hasServices: !saved.record.lines.isEmpty))
+        }
         Haptics.success()
         PlowRTips.done(RecordServicesTip(), RecordServicesTip.servicesRecorded)
-        closeTellingOfPhotos(added.notAdded) {
+        closeTellingOfPhotos(saved.photosNotAdded) {
             onVisitSave?(outcome)
             dismiss()
         }
