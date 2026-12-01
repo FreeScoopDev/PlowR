@@ -87,6 +87,10 @@ struct PlowRApp: App {
             // background when the crew reaches or leaves a job site, and holds
             // the crossing until PlowR's monitor is open to take it.
             SiteMonitor.shared.start()
+            // The service area's weather and storm alert: on coming to the
+            // front and in a background refresh (its handler must be in place
+            // before launch ends).
+            WeatherRefresh.shared.start(container: container)
         }
     }
 

@@ -35,7 +35,17 @@ struct ClientZoneDraft: Hashable, Identifiable {
     var areaSquareFeet: Double
     var rateType: String
     var elevationGrade: Double
+    /// False when the slope lookup failed or timed out: the work order says
+    /// "slope not checked" rather than nothing.
+    var slopeChecked = true
     var coordinatesData: Data
+
+    /// The slope for the work order: "grade 4.2%", "slope not checked", or
+    /// nil for a flat zone (as before).
+    var slopeText: String? {
+        guard slopeChecked else { return "slope not checked" }
+        return elevationGrade > 1 ? "grade \(String(format: "%.1f", elevationGrade))%" : nil
+    }
 
     var coordinates: [CLLocationCoordinate2D] {
         ((try? JSONDecoder().decode([[Double]].self, from: coordinatesData)) ?? [])
@@ -45,11 +55,13 @@ struct ClientZoneDraft: Hashable, Identifiable {
             }
     }
 
-    init(label: String, areaSquareFeet: Double, rateType: String, elevationGrade: Double, coordinates: [CLLocationCoordinate2D]) {
+    init(label: String, areaSquareFeet: Double, rateType: String, elevationGrade: Double,
+         slopeChecked: Bool = true, coordinates: [CLLocationCoordinate2D]) {
         self.label = label
         self.areaSquareFeet = areaSquareFeet
         self.rateType = rateType
         self.elevationGrade = elevationGrade
+        self.slopeChecked = slopeChecked
         let pairs = coordinates.map { [$0.latitude, $0.longitude] }
         self.coordinatesData = (try? JSONEncoder().encode(pairs)) ?? Data()
     }

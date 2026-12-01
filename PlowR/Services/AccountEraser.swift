@@ -28,7 +28,7 @@ extension CLLocationManager: RegionMonitoring {}
 /// Every place the app stores something is covered here: every SwiftData
 /// model (the list the schema is built from, so a new model can't be missed),
 /// every preference (the whole domain, so a new key can't be missed either),
-/// the work-orders file, notifications, geofences, shared PDFs, database
+/// the work-orders file, the weather file, notifications, geofences, shared PDFs, database
 /// archives, the route in progress, the widget's copy of it and the "PlowR"
 /// calendar. `AccountEraserTests` writes each one and checks it's gone.
 ///
@@ -54,6 +54,8 @@ struct AccountEraser {
     var defaultsDomain: String? = Bundle.main.bundleIdentifier
     var fileManager: FileManager = .default
     var workOrdersFile: URL = ClientWorkOrderStore.fileURL
+    /// The last weather per place, and its file in Caches (WeatherStore).
+    var weather: WeatherStore = .shared
     /// Where shared invoices, proposals and reports are written as PDFs.
     var temporaryDirectory: URL = FileManager.default.temporaryDirectory
     var urlCache: URLCache = .shared
@@ -150,6 +152,7 @@ struct AccountEraser {
             do { try body() } catch { failures.append(Failure(step: step, reason: error.localizedDescription)) }
         }
         attempt("work orders") { try removeIfPresent(workOrdersFile) }
+        attempt("weather") { try weather.eraseAll() }
         // Documents and exported spreadsheets (CSVExport) left from sharing.
         attempt("shared files") {
             for file in try Self.sharedFiles(in: temporaryDirectory, fileManager: fileManager) {
