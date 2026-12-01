@@ -53,10 +53,9 @@ final class NotificationService {
     /// Schedule a weather alert if adverse conditions (snow, heavy rain, storms) are
     /// forecast in the next 2 days. Fires the evening before at 6 PM.
     /// Works for snow removal, lawn care, and any outdoor service industry.
-    func scheduleWeatherAlert(for forecasts: [DayForecast], storm: StormWatch.Storm? = nil) {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: ["weather_alert"])
-        if let request = weatherAlertRequest(for: forecasts, storm: storm) { center.add(request) }
+    func scheduleWeatherAlert(for forecasts: [DayForecast], storm: StormWatch.Storm? = nil, now: Date = Date(),
+                              center: any WeatherAlertPosting = SystemWeatherAlerts()) {
+        center.replaceWeatherAlert(with: weatherAlertRequest(for: forecasts, storm: storm, now: now))
     }
 
     /// The weather alert for `forecasts`: 6 PM the evening before the first
@@ -131,5 +130,20 @@ final class NotificationService {
         components.minute = 0
         let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
         return UNNotificationRequest(identifier: "overdue_invoices", content: content, trigger: trigger)
+    }
+}
+
+/// Where the weather alert goes: the system's notification centre, or a
+/// test's stand-in.
+protocol WeatherAlertPosting {
+    /// Removes the pending weather alert, then adds `request` if there is one.
+    func replaceWeatherAlert(with request: UNNotificationRequest?)
+}
+
+struct SystemWeatherAlerts: WeatherAlertPosting {
+    func replaceWeatherAlert(with request: UNNotificationRequest?) {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ["weather_alert"])
+        if let request { center.add(request) }
     }
 }

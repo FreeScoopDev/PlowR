@@ -522,4 +522,24 @@ struct AccountEraserTests {
         #expect(center.offer == nil)
         #expect(center.pendingDeletions.isEmpty)
     }
+
+    // The last weather per place, and the service area, kept in Caches.
+    @Test(arguments: [false, true])
+    func theWeatherFileIsErased(removeFromDevice: Bool) async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        let file = account.folder.appending(path: "Weather.json")
+        let report = WeatherStoreTests.report()
+        let store = WeatherStore(fetcher: { _ in report }, fileURL: file)
+        let place = WeatherPlace(latitude: 43.1, longitude: -72.4)
+        store.setServiceArea(place, owner: "op")
+        await store.refresh(place)
+        #expect(account.exists(file), "the store wrote no file, so this checks nothing")
+        var eraser = account.eraser()
+        eraser.weather = store
+        let failures = removeFromDevice ? eraser.removeFromThisDevice() : eraser.eraseAll()
+        #expect(failures.isEmpty)
+        #expect(!account.exists(file))
+        #expect(store.report(for: place) == nil)
+    }
 }

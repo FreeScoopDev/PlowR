@@ -5,7 +5,7 @@ import Foundation
 /// contract trigger it reaches. The Dashboard's storm card and the evening
 /// alert both use it.
 ///
-/// It's a forecast for the phone's area (the weather model's estimate for
+/// It's a forecast for the service area (ServiceArea; the weather model's estimate for
 /// the whole day), not a measurement at each property: every screen says so,
 /// and it only offers the route and the texts. Nothing is started or sent
 /// by itself.
@@ -98,6 +98,19 @@ enum StormWatch {
                          }))
         }
         return nil
+    }
+
+    /// The storm for `owner`'s business, from every record (filtered here to
+    /// its active clients). The one place Home's storm card, Get Started's
+    /// alert and the background refresh's alert all work it out.
+    static func storm(in days: [DayForecast], owner: String, clients: [Client], contracts: [Contract],
+                      services: [ServiceItem], checks: [TriggerCheck], now: Date = .now,
+                      calendar: Calendar = .current) -> Storm? {
+        let active = clients.filter { $0.operatorID == owner && $0.isActive }
+        return storm(in: days, book: Book(contracts: contracts, services: services,
+                                          activeClientIDs: Set(active.map(\.id.uuidString)),
+                                          operatorID: owner, checks: checks),
+                     now: now, calendar: calendar)
     }
 
     /// Whether the business offers an active snow service.

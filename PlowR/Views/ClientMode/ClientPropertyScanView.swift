@@ -271,6 +271,8 @@ struct ClientPropertyScanView: View {
                     areaSquareFeet: zone.areaSquareFeet,
                     rateType: zone.rateType,
                     elevationGrade: grades.indices.contains(index) ? grades[index] ?? 0 : 0,
+                    // Failed or timed out (10 s a request, ElevationService).
+                    slopeChecked: grades.indices.contains(index) && grades[index] != nil,
                     coordinates: zone.coordinates
                 ))
             }

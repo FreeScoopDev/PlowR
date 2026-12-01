@@ -93,9 +93,7 @@ struct WorkOrderRequestView: View {
 
     private func zoneDetail(_ zone: ClientZoneDraft) -> String {
         var parts = ["\(Int(zone.areaSquareFeet)) sq ft"]
-        if zone.elevationGrade > 1 {
-            parts.append("grade \(String(format: "%.1f", zone.elevationGrade))%")
-        }
+        if let slope = zone.slopeText { parts.append(slope) }
         return parts.joined(separator: " · ")
     }
 
@@ -117,9 +115,7 @@ struct WorkOrderRequestView: View {
         lines.append("Property Zones:")
         for zone in zones {
             var line = "• \(zone.label): \(Int(zone.areaSquareFeet)) sq ft"
-            if zone.elevationGrade > 1 {
-                line += " (grade: \(String(format: "%.1f", zone.elevationGrade))%)"
-            }
+            if let slope = zone.slopeText { line += " (\(slope))" }
             line += zone.rateType == "flat" ? " — flat rate" : " — per sq ft"
             lines.append(line)
         }
