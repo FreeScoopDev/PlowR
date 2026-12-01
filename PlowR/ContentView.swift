@@ -13,8 +13,8 @@ struct ContentView: View {
     @Environment(ActiveRouteStore.self) private var activeRoute
     /// A tapped notification or a visit link, kept until it can open.
     @State private var destinations = IncomingDestinations.shared
-    /// What a tapped notification or visit link was for, gone: said once.
-    @State private var destinationMissing: IncomingDestinations.Missing?
+    /// Where a visit, or "no longer exists", shows: over any sheet open.
+    @State private var destinationWindow = DestinationWindow.shared
     /// The sign-in alert was seen: the link waits quietly for the sign-in.
     @State private var signInAcknowledged = false
     @Query private var profiles: [BusinessProfile]
@@ -139,13 +139,17 @@ struct ContentView: View {
         let removalPending: Bool
         let showsTabs: Bool
         let routeActive: Bool
+        let windowShowing: Bool
     }
 
     private var destinationKey: DestinationKey {
         DestinationKey(pending: destinations.pending?.id, role: userRole, isChecking: authManager.isChecking,
                        isSignedIn: authManager.isSignedIn, removalPending: removalPending, showsTabs: showsTabs,
-                       routeActive: activeRoute.isActive)
+                       routeActive: activeRoute.isActive, windowShowing: windowShowing)
     }
+
+    /// One of PlowR's own windows is up: a destination waits for it to close.
+    private var windowShowing: Bool { destinationWindow.isShowing || leadWindow.isShowing }
 
     /// Opens the destination waiting, or says it's gone, once it can
     /// (IncomingDestinations.decide).
@@ -156,7 +160,7 @@ struct ContentView: View {
         let decision = IncomingDestinations.decide(
             pending, now: .now, role: userRole, isChecking: authManager.isChecking,
             isSignedIn: authManager.isSignedIn, removalPending: removalPending, showsTabs: showsTabs,
-            routeActive: activeRoute.isActive) { destination in
+            routeActive: activeRoute.isActive, windowShowing: windowShowing) { destination in
                 switch destination {
                 case .client(let id): IncomingDestinations.client(id, operatorID: operatorID, in: context) != nil
                 case .visit(let id): IncomingDestinations.visit(id, operatorID: operatorID, in: context) != nil
@@ -170,7 +174,7 @@ struct ContentView: View {
             break
         case .missing(let missing):
             if missing == .client { selectedTab = 1 }
-            destinationMissing = missing
+            destinationWindow.show(.missing(missing), container: context.container, authManager: authManager)
         case .open(.home):
             selectedTab = 0
         case .open(.overdueInvoices):
@@ -180,7 +184,9 @@ struct ContentView: View {
             selectedTab = 1
             destinations.clientToOpen = IncomingDestinations.client(id, operatorID: operatorID, in: context)
         case .open(.visit(let id)):
-            destinations.visitToOpen = IncomingDestinations.visit(id, operatorID: operatorID, in: context)
+            if let visit = IncomingDestinations.visit(id, operatorID: operatorID, in: context) {
+                destinationWindow.show(.visit(visit), container: context.container, authManager: authManager)
+            }
         }
         destinations.pending = nil
     }
@@ -198,14 +204,8 @@ struct ContentView: View {
         }
     }
 
-    /// What the root says: about a request it can't open here, or a
-    /// notification's or visit link's client or visit that's gone.
-    private var rootAlert: (title: String, message: String)? {
-        leadAlert ?? destinationMissing.map { ($0.title, $0.message) }
-    }
-
     /// What the root says about a request it can't open here.
-    private var leadAlert: (title: String, message: String)? {
+    private var rootAlert: (title: String, message: String)? {
         switch route {
         case .signIn where !signInAcknowledged:
             ("Sign In to Add This Request", "This request is for your business's PlowR. Sign in, and it opens.")
@@ -221,10 +221,6 @@ struct ContentView: View {
     /// OK on the root's alert: the link goes, except one waiting for a
     /// sign-in, which opens once signed in.
     private func dismissRootAlert() {
-        guard leadAlert != nil else {
-            destinationMissing = nil
-            return
-        }
         switch route {
         case .signIn: signInAcknowledged = true
         case .notBusiness, .unavailable: incomingLinks.pending = nil

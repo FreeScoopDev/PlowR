@@ -10,6 +10,9 @@ protocol NotificationScheduling: AnyObject {
     /// The identifiers of every pending request, PlowR's own or not.
     func pendingIdentifiers() async -> [String]
     func removePending(_ identifiers: [String])
+    /// The identifiers of what's in Notification Center now.
+    func deliveredIdentifiers() async -> [String]
+    func removeDelivered(_ identifiers: [String])
     func schedule(_ request: UNNotificationRequest) async
     /// Notifications are allowed (asked only from setup and Get Started).
     func canNotify() async -> Bool
@@ -22,6 +25,14 @@ extension UNUserNotificationCenter: NotificationScheduling {
 
     func removePending(_ identifiers: [String]) {
         removePendingNotificationRequests(withIdentifiers: identifiers)
+    }
+
+    func deliveredIdentifiers() async -> [String] {
+        await deliveredNotifications().map(\.request.identifier)
+    }
+
+    func removeDelivered(_ identifiers: [String]) {
+        removeDeliveredNotifications(withIdentifiers: identifiers)
     }
 
     func schedule(_ request: UNNotificationRequest) async {
@@ -138,9 +149,20 @@ enum NotificationPlanner {
     static func wanted(operatorID: String, in context: ModelContext, now: Date = .now,
                        calendar: Calendar = .current) -> [UNNotificationRequest] {
         guard !operatorID.isEmpty else { return [] }
-        let clients = ((try? context.fetch(FetchDescriptor<Client>())) ?? []).filter { !$0.isDeleted }
-        let proposals = (try? context.fetch(FetchDescriptor<Proposal>())) ?? []
-        let entries = Pipeline.entries(clients, operatorID: operatorID, facts: Pipeline.Facts(in: context), now: now)
+        // Only this business's: during an iCloud import this runs every few
+        // seconds on the main thread. Route stops carry no business, but a
+        // stop counts only for its own client, so another's never matter.
+        let clients = ((try? context.fetch(FetchDescriptor<Client>(
+            predicate: #Predicate { $0.operatorID == operatorID }))) ?? []).filter { !$0.isDeleted }
+        let proposals = (try? context.fetch(FetchDescriptor<Proposal>(
+            predicate: #Predicate { $0.operatorID == operatorID }))) ?? []
+        let records = (try? context.fetch(FetchDescriptor<ServiceRecord>(
+            predicate: #Predicate { $0.operatorID == operatorID }))) ?? []
+        let visits = (try? context.fetch(FetchDescriptor<ScheduledVisit>(
+            predicate: #Predicate { $0.operatorID == operatorID }))) ?? []
+        let stops = (try? context.fetch(FetchDescriptor<RouteStop>())) ?? []
+        let facts = Pipeline.Facts(documents: proposals, records: records, visits: visits, stops: stops)
+        let entries = Pipeline.entries(clients, operatorID: operatorID, facts: facts, now: now)
         return requests(followUps: Pipeline.followUpDates(entries, now: now, calendar: calendar),
                         overdue: overdueMornings(proposals, operatorID: operatorID, now: now, calendar: calendar),
                         calendar: calendar)
@@ -157,12 +179,18 @@ enum NotificationPlanner {
     /// Puts `wanted` in place of the planner's pending requests on `center`.
     /// Nothing is added when notifications aren't allowed; everything the
     /// planner had pending goes then too. Other requests (the weather alert)
-    /// are left.
-    static func apply(_ wanted: [UNNotificationRequest], to center: any NotificationScheduling) async {
+    /// are left. `signedOut` (no business: signed out, another role, data
+    /// being removed): the planner's delivered ones go from Notification
+    /// Center too, since they name clients.
+    static func apply(_ wanted: [UNNotificationRequest], signedOut: Bool = false,
+                      to center: any NotificationScheduling) async {
         let allowed = await center.canNotify()
         let wanted = allowed ? wanted : []
         let pending = await center.pendingIdentifiers()
         center.removePending(stale(pending: pending, wanted: wanted))
+        if signedOut {
+            center.removeDelivered(await center.deliveredIdentifiers().filter { isPlanned($0) })
+        }
         for request in wanted { await center.schedule(request) }
     }
 }
@@ -203,10 +231,21 @@ final class AppNotifications {
     /// Rebuilds for whoever `auth` says is signed in. While the sign-in is
     /// still being checked nothing changes: an empty ID then isn't signed out.
     func rebuild(for auth: AuthManager) {
-        guard !auth.isChecking else { return }
-        let business = UserDefaults.standard.string(forKey: UserRole.key) == UserRole.business
-        operatorID = auth.isSignedIn && business && !DeviceSync.isRemovalPending() ? auth.userID : ""
+        guard let operatorID = Self.operatorID(
+            isChecking: auth.isChecking, isSignedIn: auth.isSignedIn, userID: auth.userID,
+            role: UserDefaults.standard.string(forKey: UserRole.key),
+            removalPending: DeviceSync.isRemovalPending()) else { return }
+        self.operatorID = operatorID
         enqueue()
+    }
+
+    /// Whose reminders a rebuild makes: nil while the sign-in is still being
+    /// checked (nothing changes), empty where no business is signed in here
+    /// (signed out, another role, data being removed: the planner's go).
+    nonisolated static func operatorID(isChecking: Bool, isSignedIn: Bool, userID: String, role: String?,
+                                       removalPending: Bool) -> String? {
+        if isChecking { return nil }
+        return isSignedIn && role == UserRole.business && !removalPending ? userID : ""
     }
 
     private func remoteChange() {
@@ -227,7 +266,7 @@ final class AppNotifications {
         running = Task {
             await previous?.value
             let wanted = NotificationPlanner.wanted(operatorID: operatorID, in: context)
-            await NotificationPlanner.apply(wanted, to: center)
+            await NotificationPlanner.apply(wanted, signedOut: operatorID.isEmpty, to: center)
             if assertion != .invalid { app.endBackgroundTask(assertion) }
         }
     }

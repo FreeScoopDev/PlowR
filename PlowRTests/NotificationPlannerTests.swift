@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import SwiftData
 import UserNotifications
 @testable import PlowR
 
@@ -7,16 +8,25 @@ import UserNotifications
 @MainActor
 final class FakeNotificationCenter: NotificationScheduling {
     var pending: [String]
+    /// What's in Notification Center.
+    var delivered: [String]
     var allowed: Bool
     private(set) var removed: [String] = []
     private(set) var added: [String] = []
 
-    init(pending: [String], allowed: Bool = true) {
+    init(pending: [String], delivered: [String] = [], allowed: Bool = true) {
         self.pending = pending
+        self.delivered = delivered
         self.allowed = allowed
     }
 
     func pendingIdentifiers() async -> [String] { pending }
+
+    func deliveredIdentifiers() async -> [String] { delivered }
+
+    func removeDelivered(_ identifiers: [String]) {
+        delivered.removeAll { identifiers.contains($0) }
+    }
 
     func removePending(_ identifiers: [String]) {
         removed += identifiers
@@ -114,6 +124,7 @@ struct NotificationPlannerTests {
         #expect(!trigger.repeats)
         #expect(trigger.dateComponents.day == 3)
         #expect(trigger.dateComponents.hour == 9)
+        #expect(trigger.dateComponents.minute == 0)
         #expect(request.identifier == "overdue_2026-12-03")
         #expect(request.content.body == "2 invoices past due — follow up in PlowR.")
     }
@@ -189,6 +200,83 @@ struct NotificationPlannerTests {
         #expect(signedOut.pending == ["weather_alert"])
     }
 
+    // No business here (signed out, a business switch): what's already in
+    // Notification Center goes too, since it names clients; the weather
+    // alert and others' stay. Signed in, nothing delivered is touched.
+    @Test func signedOutAlsoClearsDeliveredReminders() async {
+        let delivered = ["weather_alert", "follow_up_x", "overdue_2026-12-02", "overdue_invoices", "someone_elses"]
+        let signedIn = FakeNotificationCenter(pending: [], delivered: delivered)
+        await NotificationPlanner.apply([], to: signedIn)
+        #expect(signedIn.delivered == delivered)
+
+        let signedOut = FakeNotificationCenter(pending: ["weather_alert", "follow_up_x"], delivered: delivered)
+        await NotificationPlanner.apply([], signedOut: true, to: signedOut)
+        #expect(signedOut.delivered == ["weather_alert", "someone_elses"])
+        #expect(signedOut.pending == ["weather_alert"])
+    }
+
+    // Whose reminders a rebuild makes: nobody's (all go) unless a business
+    // is signed in here; nothing at all while the sign-in is being checked.
+    @Test func aRebuildIsForTheSignedInBusinessOnly() {
+        let business = UserRole.business
+        let signedIn = AppNotifications.operatorID(isChecking: false, isSignedIn: true, userID: "op",
+                                                   role: business, removalPending: false)
+        let checking = AppNotifications.operatorID(isChecking: true, isSignedIn: false, userID: "",
+                                                   role: business, removalPending: false)
+        let signedOut = AppNotifications.operatorID(isChecking: false, isSignedIn: false, userID: "",
+                                                    role: business, removalPending: false)
+        let clientRole = AppNotifications.operatorID(isChecking: false, isSignedIn: true, userID: "op",
+                                                     role: UserRole.client, removalPending: false)
+        let noRole = AppNotifications.operatorID(isChecking: false, isSignedIn: true, userID: "op",
+                                                 role: nil, removalPending: false)
+        let removing = AppNotifications.operatorID(isChecking: false, isSignedIn: true, userID: "op",
+                                                   role: business, removalPending: true)
+        #expect(signedIn == "op")
+        #expect(checking == nil)
+        #expect(signedOut == "")
+        #expect(clientRole == "")
+        #expect(noRole == "")
+        #expect(removing == "")
+    }
+
+    // From the store: this business's quote waiting for an answer and its
+    // overdue invoice; a deleted client and another business's never.
+    @Test func wantedIsThisBusinesssOnlyAndLeavesOutDeletedClients() throws {
+        let container = try ModelContainer(for: Schema(PlowRApp.models),
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true,
+                                                                              cloudKitDatabase: .none))
+        container.mainContext.autosaveEnabled = false   // see ActiveRouteStoreTests.Harness
+        let context = container.mainContext
+        let now = try date(1, hour: 14)
+        func quoted(_ name: String, operatorID: String = "op") -> Client {
+            let client = Client(name: name, phone: "", address: "", operatorID: operatorID)
+            client.lastMessageSentAt = now.addingTimeInterval(-7 * 86_400)
+            context.insert(client)
+            context.insert(Proposal(operatorID: operatorID, client: client))
+            return client
+        }
+        let kept = quoted("Kept")
+        let deleted = quoted("Deleted")
+        let others = quoted("Other", operatorID: "someone else")
+        context.insert(invoice(due: try date(20, month: 11)))
+        context.insert(invoice(due: try date(20, month: 11), operatorID: "someone else"))
+        try context.save()
+        context.delete(deleted)
+
+        let wanted = NotificationPlanner.wanted(operatorID: "op", in: context, now: now, calendar: calendar)
+        let ids = Set(wanted.map(\.identifier))
+        let overdueCount = ids.filter { $0.hasPrefix(NotificationPlanner.overduePrefix) }.count
+        let bodies = Set(wanted.filter { $0.identifier.hasPrefix(NotificationPlanner.overduePrefix) }
+            .map(\.content.body))
+        #expect(ids.contains(FollowUpReminders.prefix + kept.id.uuidString))
+        #expect(!ids.contains(FollowUpReminders.prefix + deleted.id.uuidString))
+        #expect(!ids.contains(FollowUpReminders.prefix + others.id.uuidString))
+        #expect(overdueCount == NotificationPlanner.overdueMorningCount)
+        #expect(bodies == [NotificationService.overdueBody(count: 1)])
+        let none = NotificationPlanner.wanted(operatorID: "", in: context, now: now, calendar: calendar)
+        #expect(none.isEmpty)
+    }
+
     @Test func onlyPlowRsOwnShowInFront() {
         #expect(NotificationTaps.presentation(for: "weather_alert") == [.banner, .list, .sound])
         #expect(NotificationTaps.presentation(for: "overdue_2026-12-02") == [.banner, .list, .sound])
@@ -237,13 +325,46 @@ struct IncomingDestinationsTests {
 
     private func decide(_ destination: AppDestination, age: TimeInterval = 0, role: String = UserRole.business,
                         isChecking: Bool = false, isSignedIn: Bool = true, removalPending: Bool = false,
-                        showsTabs: Bool = true, routeActive: Bool = false,
-                        exists: Bool = true) -> IncomingDestinations.Decision {
+                        showsTabs: Bool = true, routeActive: Bool = false, windowShowing: Bool = false,
+                        exists: Bool = true, pending: IncomingDestinations.Pending? = nil)
+        -> IncomingDestinations.Decision {
         let now = Date()
-        let pending = IncomingDestinations.Pending(destination: destination, receivedAt: now.addingTimeInterval(-age))
+        let pending = pending
+            ?? IncomingDestinations.Pending(destination: destination, receivedAt: now.addingTimeInterval(-age))
         return IncomingDestinations.decide(pending, now: now, role: role, isChecking: isChecking,
                                            isSignedIn: isSignedIn, removalPending: removalPending,
-                                           showsTabs: showsTabs, routeActive: routeActive) { _ in exists }
+                                           showsTabs: showsTabs, routeActive: routeActive,
+                                           windowShowing: windowShowing) { _ in exists }
+    }
+
+    // A visit (or "no longer exists") opened before, or a lead request, is
+    // still up: the next waits for it to close instead of being lost behind
+    // it, then opens; a missing one waits too, and says so then.
+    @Test func aDestinationWaitsWhileAWindowIsUp() {
+        let visit = AppDestination.visit(UUID())
+        #expect(decide(visit, windowShowing: true) == .wait)
+        #expect(decide(visit, windowShowing: true, exists: false) == .wait)
+        #expect(decide(visit, isSignedIn: false, windowShowing: true) == .wait)
+        #expect(decide(visit) == .open(visit))
+    }
+
+    // The same link tapped again is a new arrival, decided afresh: it opens
+    // again (once the first has closed).
+    @Test func theSameLinkTappedAgainOpensAgain() {
+        let destinations = IncomingDestinations()
+        let visit = AppDestination.visit(UUID())
+        destinations.receive(visit)
+        let first = destinations.pending
+        destinations.pending = nil      // opened
+        destinations.receive(visit)
+        let second = destinations.pending
+        #expect(first != nil)
+        #expect(second != nil)
+        #expect(first?.id != second?.id)
+        if let second {
+            #expect(decide(visit, windowShowing: true, pending: second) == .wait)
+            #expect(decide(visit, pending: second) == .open(visit))
+        }
     }
 
     @Test func aMissingVisitOrClientSaysItNoLongerExists() {

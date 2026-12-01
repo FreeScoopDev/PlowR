@@ -226,6 +226,11 @@ struct PlowRApp: App {
             lookUpImportPins()
             if !Self.isRunningUnderTests { AppNotifications.shared.rebuild(for: authManager) }
         }
+        // The launch's sign-in check answered: a launch that ends signed out
+        // (userID never changes then) clears the reminders left from before.
+        .onChange(of: authManager.isChecking) {
+            if !Self.isRunningUnderTests { AppNotifications.shared.rebuild(for: authManager) }
+        }
         .onChange(of: scenePhase) { _, phase in
             // iCloud may have deleted or reordered the route while the app was away.
             if phase == .active {

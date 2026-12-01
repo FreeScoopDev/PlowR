@@ -27,10 +27,12 @@ nonisolated enum AppDestination: Equatable, Sendable {
 }
 
 /// A destination, kept until it can be opened: at launch the sign-in check
-/// answers after the tap arrives, and a route in progress isn't covered or
+/// answers after the tap arrives, a route in progress isn't covered or
 /// navigated under (it opens when the route screen closes, if it's still
-/// under an hour old). Decided by `decide` whenever what it depends on
-/// changes (ContentView).
+/// under an hour old), and one waits while a window of PlowR's own is up
+/// (a visit opened before, a lead request). Decided by `decide` whenever
+/// what it depends on changes (ContentView). A visit, and a "no longer
+/// exists", show in `DestinationWindow`, over any sheet already open.
 @MainActor
 @Observable
 final class IncomingDestinations {
@@ -49,7 +51,6 @@ final class IncomingDestinations {
 
     /// What MainTabView opens, set from ContentView once decided.
     var clientToOpen: Client?
-    var visitToOpen: ScheduledVisit?
     /// Show the Documents tab's Overdue filter (cleared once shown).
     var showOverdue = false
 
@@ -77,7 +78,8 @@ final class IncomingDestinations {
     }
 
     enum Decision: Equatable {
-        /// Not yet: the sign-in is being checked, setup is up, or a route is running.
+        /// Not yet: the sign-in is being checked, setup is up, a route is
+        /// running, or one of PlowR's own windows is up.
         case wait
         /// Nothing to open (and nothing to say): it goes.
         case drop
@@ -88,10 +90,13 @@ final class IncomingDestinations {
     }
 
     /// What to do with `pending` now. `exists` says whether a client or
-    /// visit is the signed-in business's and still on file.
+    /// visit is the signed-in business's and still on file. `windowShowing`:
+    /// `DestinationWindow` or `LeadRequestWindow` is up; what's decided now
+    /// could only show behind it, so it waits for it to close.
     static func decide(_ pending: Pending, now: Date, role: String, isChecking: Bool, isSignedIn: Bool,
-                       removalPending: Bool, showsTabs: Bool, routeActive: Bool,
+                       removalPending: Bool, showsTabs: Bool, routeActive: Bool, windowShowing: Bool,
                        exists: (AppDestination) -> Bool) -> Decision {
+        if windowShowing { return .wait }
         let destination = pending.destination
         // A visit link that can't open here says so; a tap on a reminder
         // that can't just opens the app.
