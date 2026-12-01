@@ -42,7 +42,7 @@ final class CloudImportWatch {
                 MainActorNotice.run { self.record(finished) }
             } else if let started = SyncEvent.exportStart(event) {
                 // Delete Everything's wait needs to know an upload is running.
-                MainActorNotice.run { self.health.exportStarted(id: started.id, at: started.at) }
+                MainActorNotice.run { self.record(exportStarted: started.id, at: started.at) }
             }
         }
     }
@@ -51,6 +51,12 @@ final class CloudImportWatch {
     /// (a started one has none yet).
     nonisolated static func endsImport(isImport: Bool, endDate: Date?) -> Bool {
         isImport && endDate != nil
+    }
+
+    /// An upload has started (SyncEvent.exportStart): on to SyncHealth, so
+    /// Delete Everything's wait knows one is running.
+    func record(exportStarted id: UUID, at: Date) {
+        health.exportStarted(id: id, at: at)
     }
 
     func record(importEnded ended: Bool) {

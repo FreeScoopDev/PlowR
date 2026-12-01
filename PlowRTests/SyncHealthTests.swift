@@ -295,7 +295,7 @@ struct SyncHealthTests {
     }
 
     func wait(_ clock: Clock, accountKnown: Bool = true) -> ICloudDeleteWait {
-        ICloudDeleteWait(uploads: { clock.uploads }, accountKnown: accountKnown, now: { clock.now }, sleep: { seconds in
+        ICloudDeleteWait(uploads: { clock.uploads }, account: accountKnown ? .available : .couldNotDetermine, now: { clock.now }, sleep: { seconds in
             clock.now += seconds
             clock.slept += seconds
             let due = clock.at.filter { $0.0 <= clock.slept }
@@ -383,10 +383,36 @@ struct SyncHealthTests {
         #expect(h.health.uploads.inProgress.isEmpty)
         #expect(h.health.uploads.ended == [ended])
         // A start notice arriving after its end doesn't count as running.
-        h.health.exportStarted(id: id, at: Self.saved)
+        let late = UUID()
+        var endedFirst = Self.upload(0, 3)
+        endedFirst.id = late
+        h.health.record(endedFirst)
+        h.health.exportStarted(id: late, at: Self.saved)
         #expect(h.health.uploads.inProgress.isEmpty)
         h.health.forget()
         #expect(h.health.uploads == SyncHealth.Uploads())
+    }
+
+    /// Ended uploads are kept only until their start arrives, and only the
+    /// newest `endedLimit` of them: the oldest go first.
+    @Test func endedUploadsAreKeptOnlyForPairing() throws {
+        let h = try Health()
+        let ids = (0...SyncHealth.endedLimit).map { _ in UUID() }
+        for id in ids {
+            var ended = Self.upload(0, 2)
+            ended.id = id
+            h.health.record(ended)
+        }
+        // The oldest was dropped: its late start now counts as running.
+        h.health.exportStarted(id: ids[0], at: Self.saved)
+        #expect(h.health.uploads.inProgress == [Self.saved])
+        // The newest is still kept: its late start doesn't.
+        let last = try #require(ids.last)
+        h.health.exportStarted(id: last, at: Self.saved)
+        #expect(h.health.uploads.inProgress == [Self.saved])
+        // Once paired, it's dropped: a second start would be a new one.
+        h.health.exportStarted(id: last, at: Self.saved.addingTimeInterval(5))
+        #expect(h.health.uploads.inProgress.count == 2)
     }
 
     @Test func noWaitWithSyncOffOrNoICloudDatabase() {
@@ -433,12 +459,21 @@ struct SyncHealthTests {
     }
 
     /// An empty store isn't "nothing to delete" while iCloud's data may
-    /// not have arrived: iCloud available and no import worked yet.
-    @Test func anEmptyStoreBeforeTheFirstImportIsNotNothingToDelete() {
-        #expect(ICloudDeleteWait.notArrivedYet(hasRecords: false, accountKnown: true, importSucceeded: false))
-        #expect(!ICloudDeleteWait.notArrivedYet(hasRecords: false, accountKnown: true, importSucceeded: true))
-        #expect(!ICloudDeleteWait.notArrivedYet(hasRecords: true, accountKnown: true, importSucceeded: false))
-        #expect(!ICloudDeleteWait.notArrivedYet(hasRecords: false, accountKnown: false, importSucceeded: false))
+    /// not have arrived: no import worked yet, and iCloud available or
+    /// unable to say. Only no account or a restricted one (or the
+    /// database never opened) means iCloud is definitely not in use.
+    @Test(arguments: [ICloudStatus.State.checking, .available, .noAccount, .restricted,
+                      .temporarilyUnavailable, .couldNotDetermine, .localOnly])
+    func anEmptyStoreBeforeTheFirstImportIsNotNothingToDelete(account: ICloudStatus.State) {
+        let iCloudMayHoldData = ![ICloudStatus.State.noAccount, .restricted, .localOnly].contains(account)
+        for hasRecords in [false, true] {
+            for importSucceeded in [false, true] {
+                let expected = iCloudMayHoldData && !hasRecords && !importSucceeded
+                #expect(ICloudDeleteWait.notArrivedYet(account: account, hasRecords: hasRecords,
+                                                       importSucceeded: importSucceeded) == expected,
+                        "\(account) records \(hasRecords) import \(importSucceeded)")
+            }
+        }
         #expect(!ICloudDeleteWait.Outcome.notArrived.unconfirmed)
     }
 

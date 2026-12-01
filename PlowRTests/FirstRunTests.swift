@@ -299,6 +299,25 @@ struct CloudImportWaitTests {
         #expect(watch.importSucceeded)
     }
 
+    /// An upload's start notice goes on to SyncHealth, so Delete
+    /// Everything's wait sees it running until its end arrives.
+    @Test func anUploadsStartGoesOnToSyncHealth() throws {
+        let suite = "CloudImportWatch-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let health = SyncHealth(defaults: defaults)
+        let watch = CloudImportWatch(health: health)
+        let id = UUID()
+        let started = Date(timeIntervalSince1970: 1_000)
+        watch.record(exportStarted: id, at: started)
+        #expect(health.uploads.inProgress == [started])
+        var ended = SyncEvent(kind: .exporting, started: started, ended: started.addingTimeInterval(2), succeeded: true)
+        ended.id = id
+        watch.record(ended)
+        #expect(health.uploads.inProgress.isEmpty)
+        #expect(health.uploads.ended == [ended])
+    }
+
     /// A wait finished for one business doesn't count for the next, in
     /// either order of reset and finish.
     @Test func aNewBusinessWaitsAfresh() async {

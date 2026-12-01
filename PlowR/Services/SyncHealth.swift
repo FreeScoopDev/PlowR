@@ -177,9 +177,12 @@ final class SyncHealth {
 
     @ObservationIgnored private var recentExports: [SyncEvent] = []
     @ObservationIgnored private var exportsInProgress: [UUID: Date] = [:]
-    /// Uploads that have ended, so a start notice that arrives after its
-    /// end (the two reach the main actor separately) doesn't count as running.
-    @ObservationIgnored private var endedExportIDs: Set<UUID> = []
+    /// Uploads that have ended before their start notice was seen, so a
+    /// start that arrives after its end (the two reach the main actor
+    /// separately) doesn't count as running. Only what pairing needs: an ID
+    /// goes once its start arrives, and the oldest go past `endedLimit`.
+    @ObservationIgnored private var endedExportIDs: [UUID] = []
+    static let endedLimit = 20
 
     var uploads: Uploads {
         Uploads(ended: recentExports, inProgress: exportsInProgress.values.sorted())
@@ -187,7 +190,10 @@ final class SyncHealth {
 
     /// An upload has started (SyncEvent.exportStart).
     func exportStarted(id: UUID, at: Date) {
-        guard !endedExportIDs.contains(id) else { return }
+        if let index = endedExportIDs.firstIndex(of: id) {
+            endedExportIDs.remove(at: index)   // both seen: nothing left to pair
+            return
+        }
         exportsInProgress[id] = at
     }
 
@@ -213,9 +219,12 @@ final class SyncHealth {
             latestExport = event
             recentExports.append(event)
             if recentExports.count > Self.recentLimit { recentExports.removeFirst(recentExports.count - Self.recentLimit) }
-            if let id = event.id {
-                exportsInProgress[id] = nil
-                endedExportIDs.insert(id)
+            if let id = event.id, exportsInProgress.removeValue(forKey: id) == nil {
+                // Ended before its start was seen: keep it for the start.
+                endedExportIDs.append(id)
+                if endedExportIDs.count > Self.endedLimit {
+                    endedExportIDs.removeFirst(endedExportIDs.count - Self.endedLimit)
+                }
             }
         }
         if event.succeeded {

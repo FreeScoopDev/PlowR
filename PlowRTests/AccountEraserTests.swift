@@ -433,7 +433,7 @@ struct AccountEraserTests {
         let account = try Account()
         defer { account.removeFiles() }
         var slept = false
-        let wait = ICloudDeleteWait(uploads: { SyncHealth.Uploads() }, accountKnown: false,
+        let wait = ICloudDeleteWait(uploads: { SyncHealth.Uploads() }, account: .couldNotDetermine,
                                     importSucceeded: { false }, sleep: { _ in slept = true })
         var shown = false
         let (erased, iCloud) = await account.eraser().eraseAllWaitingForICloud(wait) { shown = true }
@@ -442,6 +442,31 @@ struct AccountEraserTests {
         #expect(!shown && !slept)
         #expect(erased.failures.isEmpty)
         for model in PlowRApp.models { #expect(try count(model, in: account.context) == 0, "\(model)") }
+    }
+
+    // iCloud can't say about the account, the store is empty and no import
+    // has worked: nothing is deleted and the user stays signed in, as with
+    // the account available.
+    @Test(arguments: [ICloudStatus.State.checking, .temporarilyUnavailable, .couldNotDetermine])
+    func deleteEverythingWithAnUnknownAccountBeforeICloudsDataArrivedDeletesNothing(
+        account state: ICloudStatus.State) async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        let empty = try ModelContainer(for: Schema(PlowRApp.models),
+                                       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        empty.mainContext.autosaveEnabled = false   // see ActiveRouteStoreTests.Harness
+        var eraser = account.eraser()
+        eraser.context = empty.mainContext
+        let wait = ICloudDeleteWait(uploads: { SyncHealth.Uploads() }, account: state,
+                                    importSucceeded: { false }, sleep: { _ in })
+        var shown = false
+        let (erased, iCloud) = await eraser.eraseAllWaitingForICloud(wait) { shown = true }
+        #expect(iCloud == .notArrived)
+        #expect(!iCloud.unconfirmed)
+        #expect(!shown)
+        #expect(erased.failures.isEmpty)
+        #expect(!account.widgetCleared && !account.importPinsStopped)   // nothing ran
+        #expect(account.defaults.object(forKey: "userRole") != nil)
     }
 
     // Sync off, or no iCloud database: no wait, no waiting screen.

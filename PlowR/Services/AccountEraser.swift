@@ -170,12 +170,13 @@ struct AccountEraser {
     /// (ICloudDeleteWait). The preferences step and the sign-out are left
     /// to `finishErase`, so whatever iCloud answered can be said first.
     ///
-    /// With iCloud available, an empty store before this device's first
-    /// import has worked deletes nothing at all (`.notArrived`): the data
+    /// Unless iCloud is definitely not in use (no wait), an empty store
+    /// before this device's first import has worked deletes nothing at all
+    /// (`.notArrived`), whatever iCloud says about the account: the data
     /// may be in iCloud and not here yet.
     func eraseAllWaitingForICloud(_ wait: ICloudDeleteWait?,
                                   waiting: () -> Void = {}) async -> (erased: Erased, iCloud: ICloudDeleteWait.Outcome) {
-        if let wait, ICloudDeleteWait.notArrivedYet(hasRecords: hasRecords(), accountKnown: wait.accountKnown,
+        if let wait, ICloudDeleteWait.notArrivedYet(account: wait.account, hasRecords: hasRecords(),
                                                      importSucceeded: wait.importSucceeded()) {
             return (Erased(failures: [], savedAt: nil, hadRecords: false), .notArrived)
         }
@@ -389,8 +390,11 @@ struct ICloudDeleteWait {
 
     /// This launch's uploads (SyncHealth.uploads).
     var uploads: () -> SyncHealth.Uploads
+    /// The iCloud account's state when Delete Everything was chosen
+    /// (ICloudStatus): available, or one of `unknownAccountStates`.
+    var account: ICloudStatus.State = .available
     /// False when iCloud couldn't say whether the account is signed in.
-    var accountKnown = true
+    var accountKnown: Bool { !Self.unknownAccountStates.contains(account) }
     /// Whether an import from iCloud has worked on this device since launch
     /// (CloudImportWatch.importSucceeded).
     var importSucceeded: () -> Bool = { true }
@@ -422,10 +426,10 @@ struct ICloudDeleteWait {
                        importSucceeded: @escaping () -> Bool) -> ICloudDeleteWait? {
         let state = iCloud.state
         if applies(databaseOpened: databaseOpened, syncOff: syncOff, account: state) {
-            return ICloudDeleteWait(uploads: { health.uploads }, importSucceeded: importSucceeded)
+            return ICloudDeleteWait(uploads: { health.uploads }, account: state, importSucceeded: importSucceeded)
         }
         guard databaseOpened, !syncOff, unknownAccountStates.contains(state) else { return nil }
-        return ICloudDeleteWait(uploads: { health.uploads }, accountKnown: false, importSucceeded: importSucceeded)
+        return ICloudDeleteWait(uploads: { health.uploads }, account: state, importSucceeded: importSucceeded)
     }
 
     /// The one rule for "confirmed". `lastSave` is when the last deletion
@@ -441,11 +445,16 @@ struct ICloudDeleteWait {
         return .waiting
     }
 
-    /// Whether Delete Everything must not run: iCloud available, this
-    /// device's store empty, and no import from iCloud has worked on it yet,
-    /// so the user's data may be in iCloud and not here.
-    nonisolated static func notArrivedYet(hasRecords: Bool, accountKnown: Bool, importSucceeded: Bool) -> Bool {
-        accountKnown && !importSucceeded && !hasRecords
+    /// Whether Delete Everything must not run: this device's store empty,
+    /// and no import from iCloud has worked on it yet, so the user's data
+    /// may be in iCloud and not here. That holds whether the account is
+    /// available or iCloud can't say (`unknownAccountStates`); only with no
+    /// account or a restricted one (or sync off, no iCloud database: no
+    /// wait at all) is iCloud definitely not in use, and the empty store
+    /// really is nothing to delete.
+    nonisolated static func notArrivedYet(account: ICloudStatus.State, hasRecords: Bool, importSucceeded: Bool) -> Bool {
+        let iCloudMayHoldData = account == .available || unknownAccountStates.contains(account)
+        return iCloudMayHoldData && !importSucceeded && !hasRecords
     }
 
     /// Waits for an upload that started at or after `lastSave` to end
@@ -469,5 +478,5 @@ struct ICloudDeleteWait {
 
     /// What Settings says when the store is empty before iCloud's data has
     /// arrived (`.notArrived`). Nothing was deleted, and the user stays signed in.
-    static let notArrivedMessage = "Your PlowR data in iCloud hasn't arrived on this device yet, so it can't be deleted from here now. Nothing was deleted. Try again in a few minutes with a signal, or use Delete Everything on another device."
+    static let notArrivedMessage = "Your PlowR data in iCloud hasn't arrived on this device yet, so it can't be deleted from here now. Nothing was deleted. Try again in a few minutes with a signal, or use Delete Everything on another device. To take PlowR's data off this device now, use Remove from This Device; Delete Everything will work here once your iCloud data has arrived."
 }
