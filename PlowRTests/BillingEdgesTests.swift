@@ -186,11 +186,28 @@ struct BillingEdgesTests {
         #expect(edits.unreadableFields.isEmpty)
         edits.apply(to: doc)
         #expect(doc.sortedLineItems[0].lineTotal == 125.5)
-        // Emptied: what was saved stays.
+        // Emptied: $0, as the Discount field reads empty (it shows "0.00").
         var emptied = DocumentEdits(editing: doc, termsDays: 30, client: h.client)
         emptied.lineTexts[lineID(doc, 0)] = ""
         emptied.apply(to: doc)
-        #expect(doc.sortedLineItems[0].lineTotal == 125.5)
+        #expect(doc.sortedLineItems[0].lineTotal == 0)
+    }
+
+    // A $150 line cleared to comp it: $0 on the Total row while typing, and saved.
+    @Test func anEmptiedLineAmountIsZeroOnScreenAndSaved() throws {
+        let h = try Harness(stopCount: 0)
+        let doc = document(h, lines: [150, 50], discount: 0, percent: 0)
+        var edits = DocumentEdits(editing: doc, termsDays: 30, client: h.client)
+        edits.lineTexts[lineID(doc, 0)] = "  "
+        #expect(edits.unreadableFields.isEmpty)
+        #expect(edits.typedLineAmount(lineID(doc, 0)) == 0)
+        #expect(edits.subtotal(of: doc) == 50)
+        let onScreen = edits.total(of: doc)
+        #expect(onScreen == 50)
+        edits.apply(to: doc)
+        #expect(doc.sortedLineItems[0].lineTotal == 0)
+        #expect(doc.subtotal == 50)
+        #expect(doc.total == onScreen)
     }
 
     // MARK: Bill Unbilled Work

@@ -64,11 +64,12 @@ nonisolated struct DocumentEdits {
         InvoiceLines.roundedToCent(amounts.reduce(0) { $0 + InvoiceLines.roundedToCent($1) })
     }
 
-    /// The amount typed for line `id`, or nil if its field is as it opened,
-    /// empty or can't be read (the stored amount stays).
+    /// The amount typed for line `id`, or nil if its field is as it opened
+    /// or can't be read (the stored amount stays). Emptied, it's $0, as the
+    /// Discount field reads empty and as its "0.00" placeholder shows: a
+    /// line cleared to comp it isn't billed at its old amount.
     func typedLineAmount(_ id: String) -> Double? {
-        guard let text = lineTexts[id], text != openedLineTexts[id], !lineUnreadable(id),
-              !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        guard let text = lineTexts[id], text != openedLineTexts[id], !lineUnreadable(id) else { return nil }
         return InvoiceLines.lineAmount(InvoiceLines.price(typed: text, default: 0))
     }
 

@@ -71,15 +71,49 @@ enum ContractInstallments {
 
     /// The payments whose date has come and whose invoice hasn't been made:
     /// signed, the client still on file, and (cancelled) only those dated
-    /// up to the day it was.
+    /// up to the day it was. A payment an invoice that isn't void bills
+    /// counts as made, whatever `installmentsMade` says: two devices can
+    /// each make its draft, and one deleted before the other's synced gives
+    /// the payment back (InvoiceRecords.givePaymentBack) while the other
+    /// still bills it.
     static func due(_ contract: Contract, now: Date, calendar: Calendar = .current) -> [Installment] {
+        let live = liveBilled(contract)
+        return dueByDate(contract, now: now, calendar: calendar).filter { installment in
+            !contract.installmentsMade.contains(installment.index) && !live.contains(installment.index)
+        }
+    }
+
+    /// The payments whose date has come, made or not: signed, the client
+    /// still on file, and (cancelled) only those dated up to the day it was.
+    private static func dueByDate(_ contract: Contract, now: Date, calendar: Calendar) -> [Installment] {
         guard contract.signedAt != nil, contract.client != nil else { return [] }
         let today = calendar.startOfDay(for: now)
         let cancelled = contract.cancelledAt.map { calendar.startOfDay(for: $0) }
         return schedule(of: contract, calendar: calendar).filter { installment in
-            installment.date <= today && !contract.installmentsMade.contains(installment.index)
-                && (cancelled.map { installment.date <= $0 } ?? true)
+            installment.date <= today && (cancelled.map { installment.date <= $0 } ?? true)
         }
+    }
+
+    /// Payments whose invoice was made and is gone with none that isn't
+    /// void billing them: deleted before deleting gave a payment back, so
+    /// the contract's page says "Invoice deleted". Not made due by
+    /// themselves: iCloud can bring the contract before its invoice, and
+    /// that would bill the payment twice. The page offers to make the
+    /// invoice again, after asking (`makeInvoiceAgain`).
+    static func deletedInvoices(_ contract: Contract, now: Date, calendar: Calendar = .current) -> [Installment] {
+        let live = liveBilled(contract)
+        return dueByDate(contract, now: now, calendar: calendar).filter { installment in
+            contract.installmentsMade.contains(installment.index) && !live.contains(installment.index)
+        }
+    }
+
+    /// The payment numbers an invoice that isn't void bills (isLiveBilling,
+    /// the check a void and a delete make before giving a payment back).
+    private static func liveBilled(_ contract: Contract) -> Set<Int> {
+        guard let context = contract.modelContext else { return [] }
+        let id = contract.id.uuidString
+        let invoices = (try? context.fetch(FetchDescriptor<Proposal>(predicate: #Predicate { $0.contractID == id }))) ?? []
+        return Set(invoices.filter { isLiveBilling($0) }.map(\.installmentIndex))
     }
 
     /// What `due` comes to, to the cent, with the tax each invoice will add
@@ -101,11 +135,29 @@ enum ContractInstallments {
 
     /// Makes the draft invoice for `installment` (Make Invoice). Its due date
     /// is set when it's sent (DocumentSent.markSent), counted from then: it
-    /// may wait a while as a draft.
+    /// may wait a while as a draft. Nil, making nothing, once made, or while
+    /// an invoice that isn't void bills it.
     @discardableResult
     static func makeInvoice(for installment: Installment, of contract: Contract, in context: ModelContext,
                             now: Date = .now, calendar: Calendar = .current) -> Proposal? {
-        guard let client = contract.client, !contract.installmentsMade.contains(installment.index) else { return nil }
+        guard !contract.installmentsMade.contains(installment.index) else { return nil }
+        return make(installment, of: contract, in: context, now: now, calendar: calendar)
+    }
+
+    /// Makes again the invoice of a payment whose invoice was deleted
+    /// (`deletedInvoices`; the contract page's Make Invoice on "Invoice
+    /// deleted", after asking). Nil, making nothing, unless it's one of
+    /// those: never while an invoice that isn't void bills it.
+    @discardableResult
+    static func makeInvoiceAgain(for installment: Installment, of contract: Contract, in context: ModelContext,
+                                 now: Date = .now, calendar: Calendar = .current) -> Proposal? {
+        guard deletedInvoices(contract, now: now, calendar: calendar).contains(installment) else { return nil }
+        return make(installment, of: contract, in: context, now: now, calendar: calendar)
+    }
+
+    private static func make(_ installment: Installment, of contract: Contract, in context: ModelContext,
+                             now: Date, calendar: Calendar) -> Proposal? {
+        guard let client = contract.client, !liveBilled(contract).contains(installment.index) else { return nil }
         let item = ProposalLineItem(serviceName: title(of: installment, in: contract, calendar: calendar), zoneLabel: "",
                                     quantity: 1, unitType: "flat", unitPrice: installment.amount, sortOrder: 0, itemNotes: "")
         item.lineTotal = installment.amount
@@ -120,7 +172,7 @@ enum ContractInstallments {
         invoice.invoiceDueDate = nil
         invoice.contractID = contract.id.uuidString
         invoice.installmentIndex = installment.index
-        contract.installmentsMade.append(installment.index)
+        if !contract.installmentsMade.contains(installment.index) { contract.installmentsMade.append(installment.index) }
         try? context.save()
         return invoice
     }
@@ -147,6 +199,29 @@ enum ContractInstallments {
             let newest = { (all: [Proposal]) in all.max { $0.createdAt < $1.createdAt } }
             return (installment, newest(theirs.filter { $0.voidedAt == nil }) ?? newest(theirs))
         }
+    }
+
+    /// What a payment's row on the contract's page shows.
+    enum Row: Equatable {
+        /// Its invoice, to open.
+        case invoice(Proposal)
+        /// Due: Make Invoice. `voided`: its invoice was voided, due again.
+        case makeInvoice(voided: Proposal?)
+        /// Its invoice was deleted (`deletedInvoices`): Make Invoice, after asking.
+        case makeAgain
+        /// Still to come, or not to be billed: its date and a note.
+        case plain
+    }
+
+    /// The row for a ledger entry, given what's `due` and what's
+    /// `deletedInvoices`: a void invoice of a payment due again offers Make
+    /// Invoice instead of opening it.
+    static func row(for entry: (installment: Installment, invoice: Proposal?),
+                    due: [Installment], deleted: [Installment]) -> Row {
+        let isDue = due.contains(entry.installment)
+        if let invoice = entry.invoice, invoice.voidedAt == nil || !isDue { return .invoice(invoice) }
+        if isDue { return .makeInvoice(voided: entry.invoice) }
+        return deleted.contains(entry.installment) ? .makeAgain : .plain
     }
 
     /// Whether another live invoice bills the same contract payment. Two

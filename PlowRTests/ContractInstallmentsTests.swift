@@ -305,11 +305,111 @@ struct ContractInstallmentsTests {
         let first = try firstPayment(h, season)
         first.invoiceSentAt = date(2026, 11, 15, 9)
         InvoiceRecords.void(first, note: "Wrong amount", now: h.clock, in: h.context)
-        let entry = ContractInstallments.ledger(of: season, in: h.context, calendar: calendar).first
-        #expect(entry?.invoice?.id == first.id)
-        #expect(entry?.invoice?.voidedAt != nil)
+        let entry = try #require(ContractInstallments.ledger(of: season, in: h.context, calendar: calendar).first)
+        #expect(entry.invoice?.id == first.id)
+        #expect(entry.invoice?.voidedAt != nil)
         let due = ContractInstallments.due(season, now: date(2026, 11, 16), calendar: calendar)
         #expect(due.map(\.index) == [1])
+        // The row the page draws: Make Invoice, naming the void one, not a link to it.
+        let deleted = ContractInstallments.deletedInvoices(season, now: date(2026, 11, 16), calendar: calendar)
+        let row = ContractInstallments.row(for: entry, due: due, deleted: deleted)
+        #expect(row == .makeInvoice(voided: first))
+    }
+
+    // The page's rows: a live invoice opens; a payment to come is plain; a
+    // void invoice of a payment not due (another copy bills it) still opens.
+    @Test func eachPaymentRowShowsWhatThePageDoes() throws {
+        let h = try Harness(stopCount: 0)
+        let season = contract(h, .season, price: 900, installments: 3, from: date(2026, 11, 15), to: date(2027, 4, 15))
+        let first = try firstPayment(h, season)
+        let now = date(2026, 11, 16)
+        let ledger = ContractInstallments.ledger(of: season, in: h.context, calendar: calendar)
+        let due = ContractInstallments.due(season, now: now, calendar: calendar)
+        let deleted = ContractInstallments.deletedInvoices(season, now: now, calendar: calendar)
+        #expect(ContractInstallments.row(for: ledger[0], due: due, deleted: deleted) == .invoice(first))
+        #expect(ContractInstallments.row(for: ledger[1], due: due, deleted: deleted) == .plain)
+        let voidEntry = (installment: ledger[0].installment, invoice: Optional(first))
+        first.voidedAt = now
+        #expect(ContractInstallments.row(for: voidEntry, due: [], deleted: []) == .invoice(first))
+    }
+
+    // MARK: A live invoice keeps its payment made
+
+    // Two devices each made payment 1's draft; A deleted its copy before B's
+    // synced, so installmentsMade lost the payment. B's copy still bills it:
+    // not due, and Make Invoice makes nothing. Once only void ones are left, due.
+    @Test func aLiveInvoiceKeepsItsPaymentMadeWhateverInstallmentsMadeSays() throws {
+        let h = try Harness(stopCount: 0)
+        let season = contract(h, .season, price: 900, installments: 3, from: date(2026, 11, 15), to: date(2027, 4, 15))
+        let first = try firstPayment(h, season)
+        season.installmentsMade = []
+        try h.context.save()
+        let now = date(2026, 11, 16)
+        let notDue = ContractInstallments.due(season, now: now, calendar: calendar)
+        #expect(notDue.isEmpty)
+        let payment = ContractInstallments.schedule(of: season, calendar: calendar)[0]
+        let made = ContractInstallments.makeInvoice(for: payment, of: season, in: h.context, now: now, calendar: calendar)
+        #expect(made == nil)
+        let all = try h.context.fetch(FetchDescriptor<Proposal>())
+        #expect(all.count == 1)
+        #expect(ContractInstallments.makeAllDue(operatorID: "op", in: h.context, now: now).isEmpty)
+        first.voidedAt = now
+        let dueAgain = ContractInstallments.due(season, now: now, calendar: calendar)
+        #expect(dueAgain.map(\.index) == [1])
+    }
+
+    // MARK: "Invoice deleted" from before deleting gave payments back
+
+    // Payment made, its invoice deleted with nothing giving it back: not due
+    // by itself (iCloud may bring the contract before its invoice), but the
+    // page offers to make it again, and that makes one only while no live
+    // invoice bills it.
+    @Test func aDeletedInvoiceCanBeMadeAgainOnlyWithNoLiveOne() throws {
+        let h = try Harness(stopCount: 0)
+        let season = contract(h, .season, price: 900, installments: 3, from: date(2026, 11, 15), to: date(2027, 4, 15))
+        let first = try firstPayment(h, season)
+        let now = date(2026, 11, 16)
+        let payment = ContractInstallments.schedule(of: season, calendar: calendar)[0]
+        // While it exists: nothing to make again.
+        #expect(ContractInstallments.deletedInvoices(season, now: now, calendar: calendar).isEmpty)
+        #expect(ContractInstallments.makeInvoiceAgain(for: payment, of: season, in: h.context, now: now,
+                                                      calendar: calendar) == nil)
+        h.context.delete(first)                                  // as deleting did before this fix
+        try h.context.save()
+        #expect(season.installmentsMade == [1])
+        #expect(ContractInstallments.due(season, now: now, calendar: calendar).isEmpty)
+        let deleted = ContractInstallments.deletedInvoices(season, now: now, calendar: calendar)
+        #expect(deleted.map(\.index) == [1])
+        let entry = try #require(ContractInstallments.ledger(of: season, in: h.context, calendar: calendar).first)
+        #expect(ContractInstallments.row(for: entry, due: [], deleted: deleted) == .makeAgain)
+        // Made again once, then nothing more.
+        let again = try #require(ContractInstallments.makeInvoiceAgain(for: payment, of: season, in: h.context,
+                                                                       now: now, calendar: calendar))
+        #expect(again.installmentIndex == 1)
+        #expect(season.installmentsMade == [1])
+        #expect(ContractInstallments.deletedInvoices(season, now: now, calendar: calendar).isEmpty)
+        #expect(ContractInstallments.makeInvoiceAgain(for: payment, of: season, in: h.context, now: now,
+                                                      calendar: calendar) == nil)
+        let all = try h.context.fetch(FetchDescriptor<Proposal>())
+        #expect(all.count == 1)
+    }
+
+    // A copy from another device arrives and bills it: nothing to make again.
+    @Test func aDeletedInvoiceIsntMadeAgainWhileACopyBillsIt() throws {
+        let h = try Harness(stopCount: 0)
+        let season = contract(h, .season, price: 900, installments: 3, from: date(2026, 11, 15), to: date(2027, 4, 15))
+        let first = try firstPayment(h, season)
+        let copy = secondCopy(of: first, h, at: date(2026, 11, 15, 9))
+        copy.invoiceSentAt = date(2026, 11, 15, 10)
+        h.context.delete(first)
+        try h.context.save()
+        let now = date(2026, 11, 16)
+        let payment = ContractInstallments.schedule(of: season, calendar: calendar)[0]
+        #expect(ContractInstallments.deletedInvoices(season, now: now, calendar: calendar).isEmpty)
+        #expect(ContractInstallments.makeInvoiceAgain(for: payment, of: season, in: h.context, now: now,
+                                                      calendar: calendar) == nil)
+        let all = try h.context.fetch(FetchDescriptor<Proposal>())
+        #expect(all.count == 1)
     }
 
     // A void invoice and a live one: the live one, though the void is newer.
