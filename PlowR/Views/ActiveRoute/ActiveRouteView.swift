@@ -38,6 +38,10 @@ struct ActiveRouteView: View {
     @State private var weatherPlace: WeatherPlace?
     /// The weather is the stops', fetched without GPS: a GPS fix replaces it.
     @State private var weatherFromStops = false
+    /// When a GPS fix last asked for weather: a failed ask isn't repeated by
+    /// the next fixes for 5 minutes (WeatherRules.mayAskAgain), even for a
+    /// new place down the road.
+    @State private var gpsWeatherAskedAt: Date?
     @State private var etaMinutes: Int? = nil
     /// When and from where "min away" was last asked for (ETARefresh).
     @State private var etaAskedAt: Date?
@@ -431,8 +435,10 @@ struct ActiveRouteView: View {
             guard let loc else { return }
             refreshETAIfDue(from: loc)
             // GPS weather wins over the stops' (location switched back on).
-            if weatherPlace == nil || weatherFromStops {
+            if weatherPlace == nil || weatherFromStops,
+               WeatherRules.mayAskAgain(lastAsked: gpsWeatherAskedAt, now: Date()) {
                 let place = WeatherPlace(loc.coordinate)
+                gpsWeatherAskedAt = Date()
                 Task {
                     let report = await WeatherStore.shared.weather(for: place)
                     if weatherPlace == nil || (weatherFromStops && report != nil) {

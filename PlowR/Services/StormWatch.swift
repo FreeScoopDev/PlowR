@@ -100,6 +100,19 @@ enum StormWatch {
         return nil
     }
 
+    /// The storm for `owner`'s business, from every record (filtered here to
+    /// its active clients). The one place Home's storm card, Get Started's
+    /// alert and the background refresh's alert all work it out.
+    static func storm(in days: [DayForecast], owner: String, clients: [Client], contracts: [Contract],
+                      services: [ServiceItem], checks: [TriggerCheck], now: Date = .now,
+                      calendar: Calendar = .current) -> Storm? {
+        let active = clients.filter { $0.operatorID == owner && $0.isActive }
+        return storm(in: days, book: Book(contracts: contracts, services: services,
+                                          activeClientIDs: Set(active.map(\.id.uuidString)),
+                                          operatorID: owner, checks: checks),
+                     now: now, calendar: calendar)
+    }
+
     /// Whether the business offers an active snow service.
     static func offersSnow(_ services: [ServiceItem], operatorID: String) -> Bool {
         services.contains { $0.operatorID == operatorID && $0.isActive && $0.category == ServiceCatalog.snowKey }

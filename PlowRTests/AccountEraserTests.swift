@@ -532,7 +532,7 @@ struct AccountEraserTests {
         let report = WeatherStoreTests.report()
         let store = WeatherStore(fetcher: { _ in report }, fileURL: file)
         let place = WeatherPlace(latitude: 43.1, longitude: -72.4)
-        store.serviceArea = place
+        store.setServiceArea(place, owner: "op")
         await store.refresh(place)
         #expect(account.exists(file), "the store wrote no file, so this checks nothing")
         var eraser = account.eraser()

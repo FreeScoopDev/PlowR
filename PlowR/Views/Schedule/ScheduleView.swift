@@ -208,9 +208,10 @@ struct ScheduleView: View {
         // The service area's weather (WeatherStore), as on Home: the
         // Schedule no longer fetches its own, or asks for location.
         let store = WeatherStore.shared
-        if let status = store.status(for: store.serviceArea) {
+        let area = store.serviceArea(for: authManager.userID)
+        if let status = store.status(for: area) {
             Section {
-                WeatherBannerRow(status: status, freshness: store.freshnessText(for: store.serviceArea)) {
+                WeatherBannerRow(status: status, freshness: store.freshnessText(for: area)) {
                     Task { await WeatherRefresh.shared.refreshServiceArea(force: true) }
                 }
                 .listRowBackground(Color.clear)

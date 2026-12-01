@@ -28,7 +28,9 @@ struct DashboardView: View {
     @State private var overpaidInvoice: Proposal?
     /// The service area's weather (WeatherStore, kept up by WeatherRefresh).
     private var weatherStore: WeatherStore { .shared }
-    private var areaWeather: WeatherReport? { weatherStore.report(for: weatherStore.serviceArea) }
+    /// This business's area: one kept for another business is none.
+    private var serviceArea: WeatherPlace? { weatherStore.serviceArea(for: authManager.userID) }
+    private var areaWeather: WeatherReport? { weatherStore.report(for: serviceArea) }
     private var dashWeather: WeatherCondition? { areaWeather?.current }
     /// The coming days' forecast, for the storm card.
     private var forecastDays: [DayForecast] { areaWeather?.days ?? [] }
@@ -102,10 +104,8 @@ struct DashboardView: View {
     /// A storm coming, if the business offers a snow service or has a
     /// contract trigger (StormWatch).
     private var storm: StormWatch.Storm? {
-        StormWatch.storm(in: forecastDays, book: StormWatch.Book(
-            contracts: allContracts, services: allServices,
-            activeClientIDs: Set(myClients.filter(\.isActive).map(\.id.uuidString)),
-            operatorID: authManager.userID, checks: allChecks))
+        StormWatch.storm(in: forecastDays, owner: authManager.userID, clients: allClients,
+                         contracts: allContracts, services: allServices, checks: allChecks)
     }
 
     private var myRoutes: [PlowRoute] {
@@ -263,7 +263,7 @@ struct DashboardView: View {
             NotificationService.shared.scheduleOverdueReminder(count: overdueCount)
             // The store refreshes the service area when the app comes to the
             // front; Home asks only when there's none yet (just signed in).
-            if weatherStore.serviceArea == nil { await WeatherRefresh.shared.refreshServiceArea() }
+            if serviceArea == nil { await WeatherRefresh.shared.refreshServiceArea() }
         }
     }
 
@@ -312,8 +312,8 @@ struct DashboardView: View {
                 .buttonStyle(.plain)
             }
             // When it's from, or that it couldn't update (a tap tries again).
-            WeatherFreshnessLine(status: weatherStore.status(for: weatherStore.serviceArea),
-                                 text: weatherStore.freshnessText(for: weatherStore.serviceArea)) {
+            WeatherFreshnessLine(status: weatherStore.status(for: serviceArea),
+                                 text: weatherStore.freshnessText(for: serviceArea)) {
                 Task { await WeatherRefresh.shared.refreshServiceArea(force: true) }
             }
             // WeatherKit's attribution, under the conditions it supplied (the

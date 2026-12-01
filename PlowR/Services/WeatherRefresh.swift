@@ -55,6 +55,35 @@ final class WeatherRefresh {
         !underTests && !removalPending
     }
 
+    /// The business kept for the background refresh, if it may still run:
+    /// readable with the phone locked (preferences), unlike the Keychain.
+    nonisolated static func keptOwner(defaults: UserDefaults) -> String? {
+        owner(role: defaults.string(forKey: UserRole.key), signedInID: defaults.string(forKey: ownerKey))
+    }
+
+    /// The business to keep after reading the sign-in: the one found, none
+    /// when the Keychain says nothing is saved, and the one already kept
+    /// when it gave no answer (locked): a failed read never signs out.
+    nonisolated static func ownerAfterReading(_ read: KeychainSignIn.Read, role: String?,
+                                              kept: String?) -> String? {
+        switch read {
+        case .found(let id): owner(role: role, signedInID: id)
+        case .missing: nil
+        case .unreadable: owner(role: role, signedInID: kept)
+        }
+    }
+
+    /// Signing out (AuthManager.signOut): the business kept for the
+    /// background refresh, its address's pin and its service area go, and
+    /// no background refresh is left asked for.
+    static func signedOut(defaults: UserDefaults = .standard, store: WeatherStore? = nil,
+                          cancelsTask: Bool = !PlowRApp.isRunningUnderTests) {
+        defaults.removeObject(forKey: ownerKey)
+        defaults.removeObject(forKey: ServiceArea.addressPinKey)
+        (store ?? .shared).forgetServiceArea()
+        if cancelsTask { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: taskIdentifier) }
+    }
+
     /// The background refresh asked for on leaving the app.
     nonisolated static func request(now: Date) -> BGAppRefreshTaskRequest {
         let request = BGAppRefreshTaskRequest(identifier: taskIdentifier)
@@ -83,17 +112,26 @@ final class WeatherRefresh {
         })
     }
 
-    /// The signed-in business, from the Keychain and the role (the app is
-    /// in front, so the Keychain is readable), kept for the background run.
+    /// The signed-in business, from the Keychain and the role, kept for the
+    /// background run. The Keychain can't be read while the phone is locked
+    /// (a notification can come during a background launch): then the kept
+    /// business stands, and is never removed for a failed read. Sign-out
+    /// removes it (`signedOut`).
     private func foregroundOwner() -> String? {
         guard let setup else { return nil }
-        let owner = Self.owner(role: setup.defaults.string(forKey: UserRole.key), signedInID: KeychainSignIn().load())
-        if let owner, !DeviceSync.isRemovalPending() {
-            setup.defaults.set(owner, forKey: Self.ownerKey)
-            return owner
+        let defaults = setup.defaults
+        guard !DeviceSync.isRemovalPending() else {
+            defaults.removeObject(forKey: Self.ownerKey)
+            return nil
         }
-        setup.defaults.removeObject(forKey: Self.ownerKey)
-        return nil
+        let owner = Self.ownerAfterReading(KeychainSignIn().read(), role: defaults.string(forKey: UserRole.key),
+                                           kept: defaults.string(forKey: Self.ownerKey))
+        if let owner {
+            defaults.set(owner, forKey: Self.ownerKey)
+        } else {
+            defaults.removeObject(forKey: Self.ownerKey)
+        }
+        return owner
     }
 
     private func cameToFront() {
@@ -122,8 +160,11 @@ final class WeatherRefresh {
 
     private func handle(_ task: BGTask) {
         guard let setup else { task.setTaskCompleted(success: false); return }
-        // The next one, whatever this one does.
-        try? BGTaskScheduler.shared.submit(Self.request(now: setup.now()))
+        // The next one, whatever this one does, while a business is kept:
+        // signed out, the chain ends here.
+        if Self.keptOwner(defaults: setup.defaults) != nil {
+            try? BGTaskScheduler.shared.submit(Self.request(now: setup.now()))
+        }
         let finished = Finished()
         let work = Task {
             let done = await Self.runInBackground(setup: setup,
@@ -152,39 +193,43 @@ final class WeatherRefresh {
     static func runInBackground(setup: Setup, removalPending: Bool,
                                 underTests: Bool = false) async -> Bool {
         guard mayRun(underTests: underTests, removalPending: removalPending),
-              let owner = owner(role: setup.defaults.string(forKey: UserRole.key),
-                                signedInID: setup.defaults.string(forKey: ownerKey)) else { return false }
+              let owner = keptOwner(defaults: setup.defaults) else { return false }
         return await run(owner: owner, force: false, setup: setup)
     }
 
     /// Works out the service area, refreshes it and schedules the storm
-    /// alert from the result (as Home's storm card works it out). False when
-    /// there's no place or no forecast.
+    /// alert from the result (`StormWatch.storm(in:owner:…)`, as Home's
+    /// storm card). False when there's no place or no forecast; with no
+    /// place, the kept area is cleared. A Delete Account & Data or a
+    /// sign-out during an await ends the run with nothing written: the
+    /// store's erase generation is checked after every await.
     static func run(owner: String, force: Bool, setup: Setup) async -> Bool {
-        let context = setup.context
+        let context = setup.context, store = setup.store
+        let generation = store.eraseGeneration
+        let stillCurrent = { store.eraseGeneration == generation }
         guard let clients = try? context.fetch(FetchDescriptor<Client>()) else { return false }
-        let mine = clients.filter { $0.operatorID == owner && $0.isActive }
-        let pins = mine.map { (latitude: $0.latitude, longitude: $0.longitude) }
-            .filter { AddressPin.exists(latitude: $0.latitude, longitude: $0.longitude) }
+        let pins = ServiceArea.clientPins(clients, owner: owner)
         var businessPin: (latitude: Double, longitude: Double)?
         if pins.isEmpty {
             let profiles = (try? context.fetch(FetchDescriptor<BusinessProfile>())) ?? []
             businessPin = await ServiceArea.businessPin(
                 address: BusinessProfiles.current(profiles, operatorID: owner)?.address,
-                defaults: setup.defaults, lookUp: setup.lookUpAddress)
+                defaults: setup.defaults, lookUp: setup.lookUpAddress, stillCurrent: stillCurrent)
+            guard stillCurrent() else { return false }
         }
         let phone = pins.isEmpty && businessPin == nil ? setup.phone() : nil
-        guard let area = ServiceArea.place(clientPins: pins, businessPin: businessPin, phone: phone) else { return false }
-        setup.store.serviceArea = area.place
-        guard let report = await setup.store.weather(for: area.place, force: force) else { return false }
-        let book = StormWatch.Book(
-            contracts: (try? context.fetch(FetchDescriptor<Contract>())) ?? [],
-            services: (try? context.fetch(FetchDescriptor<ServiceItem>())) ?? [],
-            activeClientIDs: Set(mine.map(\.id.uuidString)),
-            operatorID: owner,
-            checks: (try? context.fetch(FetchDescriptor<TriggerCheck>())) ?? [])
+        guard let area = ServiceArea.place(clientPins: pins, businessPin: businessPin, phone: phone) else {
+            store.setServiceArea(nil, owner: owner)
+            return false
+        }
+        store.setServiceArea(area.place, owner: owner)
+        let report = await store.weather(for: area.place, force: force)
+        guard stillCurrent(), let report else { return false }
         let now = setup.now()
-        let storm = StormWatch.storm(in: report.days, book: book, now: now)
+        let storm = StormWatch.storm(in: report.days, owner: owner, clients: clients,
+                                     contracts: (try? context.fetch(FetchDescriptor<Contract>())) ?? [],
+                                     services: (try? context.fetch(FetchDescriptor<ServiceItem>())) ?? [],
+                                     checks: (try? context.fetch(FetchDescriptor<TriggerCheck>())) ?? [], now: now)
         NotificationService.shared.scheduleWeatherAlert(for: report.days, storm: storm, now: now, center: setup.alerts)
         return true
     }

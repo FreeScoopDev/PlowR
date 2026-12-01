@@ -40,6 +40,31 @@ struct KeychainSignIn: SavedSignIn {
     func delete() {
         SecItemDelete(item as CFDictionary)
     }
+
+    /// What a read found: the ID, nothing saved, or no answer (the phone
+    /// is locked: the item is readable only while it's unlocked). Only
+    /// `missing` means signed out.
+    nonisolated enum Read: Equatable {
+        case found(String)
+        case missing
+        case unreadable
+    }
+
+    func read() -> Read {
+        var query = item
+        query[kSecReturnData] = true
+        query[kSecMatchLimit] = kSecMatchLimitOne
+        var result: AnyObject?
+        switch SecItemCopyMatching(query as CFDictionary, &result) {
+        case errSecSuccess:
+            guard let data = result as? Data, let id = String(data: data, encoding: .utf8) else { return .unreadable }
+            return id.isEmpty ? .missing : .found(id)
+        case errSecItemNotFound:
+            return .missing
+        default:
+            return .unreadable
+        }
+    }
 }
 
 @Observable
@@ -136,5 +161,8 @@ final class AuthManager {
         operatorName = ""
         saved.delete()
         UserDefaults.standard.removeObject(forKey: "operatorName")
+        // The weather kept for this business: its area, its address's pin
+        // and the business the background refresh is for.
+        WeatherRefresh.signedOut()
     }
 }

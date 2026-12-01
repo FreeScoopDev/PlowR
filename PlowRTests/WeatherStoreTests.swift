@@ -136,6 +136,32 @@ struct WeatherStoreTests {
         #expect(store.freshnessText(for: place) == "Weather unavailable")
     }
 
+    @Test func aFailedPlaceWaitsFiveMinutesUnlessTapped() async {
+        let fake = FakeFetcher(), clock = Clock()
+        await fake.setFailing(true)
+        let store = makeStore(fake, clock: clock)
+        await store.refresh(place)
+        // The route screen's next fixes: not due, so no request each time.
+        let failed = store.entries[place]
+        #expect(failed?.failedAt == clock.now && failed?.fetchedAt == nil)
+        #expect(!WeatherRules.needsRefresh(failed, now: clock.now + WeatherRules.retryAfter - 1))
+        clock.now += WeatherRules.retryAfter - 1
+        await store.refresh(place)
+        #expect(await fake.calls.count == 1)
+        // A tap asks at once.
+        await store.refresh(place, force: true)
+        #expect(await fake.calls.count == 2)
+        // Five minutes after the last failure it's due again by itself.
+        #expect(WeatherRules.needsRefresh(store.entries[place], now: clock.now + WeatherRules.retryAfter))
+        clock.now += WeatherRules.retryAfter
+        await store.refresh(place)
+        #expect(await fake.calls.count == 3)
+        // The route screen's own pacing across places.
+        #expect(WeatherRules.mayAskAgain(lastAsked: nil, now: clock.now))
+        #expect(!WeatherRules.mayAskAgain(lastAsked: clock.now - 60, now: clock.now))
+        #expect(WeatherRules.mayAskAgain(lastAsked: clock.now - WeatherRules.retryAfter, now: clock.now))
+    }
+
     @Test func theLineSaysWhenItsFrom() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York") ?? .current
@@ -160,12 +186,12 @@ struct WeatherStoreTests {
         let fake = FakeFetcher(), clock = Clock(), file = tempFile()
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         let store = makeStore(fake, clock: clock, file: file)
-        store.serviceArea = place
+        store.setServiceArea(place, owner: "op")
         await store.refresh(place)
         #expect(FileManager.default.fileExists(atPath: file.path))
 
         let relaunched = makeStore(FakeFetcher(), clock: clock, file: file)
-        #expect(relaunched.serviceArea == place)
+        #expect(relaunched.serviceArea(for: "op") == place)
         #expect(relaunched.report(for: place) == Self.report())
         // A day later the file's result isn't shown.
         clock.now += WeatherRules.shownFor
@@ -177,13 +203,13 @@ struct WeatherStoreTests {
         let fake = FakeFetcher(), clock = Clock(), file = tempFile()
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         let store = makeStore(fake, clock: clock, file: file)
-        store.serviceArea = place
+        store.setServiceArea(place, owner: "op")
         await store.refresh(place)
         #expect(FileManager.default.fileExists(atPath: file.path))
         try store.eraseAll()
         #expect(!FileManager.default.fileExists(atPath: file.path))
         #expect(store.report(for: place) == nil)
-        #expect(store.serviceArea == nil)
+        #expect(store.serviceArea(for: "op") == nil)
         #expect(makeStore(FakeFetcher(), clock: clock, file: file).report(for: place) == nil)
     }
 
@@ -214,6 +240,42 @@ struct WeatherStoreTests {
         #expect(fromPhone?.source == .phone)
         #expect(fromPhone?.place == WeatherPlace(phone))
         #expect(ServiceArea.place(clientPins: [], businessPin: nil, phone: nil) == nil)
+    }
+
+    @Test func inactiveAndOtherBusinessesClientsDoNotCount() throws {
+        let w = try world()
+        defer { w.defaults.removePersistentDomain(forName: w.suite) }
+        let inactive = Client(name: "Far", phone: "", address: "", operatorID: "op")
+        inactive.latitude = 30
+        inactive.longitude = -90
+        inactive.isActive = false
+        let theirs = Client(name: "Theirs", phone: "", address: "", operatorID: "other")
+        theirs.latitude = 35
+        theirs.longitude = -80
+        w.context.insert(inactive)
+        w.context.insert(theirs)
+        let clients = try w.context.fetch(FetchDescriptor<Client>())
+        #expect(clients.count == 3)
+        let pins = ServiceArea.clientPins(clients, owner: "op")
+        #expect(pins.count == 1 && pins.first?.latitude == 43.1 && pins.first?.longitude == -72.4)
+        let area = ServiceArea.place(clients: clients, owner: "op", businessPin: nil, phone: nil)
+        #expect(area?.source == .clients)
+        #expect(area?.place == WeatherPlace(latitude: 43.1, longitude: -72.4))
+    }
+
+    @Test func anotherBusinesssAreaIsNone() async throws {
+        let clock = Clock(), file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let store = makeStore(FakeFetcher(), clock: clock, file: file)
+        store.setServiceArea(place, owner: "op")
+        #expect(store.serviceArea(for: "op") == place)
+        #expect(store.serviceArea(for: "other") == nil)
+        #expect(store.serviceArea(for: "") == nil)
+        #expect(store.serviceArea(for: nil) == nil)
+        // The owner survives a launch with the area.
+        let relaunched = makeStore(FakeFetcher(), clock: clock, file: file)
+        #expect(relaunched.serviceArea(for: "op") == place)
+        #expect(relaunched.serviceArea(for: "other") == nil)
     }
 
     @Test func theBusinessAddressIsLookedUpOnceUntilItChanges() async throws {
@@ -297,7 +359,7 @@ struct WeatherStoreTests {
         #expect(ran)
         let calls = await fake.calls
         #expect(calls == [WeatherPlace(latitude: 43.1, longitude: -72.4)])
-        #expect(store.serviceArea == WeatherPlace(latitude: 43.1, longitude: -72.4))
+        #expect(store.serviceArea(for: "op") == WeatherPlace(latitude: 43.1, longitude: -72.4))
         let request = try #require(alerts.posted.last ?? nil)
         #expect(request.identifier == "weather_alert")
         let trigger = try #require(request.trigger as? UNCalendarNotificationTrigger)
@@ -331,6 +393,141 @@ struct WeatherStoreTests {
         #expect(alerts.posted.isEmpty)
         #expect(WeatherRefresh.owner(role: UserRole.business, signedInID: "") == nil)
         #expect(WeatherRefresh.owner(role: UserRole.business, signedInID: "op") == "op")
+    }
+
+    private func setup(_ w: World, store: WeatherStore, alerts: FakeAlerts, clock: Clock,
+                       lookUp: @escaping (String) async -> AddressPin.Lookup = { _ in .failed(.notFound) })
+        -> WeatherRefresh.Setup {
+        WeatherRefresh.Setup(context: w.context, store: store, alerts: alerts, defaults: w.defaults,
+                             phone: { nil }, lookUpAddress: lookUp, now: { clock.now })
+    }
+
+    @Test func noPlaceClearsTheKeptArea() async throws {
+        let w = try world()
+        defer { w.defaults.removePersistentDomain(forName: w.suite) }
+        let clock = Clock(), fake = FakeFetcher()
+        let store = makeStore(fake, clock: clock)
+        let refresh = setup(w, store: store, alerts: FakeAlerts(), clock: clock)
+        #expect(await WeatherRefresh.run(owner: "op", force: false, setup: refresh))
+        #expect(store.serviceArea(for: "op") != nil)
+        // The one client goes inactive; no address, no phone: no area.
+        try w.context.fetch(FetchDescriptor<Client>()).forEach { $0.isActive = false }
+        #expect(await WeatherRefresh.run(owner: "op", force: false, setup: refresh) == false)
+        #expect(store.serviceArea(for: "op") == nil)
+    }
+
+    @Test func signingOutForgetsTheBusiness() async throws {
+        let w = try world()
+        defer { w.defaults.removePersistentDomain(forName: w.suite) }
+        let clock = Clock(), fake = FakeFetcher(), file = tempFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let store = makeStore(fake, clock: clock, file: file)
+        w.defaults.set(UserRole.business, forKey: UserRole.key)
+        w.defaults.set("op", forKey: WeatherRefresh.ownerKey)
+        w.defaults.set(Data([1]), forKey: ServiceArea.addressPinKey)
+        store.setServiceArea(place, owner: "op")
+        #expect(WeatherRefresh.keptOwner(defaults: w.defaults) == "op")
+        WeatherRefresh.signedOut(defaults: w.defaults, store: store, cancelsTask: false)
+        // No business kept: the background task isn't asked for again.
+        #expect(WeatherRefresh.keptOwner(defaults: w.defaults) == nil)
+        #expect(w.defaults.object(forKey: WeatherRefresh.ownerKey) == nil)
+        #expect(w.defaults.object(forKey: ServiceArea.addressPinKey) == nil)
+        #expect(store.serviceArea(for: "op") == nil)
+        #expect(makeStore(FakeFetcher(), clock: clock, file: file).serviceArea(for: "op") == nil)
+        let refresh = setup(w, store: store, alerts: FakeAlerts(), clock: clock)
+        #expect(await WeatherRefresh.runInBackground(setup: refresh, removalPending: false) == false)
+        #expect(await fake.calls.isEmpty)
+    }
+
+    @Test func aLockedKeychainNeverSignsOut() {
+        let business = UserRole.business
+        #expect(WeatherRefresh.ownerAfterReading(.unreadable, role: business, kept: "op") == "op")
+        #expect(WeatherRefresh.ownerAfterReading(.unreadable, role: business, kept: nil) == nil)
+        #expect(WeatherRefresh.ownerAfterReading(.missing, role: business, kept: "op") == nil)
+        #expect(WeatherRefresh.ownerAfterReading(.found("new"), role: business, kept: "op") == "new")
+        #expect(WeatherRefresh.ownerAfterReading(.found("op"), role: UserRole.client, kept: "op") == nil)
+    }
+
+    @Test func anEraseDuringTheAddressLookupWritesNothing() async throws {
+        let w = try world()
+        defer { w.defaults.removePersistentDomain(forName: w.suite) }
+        try w.context.fetch(FetchDescriptor<Client>()).forEach { $0.isActive = false }
+        let profile = BusinessProfile(operatorID: "op")
+        profile.address = "1 Main St"
+        w.context.insert(profile)
+        let clock = Clock(), fake = FakeFetcher(), file = tempFile(), alerts = FakeAlerts()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let store = makeStore(fake, clock: clock, report: stormReport(now: clock.now), file: file)
+        store.setServiceArea(place, owner: "op")
+        // Delete Account & Data lands while the address is being looked up.
+        let refresh = setup(w, store: store, alerts: alerts, clock: clock) { _ in
+            try? store.eraseAll()
+            w.defaults.removePersistentDomain(forName: w.suite)
+            return .found(latitude: 42.5, longitude: -71.5)
+        }
+        #expect(await WeatherRefresh.run(owner: "op", force: false, setup: refresh) == false)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(w.defaults.object(forKey: ServiceArea.addressPinKey) == nil)
+        #expect(store.serviceArea(for: "op") == nil)
+        #expect(await fake.calls.isEmpty)
+        #expect(alerts.posted.isEmpty)
+    }
+
+    /// Lets a fetcher reach the store it belongs to.
+    final class StoreBox: @unchecked Sendable {
+        var store: WeatherStore?
+    }
+
+    @Test func anEraseDuringTheFetchWritesNothing() async throws {
+        let w = try world()
+        defer { w.defaults.removePersistentDomain(forName: w.suite) }
+        let clock = Clock(), file = tempFile(), alerts = FakeAlerts(), box = StoreBox()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let report = stormReport(now: clock.now)
+        let store = WeatherStore(fetcher: { _ in
+            await MainActor.run { try? box.store?.eraseAll() }
+            return report
+        }, now: { clock.now }, fileURL: file)
+        box.store = store
+        let refresh = setup(w, store: store, alerts: alerts, clock: clock)
+        #expect(await WeatherRefresh.run(owner: "op", force: false, setup: refresh) == false)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(store.serviceArea(for: "op") == nil)
+        #expect(store.report(for: WeatherPlace(latitude: 43.1, longitude: -72.4)) == nil)
+        #expect(alerts.posted.isEmpty)
+    }
+
+    @Test func theStormIsTheBusinesssActiveClientsOnly() throws {
+        let w = try world()
+        defer { w.defaults.removePersistentDomain(forName: w.suite) }
+        let now = Clock().now
+        let ann = try #require(try w.context.fetch(FetchDescriptor<Client>()).first)
+        let gone = Client(name: "Gone", phone: "", address: "", operatorID: "op")
+        gone.isActive = false
+        w.context.insert(gone)
+        func contract(for client: Client) -> Contract {
+            let contract = Contract(name: "Season", startDate: now.addingTimeInterval(-30 * 86_400),
+                                    endDate: now.addingTimeInterval(60 * 86_400), operatorID: "op")
+            contract.clientID = client.id.uuidString
+            contract.clientName = client.name
+            contract.placeIDs = [client.id.uuidString]
+            contract.triggerInches = 2
+            contract.signedAt = contract.startDate
+            w.context.insert(contract)
+            return contract
+        }
+        let contracts = [contract(for: ann), contract(for: gone)]
+        let clients = try w.context.fetch(FetchDescriptor<Client>())
+        let services = try w.context.fetch(FetchDescriptor<ServiceItem>())
+        let days = stormReport(now: now).days
+        let storm = try #require(StormWatch.storm(in: days, owner: "op", clients: clients, contracts: contracts,
+                                                  services: services, checks: [], now: now))
+        #expect(storm.inches == 3)
+        #expect(storm.met.map(\.clientName) == ["Ann"])
+        #expect(storm.notMet.isEmpty)
+        // Another business: none of these records are its own.
+        #expect(StormWatch.storm(in: days, owner: "other", clients: clients, contracts: contracts,
+                                 services: services, checks: [], now: now) == nil)
     }
 
     @Test func theNextBackgroundRefreshIsFourHoursOut() {

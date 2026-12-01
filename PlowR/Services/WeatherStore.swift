@@ -25,11 +25,20 @@ nonisolated struct WeatherReport: Codable, Equatable, Sendable {
 }
 
 /// What the store knows about one place: the last result, when it was
-/// fetched, and whether the latest attempt failed.
+/// fetched, and whether the latest attempt failed (and when).
 nonisolated struct WeatherEntry: Codable, Equatable, Sendable {
     var report: WeatherReport?
     var fetchedAt: Date?
     var failed = false
+    /// When the latest attempt failed: no automatic retry for 5 minutes.
+    var failedAt: Date?
+}
+
+/// The service area and the business it was worked out for: another
+/// business's area is none (signed out and in as someone else).
+nonisolated struct KeptServiceArea: Codable, Equatable, Sendable {
+    var owner: String
+    var place: WeatherPlace
 }
 
 /// What a screen shows for a place's weather.
@@ -49,11 +58,24 @@ nonisolated enum WeatherRules {
     static let freshFor: TimeInterval = 20 * 60
     /// A result this old isn't shown at all.
     static let shownFor: TimeInterval = 24 * 3_600
+    /// After a failed attempt, the wait before asking again by itself (a
+    /// "try again" tap asks at once). Without it, a place that failed was
+    /// always due, and the route screen asked on every GPS fix.
+    static let retryAfter: TimeInterval = 5 * 60
 
-    /// Whether `entry` should be fetched again: none yet, or 20 minutes old.
+    /// Whether `entry` should be fetched again: none yet, or 20 minutes old,
+    /// and not within 5 minutes of a failed attempt.
     static func needsRefresh(_ entry: WeatherEntry?, now: Date) -> Bool {
+        if let failedAt = entry?.failedAt, now.timeIntervalSince(failedAt) < retryAfter { return false }
         guard let fetchedAt = entry?.fetchedAt else { return true }
         return now.timeIntervalSince(fetchedAt) >= freshFor
+    }
+
+    /// Whether a screen asking by itself (the route screen's GPS fixes) may
+    /// ask again: never asked, or 5 minutes since.
+    static func mayAskAgain(lastAsked: Date?, now: Date) -> Bool {
+        guard let lastAsked else { return true }
+        return now.timeIntervalSince(lastAsked) >= retryAfter
     }
 
     /// The result to show, if it's under a day old.
@@ -110,11 +132,12 @@ final class WeatherStore {
 
     private(set) var entries: [WeatherPlace: WeatherEntry] = [:]
     private(set) var loading: Set<WeatherPlace> = []
-    /// The business's service area (ServiceArea): the place Home, the
-    /// Schedule, the storm card and the alert use. Kept in the file, so Home
-    /// has it before the area is worked out again.
-    var serviceArea: WeatherPlace? {
-        didSet { if oldValue != serviceArea { save() } }
+    /// The business's service area (ServiceArea), with the business it's
+    /// for: the place Home, the Schedule, the storm card and the alert use.
+    /// Kept in the file, so Home has it before the area is worked out again.
+    /// Read it through `serviceArea(for:)`.
+    private(set) var keptServiceArea: KeptServiceArea? {
+        didSet { if oldValue != keptServiceArea { save() } }
     }
 
     @ObservationIgnored private var requests: [WeatherPlace: Task<Void, Never>] = [:]
@@ -131,6 +154,23 @@ final class WeatherStore {
     }
 
     // MARK: - Reading
+
+    /// The service area for `owner`, the signed-in business: nil for none,
+    /// or for an area worked out for another business.
+    func serviceArea(for owner: String?) -> WeatherPlace? {
+        guard let owner, !owner.isEmpty, let kept = keptServiceArea, kept.owner == owner else { return nil }
+        return kept.place
+    }
+
+    /// Keeps `place` as `owner`'s service area; nil clears it.
+    func setServiceArea(_ place: WeatherPlace?, owner: String) {
+        keptServiceArea = place.map { KeptServiceArea(owner: owner, place: $0) }
+    }
+
+    /// Bumped by every erase and sign-out: a refresh that awaited across one
+    /// must write nothing afterwards (WeatherRefresh.run checks it after
+    /// every await).
+    var eraseGeneration: Int { generation }
 
     func status(for place: WeatherPlace?) -> WeatherStatus? {
         guard let place else { return nil }
@@ -184,6 +224,7 @@ final class WeatherStore {
             entries[place] = WeatherEntry(report: report, fetchedAt: now(), failed: false)
         case .failure:
             entries[place, default: WeatherEntry()].failed = true
+            entries[place]?.failedAt = now()
         }
         loading.remove(place)
         requests[place] = nil
@@ -193,7 +234,7 @@ final class WeatherStore {
     // MARK: - The file
 
     private nonisolated struct Saved: Codable {
-        var serviceArea: WeatherPlace?
+        var area: KeptServiceArea?
         var places: [SavedPlace]
     }
 
@@ -209,7 +250,7 @@ final class WeatherStore {
         for item in saved.places where WeatherRules.shownReport(item.entry, now: time) != nil {
             entries[item.place] = item.entry
         }
-        withoutSaving { serviceArea = saved.serviceArea }
+        withoutSaving { keptServiceArea = saved.area }
     }
 
     /// Only results still shown are written: the file stays small.
@@ -218,7 +259,7 @@ final class WeatherStore {
         let time = now()
         let places = entries.filter { WeatherRules.shownReport($0.value, now: time) != nil }
             .map { SavedPlace(place: $0.key, entry: $0.value) }
-        guard let data = try? JSONEncoder().encode(Saved(serviceArea: serviceArea, places: places)) else { return }
+        guard let data = try? JSONEncoder().encode(Saved(area: keptServiceArea, places: places)) else { return }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
         try? data.write(to: fileURL, options: .atomic)
@@ -228,20 +269,35 @@ final class WeatherStore {
 
     /// Forgets everything and removes the file (AccountEraser, both paths).
     func eraseAll() throws {
-        generation += 1
-        for request in requests.values { request.cancel() }
-        requests = [:]
-        loading = []
+        dropRequests()
         entries = [:]
         let file = fileURL
-        // Not through `serviceArea`'s didSet: that would write the file again.
-        withoutSaving { serviceArea = nil }
+        // Not through the area's didSet alone: that would write the file again.
+        withoutSaving { keptServiceArea = nil }
         guard let file, FileManager.default.fileExists(atPath: file.path) else { return }
         try FileManager.default.removeItem(at: file)
     }
 
+    /// Signing out (AuthManager.signOut): the business's area goes, and a
+    /// refresh still out for it can't bring it back. Other places' weather
+    /// stays: it isn't the business's.
+    func forgetServiceArea() {
+        dropRequests()
+        keptServiceArea = nil
+    }
+
+    /// Cancels what's out and bumps the generation, so a late answer is
+    /// dropped.
+    private func dropRequests() {
+        generation += 1
+        for request in requests.values { request.cancel() }
+        requests = [:]
+        loading = []
+    }
+
     @ObservationIgnored private var savingPaused = false
-    /// Bumped by an erase, so a request already out can't bring data back.
+    /// Bumped by an erase or a sign-out, so a request already out can't
+    /// bring data back.
     @ObservationIgnored private var generation = 0
 
     private func withoutSaving(_ body: () -> Void) {
