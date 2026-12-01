@@ -156,7 +156,7 @@ struct RouteRecapView: View {
                 .listRowBackground(PlowRColor.surface)
             }
             .plowRGrouped()
-            .unbilledWorkSummary($unbilledWork)
+            .unbilledWorkSummary($unbilledWork, followingSaves: false)
             // The widget's tip is for someone without the widget.
             .task { await PlowRTips.checkRouteWidget() }
             // Delivered later on the main queue, as the route screen's: a

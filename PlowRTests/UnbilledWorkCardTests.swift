@@ -154,4 +154,39 @@ struct UnbilledWorkCardTests {
         #expect(note.contains("before tax"))
         #expect(note.contains("1 job needs services"))
     }
+
+    /// Bill Unbilled Work open: saves don't touch the figure under it, and
+    /// closing it works the figure out at once (the task's key changes).
+    @Test func theFigureWaitsForTheSheetAndRefreshesWhenItCloses() {
+        var refresh = UnbilledWorkRefresh(followsSaves: true, visible: true)
+        #expect(refresh.mayRecompute)
+        refresh.sheetOpen = true
+        #expect(!refresh.mayRecompute)
+        refresh.storeChanged()
+        #expect(!refresh.mayRecompute)
+        let whileOpen = refresh
+        refresh.sheetOpen = false
+        #expect(refresh != whileOpen)
+        #expect(refresh.mayRecompute)
+    }
+
+    /// Home follows saves but not while hidden; the recap only when it
+    /// appears and after the sheet closes.
+    @Test func homeSkipsWhileHiddenAndTheRecapIgnoresSaves() {
+        var home = UnbilledWorkRefresh(followsSaves: true)
+        home.storeChanged()
+        #expect(home.version == 1)
+        #expect(!home.mayRecompute)
+        home.visible = true
+        #expect(home.mayRecompute)
+
+        var recap = UnbilledWorkRefresh(followsSaves: false, visible: true)
+        let shown = recap
+        recap.storeChanged()
+        recap.becameActive()
+        #expect(recap == shown)
+        recap.sheetOpen = true
+        recap.sheetOpen = false
+        #expect(recap.mayRecompute)
+    }
 }
