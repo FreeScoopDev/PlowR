@@ -86,6 +86,14 @@ struct PDFGenerator {
                           sentAt: proposal.invoiceSentAt, createdAt: proposal.createdAt)
     }
 
+    /// An invoice's due line (dueLine), its terms counted as InvoiceDates
+    /// says: from its own date, or for one from before, as it always was.
+    static func dueLine(of proposal: Proposal, isInvoice: Bool, due: Date) -> String {
+        let dates = InvoiceDates.dates(isInvoice: isInvoice, invoiceDate: proposal.invoiceDate,
+                                       sentAt: proposal.invoiceSentAt, createdAt: proposal.createdAt)
+        return dueLine(issued: dates.date, sent: dates.termsSent, due: due)
+    }
+
     /// "Tax ID: …" under the license line, on an invoice only (paid and void
     /// ones too), never a proposal; nil with no tax number.
     static func taxIDLine(profile: BusinessProfile?, isInvoice: Bool) -> String? {
@@ -370,10 +378,10 @@ struct PDFGenerator {
             drawText("DUE DATE", x: margin, y: leftY, width: leftW,
                      font: labelFont(8), color: accent, kern: 1.8)
             leftY += 14
-            // The terms from the invoice's own date (the header's "Date:"),
-            // never the profile's choice now: a document mustn't restate its
-            // terms later.
-            drawText(dueLine(issued: headerDate(of: proposal, isInvoice: isInvoice), due: due),
+            // The terms from the invoice's own dates (InvoiceDates: one from
+            // before reads as it always did), never the profile's choice
+            // now: a document mustn't restate its terms later.
+            drawText(dueLine(of: proposal, isInvoice: isInvoice, due: due),
                      x: margin, y: leftY, width: leftW,
                      font: bodyBoldFont(11), color: ink)
             leftY += 15

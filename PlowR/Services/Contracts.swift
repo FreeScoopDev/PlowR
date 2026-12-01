@@ -316,11 +316,19 @@ enum Contracts {
 
     /// Signed contracts from before they kept their services' names (or
     /// signed on a device with an older PlowR): their copy is filled once
-    /// from the catalog, with the names still found. Only an empty copy is
-    /// filled; it saves only when it changed something. A name deleted
-    /// before this ran can't be recovered. Runs at launch, on coming back to
-    /// the front and when iCloud brings changes, beside Payments.settleAll.
-    static func keepServiceNames(in context: ModelContext) {
+    /// from the catalog. Only an empty copy is filled; it saves only when it
+    /// changed something. Runs at launch, on coming back to the front and
+    /// when iCloud brings changes, beside Payments.settleAll, through
+    /// `keepServiceNamesOnceSettled`.
+    ///
+    /// Nothing is filled until this device's first iCloud import has settled
+    /// (`importSettled`): on a new phone a contract can arrive before some of
+    /// its services, and a short copy, once saved, is never filled again.
+    /// After that a copy is filled with the names found: a service deleted
+    /// from the catalog before this ran can't be recovered, so the rest is
+    /// the best there is.
+    static func keepServiceNames(in context: ModelContext, importSettled: Bool) {
+        guard importSettled else { return }
         let contracts = (try? context.fetch(FetchDescriptor<Contract>(
             predicate: #Predicate { $0.signedAt != nil }))) ?? []
         let missing = contracts.filter { $0.serviceNames.isEmpty && !$0.serviceIDs.isEmpty }
@@ -334,6 +342,17 @@ enum Contracts {
             changed = true
         }
         if changed { try? context.save() }
+    }
+
+    /// `keepServiceNames`, asking first whether the first iCloud import has
+    /// settled (the photo shrink pass's rule, PhotoShrinking.importSettled);
+    /// tests pass their own answer.
+    static func keepServiceNamesOnceSettled(
+        in context: ModelContext,
+        importSettled: () async -> Bool = { await PhotoShrinking.importSettled() }
+    ) async {
+        let settled = await importSettled()
+        keepServiceNames(in: context, importSettled: settled)
     }
 
     /// Ended early. What's already been done or billed stays; the visits it
