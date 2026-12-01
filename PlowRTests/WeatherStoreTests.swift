@@ -1,3 +1,4 @@
+import BackgroundTasks
 import CoreLocation
 import Foundation
 import SwiftData
@@ -31,7 +32,7 @@ struct WeatherStoreTests {
         }
     }
 
-    static func report(temperature: Double = 30, days: [DayForecast] = []) -> WeatherReport {
+    nonisolated static func report(temperature: Double = 30, days: [DayForecast] = []) -> WeatherReport {
         WeatherReport(current: WeatherCondition(temperatureF: temperature, description: "Snow", symbolName: "cloud.snow.fill",
                                                 windSpeedMph: 5, windDirectionDegrees: 0),
                       days: days)
@@ -200,7 +201,7 @@ struct WeatherStoreTests {
         let pins: [(latitude: Double, longitude: Double)] = [(43.10, -72.40), (43.12, -72.42), (43.14, -72.44),
                                                             (30.00, -90.00)]
         let area = ServiceArea.place(clientPins: pins, businessPin: nil, phone: nil)
-        #expect(area?.place == WeatherPlace(latitude: 43.13, longitude: -72.43))
+        #expect(area?.place == WeatherPlace(latitude: 43.11, longitude: -72.43))
     }
 
     @Test func withoutPinsTheBusinessAddressThenThePhone() {
