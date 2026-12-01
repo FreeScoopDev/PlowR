@@ -192,15 +192,12 @@ struct ServiceRecordDetailView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(photos) { photo in
-                            if let image = UIImage(data: photo.imageData) {
-                                Image(uiImage: image)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: 88, height: 88)
-                                    .accessibilityLabel(photo.isBefore ? "Before photo" : "After photo")
-                                    .clipShape(RoundedRectangle(cornerRadius: PlowRLayout.cornerSmall, style: .continuous))
-                                    .overlay(alignment: .bottomLeading) { PhotoTag(photo: photo) }
-                            }
+                            // A small copy, made off the main thread (PhotoThumbnails).
+                            PhotoThumbnail(photo: photo, side: 88)
+                                .frame(width: 88, height: 88)
+                                .accessibilityLabel(photo.isBefore ? "Before photo" : "After photo")
+                                .clipShape(RoundedRectangle(cornerRadius: PlowRLayout.cornerSmall, style: .continuous))
+                                .overlay(alignment: .bottomLeading) { PhotoTag(photo: photo) }
                         }
                     }
                 }

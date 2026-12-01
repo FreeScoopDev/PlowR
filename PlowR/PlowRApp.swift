@@ -256,6 +256,13 @@ struct PlowRApp: App {
             if phase == .background {
                 CalendarSync.shared.syncNow()
             }
+            // Photos stored at full size before PhotoSize, shrunk a few at a time
+            // while the app is in front (PhotoShrinkPass); never under tests.
+            if phase == .active {
+                PhotoShrinking.shared.resume(container: container)
+            } else {
+                PhotoShrinking.shared.pause()
+            }
         }
     }
 }

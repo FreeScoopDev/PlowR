@@ -9,7 +9,8 @@ struct ClientPhotoGalleryView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(AuthManager.self) private var authManager
     @Environment(UndoCenter.self) private var undoCenter
-    @Query private var allPhotos: [StopPhoto]
+    /// This client's photos only, asked of the store (not every photo, filtered here).
+    @Query private var photos: [StopPhoto]
 
     @State private var selectedPhoto: StopPhoto?
     @State private var filterBefore: Bool? = nil
@@ -24,9 +25,18 @@ struct ClientPhotoGalleryView: View {
     @State private var showingPhotoTypePrompt = false
     @State private var saveFailure: SaveOrAlert.Failure?
 
+    init(client: Client) {
+        self.client = client
+        _photos = Query(Self.photos(of: client.id.uuidString))
+    }
+
+    /// A client's photos, by their ID.
+    nonisolated static func photos(of clientID: String) -> FetchDescriptor<StopPhoto> {
+        FetchDescriptor(predicate: #Predicate { $0.clientID == clientID })
+    }
+
     private var clientPhotos: [StopPhoto] {
-        allPhotos
-            .filter { $0.clientID == client.id.uuidString }
+        photos
             // A delete held back for its Undo (UndoCenter) is already gone here.
             .filter { !undoCenter.isPendingDeletion($0) }
             // Before and After are work photos; a below-trigger check's is neither.
@@ -124,17 +134,10 @@ struct ClientPhotoGalleryView: View {
 
     private func photoCell(_ photo: StopPhoto) -> some View {
         ZStack(alignment: .bottomLeading) {
-            if let image = UIImage(data: photo.imageData) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(minWidth: 110, maxWidth: .infinity, minHeight: 110, maxHeight: 160)
-                    .clipped()
-            } else {
-                Rectangle()
-                    .fill(PlowRColor.raised)
-                    .frame(height: 110)
-            }
+            // A small copy, made off the main thread (PhotoThumbnails).
+            PhotoThumbnail(photo: photo, side: 160)
+                .frame(minWidth: 110, maxWidth: .infinity, minHeight: 110, maxHeight: 160)
+                .clipped()
             PhotoTag(photo: photo)
         }
         .clipped()
@@ -225,8 +228,8 @@ private struct PhotoDetailView: View {
     @Environment(UndoCenter.self) private var undoCenter
     @Environment(\.dismiss) private var dismiss
     @State private var showingShareSheet = false
-
-    private var image: UIImage? { UIImage(data: photo.imageData) }
+    /// Decoded once, off the main thread: not on every render.
+    @State private var image: UIImage?
 
     var body: some View {
         NavigationStack {
@@ -249,6 +252,15 @@ private struct PhotoDetailView: View {
                     }
                     .padding(.horizontal)
                 }
+            }
+            .task(id: photo.id) {
+                let data = photo.imageData
+                // UIImage(data:) only reads the file; preparing it decodes it
+                // here, off the main thread, not when it's first drawn.
+                image = await Task.detached(priority: .userInitiated) { () async -> UIImage? in
+                    guard let file = UIImage(data: data) else { return nil }
+                    return await file.byPreparingForDisplay() ?? file
+                }.value
             }
             .navigationTitle("\(photo.kindLabel) Photo")
             .navigationBarTitleDisplayMode(.inline)

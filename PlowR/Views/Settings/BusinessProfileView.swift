@@ -59,6 +59,8 @@ struct BusinessProfileView: View {
     @State private var logoItem: PhotosPickerItem?
     @State private var logoImage: Image?
     @State private var logoData: Data?
+    /// Remove Logo was tapped: Save clears the profile's logo.
+    @State private var logoRemoved = false
     /// What the form held once loaded: Back asks only if it differs.
     @State private var openedFields: BusinessProfileFields?
 
@@ -101,9 +103,21 @@ struct BusinessProfileView: View {
                                         .foregroundStyle(PlowRColor.inkSecondary)
                                 }
                         }
-                        PhotosPicker(selection: $logoItem, matching: .images) {
-                            Text(logoImage == nil ? "Add Logo" : "Change Logo")
+                        HStack(spacing: PlowRLayout.space4) {
+                            PhotosPicker(selection: $logoItem, matching: .images) {
+                                Text(logoImage == nil ? "Add Logo" : "Change Logo")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.borderless)
+                            if logoData != nil {
+                                Button("Remove Logo", role: .destructive) {
+                                    logoData = nil
+                                    logoImage = nil
+                                    logoRemoved = true
+                                }
                                 .font(.caption)
+                                .buttonStyle(.borderless)
+                            }
                         }
                     }
                     Spacer()
@@ -241,8 +255,10 @@ struct BusinessProfileView: View {
         .onChange(of: logoItem) { _, newItem in
             Task {
                 if let original = try? await newItem?.loadTransferable(type: Data.self),
-                   let data = await Task.detached(operation: { PhotoCapture.removingLocation(from: original) }).value {
+                   // Without its location, at most PhotoSize's logo size.
+                   let data = await Task.detached(operation: { PhotoSize.shrunk(original, .logo) }).value {
                     logoData = data
+                    logoRemoved = false
                     if let uiImage = UIImage(data: data) {
                         logoImage = Image(uiImage: uiImage)
                     }
@@ -291,7 +307,7 @@ struct BusinessProfileView: View {
         p.colorPDFs = colorPDFs
         p.compactHeader = compactHeader
         p.accentColorHex = accentColor.hexString
-        if let data = logoData { p.logoData = data }
+        BusinessProfiles.setLogo(logoData, removed: logoRemoved, on: p)
         dismiss()
     }
 }

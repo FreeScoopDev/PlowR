@@ -131,19 +131,26 @@ enum PhotoCapture {
     // MARK: - Ready to save
 
     /// A camera photo as it's stored (the client's gallery, an expense's
-    /// receipt): a JPEG, with the shutter time. Nil if it can't be encoded.
+    /// receipt): a JPEG at most PhotoSize's photo size, upright, with the
+    /// shutter time. Nil if it can't be encoded.
     static func saving(camera image: UIImage, metadata: [String: Any]?, now: Date = .now,
                        timeZone: TimeZone = .current) -> PhotoToSave? {
-        guard let data = image.jpegData(compressionQuality: 0.85) else { return nil }
+        guard let full = image.jpegData(compressionQuality: 0.85) else { return nil }
+        // Should the smaller copy fail, the photo is kept at full size rather than lost.
+        let data = PhotoSize.shrunk(full, .photo) ?? full
         return PhotoToSave(data: data, capture: fromCamera(image, metadata: metadata, now: now, timeZone: timeZone))
     }
 
-    /// A library photo as it's stored: its file without the location, made
-    /// off the main thread (a large photo can need encoding again), with the
-    /// time read from the original. Nil when it isn't an image or the
-    /// location couldn't be taken out: such a photo isn't kept.
-    static func saving(library data: Data, timeZone: TimeZone = .current) async -> PhotoToSave? {
-        guard let kept = await Task.detached(operation: { removingLocation(from: data) }).value,
+    /// A library photo as it's stored: at most PhotoSize's photo size
+    /// (a smaller one keeps its file), without the location, made off the
+    /// main thread, with the time read from the original before it's
+    /// shrunk. Should the smaller copy fail, the photo is kept at full size
+    /// without its location rather than lost, as a camera photo is. Nil
+    /// when it isn't an image or the location couldn't be taken out: such a
+    /// photo isn't kept.
+    static func saving(library data: Data, timeZone: TimeZone = .current,
+                       shrink: @escaping @Sendable (Data) -> Data? = { PhotoSize.shrunk($0, .photo) }) async -> PhotoToSave? {
+        guard let kept = await Task.detached(operation: { shrink(data) ?? removingLocation(from: data) }).value,
               let capture = fromLibrary(data, timeZone: timeZone) else { return nil }
         return PhotoToSave(data: kept, capture: capture)
     }
@@ -151,7 +158,8 @@ enum PhotoCapture {
 
 /// A photo's file as it will be saved, and when it was taken.
 struct PhotoToSave {
-    /// A JPEG from the camera, or a library photo's file without its location.
+    /// A JPEG from the camera, or a library photo's file without its
+    /// location, at most PhotoSize's photo size.
     let data: Data
     let capture: CapturedPhoto
 }
@@ -186,11 +194,14 @@ extension StopPhoto {
         photos.sorted { ($0.isBefore ? 0 : 1, $0.displayTime) < ($1.isBefore ? 0 : 1, $1.displayTime) }
     }
 
-    /// The photo to save from `captured` (Record Services): its capture
-    /// time and where that came from go with it.
+    /// The photo to save from `captured` (Record Services, Below Trigger):
+    /// a JPEG at most PhotoSize's photo size; its capture time and where
+    /// that came from go with it.
     static func make(from captured: CapturedPhoto, isBefore: Bool, operatorID: String, clientID: String,
                      routeID: String, recordID: String) -> StopPhoto? {
-        guard let data = captured.image.jpegData(compressionQuality: 0.8) else { return nil }
+        guard let full = captured.image.jpegData(compressionQuality: 0.8) else { return nil }
+        // At most PhotoSize's photo size; at full size rather than lost if that fails.
+        let data = PhotoSize.shrunk(full, .photo) ?? full
         let photo = StopPhoto(operatorID: operatorID, clientID: clientID, routeID: routeID, isBefore: isBefore, imageData: data)
         photo.recordID = recordID
         photo.capturedAt = captured.capturedAt
