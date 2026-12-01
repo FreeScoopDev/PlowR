@@ -23,7 +23,7 @@ struct ClientStatsView: View {
     }
 
     private var inactiveClients: [Client] {
-        myClients.filter { $0.totalVisits == 0 }.sorted { $0.name < $1.name }
+        myClients.filter { $0.totalVisits == 0 }.sorted { ClientSearch.byName($0, $1) }
     }
 
     private var totalVisits: Int { myClients.reduce(0) { $0 + $1.totalVisits } }

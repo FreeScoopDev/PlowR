@@ -19,10 +19,12 @@ struct MainTabView: View {
         // hides a pending delete too). Never over the route screen, which
         // covers the tabs.
         TabView(selection: $selectedTab) {
-            DashboardView(openTodayInSchedule: {
+            DashboardView(operatorID: authManager.userID, openTodayInSchedule: {
                 scheduleTodayRequests += 1
                 selectedTab = 4
             })
+                // Its queries hold the business's ID: made afresh for another.
+                .id(authManager.userID)
                 .undoToast()
                 .tabItem { Label("Home", systemImage: PlowRSymbol.home.name) }
                 .tag(0)
