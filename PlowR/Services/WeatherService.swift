@@ -2,7 +2,7 @@ import CoreLocation
 import Foundation
 import WeatherKit
 
-nonisolated struct WeatherCondition {
+nonisolated struct WeatherCondition: Codable, Equatable, Sendable {
     let temperatureF: Double
     let description: String
     let symbolName: String
@@ -16,7 +16,7 @@ nonisolated struct WeatherCondition {
     }
 }
 
-nonisolated struct DayForecast {
+nonisolated struct DayForecast: Codable, Equatable, Sendable {
     let date: Date
     let maxTempF: Double
     let minTempF: Double
@@ -108,23 +108,21 @@ actor WeatherService {
         CLLocation(latitude: RoundedCoordinates.round(latitude), longitude: RoundedCoordinates.round(longitude))
     }
 
-    func fetch(latitude: Double, longitude: Double) async throws -> WeatherCondition {
+    /// Current conditions and the coming week, in one WeatherKit request
+    /// (it used to be two, one for each). Only `place`'s rounded
+    /// coordinates are sent.
+    func fetchReport(for place: WeatherPlace) async throws -> WeatherReport {
         guard !Self.unavailable else { throw URLError(.notConnectedToInternet) }
-        let current = try await WeatherKit.WeatherService.shared.weather(
-            for: Self.location(latitude: latitude, longitude: longitude), including: .current)
-        return Self.condition(temperature: current.temperature, windSpeed: current.wind.speed,
-                              windDirection: current.wind.direction, condition: current.condition)
-    }
-
-    func fetchForecast(latitude: Double, longitude: Double) async throws -> [DayForecast] {
-        guard !Self.unavailable else { throw URLError(.notConnectedToInternet) }
-        let daily = try await WeatherKit.WeatherService.shared.weather(
-            for: Self.location(latitude: latitude, longitude: longitude), including: .daily)
-        return daily.forecast.prefix(7).map { day in
+        let (current, daily) = try await WeatherKit.WeatherService.shared.weather(
+            for: Self.location(latitude: place.latitude, longitude: place.longitude), including: .current, .daily)
+        let condition = Self.condition(temperature: current.temperature, windSpeed: current.wind.speed,
+                                       windDirection: current.wind.direction, condition: current.condition)
+        let days = daily.forecast.prefix(7).map { day in
             Self.day(date: day.date, high: day.highTemperature, low: day.lowTemperature, condition: day.condition,
                      precipitation: day.precipitationAmountByType.precipitation,
                      snowfall: day.precipitationAmountByType.snowfallAmount.amount)
         }
+        return WeatherReport(current: condition, days: Array(days))
     }
 
     /// Current conditions in °F, mph and degrees, from WeatherKit's measurements.

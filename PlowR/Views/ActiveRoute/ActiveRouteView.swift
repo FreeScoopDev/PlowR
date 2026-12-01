@@ -33,9 +33,15 @@ struct ActiveRouteView: View {
     @State private var showingRouteRecap = false
     @State private var showingLocationDeniedAlert = false
 
-    @State private var weather: WeatherCondition? = nil
+    /// Where the strip's weather is for (WeatherStore): the first GPS fix's
+    /// place, or the stops' (RouteWeatherSpot) without GPS.
+    @State private var weatherPlace: WeatherPlace?
     /// The weather is the stops', fetched without GPS: a GPS fix replaces it.
     @State private var weatherFromStops = false
+    /// When a GPS fix last asked for weather: a failed ask isn't repeated by
+    /// the next fixes for 5 minutes (WeatherRules.mayAskAgain), even for a
+    /// new place down the road.
+    @State private var gpsWeatherAskedAt: Date?
     @State private var etaMinutes: Int? = nil
     /// When and from where "min away" was last asked for (ETARefresh).
     @State private var etaAskedAt: Date?
@@ -431,13 +437,14 @@ struct ActiveRouteView: View {
             guard let loc else { return }
             refreshETAIfDue(from: loc)
             // GPS weather wins over the stops' (location switched back on).
-            if weather == nil || weatherFromStops {
+            if weatherPlace == nil || weatherFromStops,
+               WeatherRules.mayAskAgain(lastAsked: gpsWeatherAskedAt, now: Date()) {
+                let place = WeatherPlace(loc.coordinate)
+                gpsWeatherAskedAt = Date()
                 Task {
-                    if let fetched = try? await WeatherService.shared.fetch(
-                        latitude: loc.coordinate.latitude,
-                        longitude: loc.coordinate.longitude
-                    ) {
-                        weather = fetched
+                    let report = await WeatherStore.shared.weather(for: place)
+                    if weatherPlace == nil || (weatherFromStops && report != nil) {
+                        weatherPlace = place
                         weatherFromStops = false
                     }
                 }
@@ -746,7 +753,9 @@ struct ActiveRouteView: View {
 
     @ViewBuilder
     private var weatherStrip: some View {
-        if let w = weather {
+        let status = WeatherStore.shared.status(for: weatherPlace)
+        if case let .shown(report, _, _) = status {
+            let w = report.current
             // A card like the stop's, the weather's colour on its icon only:
             // white text on the old coloured strip was faint in dark mode,
             // where the system grey turns light.
@@ -775,10 +784,24 @@ struct ActiveRouteView: View {
                 RoundedRectangle(cornerRadius: PlowRLayout.cornerMedium, style: .continuous)
                     .strokeBorder(PlowRColor.line)
             )
-            .onTapGesture { openWeather() }
-            // WeatherKit's attribution goes wherever its weather shows.
-            WeatherAttribution()
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            .onTapGesture { WeatherLink.open() }
+            HStack(alignment: .center) {
+                weatherFreshness(status)
+                Spacer()
+                // WeatherKit's attribution goes wherever its weather shows.
+                WeatherAttribution()
+            }
+        } else if status == .unavailable {
+            weatherFreshness(status)
+        }
+    }
+
+    /// When the strip's weather is from, or that it couldn't update.
+    @ViewBuilder
+    private func weatherFreshness(_ status: WeatherStatus?) -> some View {
+        WeatherFreshnessLine(status: status, text: WeatherStore.shared.freshnessText(for: weatherPlace)) {
+            guard let weatherPlace else { return }
+            Task { await WeatherStore.shared.refresh(weatherPlace, force: true) }
         }
     }
 
@@ -1174,26 +1197,22 @@ struct ActiveRouteView: View {
 
     /// The weather at the stops, where there's no GPS fix to fetch it for.
     /// With GPS it comes with the first fix (onChange of currentLocation).
-    /// Fetched once per screen, like the GPS weather: a failed fetch is
-    /// tried again at the next stop.
+    /// The place is picked once per screen, like the GPS weather; at each
+    /// stop the store fetches it again if its result is stale or failed.
     private func fetchWeatherWithoutGPS() async {
-        guard weather == nil,
-              RouteWeatherSpot.usesStops(isMac: OnMac.isMac, status: locationManager.authorizationStatus),
+        if let weatherPlace {
+            await WeatherStore.shared.refresh(weatherPlace)
+            return
+        }
+        guard RouteWeatherSpot.usesStops(isMac: OnMac.isMac, status: locationManager.authorizationStatus),
               let spot = RouteWeatherSpot.coordinate(
                 stops: store.sortedStops.map { (latitude: $0.latitude, longitude: $0.longitude) },
-                currentIndex: currentStopIndex),
-              let fetched = try? await WeatherService.shared.fetch(latitude: spot.latitude, longitude: spot.longitude),
-              weather == nil else { return }
-        weather = fetched
+                currentIndex: currentStopIndex) else { return }
+        let place = WeatherPlace(spot)
+        await WeatherStore.shared.refresh(place)
+        guard weatherPlace == nil else { return }
+        weatherPlace = place
         weatherFromStops = true
-    }
-
-    private func openWeather() {
-        if let url = URL(string: "weather://"), UIApplication.shared.canOpenURL(url) {
-            UIApplication.shared.open(url)
-        } else if let url = URL(string: "https://weather.com") {
-            UIApplication.shared.open(url)
-        }
     }
 
     private func openNavigation(for stop: RouteStop) {

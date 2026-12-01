@@ -90,6 +90,10 @@ struct PlowRApp: App {
             // Before launch finishes: a tap on a notification goes to its
             // delegate, and reminders follow iCloud's changes.
             AppNotifications.shared.start(context: container.mainContext)
+            // The service area's weather and storm alert: on coming to the
+            // front and in a background refresh (its handler must be in place
+            // before launch ends).
+            WeatherRefresh.shared.start(container: container)
         }
     }
 

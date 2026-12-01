@@ -42,9 +42,14 @@ struct DashboardView: View {
 
     /// An invoice paid more than its total, its payments open (needsALookRows).
     @State private var overpaidInvoice: Proposal?
-    @State private var dashWeather: WeatherCondition?
+    /// The service area's weather (WeatherStore, kept up by WeatherRefresh).
+    private var weatherStore: WeatherStore { .shared }
+    /// This business's area: one kept for another business is none.
+    private var serviceArea: WeatherPlace? { weatherStore.serviceArea(for: authManager.userID) }
+    private var areaWeather: WeatherReport? { weatherStore.report(for: serviceArea) }
+    private var dashWeather: WeatherCondition? { areaWeather?.current }
     /// The coming days' forecast, for the storm card.
-    @State private var forecastDays: [DayForecast] = []
+    private var forecastDays: [DayForecast] { areaWeather?.days ?? [] }
     /// Stand-in stops for the storm card's text (the message screen works
     /// from stops). Never saved.
     @State private var stormTextStops: [RouteStop]?
@@ -115,10 +120,8 @@ struct DashboardView: View {
     /// A storm coming, if the business offers a snow service or has a
     /// contract trigger (StormWatch).
     private var storm: StormWatch.Storm? {
-        StormWatch.storm(in: forecastDays, book: StormWatch.Book(
-            contracts: allContracts, services: allServices,
-            activeClientIDs: Set(myClients.filter(\.isActive).map(\.id.uuidString)),
-            operatorID: authManager.userID, checks: allChecks))
+        StormWatch.storm(in: forecastDays, owner: authManager.userID, clients: allClients,
+                         contracts: allContracts, services: allServices, checks: allChecks)
     }
 
     private var myRoutes: [PlowRoute] {
@@ -272,7 +275,9 @@ struct DashboardView: View {
             // with why: the alert used to appear the moment Home did.
             alertsUndecided = await UNUserNotificationCenter.current().notificationSettings()
                 .authorizationStatus == .notDetermined
-            await fetchDashboardWeather()
+            // The store refreshes the service area when the app comes to the
+            // front; Home asks only when there's none yet (just signed in).
+            if serviceArea == nil { await WeatherRefresh.shared.refreshServiceArea() }
         }
     }
 
@@ -305,7 +310,7 @@ struct DashboardView: View {
             .accessibilityHint("Opens your business profile")
             .accessibilityAddTraits(.isHeader)
             if let w = dashWeather {
-                Button { openWeather() } label: {
+                Button { WeatherLink.open() } label: {
                     HStack(spacing: PlowRLayout.space2) {
                         Image(systemName: w.symbolName)
                             .foregroundStyle(WeatherKind(w.description).iconColor)
@@ -320,6 +325,11 @@ struct DashboardView: View {
                 }
                 .buttonStyle(.plain)
             }
+            // When it's from, or that it couldn't update (a tap tries again).
+            WeatherFreshnessLine(status: weatherStore.status(for: serviceArea),
+                                 text: weatherStore.freshnessText(for: serviceArea)) {
+                Task { await WeatherRefresh.shared.refreshServiceArea(force: true) }
+            }
             // WeatherKit's attribution, under the conditions it supplied (the
             // storm card's forecast alone gets it under the card).
             if dashWeather != nil {
@@ -327,12 +337,6 @@ struct DashboardView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func openWeather() {
-        if let url = URL(string: "weather://"), UIApplication.shared.canOpenURL(url) {
-            UIApplication.shared.open(url)
-        }
     }
 
     // MARK: - Get Started
@@ -431,24 +435,6 @@ struct DashboardView: View {
                                on: day, operatorID: authManager.userID, in: modelContext)
         } else {
             TriggerChecks.unmark(trigger.clientID, on: day, in: modelContext)
-        }
-    }
-
-    // MARK: - Weather
-
-    private func fetchDashboardWeather() async {
-        let clManager = CLLocationManager()
-        let status = clManager.authorizationStatus
-        guard status == .authorizedAlways || status == .authorizedWhenInUse,
-              let loc = clManager.location else { return }
-        let lat = loc.coordinate.latitude
-        let lon = loc.coordinate.longitude
-        async let currentWeather = WeatherService.shared.fetch(latitude: lat, longitude: lon)
-        async let forecast = WeatherService.shared.fetchForecast(latitude: lat, longitude: lon)
-        dashWeather = try? await currentWeather
-        if let days = try? await forecast {
-            forecastDays = days
-            NotificationService.shared.scheduleWeatherAlert(for: days, storm: storm)
         }
     }
 
