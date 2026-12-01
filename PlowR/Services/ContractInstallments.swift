@@ -240,13 +240,26 @@ enum ContractInstallments {
 
     /// The row for a ledger entry, given what's `due` and what's
     /// `deletedInvoices`: a void invoice of a payment due again offers Make
-    /// Invoice instead of opening it.
+    /// Invoice instead of opening it, and so does a void one whose live
+    /// copy was deleted (one device voided copy A while another deleted
+    /// copy B: only the void one is left, and the payment is "deleted").
     static func row(for entry: (installment: Installment, invoice: Proposal?),
                     due: [Installment], deleted: [Installment]) -> Row {
         let isDue = due.contains(entry.installment)
-        if let invoice = entry.invoice, invoice.voidedAt == nil || !isDue { return .invoice(invoice) }
+        let isDeleted = deleted.contains(entry.installment)
+        if let invoice = entry.invoice, invoice.voidedAt == nil || (!isDue && !isDeleted) { return .invoice(invoice) }
         if isDue { return .makeInvoice(voided: entry.invoice) }
-        return deleted.contains(entry.installment) ? .makeAgain : .plain
+        return isDeleted ? .makeAgain : .plain
+    }
+
+    /// What Make Invoice on an "Invoice deleted" row says before making it
+    /// again. Before iCloud's first import on this device has worked, the
+    /// payment may already have an invoice on its way from another device,
+    /// so it doesn't say the payment hasn't been billed.
+    static func makeAgainMessage(importSettled: Bool) -> String {
+        importSettled
+            ? "Its earlier invoice was deleted, so this payment hasn't been billed."
+            : "Its earlier invoice was deleted here. PlowR is still bringing your records in from iCloud, so another device's invoice for this payment may not have arrived yet."
     }
 
     /// Whether another live invoice bills the same contract payment. Two

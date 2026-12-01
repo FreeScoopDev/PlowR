@@ -29,8 +29,13 @@ struct ICloudStatusTests {
         var holds = false
         var held: [CheckedContinuation<CKAccountStatus, Never>] = []
 
+        let health: SyncHealth
+
         init() throws {
             defaults = try #require(UserDefaults(suiteName: suite))
+            health = SyncHealth(defaults: defaults)
+            // An upload that worked: "Backed Up" needs one (SyncHealthTests).
+            health.record(SyncEvent(kind: .exporting, started: .now, ended: .now, succeeded: true))
         }
 
         func make() -> ICloudStatus {
@@ -41,7 +46,7 @@ struct ICloudStatusTests {
                              return status
                          },
                          databaseOpened: { [unowned self] in opened },
-                         syncTurnedOff: { [unowned self] in turnedOff },
+                         syncTurnedOff: { [unowned self] in turnedOff }, health: health,
                          defaults: defaults, notifications: notifications)
         }
 

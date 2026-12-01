@@ -1,4 +1,5 @@
 import CoreData
+import OSLog
 import SwiftUI
 import SwiftData
 import UIKit
@@ -7,7 +8,9 @@ import UIKit
 struct PlowRApp: App {
     @State private var authManager = AuthManager()
     @Environment(\.scenePhase) private var scenePhase
-    let container: ModelContainer
+    /// The store, or why it couldn't open (StoreOpening): a store that
+    /// can't open shows StoreProblemView instead of stopping the app.
+    @State private var store: OpenedStore
 
     /// Every SwiftData model. The schema is built from this list and Delete
     /// Account & Data deletes every type in it, so a new model can't be left
@@ -37,10 +40,21 @@ struct PlowRApp: App {
 
     init() {
         let schema = Schema(Self.models)
-        // The first import from iCloud, watched from before the store opens
-        // (first-run setup waits for it, CloudImportWait).
+        // iCloud sync's events, watched from before the store opens (first-run
+        // setup waits for the first import, CloudImportWait; SyncHealth keeps
+        // whether uploads get through).
         if !Self.isRunningUnderTests { CloudImportWatch.shared.start() }
-        container = Self.makeContainer(schema: schema)
+        // PlowR Pro: the plan kept from last time until StoreKit answers.
+        Subscription.shared.start()
+        let store = OpenedStore(open: { Self.makeContainer(schema: schema) },
+                                opened: { Self.startUp(with: $0) })
+        store.tryOpening()
+        _store = State(initialValue: store)
+    }
+
+    /// The launch work that reads or writes the store: run once, when it
+    /// opens (at launch, or after Try Again), never while it can't.
+    private static func startUp(with container: ModelContainer) {
         // Stops that fell behind their client, before the route in progress
         // is restored from them; then whenever iCloud brings changes. And
         // "Awaiting Response" is for documents sent now: texts set it before.
@@ -74,8 +88,6 @@ struct PlowRApp: App {
         ActiveRouteStore.shared.configure(context: container.mainContext)
         // The Undo toast's offers and the deletes they hold back (UndoCenter).
         UndoCenter.shared.configure(context: container.mainContext)
-        // PlowR Pro: the plan kept from last time until StoreKit answers.
-        Subscription.shared.start()
         // Tips (after a reset Delete Account & Data asked for), before any view.
         let records = (try? container.mainContext.fetchCount(FetchDescriptor<ServiceRecord>())) ?? 0
         PlowRTips.configure(hasRunRoute: PlowRTips.hasRunRoute(
@@ -154,8 +166,9 @@ struct PlowRApp: App {
         syncOff ? offlineConfiguration(for: schema) : localConfiguration(for: schema)
     }
 
-    private static func makeContainer(schema: Schema) -> ModelContainer {
-        var errors: [String] = []
+    /// Opens the store (StoreOpening's rule). Every attempt starts over,
+    /// iCloud first: Try Again runs it again in place.
+    private static func makeContainer(schema: Schema) -> StoreOpening.Result<ModelContainer> {
         // 0. Remove from This Device: the local database goes before it opens
         //    (its files, never its records, which iCloud would copy), and with
         //    sync off here it opens without iCloud, so nothing comes back.
@@ -163,42 +176,37 @@ struct PlowRApp: App {
             DeviceSync.removeDatabaseIfAsked(storeAt: localConfiguration(for: schema).url)
             isSyncTurnedOff = DeviceSync.isOff()
         }
-        // 1. Try CloudKit-backed store (skipped under test — see above)
-        if !isRunningUnderTests, !isSyncTurnedOff {
-            do {
-                let c = try ModelContainer(for: schema, configurations: [cloudConfiguration(for: schema)])
-                isCloudKitAvailable = true
-                return c
-            } catch {
-                errors.append("iCloud: \(error)")
-            }
-        }
-
-        // 2. Fall back to local store (iCloud unavailable or signed out), or
-        //    open it with sync off here: iCloud said off, every time.
-        isCloudKitAvailable = false
         let local = fallbackConfiguration(for: schema, syncOff: isSyncTurnedOff)
-        do {
-            return try ModelContainer(for: schema, configurations: [local])
-        } catch {
-            errors.append("local: \(error)")
+        // 1. The CloudKit-backed store (skipped under test, see above).
+        let cloud: (() throws -> ModelContainer)? = isRunningUnderTests || isSyncTurnedOff ? nil : {
+            let c = try ModelContainer(for: schema, configurations: [cloudConfiguration(for: schema)])
+            isCloudKitAvailable = true
+            return c
         }
-
-        // 3. Move the store aside with a timestamp, never delete it, and start a
-        //    new one: only when Core Data says it can't be migrated to this model,
-        //    even with iCloud off. Anything else (a store that can't be read yet
-        //    after a restart, one that matches the model, a full disk) is left in
-        //    place and the app stops, so a fixed build still finds the data.
-        let verdict = StoreArchive.verdict(storeAt: local.url, model: NSManagedObjectModel.makeManagedObjectModel(for: models))
-        guard verdict == .cannotBeMigrated,
-              StoreArchive.archive(storeAt: local.url, stamp: Int(Date().timeIntervalSince1970)) else {
-            fatalError("Could not open the store (\(verdict)); it was left in place. \(errors)")
+        // 2. Falls back to the local store (iCloud unavailable or signed out),
+        //    or opens it with sync off here: iCloud said off, every time.
+        // 3. Moves the store aside with a timestamp, never deleting it, and
+        //    starts a new one only when Core Data says it can't be migrated to
+        //    this model, even with iCloud off. Anything else (a store that
+        //    can't be read yet after a restart, one that matches the model, a
+        //    full disk) is left in place, and StoreProblemView says so.
+        let result = StoreOpening.open(
+            cloud: cloud,
+            local: {
+                isCloudKitAvailable = false
+                return try ModelContainer(for: schema, configurations: [local])
+            },
+            verdict: { StoreArchive.verdict(storeAt: local.url, model: NSManagedObjectModel.makeManagedObjectModel(for: models)) },
+            archive: { StoreArchive.archive(storeAt: local.url, stamp: Int(Date().timeIntervalSince1970)) },
+            problem: { verdict in
+                StoreProblem.reason(for: verdict, protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable,
+                                    spaceLow: StoreOpening.isSpaceLow(at: local.url))
+            })
+        if case .problem(let problem, let details) = result {
+            Logger(subsystem: "Scoops.PlowR", category: "Store")
+                .error("Couldn't open the store (\(String(describing: problem), privacy: .public)); left in place. \(details.joined(separator: "; "), privacy: .private)")
         }
-        do {
-            return try ModelContainer(for: schema, configurations: [local])
-        } catch {
-            fatalError("Could not create ModelContainer after archiving stale store: \(error)")
-        }
+        return result
     }
 
     /// Pins an import hasn't looked up yet (the rest of a long list), for
@@ -215,20 +223,27 @@ struct PlowRApp: App {
             ImportPins.shared.cancelRun()
             return
         }
+        guard let container = store.container else { return }
         let context = container.mainContext, operatorID = authManager.userID
         Task { await ImportPins.shared.run(in: context, operatorID: operatorID) }
     }
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .environment(authManager)
-                .environment(ActiveRouteStore.shared)
-                .environment(UndoCenter.shared)
-                .environment(CalendarSync.shared)
-                .tint(PlowRColor.accent)
+            Group {
+                if let container = store.container {
+                    ContentView()
+                        .modelContainer(container)
+                } else {
+                    StoreProblemView(problem: store.problem ?? .other) { store.tryOpening() }
+                }
+            }
+            .environment(authManager)
+            .environment(ActiveRouteStore.shared)
+            .environment(UndoCenter.shared)
+            .environment(CalendarSync.shared)
+            .tint(PlowRColor.accent)
         }
-        .modelContainer(container)
         // Signed in after the app came to the front (the launch check
         // answers later): the rest of a long list carries on then.
         .onChange(of: authManager.userID) {
@@ -241,6 +256,12 @@ struct PlowRApp: App {
             if !Self.isRunningUnderTests { AppNotifications.shared.rebuild(for: authManager) }
         }
         .onChange(of: scenePhase) { _, phase in
+            // The store that couldn't open is tried again on coming back;
+            // until it opens, none of the work below runs.
+            guard let container = store.container else {
+                if phase == .active { store.tryOpening() }
+                return
+            }
             // iCloud may have deleted or reordered the route while the app was away.
             if phase == .active {
                 if !Self.isRunningUnderTests {

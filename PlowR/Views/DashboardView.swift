@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import CoreLocation
+import UIKit
 import UserNotifications
 
 struct DashboardView: View {
@@ -400,7 +401,48 @@ struct DashboardView: View {
     /// database failed to open, never for a user not signed in to iCloud.
     @ViewBuilder
     private var iCloudBanner: some View {
-        if let banner = iCloud.banner {
+        switch iCloud.homeCard {
+        case .blocked(let blocked): uploadsBlockedCard(blocked)
+        case .account(let banner): accountCard(banner)
+        case nil: EmptyView()
+        }
+    }
+
+    /// Uploads to iCloud are blocked (iCloud full, or failing for long):
+    /// red, with no close button, until an upload works again (SyncHealth).
+    private func uploadsBlockedCard(_ blocked: ICloudStatus.Warning) -> some View {
+        let shape = RoundedRectangle(cornerRadius: PlowRLayout.cornerLarge, style: .continuous)
+        return VStack(alignment: .leading, spacing: PlowRLayout.space3) {
+            IconCardRow {
+                IconBadge(systemImage: "exclamationmark.icloud", status: .overdue, size: 36)
+            } content: {
+                VStack(alignment: .leading, spacing: PlowRLayout.space1) {
+                    Text(blocked.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(PlowRColor.Status.overdue.text)
+                    Text(blocked.message)
+                        .font(.caption)
+                        .foregroundStyle(PlowRColor.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } trailing: {
+                EmptyView()
+            }
+            Button("Open Settings") {
+                // No app can open iCloud's own page: this is the Settings
+                // app, and the card says where to go from there.
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            }
+            .buttonStyle(.plowRSecondary)
+        }
+        .padding(PlowRLayout.space3)
+        .background(PlowRColor.Status.overdue.soft, in: shape)
+        .overlay(shape.strokeBorder(PlowRColor.Status.overdue.fill))
+        .accessibilityElement(children: .contain)
+    }
+
+    private func accountCard(_ banner: ICloudStatus.Warning) -> some View {
+        Group {
             PlowRCard {
                 IconCardRow {
                     IconBadge(systemImage: "icloud.slash", status: .owed, size: 36)

@@ -62,11 +62,13 @@ struct TipsTests {
     }
 
     /// Launch configures TipKit (a live line, not a comment) in
-    /// `PlowRApp.init`, before any view.
+    /// `PlowRApp.startUp(with:)`, which init runs when the store opens, before any view.
     @Test func launchConfiguresTips() throws {
         let app = try source("PlowR/PlowRApp.swift")
         let configure = try #require(app.firstRange(of: /\n[ \t]*PlowRTips\.configure\(/))
-        let initStart = try #require(app.range(of: "    init() {"))
+        // In the launch work run once the store opens (startUp, called from
+        // init when it opens at launch, before any view), since tips read it.
+        let initStart = try #require(app.range(of: "    private static func startUp(with container: ModelContainer) {"))
         let initEnd = try #require(app.range(of: "\n    }\n", range: initStart.upperBound..<app.endIndex))
         #expect(initStart.upperBound < configure.lowerBound && configure.lowerBound < initEnd.lowerBound)
     }

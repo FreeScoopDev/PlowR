@@ -394,6 +394,37 @@ struct ContractInstallmentsTests {
         #expect(all.count == 1)
     }
 
+    // Two devices: one voided copy A while the other deleted copy B. Only
+    // the void one is left and the payment is "deleted": Make Invoice,
+    // after asking, not a link to the void one.
+    @Test func aVoidCopyLeftAfterTheLiveOneWasDeletedOffersMakeAgain() throws {
+        let h = try Harness(stopCount: 0)
+        let season = contract(h, .season, price: 900, installments: 3, from: date(2026, 11, 15), to: date(2027, 4, 15))
+        let first = try firstPayment(h, season)
+        let now = date(2026, 11, 16)
+        first.voidedAt = now                                     // as the other device's void arrives
+        try h.context.save()
+        let entry = try #require(ContractInstallments.ledger(of: season, in: h.context, calendar: calendar).first)
+        #expect(season.installmentsMade == [1])                  // neither device gave it back
+        let due = ContractInstallments.due(season, now: now, calendar: calendar)
+        let deleted = ContractInstallments.deletedInvoices(season, now: now, calendar: calendar)
+        #expect(due.isEmpty)
+        #expect(deleted.map(\.index) == [1])
+        #expect(ContractInstallments.row(for: entry, due: due, deleted: deleted) == .makeAgain)
+        // Not deleted (another live copy bills it): the void one still opens.
+        #expect(ContractInstallments.row(for: entry, due: due, deleted: []) == .invoice(first))
+    }
+
+    // Before the first import here has worked, the question doesn't say
+    // the payment hasn't been billed.
+    @Test func makeAgainIsHedgedBeforeTheFirstImport() {
+        let settled = ContractInstallments.makeAgainMessage(importSettled: true)
+        let waiting = ContractInstallments.makeAgainMessage(importSettled: false)
+        #expect(settled.contains("hasn't been billed"))
+        #expect(!waiting.contains("hasn't been billed"))
+        #expect(waiting.contains("iCloud"))
+    }
+
     // A copy from another device arrives and bills it: nothing to make again.
     @Test func aDeletedInvoiceIsntMadeAgainWhileACopyBillsIt() throws {
         let h = try Harness(stopCount: 0)

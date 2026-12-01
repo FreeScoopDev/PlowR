@@ -2,23 +2,35 @@ import CloudKit
 import CoreData
 import SwiftUI
 
-/// Watches, from launch, for the database's first import from iCloud to
-/// finish. The import starts when the store opens (PlowRApp), usually
-/// before the role and sign-in screens are done: a watch started at
-/// sign-in missed it and waited out its whole time limit.
+/// Watches, from launch, iCloud sync's events: the one observer of
+/// `eventChangedNotification`. It keeps whether the first import from
+/// iCloud has ended (first-run setup waits for it) and whether one has
+/// succeeded (the photo pass counts as done only after one), and hands
+/// every finished import and export to SyncHealth. The import starts when
+/// the store opens (PlowRApp), usually before the role and sign-in screens
+/// are done: a watch started at sign-in missed it and waited out its whole
+/// time limit.
 @MainActor @Observable
 final class CloudImportWatch {
     static let shared = CloudImportWatch()
 
-    /// An import from iCloud has finished since launch.
+    /// An import from iCloud has finished since launch, worked or not.
     private(set) var importEnded = false
     /// An import from iCloud has finished without an error since launch:
-    /// what the sample-data offer waits for. A failed first import (a new
+    /// what's in the store is what iCloud had then. The sample-data offer
+    /// and Delete Everything wait for it. A failed first import (a new
     /// phone on a poor connection) ends setup's wait but proves nothing
     /// about whether the business is empty.
     private(set) var importSucceeded = false
     let launchedAt = Date()
-    private var observer: NSObjectProtocol?
+    @ObservationIgnored private var observer: NSObjectProtocol?
+    @ObservationIgnored private let health: SyncHealth
+
+    /// `health` defaults to the app's (a default argument can't name the
+    /// main-actor `shared` without a Swift 6 warning).
+    init(health: SyncHealth? = nil) {
+        self.health = health ?? .shared
+    }
 
     func start(center: NotificationCenter = .default) {
         guard observer == nil else { return }
@@ -28,10 +40,13 @@ final class CloudImportWatch {
             // without making the poster wait (MainActorNotice).
             let event = note.userInfo?[NSPersistentCloudKitContainer.eventNotificationUserInfoKey]
                 as? NSPersistentCloudKitContainer.Event
-            let ended = Self.endsImport(isImport: event?.type == .import, endDate: event?.endDate)
-            let succeeded = Self.endsImportSuccessfully(isImport: event?.type == .import, endDate: event?.endDate,
-                                                        succeeded: event?.succeeded ?? false)
-            MainActorNotice.run { self.record(importEnded: ended, succeeded: succeeded) }
+            guard let event else { return }
+            if let finished = SyncEvent.from(event) {
+                MainActorNotice.run { self.record(finished) }
+            } else if let started = SyncEvent.exportStart(event) {
+                // Delete Everything's wait needs to know an upload is running.
+                MainActorNotice.run { self.record(exportStarted: started.id, at: started.at) }
+            }
         }
     }
 
@@ -39,6 +54,12 @@ final class CloudImportWatch {
     /// (a started one has none yet).
     nonisolated static func endsImport(isImport: Bool, endDate: Date?) -> Bool {
         isImport && endDate != nil
+    }
+
+    /// An upload has started (SyncEvent.exportStart): on to SyncHealth, so
+    /// Delete Everything's wait knows one is running.
+    func record(exportStarted id: UUID, at: Date) {
+        health.exportStarted(id: id, at: at)
     }
 
     /// An event that finishes an import without an error.
@@ -50,6 +71,15 @@ final class CloudImportWatch {
     func record(importEnded ended: Bool, succeeded: Bool = false) {
         if ended { importEnded = true }
         if ended && succeeded { importSucceeded = true }
+    }
+
+    /// A finished import or export.
+    func record(_ event: SyncEvent) {
+        if event.kind == .importing {
+            importEnded = true
+            if event.succeeded { importSucceeded = true }
+        }
+        health.record(event)
     }
 }
 
