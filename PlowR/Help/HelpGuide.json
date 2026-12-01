@@ -17,20 +17,33 @@
           "summary": "Your name, logo, services, prices and tax rate, in about a minute.",
           "screens": ["home", "settings"],
           "shots": [
-            { "file": "start-how-will-you-be-using.jpg", "alt": "How will you be using PlowR?" },
             { "file": "start-welcome-to-plowr-setup.jpg", "alt": "Welcome to PlowR setup" },
             { "file": "start-what-do-you-do.jpg", "alt": "What do you do?" },
             { "file": "start-home-get-started-card.jpg", "alt": "Home, Get Started card" }
           ],
           "steps": [
-            "Choose **I run a service business**, then sign in with Apple.",
+            "Sign in with Apple.",
             "Enter your **Business name**, your mailing address if you'd like (where clients mail a check), and add your logo. They go on your proposals and invoices.",
             "Under **What do you do?**, pick Snow Removal, Lawn Care, Cleanup, or any mix. PlowR adds the usual services and prices, which you can change later.",
             "Enter your **Default tax rate (%)**.",
-            "Turn on **Alerts** and **Your location** if you'd like them. Every step has **Skip**.",
+            "Turn on **Alerts** and **Your location** if you'd like them.",
+            "Every step after the first has **Back**, and nothing you entered is lost going back. **Skip** moves on without saving that step; what you typed stays, so go **Back** and tap **Continue** if you change your mind.",
             "On Home, the **Get Started** card walks you through your first client, route and invoice. Hid it too soon? **Settings → Show Get Started** brings it back."
           ],
           "note": "PlowR is free for up to 10 active clients and one route, for as long as you like. PlowR Pro adds unlimited clients and routes, Service Reports, storm tools, client import and a Request Link. Items marked [PRO] need it."
+        },
+        {
+          "id": "sample-data",
+          "title": "Explore with sample data",
+          "summary": "Fill PlowR with made-up clients and work to look around, then clear it all in one tap.",
+          "screens": ["home", "settings"],
+          "steps": [
+            "To try PlowR before you add your own clients: on Home, before you've added a client or a route, tap **Explore with sample data** on the **Get Started** card.",
+            "PlowR adds 6 made-up clients tagged **Sample**, a route, visits for today and the coming days, invoices in each state, a quote, and a few weeks of jobs and texts. Their services are named from your Service Catalog.",
+            "Look around: run the route, open a client, send yourself an invoice. Sample clients never trigger overdue or follow-up reminders.",
+            "When you're ready for your own, tap **Clear Sample Data** on Home's **You're looking at sample data** card, or in **Settings → Help**."
+          ],
+          "note": "Clear removes the made-up clients still tagged Sample and everything made for them, including visits, jobs, invoices and payments you added for one, plus the sample route. Your own clients stay, even one you tagged Sample. Took the Sample tag off a client? They're yours, and Clear leaves them. Until you clear it, sample data counts toward the free plan's 10 clients and one route."
         }
       ]
     },
@@ -56,7 +69,7 @@
             "Choose **Existing Customer** (someone you already work for) or **New Lead** (someone you hope to win). Enter their **Full Name**; a phone number, email and **Route Notes** (a gate code, say: they show at the client's stops on every route) are optional. Or tap **Import Contact** to fill it in from your Contacts.",
             "Type the **Street Address** and pick the match. PlowR pins it on the map.",
             "Tap **Save**.",
-            "On the client's page, add the rest: tags, **Expected Services**, billing preferences, **Tax Exempt**, **Route Notes**, and other properties. Changed Route Notes reach every route the client is on. The buttons at the top of the page are **Contact**, **Invoice**, **Schedule**, **Log Work** (a job done off a route, for their Service History) and **Photos**."
+            "The client's page shows who they are and how to reach them (tap the address for directions, the phone to call), then their upcoming visits, money and documents, **Service History**, contracts, photos and properties. The buttons at the top are **Contact**, **Schedule**, **Log Work** (a job done off a route, for their Service History), **Invoice** and **Proposal**; Invoice offers an invoice you haven't sent before starting a new one. To change anything about the client, tap **Edit**: **Edit Details** has the contact details, the address and pin (**Adjust Pin**), billing (**Preferred Payment** from your payment methods, **Tax Exempt**, **Default Discount**), route settings (**Expected Services**, **Route Notes**, **Skip arrival message prompt**), tags and notes. Changed Route Notes reach every route the client is on. **Mark Inactive** and **Delete Client** are at the bottom of the page."
           ],
           "note": "Tip: set a client's **Expected Services** once and every route they're on starts with them."
         },
@@ -223,7 +236,7 @@
             "Tap **Send Message**. It goes from your own Messages app. Or tap **Complete Without Text**.",
             "Drove off without completing the stop? Shortly after you leave its area, PlowR offers the same text. It says what **Send Message** or **Complete Without Text** will do: complete the stop you left and record the services it names, the same ones as the **Done:** button. To complete it without them, tap **Cancel**, then **Complete Without Services** on the stop. If something was recorded there meanwhile, PlowR says which of those services aren't recorded."
           ],
-          "note": "Client doesn't want texts? Turn on **Skip arrival message prompt** on their page."
+          "note": "Client doesn't want texts? Turn on **Skip arrival message prompt** in **Edit** on their page."
         },
         {
           "id": "message-all",
@@ -441,6 +454,12 @@
           "screens": ["settings"]
         },
         {
+          "id": "payment-problem",
+          "title": "PlowR says there's a payment problem",
+          "summary": "The App Store couldn't charge your PlowR Pro renewal and is still trying. You keep Pro meanwhile. Tap Update Payment (or Settings → PlowR Pro → Manage Subscription) to fix your payment method; the note goes once the App Store has charged it.",
+          "screens": ["settings"]
+        },
+        {
           "id": "client-limit",
           "title": "I hit the 10-client limit",
           "summary": "Clients you mark inactive don't count. Or try PlowR Pro for unlimited clients and routes.",
@@ -450,12 +469,6 @@
           "id": "sync",
           "title": "My data isn't on my other device",
           "summary": "Check both devices are signed in to the same Apple ID with iCloud on for PlowR. Settings → Data & Backup shows whether iCloud is working.",
-          "screens": ["settings"]
-        },
-        {
-          "id": "client-mode",
-          "title": "Can a client use PlowR too?",
-          "summary": "Yes. Choosing \"I'm looking for services\" lets people find businesses near them and request work.",
           "screens": ["settings"]
         }
       ]

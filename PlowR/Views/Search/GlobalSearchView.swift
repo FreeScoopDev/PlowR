@@ -166,7 +166,7 @@ struct GlobalSearchView: View {
     // MARK: - Rows
 
     private func clientLink(_ client: Client) -> some View {
-        NavigationLink { EditClientView(client: client) } label: { SearchClientRow(client: client) }
+        NavigationLink { ClientPageView(client: client) } label: { SearchClientRow(client: client) }
     }
 
     private func documentLink(_ document: Proposal) -> some View {
