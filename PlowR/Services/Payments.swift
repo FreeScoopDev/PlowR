@@ -142,14 +142,15 @@ enum Payments {
         return method(forPreferred: preferred)
     }
 
-    /// The client's Preferred Payment (Edit Client) as a method's name.
+    /// The client's Preferred Payment (Edit details) as a method's name: a
+    /// payment method's label as chosen, or an older choice ("cash") named.
     static func method(forPreferred preferred: String) -> String {
         switch preferred {
         case "cash": "Cash"
         case "check": "Check"
         case "zelle": "Zelle"
         case "card": "Card"
-        default: ""
+        default: preferred.trimmingCharacters(in: .whitespaces)
         }
     }
 
