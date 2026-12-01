@@ -39,7 +39,7 @@ struct ClientStatsView: View {
     }
 
     private func outstanding(for client: Client) -> Double {
-        Payments.owed(allProposals.filter { $0.clientID == client.id.uuidString })
+        ClientMoney.owed(by: client.id.uuidString, operatorID: authManager.userID, in: allProposals)
     }
 
     // MARK: - Monthly Revenue

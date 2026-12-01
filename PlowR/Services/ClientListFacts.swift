@@ -37,7 +37,7 @@ enum ClientMoney {
     static func byClient(_ documents: [Proposal], operatorID: String, now: Date = .now) -> [String: Figures] {
         var grouped: [String: [Proposal]] = [:]
         var overdue: Set<String> = []
-        for document in documents where document.operatorID == operatorID {
+        for document in documents where counts(document, operatorID: operatorID) {
             grouped[document.clientID, default: []].append(document)
             if document.invoiceStatus(now: now) == .overdue { overdue.insert(document.clientID) }
         }
@@ -46,6 +46,30 @@ enum ClientMoney {
             figures[clientID] = Figures(owed: Payments.owed(theirs), isOverdue: overdue.contains(clientID))
         }
         return figures
+    }
+
+    /// Whether `document` counts toward a client's figures for the business
+    /// `operatorID`: only that business's documents do. The one rule for a
+    /// client's balance, so the Clients list, the client page and Client
+    /// Stats show the same number.
+    static func counts(_ document: Proposal, operatorID: String) -> Bool {
+        document.operatorID == operatorID
+    }
+
+    /// `clientID`'s documents among `documents` that count (`counts`).
+    static func documents(of clientID: String, operatorID: String, in documents: [Proposal]) -> [Proposal] {
+        documents.filter { $0.clientID == clientID && counts($0, operatorID: operatorID) }
+    }
+
+    /// `clientID`'s invoices that count: the client page's invoices.
+    static func invoices(of clientID: String, operatorID: String, in documents: [Proposal]) -> [Proposal] {
+        self.documents(of: clientID, operatorID: operatorID, in: documents).filter { $0.isInvoice }
+    }
+
+    /// What `clientID` owes the business `operatorID`: the same figure as
+    /// `byClient`'s, for one client.
+    static func owed(by clientID: String, operatorID: String, in documents: [Proposal]) -> Double {
+        Payments.owed(self.documents(of: clientID, operatorID: operatorID, in: documents))
     }
 
     /// The figures for `clientID` in `figures`.

@@ -67,7 +67,7 @@ enum CSVExport {
 
     static func clients(_ clients: [Client], operatorID: String) -> String {
         let rows = clients.filter { $0.operatorID == operatorID }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            .sorted { ClientSearch.byName($0, $1) }
             .map { client -> [Cell] in
                 [.text(client.name), .text(client.phone), .text(client.email), .text(client.address),
                  .plain(client.isActive ? "Active" : "Inactive"), .text(client.tags.joined(separator: "; ")),

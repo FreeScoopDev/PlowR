@@ -114,6 +114,28 @@ struct ListsAtScaleTests {
         #expect(mine == ClientMoney.Figures(owed: 100, isOverdue: false))
     }
 
+    /// The client page and Client Stats read a client's balance by the
+    /// Clients list's rule: one number everywhere.
+    @Test func theClientPageAndStatsShowTheListsBalance() throws {
+        let h = try Harness(stopCount: 1)
+        let mine = invoice(h, for: h.client, total: 100, number: "INV-1")
+        // Carrying this client's ID, but not this business's.
+        _ = invoice(h, for: h.client, total: 900, number: "X-1", operatorID: "other", sentDaysAgo: 60, dueDaysAgo: 30)
+        try h.context.save()
+        let all = try documents(h)
+        let id = h.client.id.uuidString
+        let list = ClientMoney.figures(for: id, in: ClientMoney.byClient(all, operatorID: "op")).owed
+        // Client Stats' row.
+        let stats = ClientMoney.owed(by: id, operatorID: "op", in: all)
+        // The client page's and its summary's invoices.
+        let pageInvoices = ClientMoney.invoices(of: id, operatorID: h.client.operatorID, in: all)
+        let page = Payments.owed(pageInvoices)
+        #expect(list == 100)
+        #expect(stats == list)
+        #expect(page == list)
+        #expect(pageInvoices.map(\.id) == [mine.id])
+    }
+
     @Test func theFiguresAreWorkedOutAgainOnlyWhenTheDocumentsMayHaveChanged() {
         let memo = ClientMoneyMemo()
         let day = Date(timeIntervalSince1970: 1_800_000_000)
@@ -210,7 +232,8 @@ struct ListsAtScaleTests {
     // MARK: - 6. Home loads only the business's rows
 
     /// What Home shows, worked out by the same functions DashboardView
-    /// calls, from whatever the queries loaded.
+    /// calls, from whatever the queries loaded. The test holds these to
+    /// figures worked out by hand, not to a second run of the same code.
     private struct HomeFigures: Equatable {
         var profileID: UUID?
         var clientIDs: [UUID]
@@ -222,7 +245,7 @@ struct ListsAtScaleTests {
         var routeIDs: [UUID]
         var lastRuns: [UUID: Date]
         var pipeline: [String]
-        var storm: StormWatch.Storm?
+        var stormClientIDs: [String]?
         var startable: [UUID]
     }
 
@@ -273,92 +296,140 @@ struct ListsAtScaleTests {
                            outstanding: Payments.owed(myDocuments), overdueCount: overdue.count,
                            attention: attention, todayVisitIDs: today.map(\.id), upcomingVisitIDs: upcoming.map(\.id),
                            routeIDs: myRoutes.map(\.id), lastRuns: lastRuns,
-                           pipeline: pipeline.map { "\($0.client.id)|\($0.stage)|\($0.waitingDays ?? -1)" },
-                           storm: storm, startable: startable)
+                           pipeline: pipeline.map { "\($0.client.name)|\($0.stage)" },
+                           stormClientIDs: storm?.met.map(\.clientID), startable: startable)
     }
 
-    /// Two businesses' records of every kind Home reads.
-    private func twoBusinesses(_ h: Harness) throws -> [DayForecast] {
-        _ = try mixedDocuments(h)
+    /// What `twoBusinesses` made for "op", to write the expected figures from.
+    private struct HomeSet {
+        var forecast: [DayForecast]
+        var profile: BusinessProfile
+        var lead: Client
+        var today: ScheduledVisit
+        var upcoming: ScheduledVisit
+        var runAt: Date
+    }
+
+    /// Two businesses, small enough to work Home's figures out by hand.
+    /// Each has a profile, a customer on a route with a run recorded today,
+    /// a lead with no work, an invoice owed, one overdue, a draft, a visit
+    /// today and one in two days, and a season contract with a snow trigger.
+    /// "op" (the Harness's client and route): owed 100, overdue 40, draft
+    /// 25, contract 600 in 3 payments from 45 days ago. "other": 500, 300,
+    /// 7, and 900, which Home must never show.
+    private func twoBusinesses(_ h: Harness) throws -> HomeSet {
+        var mine: HomeSet?
         for op in ["op", "other"] {
-            h.context.insert(BusinessProfile(operatorID: op))
+            let isMine = op == "op"
+            let profile = BusinessProfile(operatorID: op)
+            h.context.insert(profile)
             let snow = ServiceItem(name: "Plowing", category: ServiceCatalog.snowKey, unitType: "flat",
                                    pricePerUnit: 50, operatorID: op, sortOrder: 1)
             h.context.insert(snow)
-            let client = Client(name: "Customer \(op)", phone: "", address: "", operatorID: op)
-            h.context.insert(client)
+            let client: Client
+            let route: PlowRoute
+            if isMine {
+                client = h.client
+                route = h.route
+            } else {
+                client = Client(name: "Customer other", phone: "", address: "", operatorID: op)
+                h.context.insert(client)
+                route = PlowRoute(name: "Route other", operatorID: op)
+                h.context.insert(route)
+                let stop = RouteStop(order: 0, client: client)
+                stop.route = route
+                h.context.insert(stop)
+            }
             // A lead with no work at all: the Pipeline lists them.
-            h.context.insert(Client(name: "Lead \(op)", phone: "", address: "", operatorID: op))
-            let route = PlowRoute(name: "Route \(op)", operatorID: op)
-            h.context.insert(route)
-            let stop = RouteStop(order: 0, client: client)
-            stop.route = route
-            h.context.insert(stop)
+            let lead = Client(name: "Lead \(op)", phone: "", address: "", operatorID: op)
+            h.context.insert(lead)
+            _ = invoice(h, for: client, total: isMine ? 100 : 500, number: "\(op)-1", operatorID: op)
+            _ = invoice(h, for: client, total: isMine ? 40 : 300, number: "\(op)-2", operatorID: op,
+                        sentDaysAgo: 40, dueDaysAgo: 10)
+            _ = invoice(h, for: client, total: isMine ? 25 : 7, number: "\(op)-3", operatorID: op, sentDaysAgo: nil)
             let record = ServiceRecord(operatorID: op, sourceKey: "stop:\(op)", source: .route)
             record.routeID = route.id.uuidString
             record.clientID = client.id.uuidString
             record.startedAt = h.clock.addingTimeInterval(-3_600)
             record.performedAt = h.clock.addingTimeInterval(-3_000)
             h.context.insert(record)
-            for offset in [0.0, 2] {
-                let visit = ScheduledVisit(operatorID: op, clientID: client.id.uuidString, clientName: client.name,
-                                           clientAddress: "", scheduledDate: h.clock.addingTimeInterval(86_400 * offset))
-                h.context.insert(visit)
+            let visits = [0.0, 2].map { offset in
+                ScheduledVisit(operatorID: op, clientID: client.id.uuidString, clientName: client.name,
+                               clientAddress: "", scheduledDate: h.clock.addingTimeInterval(86_400 * offset))
             }
-            let contract = Contract(name: "Season", startDate: h.clock.addingTimeInterval(-86_400 * 60),
-                                    endDate: h.clock.addingTimeInterval(86_400 * 60), operatorID: op)
+            visits.forEach { h.context.insert($0) }
+            // Payments on day 0, about day 30 and about day 60 of the
+            // contract: 45 days in, the first two are due.
+            let contract = Contract(name: "Season", startDate: h.clock.addingTimeInterval(-86_400 * 45),
+                                    endDate: h.clock.addingTimeInterval(86_400 * 120), operatorID: op)
             contract.clientID = client.id.uuidString
             contract.clientName = client.name
             contract.placeIDs = [client.id.uuidString]
             contract.serviceIDs = [snow.id.uuidString]
             contract.triggerInches = 2
-            contract.price = 600
+            contract.price = isMine ? 600 : 900
             contract.installments = 3
+            contract.taxRate = 0
             contract.signedAt = contract.startDate
             h.context.insert(contract)
             contract.client = client
-            h.context.insert(TriggerCheck(operatorID: op, clientID: client.id.uuidString, clientName: client.name,
-                                          placeID: client.id.uuidString, day: h.clock))
+            if !isMine {
+                h.context.insert(TriggerCheck(operatorID: op, clientID: client.id.uuidString, clientName: client.name,
+                                              placeID: client.id.uuidString, day: h.clock))
+            }
+            if isMine {
+                mine = HomeSet(forecast: [], profile: profile, lead: lead, today: visits[0], upcoming: visits[1],
+                               runAt: record.performedAt)
+            }
         }
         try h.context.save()
-        return [DayForecast(date: h.clock.addingTimeInterval(86_400), maxTempF: 30, minTempF: 20, weatherCode: 73,
-                            precipitationMm: 5, snowfallInches: 4)]
+        var set = try #require(mine)
+        set.forecast = [DayForecast(date: h.clock.addingTimeInterval(86_400), maxTempF: 30, minTempF: 20,
+                                    weatherCode: 73, precipitationMm: 5, snowfallInches: 4)]
+        return set
     }
 
     private func fetch<T: PersistentModel>(_ h: Harness, _ predicate: Predicate<T>?) throws -> [T] {
         try h.context.fetch(FetchDescriptor<T>(predicate: predicate))
     }
 
-    @Test func homeShowsTheSameFromTheBusinesssRowsAlone() throws {
-        let h = try Harness(stopCount: 6)
-        let forecast = try twoBusinesses(h)
+    @Test func homeShowsTheBusinesssFiguresWorkedOutByHand() throws {
+        let h = try Harness(stopCount: 1)
+        let set = try twoBusinesses(h)
         let op = "op"
-        let everything = homeFigures(
-            profiles: try fetch(h, nil), clients: try fetch(h, nil), visits: try fetch(h, nil),
-            routes: try fetch(h, nil), documents: try fetch(h, nil), records: try fetch(h, nil),
-            contracts: try fetch(h, nil), services: try fetch(h, nil), checks: try fetch(h, nil),
-            forecast: forecast, now: h.clock)
+        // Worked out by hand from the fixture ("op" only):
+        // owed 100 + 40 (the draft isn't billed) = 140; overdue: the 40;
+        // payments due: 2 of 600 / 3 = 400, no tax; ready to send: the 25;
+        // the Pipeline: the lead alone (the customer has work); the storm:
+        // 4 in forecast, the customer's trigger 2 in; one route, which the
+        // free plan can start, last run when its record was made.
+        let attention = [DashboardAttention(kind: .overdue, count: 1, amount: 40),
+                         DashboardAttention(kind: .paymentsDue, count: 2, amount: 400),
+                         DashboardAttention(kind: .readyToSend, count: 1, amount: 25)]
+        let clientIDs = [h.client.id, set.lead.id].sorted { $0.uuidString < $1.uuidString }
+        let expected = HomeFigures(
+            profileID: set.profile.id, clientIDs: clientIDs, outstanding: 140, overdueCount: 1,
+            attention: attention, todayVisitIDs: [set.today.id], upcomingVisitIDs: [set.upcoming.id],
+            routeIDs: [h.route.id], lastRuns: [h.route.id: set.runAt], pipeline: ["Lead op|lead"],
+            stormClientIDs: [h.client.id.uuidString], startable: [h.route.id])
         let theirs = homeFigures(
             profiles: try fetch(h, HomeQueries.profiles(op)), clients: try fetch(h, HomeQueries.clients(op)),
             visits: try fetch(h, HomeQueries.visits(op)), routes: try fetch(h, HomeQueries.routes(op)),
             documents: try fetch(h, HomeQueries.documents(op)), records: try fetch(h, HomeQueries.records(op)),
             contracts: try fetch(h, HomeQueries.contracts(op)), services: try fetch(h, HomeQueries.services(op)),
-            checks: try fetch(h, HomeQueries.checks(op)), forecast: forecast, now: h.clock)
-        #expect(theirs == everything)
-        // The set has something on every card.
-        #expect(everything.outstanding > 0)
-        #expect(everything.overdueCount > 0)
-        #expect(!everything.attention.isEmpty)
-        #expect(!everything.todayVisitIDs.isEmpty)
-        #expect(!everything.upcomingVisitIDs.isEmpty)
-        #expect(!everything.lastRuns.isEmpty)
-        #expect(!everything.pipeline.isEmpty)
-        #expect(everything.storm != nil)
-        #expect(everything.profileID != nil)
+            checks: try fetch(h, HomeQueries.checks(op)), forecast: set.forecast, now: h.clock)
+        #expect(theirs == expected)
+        // From every row on file (the old whole-table queries), the same.
+        let everything = homeFigures(
+            profiles: try fetch(h, nil), clients: try fetch(h, nil), visits: try fetch(h, nil),
+            routes: try fetch(h, nil), documents: try fetch(h, nil), records: try fetch(h, nil),
+            contracts: try fetch(h, nil), services: try fetch(h, nil), checks: try fetch(h, nil),
+            forecast: set.forecast, now: h.clock)
+        #expect(everything == expected)
     }
 
     @Test func homesQueriesLoadOnlyTheBusinesssRows() throws {
-        let h = try Harness(stopCount: 6)
+        let h = try Harness(stopCount: 1)
         _ = try twoBusinesses(h)
         let clients: [Client] = try fetch(h, HomeQueries.clients("op"))
         let documents: [Proposal] = try fetch(h, HomeQueries.documents("op"))

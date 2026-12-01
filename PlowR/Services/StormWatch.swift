@@ -121,7 +121,7 @@ enum StormWatch {
             lowest[contract.clientID] = trigger
         }
         return lowest.values.sorted {
-            $0.clientName.localizedCaseInsensitiveCompare($1.clientName) == .orderedAscending
+            ClientSearch.byName($0.clientName, $0.clientID, $1.clientName, $1.clientID)
         }
     }
 
