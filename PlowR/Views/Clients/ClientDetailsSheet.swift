@@ -365,7 +365,7 @@ private struct ClientDetailsForm: View {
                     expectedServicePickerView
                 } label: {
                     HStack {
-                        Text("Default Services")
+                        Text("Expected Services")
                         Spacer()
                         Text(draft.expectedServiceIDs.isEmpty ? "None" : "\(draft.expectedServiceIDs.count) selected")
                             .foregroundStyle(PlowRColor.inkSecondary)
@@ -399,7 +399,7 @@ private struct ClientDetailsForm: View {
             Text("Route Settings")
                 .foregroundStyle(PlowRColor.inkSecondary)
         } footer: {
-            SectionNote("Default Services are what this client's route stops expect, except a stop given its own on its route. Route Notes show at every stop for this client, on every route; changes here reach those stops too.")
+            SectionNote("Expected Services are what this client's route stops expect, except a stop given its own on its route. Route Notes show at every stop for this client, on every route; changes here reach those stops too.")
                 .font(.caption)
         }
         .listRowBackground(PlowRColor.surface)

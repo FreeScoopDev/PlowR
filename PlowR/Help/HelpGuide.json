@@ -56,7 +56,7 @@
             "Choose **Existing Customer** (someone you already work for) or **New Lead** (someone you hope to win). Enter their **Full Name**; a phone number, email and **Route Notes** (a gate code, say: they show at the client's stops on every route) are optional. Or tap **Import Contact** to fill it in from your Contacts.",
             "Type the **Street Address** and pick the match. PlowR pins it on the map.",
             "Tap **Save**.",
-            "On the client's page, add the rest: tags, **Expected Services**, billing preferences, **Tax Exempt**, **Route Notes**, and other properties. Changed Route Notes reach every route the client is on. The buttons at the top of the page are **Contact**, **Invoice**, **Schedule**, **Log Work** (a job done off a route, for their Service History) and **Photos**."
+            "The client's page shows who they are and how to reach them (tap the address for directions, the phone to call), then their upcoming visits, money and documents, **Service History**, contracts, photos and properties. The buttons at the top are **Contact**, **Schedule**, **Log Work** (a job done off a route, for their Service History), **Invoice** and **Proposal**; Invoice and Proposal offer a draft you haven't sent before starting a new one. To change anything about the client, tap **Edit**: **Edit Details** has the contact details, the address and pin (**Adjust Pin**), billing (**Preferred Payment** from your payment methods, **Tax Exempt**, **Default Discount**), route settings (**Expected Services**, **Route Notes**, **Skip arrival message prompt**), tags and notes. Changed Route Notes reach every route the client is on. **Mark Inactive** and **Delete Client** are at the bottom of the page."
           ],
           "note": "Tip: set a client's **Expected Services** once and every route they're on starts with them."
         },
@@ -223,7 +223,7 @@
             "Tap **Send Message**. It goes from your own Messages app. Or tap **Complete Without Text**.",
             "Drove off without completing the stop? Shortly after you leave its area, PlowR offers the same text. It says what **Send Message** or **Complete Without Text** will do: complete the stop you left and record the services it names, the same ones as the **Done:** button. To complete it without them, tap **Cancel**, then **Complete Without Services** on the stop. If something was recorded there meanwhile, PlowR says which of those services aren't recorded."
           ],
-          "note": "Client doesn't want texts? Turn on **Skip arrival message prompt** on their page."
+          "note": "Client doesn't want texts? Turn on **Skip arrival message prompt** in **Edit** on their page."
         },
         {
           "id": "message-all",
