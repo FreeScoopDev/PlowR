@@ -214,11 +214,13 @@ struct ContractDetailView: View {
         if !ledger.isEmpty {
             Section {
                 ForEach(ledger, id: \.installment.index) { entry in
-                    if let invoice = entry.invoice {
+                    if let invoice = entry.invoice, invoice.voidedAt == nil || !due.contains(entry.installment) {
                         NavigationLink { ProposalDetailView(proposal: invoice) } label: { paymentRow(entry.installment, invoice) }
                     } else if due.contains(entry.installment) {
+                        // Never invoiced, or its invoice was voided: due (again).
                         HStack {
-                            paymentRow(entry.installment, nil)
+                            paymentRow(entry.installment, nil,
+                                       note: entry.invoice.map { "\($0.invoiceNumber) voided: due again" })
                             Button("Make Invoice") {
                                 $gate.unless(ProGate.edit(access)) {
                                     ContractInstallments.makeInvoice(for: entry.installment, of: contract, in: modelContext)
@@ -241,11 +243,12 @@ struct ContractDetailView: View {
         }
     }
 
-    private func paymentRow(_ installment: ContractInstallments.Installment, _ invoice: Proposal?) -> some View {
+    private func paymentRow(_ installment: ContractInstallments.Installment, _ invoice: Proposal?,
+                            note: String? = nil) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(installment.date.formatted(.dateTime.month(.abbreviated).day().year()))
-                Text(invoice.map { $0.invoiceNumber } ?? paymentNote(installment))
+                Text(invoice.map { $0.invoiceNumber } ?? note ?? paymentNote(installment))
                     .font(.caption).foregroundStyle(PlowRColor.inkSecondary)
             }
             Spacer()

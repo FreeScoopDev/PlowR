@@ -133,15 +133,19 @@ enum ContractInstallments {
         }
     }
 
-    /// Each payment and its invoice, if made (its latest revision, if
-    /// revised), for the contract's page.
+    /// Each payment and its invoice, if made, for the contract's page: the
+    /// newest that isn't void (its latest revision, if revised). Only when
+    /// every one is void, the newest void one: the page says it was voided
+    /// and, the payment being due again, offers Make Invoice. It used to
+    /// take the newest of all, so a voided invoice hid the live one.
     static func ledger(of contract: Contract, in context: ModelContext, calendar: Calendar = .current)
         -> [(installment: Installment, invoice: Proposal?)] {
         let id = contract.id.uuidString
         let invoices = (try? context.fetch(FetchDescriptor<Proposal>(predicate: #Predicate { $0.contractID == id }))) ?? []
         return schedule(of: contract, calendar: calendar).map { installment in
-            (installment, invoices.filter { $0.installmentIndex == installment.index }
-                .max { $0.createdAt < $1.createdAt })
+            let theirs = invoices.filter { $0.installmentIndex == installment.index }
+            let newest = { (all: [Proposal]) in all.max { $0.createdAt < $1.createdAt } }
+            return (installment, newest(theirs.filter { $0.voidedAt == nil }) ?? newest(theirs))
         }
     }
 

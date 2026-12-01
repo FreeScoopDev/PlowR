@@ -106,6 +106,45 @@ enum WorkBilling {
             .sorted { $0.client.name.localizedCaseInsensitiveCompare($1.client.name) == .orderedAscending }
     }
 
+    /// Jobs done in `range` with no services recorded, oldest first: nothing
+    /// to bill on them, so Bill Unbilled Work lists them apart ("N jobs need
+    /// services"), each opening the job to record what was done. They used
+    /// to be left out unseen. Never billed by themselves. The same rule as
+    /// `unbilledWork` otherwise: not on an invoice, billable, not from before
+    /// the log, one record per job, the client still on file.
+    static func jobsNeedingServices(in range: Range<Date>?, operatorID: String, clientID: String? = nil,
+                                    in context: ModelContext) -> [ServiceRecord] {
+        guard let all = try? context.fetch(FetchDescriptor<ServiceRecord>()),
+              let clients = try? context.fetch(FetchDescriptor<Client>()) else { return [] }
+        let invoiceIDs = ServiceLog.invoiceIDs(in: context)
+        let onFile = Set(clients.map(\.id.uuidString))
+        let mine = all.filter { $0.operatorID == operatorID && (clientID == nil || $0.clientID == clientID) }
+        return oneRecordPerJob(mine, invoiceIDs: invoiceIDs)
+            .filter { record in
+                (range?.contains(record.performedAt) ?? true) && onFile.contains(record.clientID)
+                    && ServiceLog.billingStatus(of: record, invoiced: invoiceIDs.contains(record.invoiceID),
+                                                covered: false) == .notBilled
+                    && record.lines.isEmpty
+            }
+            .sorted { $0.performedAt < $1.performedAt }
+    }
+
+    /// Whether any of `works`' invoices will charge sales tax: each starts
+    /// at the business's rate unless its client is tax exempt
+    /// (ServiceLog.newDraftInvoice). The bulk button then says its total is
+    /// before tax.
+    static func chargesTax(_ works: [ClientWork], defaultTaxRate: Double?) -> Bool {
+        works.contains { DocumentDraft.startingTaxRate(rate: defaultTaxRate, taxExempt: $0.client.taxExempt) > 0 }
+    }
+
+    /// The bulk button: "Create 5 Draft Invoices · $1,200.00", with "before
+    /// tax" when any of them will charge tax.
+    static func createTitle(count: Int, total: Double, beforeTax: Bool) -> String {
+        guard count > 0 else { return "Choose Clients to Bill" }
+        return "Create \(count) Draft Invoice\(count == 1 ? "" : "s") · " + Money.text(total)
+            + (beforeTax ? " before tax" : "")
+    }
+
     /// One record per job: copies sharing a source key are one job, stood
     /// for by the oldest. None of it if any copy is already invoiced, or if
     /// the copies' services differ (waiting for the merge).

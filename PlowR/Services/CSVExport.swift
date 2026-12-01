@@ -29,10 +29,22 @@ enum CSVExport {
 
     /// Text a spreadsheet would read as a formula (starting with =, +, -, @,
     /// a tab or a return) gets a leading apostrophe: a client's notes
-    /// mustn't run as a formula when the file is opened.
+    /// mustn't run as a formula when the file is opened. A phone number
+    /// written with its country code ("+1 (603) 555-0100") is left as it
+    /// is (`isPhoneNumber`): the apostrophe came back with it when the file
+    /// was imported elsewhere.
     static func neutralized(_ text: String) -> String {
-        guard let first = text.first, "=+-@\t\r".contains(first) else { return text }
+        guard let first = text.first, "=+-@\t\r".contains(first), !isPhoneNumber(text) else { return text }
         return "'" + text
+    }
+
+    /// Only a phone number: one "+" first, then digits (at least seven),
+    /// spaces, dashes, brackets and dots. Nothing in it can call a function;
+    /// "+1+1" or anything with a letter is still guarded.
+    static func isPhoneNumber(_ text: String) -> Bool {
+        guard text.first == "+" else { return false }
+        let rest = text.dropFirst()
+        return rest.allSatisfy { "0123456789 -().".contains($0) } && rest.filter(\.isNumber).count >= 7
     }
 
     /// Quoted when it holds a comma, a quote or a line break; quotes doubled.

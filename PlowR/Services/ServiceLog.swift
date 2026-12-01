@@ -624,7 +624,8 @@ enum ServiceLog {
     /// go to the other revision if it was revised on two devices
     /// (`InvoiceRevisions`), or back to the original if it's a revision whose
     /// original still exists; otherwise the work is unbilled again and the visit can be
-    /// invoiced again from the Schedule.
+    /// invoiced again from the Schedule, and a contract payment it billed is
+    /// due again (`InvoiceRecords.givePaymentBack`).
     static func delete(_ document: Proposal, in context: ModelContext) {
         // Revised on two devices: the other revision replaces the original,
         // so it takes the work, and the original stays void.
@@ -643,6 +644,10 @@ enum ServiceLog {
         for visit in linkedVisits(to: document, in: context) { visit.proposalID = replacement }
         // A revision taken back before it went out: its original is owed again.
         if otherRevision == nil { InvoiceRecords.restoreOriginal(of: document, in: context) }
+        // A contract payment's draft: the payment is due again, unless an
+        // invoice that isn't void (the restored original, another copy)
+        // still bills it.
+        InvoiceRecords.givePaymentBack(of: document, in: context)
         context.delete(document)
     }
 

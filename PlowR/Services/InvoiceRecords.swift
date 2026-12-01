@@ -104,11 +104,18 @@ enum InvoiceRecords {
             return
         }
         ServiceLog.releaseBilling(of: invoice, in: context)
-        // The payment is free to invoice again, unless another copy still
-        // bills it (made on two devices: ContractInstallments.hasDuplicate).
-        if let contract = contract(of: invoice, in: context), !isStillBilled(invoice, in: context) {
-            contract.installmentsMade.removeAll { $0 == invoice.installmentIndex }
-        }
+        givePaymentBack(of: invoice, in: context)
+    }
+
+    /// A contract payment `invoice` billed is free to invoice again (Make
+    /// Invoice offered, the Dashboard counts it due), unless another invoice
+    /// that isn't void still bills it (made on two devices:
+    /// ContractInstallments.hasDuplicate; or a revision). A plain void and
+    /// deleting a draft (ServiceLog.delete) both give it back through here.
+    static func givePaymentBack(of invoice: Proposal, in context: ModelContext) {
+        guard invoice.isInvoice, invoice.installmentIndex > 0,
+              let contract = contract(of: invoice, in: context), !isStillBilled(invoice, in: context) else { return }
+        contract.installmentsMade.removeAll { $0 == invoice.installmentIndex }
     }
 
     private static func isStillBilled(_ invoice: Proposal, in context: ModelContext) -> Bool {

@@ -1,8 +1,8 @@
 import Foundation
 import SwiftData
 
-/// What a document's Edit screen saves: the discount, the tax rate and, for an
-/// invoice, the due date.
+/// What a document's Edit screen saves: the line amounts, the discount, the
+/// tax rate and, for an invoice, the due date.
 ///
 /// The screen saves on swipe-down as well as on Done, and its fields show the
 /// stored values rounded: the discount to the cent, the tax rate to three
@@ -15,13 +15,31 @@ nonisolated struct DocumentEdits {
     var discountText: String
     var taxRateText: String
     var dueDate: Date
+    /// Each line's amount field, by the line's ID: typed as text and read
+    /// as the other money fields are (InvoiceLines.price), so what can't be
+    /// read is said, not quietly put back, and an amount typed and followed
+    /// straight by Done is saved.
+    var lineTexts: [String: String]
+    /// The user typed in the Discount field (the screen sets it). A client
+    /// discount follows the lines only until then.
+    var discountTyped = false
 
     private let openedDiscountText: String
     private let openedTaxRateText: String
     private let openedDueDate: Date
+    private let openedLineTexts: [String: String]
+    /// The client's Default Discount percent, when the stored discount is
+    /// exactly that percent of the subtotal the screen opened with: then
+    /// it follows the lines (`clientDiscount`). Nil otherwise: a discount
+    /// someone typed, or one that never matched, is never touched.
+    let followedPercent: Double?
 
     /// `termsDays`: the business's terms (InvoiceTerms.days(for:)).
-    init(discount: Double, taxRate: Double, dueDate: Date?, termsDays: Int = InvoiceTerms.days, now: Date = Date()) {
+    /// `lines`: the document's lines (ID and amount); `clientPercent`: its
+    /// client's Default Discount (ServiceLog.clientDiscount's percent), 0
+    /// for none.
+    init(discount: Double, taxRate: Double, dueDate: Date?, termsDays: Int = InvoiceTerms.days, now: Date = Date(),
+         lines: [(id: String, amount: Double)] = [], clientPercent: Double = 0) {
         openedDiscountText = discount > 0 ? String(format: "%.2f", discount) : ""
         openedTaxRateText = taxRate > 0 ? Proposal.percentText(taxRate) : ""
         // An invoice without a due date shows one on the business's terms,
@@ -30,6 +48,44 @@ nonisolated struct DocumentEdits {
         discountText = openedDiscountText
         taxRateText = openedTaxRateText
         self.dueDate = openedDueDate
+        // Shown and kept to the cent it's billed and printed at.
+        openedLineTexts = Dictionary(lines.map { ($0.id, String(format: "%.2f", InvoiceLines.roundedToCent($0.amount))) },
+                                     uniquingKeysWith: { first, _ in first })
+        lineTexts = openedLineTexts
+        let openedSubtotal = Self.subtotal(lines.map(\.amount))
+        let matches = discount > 0 && clientPercent > 0
+            && InvoiceLines.cents(DocumentDraft.clientDiscount(subtotal: openedSubtotal, percent: clientPercent))
+                == InvoiceLines.cents(discount)
+        followedPercent = matches ? clientPercent : nil
+    }
+
+    /// As Proposal.subtotal adds its lines: each to the cent.
+    private static func subtotal(_ amounts: [Double]) -> Double {
+        InvoiceLines.roundedToCent(amounts.reduce(0) { $0 + InvoiceLines.roundedToCent($1) })
+    }
+
+    /// The amount typed for line `id`, or nil if its field is as it opened,
+    /// empty or can't be read (the stored amount stays).
+    func typedLineAmount(_ id: String) -> Double? {
+        guard let text = lineTexts[id], text != openedLineTexts[id], !lineUnreadable(id),
+              !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return InvoiceLines.lineAmount(InvoiceLines.price(typed: text, default: 0))
+    }
+
+    /// Line `id`'s amount typed can't be read.
+    func lineUnreadable(_ id: String) -> Bool {
+        guard let text = lineTexts[id], text != openedLineTexts[id] else { return false }
+        return InvoiceLines.isUnreadable(text)
+    }
+
+    /// The client discount still follows the lines: it matched when the
+    /// screen opened, and nothing has been typed in the Discount field.
+    var followsLines: Bool { followedPercent != nil && !discountTyped && discountText == openedDiscountText }
+
+    /// The client discount on `subtotal`, while it follows the lines.
+    func clientDiscount(on subtotal: Double) -> Double? {
+        guard followsLines, let percent = followedPercent else { return nil }
+        return DocumentDraft.clientDiscount(subtotal: subtotal, percent: percent)
     }
 
     /// The discount typed, or nil if the field is as it opened or can't be
@@ -52,7 +108,8 @@ nonisolated struct DocumentEdits {
 
     /// The fields typed that can't be read, as the screen names them. They aren't saved.
     var unreadableFields: [String] {
-        (discountUnreadable ? ["Discount"] : []) + (taxUnreadable ? ["Tax"] : [])
+        (lineTexts.keys.contains { lineUnreadable($0) } ? ["Amount"] : [])
+            + (discountUnreadable ? ["Discount"] : []) + (taxUnreadable ? ["Tax"] : [])
     }
 }
 
@@ -62,16 +119,33 @@ extension DocumentEdits {
     @MainActor
     init(editing proposal: Proposal, now: Date = Date()) {
         let profiles = (try? proposal.modelContext?.fetch(FetchDescriptor<BusinessProfile>())) ?? []
-        self.init(editing: proposal, termsDays: Self.termsDays(for: proposal, profiles: profiles), now: now)
+        let client = UUID(uuidString: proposal.clientID).flatMap { id in
+            (try? proposal.modelContext?.fetch(FetchDescriptor<Client>(predicate: #Predicate { $0.id == id })))?.first
+        }
+        self.init(editing: proposal, termsDays: Self.termsDays(for: proposal, profiles: profiles), client: client, now: now)
     }
 
     /// The Edit screen's fields for `proposal` on terms of `termsDays`
     /// (`termsDays(for:profiles:)`): no database read, so the screen's init,
     /// run on every redraw of the screen that shows it, stays cheap.
     @MainActor
-    init(editing proposal: Proposal, termsDays: Int, now: Date = Date()) {
+    /// `client`: the document's client, as the screen showing it has them
+    /// (nil when deleted): their Default Discount may follow the lines.
+    init(editing proposal: Proposal, termsDays: Int, client: Client? = nil, now: Date = Date()) {
         self.init(discount: proposal.discountAmount, taxRate: proposal.taxRate, dueDate: proposal.invoiceDueDate,
-                  termsDays: termsDays, now: now)
+                  termsDays: termsDays, now: now,
+                  lines: proposal.sortedLineItems.map { ($0.id.uuidString, $0.lineTotal) },
+                  clientPercent: Self.clientPercent(of: client))
+    }
+
+    /// The client's Default Discount percent as a new document takes it
+    /// (none for a comped client), 0 for none.
+    @MainActor
+    static func clientPercent(of client: Client?) -> Double {
+        client.map {
+            DocumentDraft.clientDiscountPercent(onScreen: nil, onScreenComped: nil,
+                                                saved: $0.defaultDiscountPercent, savedComped: $0.isComped)
+        } ?? 0
     }
 
     /// `proposal`'s business's terms, its profile found among `profiles`
@@ -81,19 +155,40 @@ extension DocumentEdits {
         InvoiceTerms.days(for: BusinessProfiles.current(profiles, operatorID: proposal.operatorID))
     }
 
+    /// The subtotal `proposal` will have once these edits are saved.
+    @MainActor
+    func subtotal(of proposal: Proposal) -> Double {
+        Self.subtotal((proposal.lineItems ?? []).map { typedLineAmount($0.id.uuidString) ?? $0.lineTotal })
+    }
+
+    /// The discount `proposal` will have once these edits are saved.
+    @MainActor
+    func discount(of proposal: Proposal) -> Double {
+        typedDiscount ?? clientDiscount(on: subtotal(of: proposal)) ?? proposal.discountAmount
+    }
+
     /// The total `proposal` will have once these edits are saved.
     @MainActor
     func total(of proposal: Proposal) -> Double {
-        Proposal.totals(subtotal: proposal.subtotal,
-                        discount: typedDiscount ?? proposal.discountAmount,
+        Proposal.totals(subtotal: subtotal(of: proposal),
+                        discount: discount(of: proposal),
                         taxRate: typedTaxRate ?? proposal.taxRate).total
     }
 
     /// Saves the fields the user changed into `proposal`. An invoice without a
-    /// due date also gets the one the screen showed.
+    /// due date also gets the one the screen showed. A client discount that
+    /// follows the lines is saved only when it comes to another cent.
     @MainActor
     func apply(to proposal: Proposal) {
-        if let discount = typedDiscount, proposal.discountAmount != discount { proposal.discountAmount = discount }
+        for item in proposal.lineItems ?? [] {
+            if let amount = typedLineAmount(item.id.uuidString), item.lineTotal != amount { item.lineTotal = amount }
+        }
+        if let discount = typedDiscount, proposal.discountAmount != discount {
+            proposal.discountAmount = discount
+        } else if typedDiscount == nil, let followed = clientDiscount(on: proposal.subtotal),
+                  InvoiceLines.cents(followed) != InvoiceLines.cents(proposal.discountAmount) {
+            proposal.discountAmount = followed
+        }
         if let rate = typedTaxRate, proposal.taxRate != rate { proposal.taxRate = rate }
         if proposal.isInvoice, proposal.invoiceDueDate != dueDate,
            dueDate != openedDueDate || proposal.invoiceDueDate == nil {

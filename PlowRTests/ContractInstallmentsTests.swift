@@ -89,12 +89,14 @@ struct ContractInstallmentsTests {
         #expect(invoice.invoiceDueDate == nil)                                    // set when it's sent
         #expect(ContractInstallments.makeInvoice(for: due[0], of: season, in: h.context) == nil)
         #expect(ContractInstallments.due(season, now: date(2026, 11, 20), calendar: calendar).isEmpty)
-        // Deleted on purpose: not due again.
-        h.context.delete(invoice)
+        // Its draft deleted: due again (it used to stay made, from when
+        // drafts were made in the background; Make Invoice is a person now).
+        ServiceLog.delete(invoice, in: h.context)
         try h.context.save()
-        #expect(ContractInstallments.due(season, now: date(2026, 11, 21), calendar: calendar).isEmpty)
+        #expect(season.installmentsMade.isEmpty)
+        #expect(ContractInstallments.due(season, now: date(2026, 11, 21), calendar: calendar).map(\.index) == [1])
         // Away a while: everything since is due.
-        #expect(ContractInstallments.due(season, now: date(2027, 2, 1), calendar: calendar).map(\.index) == [2, 3])
+        #expect(ContractInstallments.due(season, now: date(2027, 2, 1), calendar: calendar).map(\.index) == [1, 2, 3])
         // Sent: due 30 days from sending, not from when the draft was made.
         let second = try #require(ContractInstallments.makeInvoice(
             for: ContractInstallments.due(season, now: date(2027, 2, 1), calendar: calendar)[0], of: season,
@@ -263,6 +265,78 @@ struct ContractInstallmentsTests {
         Payments.record(100, method: "", receivedAt: h.clock, on: first, in: h.context, now: h.clock)
         #expect(ContractInstallments.duplicateAdvice(for: first, other: other).contains("void the other one"))
         #expect(ContractInstallments.duplicateAdvice(for: other, other: first).contains("void this one"))
+    }
+
+    // MARK: Deleting a payment's draft, and the page after a void
+
+    // A deleted draft gives the payment back, but not while another invoice
+    // that isn't void (a copy from another device, sent) still bills it.
+    @Test func deletingAPaymentsDraftMakesItDueUnlessAnotherStillBillsIt() throws {
+        let h = try Harness(stopCount: 0)
+        let season = contract(h, .season, price: 900, installments: 3, from: date(2026, 11, 15), to: date(2027, 4, 15))
+        let first = try firstPayment(h, season)
+        let copy = secondCopy(of: first, h, at: date(2026, 11, 15, 9))
+        copy.invoiceSentAt = date(2026, 11, 15, 10)
+        ServiceLog.delete(first, in: h.context)
+        try h.context.save()
+        #expect(season.installmentsMade == [1])
+        let stillBilled = ContractInstallments.due(season, now: date(2026, 11, 16), calendar: calendar)
+        #expect(stillBilled.isEmpty)
+    }
+
+    // A revision's draft deleted: its original is owed again and still bills
+    // the payment, so the payment isn't due a second time.
+    @Test func deletingARevisionsDraftKeepsThePaymentBilledByItsOriginal() throws {
+        let h = try Harness(stopCount: 0)
+        let season = contract(h, .season, price: 900, installments: 3, from: date(2026, 11, 15), to: date(2027, 4, 15))
+        let original = try firstPayment(h, season)
+        original.invoiceSentAt = date(2026, 11, 15, 9)
+        let revision = ServiceLog.revise(original, client: h.client, now: h.clock, in: h.context)
+        ServiceLog.delete(revision, in: h.context)
+        try h.context.save()
+        #expect(original.voidedAt == nil)
+        #expect(season.installmentsMade == [1])
+    }
+
+    // Only a void invoice: the page shows it, and the payment is due again.
+    @Test func theLedgerWithOnlyAVoidInvoiceOffersItAgain() throws {
+        let h = try Harness(stopCount: 0)
+        let season = contract(h, .season, price: 900, installments: 3, from: date(2026, 11, 15), to: date(2027, 4, 15))
+        let first = try firstPayment(h, season)
+        first.invoiceSentAt = date(2026, 11, 15, 9)
+        InvoiceRecords.void(first, note: "Wrong amount", now: h.clock, in: h.context)
+        let entry = ContractInstallments.ledger(of: season, in: h.context, calendar: calendar).first
+        #expect(entry?.invoice?.id == first.id)
+        #expect(entry?.invoice?.voidedAt != nil)
+        let due = ContractInstallments.due(season, now: date(2026, 11, 16), calendar: calendar)
+        #expect(due.map(\.index) == [1])
+    }
+
+    // A void invoice and a live one: the live one, though the void is newer.
+    @Test func theLedgerPrefersTheLiveInvoiceOverANewerVoidOne() throws {
+        let h = try Harness(stopCount: 0)
+        let season = contract(h, .season, price: 900, installments: 3, from: date(2026, 11, 15), to: date(2027, 4, 15))
+        let first = try firstPayment(h, season)
+        first.invoiceSentAt = date(2026, 11, 15, 9)
+        InvoiceRecords.void(first, note: "Wrong amount", now: h.clock, in: h.context)
+        let again = try firstPayment(h, season)
+        first.createdAt = date(2026, 11, 15, 10)
+        again.createdAt = date(2026, 11, 15, 9)
+        let entry = ContractInstallments.ledger(of: season, in: h.context, calendar: calendar).first
+        #expect(entry?.invoice?.id == again.id)
+    }
+
+    // Revised: the revision, not its void original, even when the original is newer.
+    @Test func theLedgerShowsTheRevisionNotItsVoidOriginal() throws {
+        let h = try Harness(stopCount: 0)
+        let season = contract(h, .season, price: 900, installments: 3, from: date(2026, 11, 15), to: date(2027, 4, 15))
+        let original = try firstPayment(h, season)
+        original.invoiceSentAt = date(2026, 11, 15, 9)
+        let revision = ServiceLog.revise(original, client: h.client, now: h.clock, in: h.context)
+        original.createdAt = date(2026, 11, 15, 12)
+        revision.createdAt = date(2026, 11, 15, 11)
+        let entry = ContractInstallments.ledger(of: season, in: h.context, calendar: calendar).first
+        #expect(entry?.invoice?.id == revision.id)
     }
 }
 
