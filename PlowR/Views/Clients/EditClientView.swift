@@ -1274,10 +1274,7 @@ struct EditClientView: View {
             forceIsInvoice: proposal.isInvoice,
             madeWithPlowR: access.showsMadeWithPlowR
         )
-        let prefix = proposal.isInvoice ? "Invoice" : "Proposal"
-        let safe = client.name.replacingOccurrences(of: "/", with: "-")
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(prefix)-\(safe)-\(proposal.id.uuidString.prefix(6)).pdf")
+        let url = DocumentFile.url(for: proposal)
         switch ShareFile.write(data, to: url) {
         case .success(let url): documentShare = DocumentShare(proposal: proposal, url: url)
         case .failure(let failure): shareFailure = failure

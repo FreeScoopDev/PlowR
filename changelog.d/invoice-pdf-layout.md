@@ -1,0 +1,5 @@
+### Fixed
+- Invoice and proposal PDFs lay out long text instead of printing it over other text. A service name that wraps pushes its note down, and a note that wraps makes its row taller, so a 30-character service name with a date note (as Bill Unbilled Work writes them) or a contract payment line no longer overprints the next line. Rows never split across pages, and the totals always share a page with the last line.
+- Notes and the disclaimer are measured with the font they're printed in and carry on to the next page; anything past about 300 points used to be cut off, so part of a long note never reached the client. Payment Options are measured too, and a long client address beside the property map no longer prints over the phone number.
+- Lines on a new document follow the service catalog, then the zones in order (zone 2 before zone 10); they followed the services' internal IDs. Documents already saved keep their order.
+- A shared PDF is named for the document: "Invoice INV-0042 – Dana Smith.pdf" rather than "Invoice-Dana Smith.pdf" for every invoice, so a client's invoices can be told apart, and two of them are no longer written over one file.

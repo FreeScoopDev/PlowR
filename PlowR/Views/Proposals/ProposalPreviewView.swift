@@ -6,6 +6,10 @@ struct ProposalPreviewView: View {
     let pdfData: Data
     let client: Client
     var isInvoice: Bool = false
+    /// The document being previewed: its number and ID name the shared file
+    /// (DocumentFile).
+    var documentNumber: String = ""
+    var documentID = UUID()
     /// The PDF was sent to the client from the share sheet (Mark Sent
     /// on), before the document was saved.
     var onShared: () -> Void = {}
@@ -22,7 +26,6 @@ struct ProposalPreviewView: View {
     @State private var shareURL: URL?
 
     private var docTitle: String { isInvoice ? "Invoice Preview" : "Proposal Preview" }
-    private var filePrefix: String { isInvoice ? "Invoice" : "Proposal" }
 
     var body: some View {
         NavigationStack {
@@ -76,9 +79,9 @@ struct ProposalPreviewView: View {
     }
 
     private func prepareShareURL() {
-        let safe = client.name.replacingOccurrences(of: "/", with: "-")
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(filePrefix)-\(safe).pdf")
+        let url = DocumentFile.url(name: DocumentFile.name(isInvoice: isInvoice, number: documentNumber,
+                                                           clientName: client.name),
+                                   documentID: documentID)
         switch ShareFile.write(pdfData, to: url) {
         case .success(let url): shareURL = url
         case .failure(let failure):
