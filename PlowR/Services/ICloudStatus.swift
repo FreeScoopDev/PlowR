@@ -149,17 +149,20 @@ final class ICloudStatus {
 
     /// Uploads to iCloud are blocked (SyncHealth's rule): what the red Home
     /// card and Settings say. Nil while the iCloud database isn't open or
-    /// sync is off here, where nothing uploads by design.
+    /// sync is off here, where nothing uploads by design, and while the
+    /// account has a warning: that card says what to do (a signed-out
+    /// account's failed uploads would otherwise turn red after a day, with
+    /// the wrong advice).
     var blocked: Warning? {
-        guard databaseOpened(), !syncTurnedOff(), let since = health.failingSince,
+        guard warning == nil, databaseOpened(), !syncTurnedOff(), let since = health.failingSince,
               let blockage = health.blockage(now: now()) else { return nil }
         return SyncHealth.message(for: blockage, since: since, now: now())
     }
 
-    /// What Home shows about iCloud: the red card while uploads are
-    /// blocked, which can't be closed and goes by itself after the next
-    /// upload that works; otherwise the account's card, unless closed.
-    /// Never both.
+    /// What Home shows about iCloud: the account's card while the account
+    /// has a warning, unless closed; otherwise the red card while uploads
+    /// are blocked, which can't be closed and goes by itself after the next
+    /// upload that works. Never both.
     enum HomeCard: Equatable {
         case blocked(Warning)
         case account(Warning)

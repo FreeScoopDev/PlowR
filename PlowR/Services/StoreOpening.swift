@@ -75,18 +75,24 @@ nonisolated enum StoreOpening {
 
 /// The store, or why it couldn't open. Opened at launch and again by Try
 /// Again, when protected data becomes available, and when the app comes
-/// to the front, until it opens.
+/// to the front, until it opens. The unlock retry is watched here, not by
+/// a view: on a background launch (a locked phone, iOS waking PlowR for
+/// iCloud) no view may exist.
 @MainActor @Observable
 final class OpenedStore {
     private(set) var container: ModelContainer?
     private(set) var problem: StoreProblem?
     @ObservationIgnored private let open: () -> StoreOpening.Result<ModelContainer>
     @ObservationIgnored private let opened: (ModelContainer) -> Void
+    @ObservationIgnored private let notifications: NotificationCenter
+    @ObservationIgnored private var unlockObserver: NSObjectProtocol?
 
     /// `open` tries the store; `opened` runs once, when it first opens.
-    init(open: @escaping () -> StoreOpening.Result<ModelContainer>, opened: @escaping (ModelContainer) -> Void) {
+    init(open: @escaping () -> StoreOpening.Result<ModelContainer>, opened: @escaping (ModelContainer) -> Void,
+         notifications: NotificationCenter = .default) {
         self.open = open
         self.opened = opened
+        self.notifications = notifications
     }
 
     func tryOpening() {
@@ -95,10 +101,26 @@ final class OpenedStore {
         case .opened(let store):
             problem = nil
             container = store
+            stopWatchingForUnlock()
             opened(store)
         case .problem(let reason, _):
             problem = reason
+            watchForUnlock()
         }
+    }
+
+    /// Tries again when the phone is unlocked, until the store opens.
+    private func watchForUnlock() {
+        guard unlockObserver == nil else { return }
+        unlockObserver = notifications.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+                                                   object: nil, queue: nil) { [weak self] _ in
+            MainActorNotice.run { [weak self] in self?.tryOpening() }
+        }
+    }
+
+    private func stopWatchingForUnlock() {
+        if let unlockObserver { notifications.removeObserver(unlockObserver) }
+        unlockObserver = nil
     }
 }
 
@@ -131,8 +153,5 @@ struct StoreProblemView: View {
         .padding(PlowRLayout.space6)
         .frame(maxWidth: .infinity)
         .background(PlowRColor.ground.ignoresSafeArea())
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
-            tryAgain()
-        }
     }
 }

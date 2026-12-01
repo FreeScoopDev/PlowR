@@ -127,7 +127,7 @@ struct PhotoSizeTests {
         let shrunk = try #require(PhotoSize.shrunk(sideways, .photo))
         let size = try #require(TestPicture.size(of: shrunk))
         #expect(size.width == 2000 && size.height == 2000)
-        let top = try TestPicture.colour(of: shrunk, atX: 1000, y: 100)
+        let top = try TestPicture.colour(of: shrunk, atX: 1900, y: 100)
         let bottom = try TestPicture.colour(of: shrunk, atX: 1000, y: 1900)
         let topLeft = try TestPicture.colour(of: shrunk, atX: 100, y: 100)
         #expect(top.red > 200 && top.blue < 60)

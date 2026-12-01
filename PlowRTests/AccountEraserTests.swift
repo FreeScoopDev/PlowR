@@ -355,6 +355,57 @@ struct AccountEraserTests {
         for key in Account.keys { #expect(account.defaults.object(forKey: key) == nil, "\(key)") }
     }
 
+    // The time an upload must start after is taken before any deletion
+    // work: the records can be gone, and their upload begun, before the
+    // save, and an upload that started then must count.
+    @Test func theWaitCountsFromBeforeTheDeletions() async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        let before = Date(timeIntervalSince1970: 1_800_000_000)
+        var eraser = account.eraser()
+        var clientsWhenTaken: Int?
+        var pinsStoppedWhenTaken: Bool?
+        eraser.now = { [account] in
+            clientsWhenTaken = try? account.context.fetchCount(FetchDescriptor<Client>())
+            pinsStoppedWhenTaken = account.importPinsStopped
+            return before
+        }
+        // The upload carrying the deletions started while they were being
+        // made, before the save.
+        let upload = SyncEvent(kind: .exporting, started: before.addingTimeInterval(1),
+                               ended: before.addingTimeInterval(2), succeeded: true)
+        let wait = ICloudDeleteWait(latestUpload: { upload }, now: { before }, sleep: { _ in })
+        let (erased, iCloud) = await eraser.eraseAllWaitingForICloud(wait)
+        #expect(clientsWhenTaken == 1)
+        #expect(pinsStoppedWhenTaken == false)
+        #expect(erased.savedAt == before)
+        #expect(iCloud == .confirmed)
+    }
+
+    // Nothing to delete: nothing goes to iCloud, so no wait, no waiting
+    // screen and no "iCloud hasn't confirmed".
+    @Test func deleteEverythingOnAnEmptyStoreDoesntWait() async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        let empty = try ModelContainer(for: Schema(PlowRApp.models),
+                                       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        empty.mainContext.autosaveEnabled = false   // see ActiveRouteStoreTests.Harness
+        var eraser = account.eraser()
+        eraser.context = empty.mainContext
+        var asked = false
+        let wait = ICloudDeleteWait(latestUpload: {
+            asked = true
+            return nil
+        }, sleep: { _ in })
+        var shown = false
+        let (erased, iCloud) = await eraser.eraseAllWaitingForICloud(wait) { shown = true }
+        #expect(!erased.hadRecords)
+        #expect(iCloud == .skipped)
+        #expect(!iCloud.unconfirmed)
+        #expect(!shown)
+        #expect(!asked)
+    }
+
     // Sync off, or no iCloud database: no wait, no waiting screen.
     @Test func deleteEverythingDoesntWaitWithNoICloud() async throws {
         let account = try Account()

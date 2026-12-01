@@ -5,7 +5,7 @@
 
 ### Changed
 - Settings says "Data Backed Up to iCloud" only after an upload has worked with nothing failed since; it said so whenever the iCloud account was available, even with iCloud full.
-- Delete Everything waits, up to a minute, for iCloud to take the deletions before signing out, on a "Removing your data from iCloud…" screen. If iCloud doesn't confirm, it says so and asks to open PlowR once more with a signal. Closing the app straight after could leave the deletions unsent.
+- With iCloud signed in and sync on, Delete Everything waits, up to a minute, for iCloud to take the deletions before signing out, on a "Removing your data from iCloud…" screen. If iCloud doesn't confirm, it says so and asks to open PlowR once more with a signal. Closing the app straight after could leave the deletions unsent.
 - Before a new device's first iCloud import has finished, making a contract payment's deleted invoice again no longer says the payment hasn't been billed: another device's invoice may still be on its way.
 
 ### Fixed

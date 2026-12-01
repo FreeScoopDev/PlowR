@@ -96,6 +96,9 @@ struct AccountEraser {
     struct Erased {
         var failures: [Failure]
         var savedAt: Date?
+        /// Whether there were records to delete. None: nothing goes to
+        /// iCloud, so there's no upload to wait for.
+        var hadRecords = true
     }
 
     /// Delete Everything up to, not including, the preferences.
@@ -105,11 +108,17 @@ struct AccountEraser {
         func attempt(_ step: String, _ body: () throws -> Void) {
             do { try body() } catch { failures.append(Failure(step: step, reason: error.localizedDescription)) }
         }
+        // Taken before any deletion work starts: the records can be gone,
+        // and their upload begun, before the save below, so only an upload
+        // that started after this point is sure to carry the deletions.
+        let saving = now()
         // Before anything: a pending delete mustn't run into the erase.
         undoCenter.discardAll()
         // The route first: ending it shows its last progress, read from its models.
         routeStore.eraseAll()
         stopImportPins()
+        // A count that can't be read counts as records: better to wait.
+        let hadRecords = models.contains { ((try? count($0)) ?? 1) > 0 }
         for model in models {
             attempt("\(model) records") { try deleteAll(model) }
         }
@@ -117,9 +126,6 @@ struct AccountEraser {
         // iOS 26 the records are already gone before this (a test that drops
         // the save stays green), so it is kept for the documented behaviour,
         // and so a failed save is reported rather than left to autosave.
-        // Taken before the save: an upload that started after it began can
-        // carry the deletions.
-        let saving = now()
         attempt("saving the deletions") {
             try context.save()
             savedAt = saving
@@ -127,7 +133,7 @@ struct AccountEraser {
         failures += eraseFromDevice()
         // Before preferences: they say which calendar is PlowR's.
         attempt(Self.calendarStep) { try eraseCalendar() }
-        return Erased(failures: failures, savedAt: savedAt)
+        return Erased(failures: failures, savedAt: savedAt, hadRecords: hadRecords)
     }
 
     /// Delete Everything's last step: the preferences, only when every
@@ -160,7 +166,8 @@ struct AccountEraser {
     func eraseAllWaitingForICloud(_ wait: ICloudDeleteWait?,
                                   waiting: () -> Void = {}) async -> (erased: Erased, iCloud: ICloudDeleteWait.Outcome) {
         let erased = eraseAllButPreferences()
-        guard let wait, let savedAt = erased.savedAt else { return (erased, .skipped) }
+        // Nothing was there to delete: nothing goes to iCloud to wait for.
+        guard let wait, let savedAt = erased.savedAt, erased.hadRecords else { return (erased, .skipped) }
         waiting()
         return (erased, await wait.wait(forUploadAfter: savedAt))
     }
@@ -286,6 +293,10 @@ struct AccountEraser {
         try context.delete(model: model)
     }
 
+    private func count<T: PersistentModel>(_ model: T.Type) throws -> Int {
+        try context.fetchCount(FetchDescriptor<T>())
+    }
+
     /// The files in `folder` that `keep` accepts. No folder means no files;
     /// a folder that can't be read is an error, not "nothing there".
     private func files(in folder: URL, where keep: (URL) -> Bool) throws -> [URL] {
@@ -328,7 +339,8 @@ struct ICloudDeleteWait {
         case failed
         /// No upload ended in time.
         case timedOut
-        /// Nothing to wait for: sync off, no iCloud database, or the save failed.
+        /// Nothing to wait for: sync off, no iCloud database, iCloud not
+        /// available (signed out), nothing to delete, or the save failed.
         case skipped
 
         /// Deleted here, but iCloud hasn't confirmed it.
@@ -340,15 +352,24 @@ struct ICloudDeleteWait {
     var now: () -> Date = { Date() }
     var sleep: (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
 
-    /// Whether there's an iCloud to wait for.
-    nonisolated static func applies(databaseOpened: Bool, syncOff: Bool) -> Bool {
-        databaseOpened && !syncOff
+    /// Whether there's an iCloud to wait for. The database opens with no
+    /// iCloud account too, and then nothing uploads: the account must be
+    /// available (ICloudStatus) as well.
+    nonisolated static func applies(databaseOpened: Bool, syncOff: Bool, account: ICloudStatus.State) -> Bool {
+        databaseOpened && !syncOff && account == .available
     }
 
     /// The app's wait, or nil when there's nothing to wait for.
     static func forApp() -> ICloudDeleteWait? {
-        guard applies(databaseOpened: PlowRApp.isCloudKitAvailable, syncOff: PlowRApp.isSyncTurnedOff) else { return nil }
-        return ICloudDeleteWait(latestUpload: { SyncHealth.shared.latestExport })
+        forApp(databaseOpened: PlowRApp.isCloudKitAvailable, syncOff: PlowRApp.isSyncTurnedOff,
+               iCloud: .shared, health: .shared)
+    }
+
+    /// The wait for these conditions (tests pass their own).
+    static func forApp(databaseOpened: Bool, syncOff: Bool, iCloud: ICloudStatus,
+                       health: SyncHealth) -> ICloudDeleteWait? {
+        guard applies(databaseOpened: databaseOpened, syncOff: syncOff, account: iCloud.state) else { return nil }
+        return ICloudDeleteWait(latestUpload: { health.latestExport })
     }
 
     /// Waits for an upload that started at or after `saved` to end.

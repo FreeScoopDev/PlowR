@@ -3,6 +3,7 @@ import CoreData
 import Foundation
 import SwiftData
 import Testing
+import UIKit
 @testable import PlowR
 
 /// Whether PlowR's changes reach iCloud (SyncHealth), what Home and Settings
@@ -146,6 +147,26 @@ struct SyncHealthTests {
         #expect(blockage == nil)
     }
 
+    /// The codes held back beyond the spec's transient list (account
+    /// problems, and what iCloud sync retries by itself): each alone blocks
+    /// nothing at once, and blocks once uploads have failed for over a day.
+    @Test(arguments: [CKError.Code.notAuthenticated, .accountTemporarilyUnavailable, .serverRecordChanged,
+                      .batchRequestFailed, .operationCancelled])
+    func aCodeHandledElsewhereBlocksOnlyAfterADay(_ code: CKError.Code) {
+        let error = SyncError(domain: CKError.errorDomain, code: code.rawValue)
+        #expect(SyncHealth.blockage(of: error, failingSince: Self.at(0), now: Self.at(0.1)) == nil)
+        #expect(SyncHealth.blockage(of: error, failingSince: Self.at(0), now: Self.at(23.9)) == nil)
+        #expect(SyncHealth.blockage(of: error, failingSince: Self.at(0), now: Self.at(24.1)) == .notReaching)
+    }
+
+    /// A partial failure that named no items is judged by its own code.
+    @Test func anEmptyPartialFailureBlocksOnlyAfterADay() {
+        let error = SyncError(domain: CKError.errorDomain, code: CKError.Code.partialFailure.rawValue)
+        #expect(error.itemCodes.isEmpty)
+        #expect(SyncHealth.blockage(of: error, failingSince: Self.at(0), now: Self.at(0.1)) == nil)
+        #expect(SyncHealth.blockage(of: error, failingSince: Self.at(0), now: Self.at(24.1)) == .notReaching)
+    }
+
     @Test func nothingFailingBlocksNothing() {
         let none = SyncHealth.blockage(of: nil, failingSince: nil, now: Self.at(100))
         #expect(none == nil)
@@ -197,13 +218,25 @@ struct SyncHealthTests {
         #expect(card.title == "Changes aren't reaching iCloud")
     }
 
-    /// The red card wins over the account card, which never shows beside it.
-    @Test func theRedCardHidesTheAccountCard() async throws {
+    /// The account's card wins over the red card, which never shows beside
+    /// it: signed out, uploads fail with `notAuthenticated` and would turn
+    /// red after a day, with advice about a problem that isn't the one.
+    @Test func theAccountCardWinsOverTheRedCard() async throws {
         let s = try Status()
-        s.account = .temporarilyUnavailable
+        s.account = .noAccount
         await s.status.refresh()
-        #expect(s.status.homeCard == .account(try #require(s.status.warning)))
-        s.h.health.record(Self.export(0, ok: false, Self.quota))
+        let signedOut = SyncError(domain: CKError.errorDomain, code: CKError.Code.notAuthenticated.rawValue)
+        s.h.health.record(Self.export(0, ok: false, signedOut))
+        s.now = Self.at(25)
+        let warning = try #require(s.status.warning)
+        #expect(s.status.blocked == nil)
+        #expect(s.status.homeCard == .account(warning))
+        // Even a full iCloud waits behind the account's card.
+        s.h.health.record(Self.export(26, ok: false, Self.quota))
+        #expect(s.status.homeCard == .account(warning))
+        // Signed back in: the red card, and no account card beside it.
+        s.account = .available
+        await s.status.refresh()
         let card = s.status.homeCard
         #expect(card.map { if case .blocked = $0 { true } else { false } } == true)
     }
@@ -294,9 +327,28 @@ struct SyncHealthTests {
     }
 
     @Test func noWaitWithSyncOffOrNoICloudDatabase() {
-        #expect(ICloudDeleteWait.applies(databaseOpened: true, syncOff: false))
-        #expect(!ICloudDeleteWait.applies(databaseOpened: true, syncOff: true))
-        #expect(!ICloudDeleteWait.applies(databaseOpened: false, syncOff: false))
+        #expect(ICloudDeleteWait.applies(databaseOpened: true, syncOff: false, account: .available))
+        #expect(!ICloudDeleteWait.applies(databaseOpened: true, syncOff: true, account: .available))
+        #expect(!ICloudDeleteWait.applies(databaseOpened: false, syncOff: false, account: .available))
+    }
+
+    /// The iCloud database opens with no account too: signed out (or not
+    /// known yet), there's no upload to wait for, so no wait and no
+    /// "iCloud hasn't confirmed".
+    @Test func noWaitUnlessTheICloudAccountIsAvailable() async throws {
+        let s = try Status()
+        for account in [CKAccountStatus.noAccount, .restricted, .temporarilyUnavailable, .couldNotDetermine] {
+            s.account = account
+            await s.status.refresh()
+            #expect(ICloudDeleteWait.forApp(databaseOpened: true, syncOff: false, iCloud: s.status,
+                                            health: s.h.health) == nil, "\(account)")
+        }
+        s.account = .available
+        await s.status.refresh()
+        #expect(ICloudDeleteWait.forApp(databaseOpened: true, syncOff: false, iCloud: s.status,
+                                        health: s.h.health) != nil)
+        #expect(ICloudDeleteWait.forApp(databaseOpened: true, syncOff: true, iCloud: s.status,
+                                        health: s.h.health) == nil)
     }
 
     // MARK: A store that can't open
@@ -384,5 +436,30 @@ struct SyncHealthTests {
         #expect(store.problem == nil)
         store.tryOpening()
         #expect(startUps == 1)
+    }
+
+    /// Unlocking the phone tries again, with no view on screen (a
+    /// background launch has none): OpenedStore watches for it itself.
+    @Test func unlockingThePhoneOpensTheStoreWithoutAView() throws {
+        let container = try ModelContainer(for: Client.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        container.mainContext.autosaveEnabled = false
+        let notifications = NotificationCenter()
+        var unlocked = false
+        var opens = 0
+        var startUps = 0
+        let store = OpenedStore(open: {
+            opens += 1
+            return unlocked ? .opened(container) : .problem(.locked, details: [])
+        }, opened: { _ in startUps += 1 }, notifications: notifications)
+        store.tryOpening()
+        #expect(store.problem == .locked)
+        unlocked = true
+        notifications.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+        #expect(store.container != nil)
+        #expect(startUps == 1)
+        // Opened: it stops watching.
+        notifications.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+        #expect(opens == 2)
     }
 }
