@@ -203,7 +203,7 @@ private struct AddPaymentMethodSheet: View {
                     Section {
                         EmptyView()
                     } footer: {
-                        SectionNote("Paste the payment link from your provider. Appears as a tappable link and QR code on invoices.")
+                        SectionNote("Paste the payment link from your provider. It's printed on invoices with a QR code, and put in invoices you email or text.")
                     }
                     .listRowBackground(PlowRColor.surface)
                 }

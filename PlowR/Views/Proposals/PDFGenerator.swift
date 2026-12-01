@@ -230,12 +230,12 @@ struct PDFGenerator {
                 let height = measured {
                     drawPaymentSection(methods: activeMethods, mailTo: mailTo, contentW: contentW,
                                        margin: margin, y: 0, accent: accent, pageBottom: .greatestFiniteMagnitude,
-                                       newPage: { 0 })
+                                       newPage: { 0 }, ctx: nil)
                 }
                 if y + height > pageBottom { y = newPage() }
                 drawPaymentSection(methods: activeMethods, mailTo: mailTo,
                                    contentW: contentW, margin: margin, y: y, accent: accent,
-                                   pageBottom: pageBottom, newPage: newPage)
+                                   pageBottom: pageBottom, newPage: newPage, ctx: ctx)
             }
 
             drawFooter(profile: profile, pageW: pageW, pageH: pageH,
@@ -886,10 +886,17 @@ struct PDFGenerator {
     /// QR code beside them. Returns the section's bottom. The caller moves
     /// the section to a new page when it doesn't fit; a list longer than a
     /// page carries on to the next (`newPage`).
+    ///
+    /// Each link method's line is a real link in the PDF (`ctx`), opening
+    /// its address with "https://" added (PayLink.url(from:)); the QR code
+    /// is the pay link (PayLink), the same one an emailed or texted invoice
+    /// carries. It printed the link as typed, with no scheme, and nothing
+    /// was tappable.
     @discardableResult
     private static func drawPaymentSection(
         methods: [PaymentMethod], mailTo: String, contentW: CGFloat, margin: CGFloat,
-        y: CGFloat, accent: UIColor, pageBottom: CGFloat, newPage: () -> CGFloat
+        y: CGFloat, accent: UIColor, pageBottom: CGFloat, newPage: () -> CGFloat,
+        ctx: UIGraphicsPDFRendererContext?
     ) -> CGFloat {
         drawHRule(x: margin, y: y, width: contentW, weight: 0.75, color: ruleLight)
         var curY = y + 14
@@ -898,8 +905,8 @@ struct PDFGenerator {
         curY += 15
 
         let qrSize: CGFloat = 72
-        let firstURL = methods.first { $0.isURLBased && !$0.value.isEmpty }
-        let listW = firstURL != nil ? contentW - qrSize - 20 : contentW
+        let payLink = PayLink.url(in: methods)
+        let listW = payLink != nil ? contentW - qrSize - 20 : contentW
         let font = bodyFont(10.5)
 
         for method in methods {
@@ -907,6 +914,9 @@ struct PDFGenerator {
             let lineH = 17 + extraLines(text, width: listW, font: font)
             if curY + lineH > pageBottom { curY = newPage() }
             drawText(text, x: margin, y: curY, width: listW, font: font, color: color)
+            if !measuring, method.isURLBased, let url = PayLink.url(from: method.value) {
+                ctx?.setURL(url, for: CGRect(x: margin, y: curY, width: listW, height: lineH))
+            }
             curY += lineH
             // Where to send the check.
             if method.isCheck && !mailTo.isEmpty {
@@ -920,7 +930,7 @@ struct PDFGenerator {
         }
 
         var bottom = curY
-        if let urlMethod = firstURL, let qrImg = makeQRCode(from: urlMethod.value, size: qrSize) {
+        if let payLink, let qrImg = makeQRCode(from: qrPayload(for: payLink), size: qrSize) {
             if !measuring {
                 qrImg.draw(in: CGRect(x: margin + listW + 20, y: y + 28, width: qrSize, height: qrSize))
             }
@@ -985,6 +995,10 @@ struct PDFGenerator {
     }
 
     // MARK: - QR Code
+
+    /// What an invoice's QR code encodes: the pay link with its scheme, so
+    /// a phone's camera opens it as a web page.
+    static func qrPayload(for payLink: URL) -> String { payLink.absoluteString }
 
     private static func makeQRCode(from string: String, size: CGFloat) -> UIImage? {
         QRCode.image(for: string, size: size)

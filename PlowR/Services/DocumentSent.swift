@@ -50,20 +50,31 @@ enum DocumentSent {
     /// due date). With the switch off, a copy that isn't going to the client
     /// (to a partner, an accountant, the business's own files), nothing
     /// changes (Joe's call too). Nor for a paid invoice (shareCanMark).
-    static func shared(_ proposal: Proposal, toClient: Bool, in context: ModelContext, now: Date = .now) {
+    ///
+    /// Email and Text on the document's page come here too, once Mail or
+    /// Messages says it went (DocumentSends.composerFinished). Each time it
+    /// goes to the client is kept on it (`channel`, `recipient`: a
+    /// DocumentSend); a copy that isn't, isn't.
+    static func shared(_ proposal: Proposal, toClient: Bool, via channel: DocumentSendChannel = .share,
+                       recipient: String = "", in context: ModelContext, now: Date = .now) {
         guard toClient, shareCanMark(proposal.invoiceStatus) else { return }
         if proposal.invoiceStatus == .draft {
             markSent(proposal, in: context, now: now)
         } else {
             awaitResponse(clientID: proposal.clientID, in: context, now: now)
         }
+        DocumentSends.record(proposal, via: channel, recipient: recipient, in: context, now: now)
     }
 
     /// What a saved document's share sheet does when the PDF was sent to
-    /// someone, given its Mark Sent switch: `shared`. The one place the
+    /// someone, given its Mark Sent switch and the app it went by (Mail is
+    /// kept as an email, Messages as a text): `shared`. The one place the
     /// document's page and a client's document list wire it.
-    static func shareHandler(for proposal: Proposal, in context: ModelContext) -> (_ toClient: Bool) -> Void {
-        { toClient in shared(proposal, toClient: toClient, in: context) }
+    static func shareHandler(for proposal: Proposal,
+                             in context: ModelContext) -> (_ toClient: Bool, _ activity: UIActivity.ActivityType?) -> Void {
+        { toClient, activity in
+            shared(proposal, toClient: toClient, via: DocumentSends.channel(for: activity), in: context)
+        }
     }
 
     /// The builder's preview shared a document not saved yet. Sent to the
@@ -119,6 +130,7 @@ enum DocumentSent {
     /// taking its own number), and whether it's the one shared is decided
     /// after, since a renumbered invoice isn't the one the client has.
     static func saveBuilt(_ proposal: Proposal, sharedID: UUID?, sharedNumber: String,
+                          sharedVia channel: DocumentSendChannel = .share, sharedAt: Date? = nil,
                           in context: ModelContext, now: Date = .now) {
         // Numbered when built, so the preview shows it. If another invoice has
         // taken that number since (synced from another device), take the next.
@@ -131,7 +143,9 @@ enum DocumentSent {
         proposal.lineItems = proposal.lineItems   // re-affirm relationship after explicit inserts
         context.insert(proposal)
         if wasSharedBeforeSave(proposal, sharedID: sharedID, sharedNumber: sharedNumber) {
-            shared(proposal, toClient: true, in: context, now: now)
+            shared(proposal, toClient: true, via: channel, in: context, now: now)
+            // Kept as sent when the preview shared it, not when it was saved.
+            if let sharedAt, let send = DocumentSends.history(of: proposal).first { send.sentAt = min(sharedAt, now) }
         }
     }
 
@@ -215,8 +229,13 @@ struct DocumentShareView: View {
     let url: URL
     let status: InvoiceStatus
     let clientName: String
-    /// A share that sent the PDF to someone, and whether the switch was on.
-    let onSent: (_ toClient: Bool) -> Void
+    /// The message to send with it, when Email or Text fell back to the
+    /// share sheet (no mail account, no Messages): Mail takes it as the
+    /// body and the subject, Messages as the text.
+    var message: DocumentMessage.Message?
+    /// A share that sent the PDF to someone, whether the switch was on,
+    /// and the app it went by.
+    let onSent: (_ toClient: Bool, _ activity: UIActivity.ActivityType?) -> Void
     @State private var toClient = true
 
     var body: some View {
@@ -234,7 +253,7 @@ struct DocumentShareView: View {
                 .padding(.top, 20)
                 .padding(.bottom, 8)
             }
-            DocumentShareSheet(url: url) { onSent(toClient) }
+            DocumentShareSheet(url: url, message: message) { activity in onSent(toClient, activity) }
         }
     }
 }
@@ -242,20 +261,22 @@ struct DocumentShareView: View {
 extension DocumentShareView {
     /// Sharing a saved document: its status and client, and what a send
     /// does (DocumentSent.shareHandler), all from the document.
-    init(url: URL, document: Proposal, in context: ModelContext) {
-        self.init(url: url, status: document.invoiceStatus, clientName: document.clientName,
+    init(url: URL, document: Proposal, message: DocumentMessage.Message? = nil, in context: ModelContext) {
+        self.init(url: url, status: document.invoiceStatus, clientName: document.clientName, message: message,
                   onSent: DocumentSent.shareHandler(for: document, in: context))
     }
 }
 
 /// The system share sheet for a document's PDF. A share that sends it to
-/// someone (DocumentSent.isSend) calls `onSent`.
+/// someone (DocumentSent.isSend) calls `onSent` with the activity.
 struct DocumentShareSheet: UIViewControllerRepresentable {
     let url: URL
-    let onSent: () -> Void
+    var message: DocumentMessage.Message?
+    let onSent: (UIActivity.ActivityType?) -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        let items: [Any] = message.map { [MessageItem(message: $0), url] } ?? [url]
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
         handleCompletion(of: controller)
         return controller
     }
@@ -269,7 +290,27 @@ struct DocumentShareSheet: UIViewControllerRepresentable {
         let onSent = onSent
         controller.completionWithItemsHandler = { activity, completed, _, _ in
             guard completed, DocumentSent.isSend(activity) else { return }
-            DispatchQueue.main.async { onSent() }
+            DispatchQueue.main.async { onSent(activity) }
+        }
+    }
+
+    /// The message beside the PDF: its body as the text, its subject as
+    /// Mail's subject.
+    final class MessageItem: NSObject, UIActivityItemSource {
+        let message: DocumentMessage.Message
+
+        init(message: DocumentMessage.Message) { self.message = message }
+
+        func activityViewControllerPlaceholderItem(_ controller: UIActivityViewController) -> Any { message.body }
+
+        func activityViewController(_ controller: UIActivityViewController,
+                                    itemForActivityType activityType: UIActivity.ActivityType?) -> Any? {
+            message.body
+        }
+
+        func activityViewController(_ controller: UIActivityViewController,
+                                    subjectForActivityType activityType: UIActivity.ActivityType?) -> String {
+            message.subject
         }
     }
 }

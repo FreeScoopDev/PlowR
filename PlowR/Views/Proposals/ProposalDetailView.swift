@@ -30,6 +30,28 @@ struct ProposalDetailView: View {
     @State private var creditOffer: ClientCredits.SendOffer?
     /// A contract being made from this proposal (Contracts.draft(from:)).
     @State private var contractDraft: Contracts.Draft?
+    /// Share, Email or Text, waiting on the credit question.
+    @State private var pendingSend: SendRoute = .share
+    /// Mail or Messages open (or the share sheet, when they can't send).
+    @State private var composing: Composing?
+    /// Mail or Messages said the send failed.
+    @State private var sendFailed = false
+    @State private var showingSends = false
+
+    /// How the document is going out.
+    enum SendRoute { case share, email, text }
+
+    /// Email or Text, opened with the PDF written for it.
+    struct Composing: Identifiable {
+        enum Kind { case mail, messages, shareSheet }
+        let kind: Kind
+        let channel: DocumentSendChannel
+        let url: URL
+        let data: Data
+        let message: DocumentMessage.Message
+        let recipient: String
+        let id = UUID()
+    }
 
     // MARK: - Computed Properties
 
@@ -97,19 +119,7 @@ struct ProposalDetailView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 if shareURL != nil {
-                    Button {
-                        $gate.unless(ProGate.shareDocument(access, proposal)) {
-                            // A draft going out is dated today, in the PDF
-                            // the sheet shares too (InvoiceDates).
-                            if InvoiceDates.prepareToShare(proposal) { writePDF() }
-                            // Credit the client has is offered first, never applied unasked.
-                            if let offer = ClientCredits.offerBeforeSending(proposal, in: modelContext) {
-                                creditOffer = offer
-                            } else {
-                                showingShare = shareURL != nil
-                            }
-                        }
-                    } label: {
+                    Button { startSend(.share) } label: {
                         Image(systemName: "square.and.arrow.up")
                     }
                     .accessibilityLabel(proposal.isInvoice ? "Share Invoice" : "Share Proposal")
@@ -215,10 +225,9 @@ struct ProposalDetailView: View {
                presenting: creditOffer) { offer in
             Button("Apply") {
                 undoCenter.applyCredit(offer.amount, to: proposal)
-                writePDF()
-                showingShare = shareURL != nil
+                deliver(pendingSend)
             }
-            Button("Not Now", role: .cancel) { showingShare = shareURL != nil }
+            Button("Not Now", role: .cancel) { deliver(pendingSend) }
         } message: { offer in
             Text("It comes off the balance before it's sent: \(Money.text(offer.amount)), after tax, like a payment.")
         }
@@ -230,6 +239,20 @@ struct ProposalDetailView: View {
                 DocumentShareView(url: url, document: proposal, in: modelContext)
                     .presentationDetents([.medium, .large])
             }
+        }
+        // Email and Text: Mail or Messages with the PDF, or the share sheet
+        // with the PDF and the message when they can't send here.
+        .sheet(item: $composing) { compose in
+            composer(compose)
+        }
+        .sheet(isPresented: $showingSends) {
+            DocumentSendsView(document: proposal)
+                .presentationDetents([.medium, .large])
+        }
+        .alert("Not Sent", isPresented: $sendFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Mail or Messages couldn't send it, so it isn't marked sent. Try again, or use Share.")
         }
         .sheet(isPresented: $showingReminder) {
             if let phone = proposalClient?.phone, !phone.isEmpty {
@@ -281,17 +304,59 @@ struct ProposalDetailView: View {
     /// nothing left to do, so every button there is secondary, and a paid
     /// invoice's Revise takes the full-width row. Three buttons in one row
     /// wrapped their labels mid-word ("Conver/t").
+    ///
+    /// Above them, the latest send ("Emailed Nov 30"), which lists them all.
+    /// The row above the main action holds at most three: when the labels
+    /// don't fit across (large text), the same buttons show as icons only.
     private var actionBar: some View {
         VStack(spacing: PlowRLayout.space2) {
-            HStack(spacing: PlowRLayout.space2) {
-                secondaryActions
+            sendHistoryLine
+            ViewThatFits(in: .horizontal) {
+                secondaryRow(labelled: true)
+                secondaryRow(labelled: false)
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
             mainAction
         }
         .padding(.horizontal, PlowRLayout.space4)
         .padding(.vertical, PlowRLayout.space3)
+    }
+
+    private func secondaryRow(labelled: Bool) -> some View {
+        HStack(spacing: PlowRLayout.space2) {
+            secondaryActions
+        }
+        .labelStyle(BarLabelStyle(labelled: labelled))
+        .lineLimit(1)
+    }
+
+    /// The latest send, tappable for the list when sends are kept; an
+    /// invoice sent before they were (or marked sent by hand) says "Sent
+    /// <date>".
+    @ViewBuilder
+    private var sendHistoryLine: some View {
+        if let line = DocumentSends.latestLine(for: proposal) {
+            if DocumentSends.history(of: proposal).isEmpty {
+                Label(line, systemImage: "clock")
+                    .font(.footnote)
+                    .foregroundStyle(PlowRColor.inkSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Button { showingSends = true } label: {
+                    HStack(spacing: PlowRLayout.space1) {
+                        Label(line, systemImage: "clock")
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(PlowRColor.inkSecondary)
+                    .frame(maxWidth: .infinity, minHeight: PlowRLayout.minTapTarget, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Lists every time it was sent")
+            }
+        }
     }
 
     @ViewBuilder
@@ -341,49 +406,90 @@ struct ProposalDetailView: View {
         }
     }
 
-    @ViewBuilder
-    private var secondaryActions: some View {
+    /// A secondary action that may be folded into More.
+    private struct BarAction: Identifiable {
+        let title: String
+        let systemImage: String
+        var accessibilityLabel: String?
+        let action: () -> Void
+        var id: String { title }
+    }
+
+    /// The actions beside Email and Text on a document that can still go
+    /// out: one is a button of its own, two or more go in More.
+    private var otherActions: [BarAction] {
         switch status {
         case .proposal:
-            Button { showingEditView = true } label: {
-                Label("Edit", systemImage: "pencil")
-            }
-            .buttonStyle(.plowRSecondary)
-
+            var actions = [BarAction(title: "Edit", systemImage: "pencil") { showingEditView = true }]
             if Contracts.madeFrom(proposal, among: allContracts) == nil, let client = proposalClient {
-                Button {
+                actions.append(BarAction(title: "Contract", systemImage: PlowRSymbol.contract.name) {
                     $gate.unless(ProGate.edit(access)) {
                         contractDraft = Contracts.draft(from: proposal, client: client, catalog: allServiceItems)
                     }
-                } label: {
-                    Label("Contract", systemImage: PlowRSymbol.contract.name)
-                }
-                .buttonStyle(.plowRSecondary)
+                })
             }
-
+            return actions
         case .draft:
-            Button { showingEditView = true } label: {
-                Label("Edit", systemImage: "pencil")
-            }
-            .buttonStyle(.plowRSecondary)
-
+            return [BarAction(title: "Edit", systemImage: "pencil") { showingEditView = true }]
         case .sent, .overdue:
-            Button { $gate.unless(ProGate.edit(access)) { showingReviseDialog = true } } label: {
-                Label(proposalClient == nil ? "Void" : "Revise",
-                      systemImage: proposalClient == nil ? "xmark.circle" : "doc.badge.plus")
-            }
-            .buttonStyle(.plowRSecondary)
-
+            var actions = [BarAction(title: proposalClient == nil ? "Void" : "Revise",
+                                     systemImage: proposalClient == nil ? "xmark.circle" : "doc.badge.plus") {
+                $gate.unless(ProGate.edit(access)) { showingReviseDialog = true }
+            }]
             if MFMessageComposeViewController.canSendText(),
                let phone = proposalClient?.phone, !phone.isEmpty {
-                Button {
+                actions.append(BarAction(title: "Remind", systemImage: "bell", accessibilityLabel: "Send Reminder") {
                     showingReminder = true
                     PlowRTips.reminderOpened()
+                })
+            }
+            return actions
+        case .paid, .void:
+            return []
+        }
+    }
+
+    private func barButton(_ action: BarAction) -> some View {
+        Button(action: action.action) {
+            Label(action.title, systemImage: action.systemImage)
+        }
+        .buttonStyle(.plowRSecondary)
+        .accessibilityLabel(action.accessibilityLabel ?? action.title)
+    }
+
+    @ViewBuilder
+    private var secondaryActions: some View {
+        switch status {
+        case .proposal, .draft, .sent, .overdue:
+            // Email and Text on anything that can still go to the client;
+            // with two other actions or more, those go in More.
+            let others = otherActions
+            if others.count == 1, let only = others.first {
+                barButton(only)
+            }
+            Button { startSend(.email) } label: {
+                Label("Email", systemImage: PlowRSymbol.email.name)
+            }
+            .buttonStyle(.plowRSecondary)
+            .accessibilityLabel(proposal.isInvoice ? "Email Invoice" : "Email Proposal")
+            Button { startSend(.text) } label: {
+                Label("Text", systemImage: PlowRSymbol.text.name)
+            }
+            .buttonStyle(.plowRSecondary)
+            .accessibilityLabel(proposal.isInvoice ? "Text Invoice" : "Text Proposal")
+            if others.count > 1 {
+                Menu {
+                    ForEach(others) { action in
+                        Button(action: action.action) {
+                            Label(action.accessibilityLabel ?? action.title, systemImage: action.systemImage)
+                        }
+                    }
                 } label: {
-                    Label("Remind", systemImage: PlowRSymbol.text.name)
-                        .accessibilityLabel("Send Reminder")
+                    Label("More", systemImage: "ellipsis.circle")
                 }
+                .menuStyle(.button)
                 .buttonStyle(.plowRSecondary)
+                .accessibilityLabel("More Actions")
             }
 
         case .paid:
@@ -438,6 +544,78 @@ struct ProposalDetailView: View {
         }
     }
 
+    // MARK: - Sending
+
+    /// Share, Email or Text: through the Pro gate as sharing always was,
+    /// then the date and credit preparation (DocumentSends.prepare), then
+    /// the PDF written fresh and the sheet or composer opened (`deliver`).
+    private func startSend(_ route: SendRoute) {
+        $gate.unless(ProGate.shareDocument(access, proposal)) {
+            pendingSend = route
+            // Credit the client has is offered first, never applied unasked.
+            if let offer = DocumentSends.prepare(proposal, in: modelContext) {
+                creditOffer = offer
+            } else {
+                deliver(route)
+            }
+        }
+    }
+
+    /// The PDF written after the preparation, then shared, emailed or
+    /// texted. Mail or Messages that can't send here (no mail account, no
+    /// Messages, no attachments) give the share sheet with the PDF and the
+    /// message, which records the send as sharing does.
+    private func deliver(_ route: SendRoute) {
+        writePDF()
+        guard let url = shareURL, let data = pdfData else { return }
+        switch route {
+        case .share:
+            showingShare = true
+        case .email, .text:
+            let message = DocumentMessage.make(for: proposal, companyName: profile?.companyName ?? "",
+                                               payLink: PayLink.url(in: activePaymentMethods))
+            let isEmail = route == .email
+            let canSend = isEmail ? MailComposer.canSend : MessageComposer.canSendDocument
+            let recipient = isEmail ? (proposalClient?.email ?? "")
+                                    : (proposalClient?.phone ?? proposal.clientPhone)
+            composing = Composing(kind: canSend ? (isEmail ? .mail : .messages) : .shareSheet,
+                                  channel: isEmail ? .email : .text, url: url, data: data, message: message,
+                                  recipient: recipient.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
+    @ViewBuilder
+    private func composer(_ compose: Composing) -> some View {
+        let recipients = compose.recipient.isEmpty ? [] : [compose.recipient]
+        let attachment = ComposerAttachment(data: compose.data, fileName: compose.url.lastPathComponent)
+        switch compose.kind {
+        case .mail:
+            MailComposer(to: recipients, subject: compose.message.subject, body: compose.message.body,
+                         attachment: attachment) { result in finished(result, compose) }
+                .ignoresSafeArea()
+        case .messages:
+            MessageComposer(recipients: recipients, body: compose.message.body,
+                            attachment: attachment) { outcome in finished(ComposerResult(outcome), compose) }
+                .ignoresSafeArea()
+        case .shareSheet:
+            DocumentShareView(url: compose.url, document: proposal, message: compose.message, in: modelContext)
+                .presentationDetents([.medium, .large])
+        }
+    }
+
+    /// Mail or Messages closed: only a sent one is recorded.
+    private func finished(_ result: ComposerResult, _ compose: Composing) {
+        composing = nil
+        if DocumentSends.composerFinished(result, document: proposal, via: compose.channel,
+                                          recipient: compose.recipient, body: compose.message.body,
+                                          in: modelContext) {
+            Haptics.success()
+            generatePDF()
+        } else if result == .failed {
+            sendFailed = true
+        }
+    }
+
     // MARK: - Actions
 
     private func convertToInvoice() {
@@ -455,5 +633,20 @@ struct ProposalDetailView: View {
         guard let client = proposalClient else { return }
         ServiceLog.revise(proposal, client: client, in: modelContext)
         generatePDF()
+    }
+}
+
+/// The action bar's labels: title and icon, or the icon alone when the
+/// titles don't fit across (large text). The title stays the
+/// accessibility label either way.
+private struct BarLabelStyle: LabelStyle {
+    let labelled: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        if labelled {
+            Label(configuration)
+        } else {
+            Label(configuration).labelStyle(.iconOnly)
+        }
     }
 }

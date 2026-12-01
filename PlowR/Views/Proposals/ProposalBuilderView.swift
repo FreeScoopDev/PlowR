@@ -43,6 +43,9 @@ struct ProposalBuilderView: View {
     /// (DocumentSent.wasSharedBeforeSave).
     @State private var sharedProposalID: UUID?
     @State private var sharedNumber = ""
+    /// How and when the preview shared it (kept as its first send).
+    @State private var sharedVia: DocumentSendChannel = .share
+    @State private var sharedAt: Date?
     @State private var grouped = false
     /// The business's tax rate and disclaimer filled in, once: a row's own
     /// onAppear waits for it to scroll into view, and runs again after it
@@ -151,9 +154,11 @@ struct ProposalBuilderView: View {
                     ProposalPreviewView(pdfData: data, client: client, isInvoice: isInvoiceMode,
                                         documentNumber: pendingProposal?.invoiceNumber ?? "",
                                         documentID: pendingProposal?.id ?? UUID(),
-                                        onShared: {
+                                        onShared: { channel in
                                             sharedProposalID = pendingProposal?.id
                                             sharedNumber = pendingProposal?.invoiceNumber ?? ""
+                                            sharedVia = channel
+                                            sharedAt = .now
                                         }) {
                         if let proposal = pendingProposal {
                             saveProposal(proposal)
@@ -532,7 +537,8 @@ struct ProposalBuilderView: View {
 
     private func saveProposal(_ proposal: Proposal) {
         proposal.visitID = linkedVisitID
-        DocumentSent.saveBuilt(proposal, sharedID: sharedProposalID, sharedNumber: sharedNumber, in: modelContext)
+        DocumentSent.saveBuilt(proposal, sharedID: sharedProposalID, sharedNumber: sharedNumber,
+                               sharedVia: sharedVia, sharedAt: sharedAt, in: modelContext)
         // Write proposal ID back to the originating scheduled visit
         if !linkedVisitID.isEmpty, let uuid = UUID(uuidString: linkedVisitID) {
             let descriptor = FetchDescriptor<ScheduledVisit>(predicate: #Predicate { $0.id == uuid })

@@ -211,10 +211,10 @@ struct DocumentSentTests {
         invoice.invoiceNumber = "INV-1001"
         context.insert(invoice)
         let onSent = DocumentSent.shareHandler(for: invoice, in: context)
-        onSent(false)
+        onSent(false, .mail)
         #expect(invoice.invoiceStatus == .draft)
         #expect(pat.lastMessageSentAt == nil)
-        onSent(true)
+        onSent(true, .mail)
         #expect(invoice.invoiceStatus == .sent)
         #expect(pat.lastMessageSentAt != nil)
     }

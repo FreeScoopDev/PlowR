@@ -25,6 +25,7 @@ struct PlowRApp: App {
         Proposal.self,
         Payment.self,
         ClientCredit.self,
+        DocumentSend.self,
         ProposalLineItem.self,
         PaymentMethod.self,
         StopPhoto.self,
