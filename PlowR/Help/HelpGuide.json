@@ -288,12 +288,25 @@
           ]
         },
         {
+          "id": "send-invoice",
+          "title": "Email or text an invoice",
+          "summary": "Send the PDF from Mail or Messages, with a short message written for you.",
+          "screens": ["documents"],
+          "steps": [
+            "Open an invoice or proposal and tap **Email** or **Text**.",
+            "Mail or Messages opens addressed to the client, with the PDF attached and a message with the amount due, the due date and your payment link. Change anything you like, then tap **Send**.",
+            "Once it's sent, a draft invoice is marked sent and the client shows **Awaiting Response**. The invoice shows the latest send, such as **Emailed Nov 30**: tap it to see every time it went out, and to whom.",
+            "Sharing it to the client with **Mark Sent** on is kept the same way. A copy that isn't going to the client isn't."
+          ],
+          "note": "Nothing goes out until you tap Send. A message you cancel, save as a draft, or that fails isn't kept. Without a mail account or Messages on the device, the share sheet opens instead, with the PDF and the message. The amount in the message is always the one the PDF asks for, after payments and credit."
+        },
+        {
           "id": "payment-reminders",
           "title": "Remind a client to pay",
           "summary": "A friendly text with the amount owed and the due date.",
           "screens": ["documents"],
           "steps": [
-            "In **Documents**, touch and hold a sent invoice and tap **Send Reminder**, or open the invoice and tap **Remind**.",
+            "In **Documents**, touch and hold a sent invoice and tap **Send Reminder**, or open the invoice and tap **Remind** (under **More** when there's more than one other action).",
             "PlowR writes the text with the amount and due date; you send it from Messages."
           ],
           "note": "It needs the client's phone number and a device that can send texts. An invoice is overdue from the day after its due date; overdue invoices show in red, and Home counts them.",
@@ -322,7 +335,7 @@
           "steps": [
             "Go to **Settings → Payment Methods** and tap **+**.",
             "Add how you take payment: a Venmo, PayPal, Square or Cash App link, a Zelle handle, check or cash.",
-            "Your invoices list them. A payment link also prints as a code your client can scan to pay.",
+            "Your invoices list them, and each payment link is a link your client can tap. The first link in your list also prints as a code your client can scan to pay, and goes in invoices you email or text.",
             "In **Settings → Business Profile**, add your **Mailing Address**: it prints on your documents and under a check payment, so clients know where to mail it.",
             "There too, choose your **Payment Terms**: **Due on receipt**, or **Net 7** to **Net 60** days. New invoices are due that many days after they're made, and their PDFs say so. You can still change the due date on any invoice; invoices already made keep theirs.",
             "Add your **Tax ID** there too if you want it printed on your invoices. Left empty, nothing is shown, and proposals never show it."
