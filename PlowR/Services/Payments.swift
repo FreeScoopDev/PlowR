@@ -248,6 +248,38 @@ enum Payments {
         }
     }
 
+    /// `receiptEntries`, each with the sales tax in it: the one rule for
+    /// the tax in money received (Expenses' Sales Tax Collected, the
+    /// Payments file's Sales Tax). An invoice's receipts, in the order
+    /// listed, take it in turn: with `S` what has gone toward the invoice so
+    /// far (never above its total), a receipt's tax is `R(S after) −
+    /// R(S before)`, `R(x)` being `x × taxAmount / total` to the cent. So
+    /// the parts always add up to the tax on what's been paid, and an
+    /// invoice paid in full carries exactly its `taxAmount`, however it was
+    /// split. An overpayment's extra carries none; so does a zero total.
+    static func taxedReceipts(_ documents: [Proposal]) -> [(receipt: Receipt, tax: Double)] {
+        var paidSoFar: [UUID: Double] = [:]
+        return receiptEntries(documents).map { receipt in
+            let invoice = receipt.invoice
+            let total = invoice.total
+            let taxAmount = invoice.taxAmount
+            guard total > 0, taxAmount > 0 else { return (receipt, 0) }
+            func taxOn(_ paid: Double) -> Double { InvoiceLines.roundedToCent(paid * taxAmount / total) }
+            let before = paidSoFar[invoice.id, default: 0]
+            let after = min(total, before + receipt.amount)
+            paidSoFar[invoice.id] = after
+            return (receipt, InvoiceLines.roundedToCent(taxOn(after) - taxOn(before)))
+        }
+    }
+
+    /// The sales tax in the money received during `period` (start included,
+    /// end not): the same receipts as `received(_:in:)`.
+    static func salesTax(_ documents: [Proposal], in period: DateInterval) -> Double {
+        InvoiceLines.roundedToCent(taxedReceipts(documents)
+            .filter { $0.receipt.date >= period.start && $0.receipt.date < period.end }
+            .reduce(0) { $0 + $1.tax })
+    }
+
     /// A month's money: what came in during it, and what's still owed on
     /// invoices sent (or made) in it.
     struct Month: Equatable {

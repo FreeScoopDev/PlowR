@@ -351,8 +351,8 @@ struct PaymentsTests {
 
         let csv = CSVExport.payments([bill], operatorID: "op").components(separatedBy: "\r\n").filter { !$0.isEmpty }
         #expect(csv.count == 3)
-        #expect(csv[0].hasSuffix("Received,Invoice,Client,Amount,Method,Note"))              // after the BOM
-        #expect(csv[1].contains("INV-0009") && csv[1].contains("30.00") && csv[1].hasSuffix("Check,#12"))
+        #expect(csv[0].hasSuffix("Received,Invoice,Client,Amount,Method,Note,Sales Tax"))    // after the BOM
+        #expect(csv[1].contains("INV-0009") && csv[1].contains("30.00") && csv[1].hasSuffix("Check,#12,0.00"))
         let invoices = CSVExport.invoices([bill], operatorID: "op")
         #expect(invoices.contains(",100.00,100.00,0.00,"))
     }
