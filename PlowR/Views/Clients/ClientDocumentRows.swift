@@ -69,7 +69,9 @@ private struct ClientDocumentActionsModifier: ViewModifier {
             // Sent to the client from the share sheet (Mark Sent on): they're
             // awaiting a response.
             .sheet(item: $actions.share) { share in
-                DocumentShareView(url: share.url, document: share.proposal, in: modelContext)
+                DocumentShareView(url: share.url, document: share.proposal, in: modelContext) {
+                    undoCenter.endCreditUndo()
+                }
                     .presentationDetents([.medium, .large])
             }
             .onChange(of: actions.sharing) { _, proposal in
@@ -106,10 +108,10 @@ private struct ClientDocumentActionsModifier: ViewModifier {
     }
 
     private func shareDocument(_ proposal: Proposal) {
-        // A draft going out is dated today before its PDF is made (InvoiceDates).
-        InvoiceDates.prepareToShare(proposal)
-        // Credit the client has is offered first, never applied unasked.
-        if let offer = ClientCredits.offerBeforeSending(proposal, in: modelContext) {
+        // A draft going out is dated today before its PDF is made, and
+        // credit the client has is offered first, never applied unasked
+        // (DocumentSends.prepare, as the document's page does).
+        if let offer = DocumentSends.prepare(proposal, in: modelContext) {
             creditOffer = offer
         } else {
             writeShare(proposal)

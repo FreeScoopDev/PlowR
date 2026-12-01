@@ -15,6 +15,8 @@ enum TextLog {
         case routeMessage
         /// A reminder about an invoice.
         case invoiceReminder
+        /// An invoice or proposal texted with its PDF (Text on its page).
+        case document
 
         var title: String {
             switch self {
@@ -22,6 +24,7 @@ enum TextLog {
             case .heading: "Heads-up sent"
             case .routeMessage: "Route message sent"
             case .invoiceReminder: "Invoice reminder sent"
+            case .document: "Document texted"
             }
         }
     }

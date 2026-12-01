@@ -46,6 +46,9 @@ final class Proposal {
     /// Client credit used on it (ClientCredits: `applied` rows). Deleting
     /// the invoice gives the credit back to the client.
     @Relationship(deleteRule: .cascade, inverse: \ClientCredit.invoice) var creditUses: [ClientCredit]?
+    /// Each time it went to the client: emailed, texted or shared
+    /// (DocumentSends). They go with it when it's deleted.
+    @Relationship(deleteRule: .cascade, inverse: \DocumentSend.document) var sends: [DocumentSend]?
 
     /// The sum of the lines as billed: each to the cent, as the PDF prints
     /// them, so the printed rows add up to the printed sub-total.

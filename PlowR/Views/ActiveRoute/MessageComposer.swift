@@ -17,6 +17,8 @@ enum MessageOutcome: Equatable {
 struct MessageComposer: UIViewControllerRepresentable {
     let recipients: [String]
     let body: String
+    /// A file sent with the text (an invoice's PDF): its data, type and name.
+    var attachment: ComposerAttachment?
     /// Called once the composer has closed, with whether the text went.
     /// Cancel and a failed send used to be reported just like a sent text.
     let onFinish: (MessageOutcome) -> Void
@@ -29,6 +31,10 @@ struct MessageComposer: UIViewControllerRepresentable {
         let controller = MFMessageComposeViewController()
         controller.recipients = recipients
         controller.body = body
+        if let attachment {
+            controller.addAttachmentData(attachment.data, typeIdentifier: attachment.typeIdentifier,
+                                         filename: attachment.fileName)
+        }
         controller.messageComposeDelegate = context.coordinator
         return controller
     }

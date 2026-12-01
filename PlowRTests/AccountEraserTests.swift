@@ -131,6 +131,9 @@ struct AccountEraserTests {
                                       operatorID: "op", date: Date())
             context.insert(credit)
             credit.invoice = proposal
+            let send = DocumentSend(operatorID: "op", sentAt: Date(), channel: "email", recipient: "pat@example.com")
+            context.insert(send)
+            send.document = proposal
             try context.save()
             routeStore.configure(context: context)
             routeStore.start(route)

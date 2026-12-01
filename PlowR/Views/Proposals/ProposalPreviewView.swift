@@ -12,7 +12,7 @@ struct ProposalPreviewView: View {
     var documentID = UUID()
     /// The PDF was sent to the client from the share sheet (Mark Sent
     /// on), before the document was saved.
-    var onShared: () -> Void = {}
+    var onShared: (_ channel: DocumentSendChannel) -> Void = { _ in }
     let onSave: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -67,10 +67,10 @@ struct ProposalPreviewView: View {
         // awaiting a response, and the builder saves it as shared.
         .sheet(isPresented: $showingShare) {
             if let url = shareURL {
-                DocumentShareView(url: url, status: isInvoice ? .draft : .proposal, clientName: client.name) { toClient in
+                DocumentShareView(url: url, status: isInvoice ? .draft : .proposal, clientName: client.name) { toClient, activity in
                     if DocumentSent.sharedBeforeSave(clientID: client.id.uuidString, toClient: toClient,
                                                      in: modelContext) {
-                        onShared()
+                        onShared(DocumentSends.channel(for: activity))
                     }
                 }
                 .presentationDetents([.medium, .large])

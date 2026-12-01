@@ -79,4 +79,25 @@ nonisolated enum InvoiceDates {
         document.invoiceDate = now
         return true
     }
+
+    /// The due date an invoice takes when it goes out on `now`, or nil when
+    /// it keeps its own. One with none is due on the business's terms from
+    /// that day; a draft due before that day (due on receipt, made Monday
+    /// and sent Thursday) is due that day, or it would be overdue the moment
+    /// it went out. A due date on or after that day is kept.
+    ///
+    /// Mark Sent applies it (DocumentSent.markSent), and so does getting a
+    /// draft ready to share, email or text (DocumentSends.prepare), so the
+    /// PDF and the message carry the date the invoice will have, and Mark
+    /// Sent then finds nothing left to change.
+    @MainActor
+    static func dueOnSend(_ invoice: Proposal, now: Date, calendar: Calendar = .current,
+                          in context: ModelContext) -> Date? {
+        guard let due = invoice.invoiceDueDate else {
+            return InvoiceTerms.dueDate(from: now, operatorID: invoice.operatorID, in: context)
+        }
+        let isDraft = invoice.invoiceSentAt == nil && invoice.invoicePaidAt == nil && invoice.voidedAt == nil
+        guard isDraft, calendar.startOfDay(for: due) < calendar.startOfDay(for: now) else { return nil }
+        return InvoiceTerms.dueDate(from: now, days: 0, calendar: calendar)
+    }
 }
