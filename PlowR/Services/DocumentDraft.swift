@@ -129,11 +129,30 @@ nonisolated struct DocumentDraft {
     }
     var taxRatePercent: Double { Proposal.taxRate(typed: taxRate) }
 
+    /// The selected keys in the order the builder shows them: by the
+    /// service's place in the catalog (`services`), then by zone, the whole
+    /// property (-1) first. (They were sorted as text, "serviceID|zone", so
+    /// the order followed random IDs and zone 10 came before zone 2.) Keys
+    /// for a service no longer in the catalog go last, as text.
+    var orderedSelections: [String] {
+        let position = Dictionary(services.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        func rank(_ key: String) -> (Int, Int) {
+            guard let (serviceID, zoneIndex) = Self.parse(key), let place = position[serviceID] else {
+                return (Int.max, Int.max)
+            }
+            return (place, zoneIndex)
+        }
+        return selections.sorted { lhs, rhs in
+            let left = rank(lhs), right = rank(rhs)
+            return left == right ? lhs < rhs : left < right
+        }
+    }
+
     /// Every line the document will have, in the order it will have them:
-    /// selected services (by key), then custom lines with a name and a positive amount.
+    /// selected services (`orderedSelections`), then custom lines with a name and a positive amount.
     func lines() -> [Line] {
         var result: [Line] = []
-        for key in selections.sorted() {
+        for key in orderedSelections {
             guard let (serviceID, zoneIndex) = Self.parse(key),
                   let service = services.first(where: { $0.id == serviceID }),
                   let amount = amount(forKey: key) else { continue }
@@ -166,7 +185,7 @@ nonisolated struct DocumentDraft {
     /// can't be saved until they're fixed: nothing typed is replaced unseen.
     var unreadableFields: [String] {
         var fields: [String] = []
-        for key in selections.sorted() where InvoiceLines.isUnreadable(amounts[key], locale: locale) {
+        for key in orderedSelections where InvoiceLines.isUnreadable(amounts[key], locale: locale) {
             guard let (serviceID, zoneIndex) = Self.parse(key),
                   let service = services.first(where: { $0.id == serviceID }) else { continue }
             fields.append(zones.indices.contains(zoneIndex) ? "\(service.name), \(zones[zoneIndex].label)" : service.name)

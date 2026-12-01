@@ -355,10 +355,7 @@ struct ProposalDetailView: View {
                 madeWithPlowR: access.showsMadeWithPlowR
             )
             pdfData = data
-            let prefix = proposal.isInvoice ? "Invoice" : "Proposal"
-            let safe = proposal.clientName.replacingOccurrences(of: "/", with: "-")
-            let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent("\(prefix)-\(safe).pdf")
+            let url = DocumentFile.url(for: proposal)
             switch ShareFile.write(data, to: url) {
             case .success(let url): shareURL = url
             case .failure(let failure):

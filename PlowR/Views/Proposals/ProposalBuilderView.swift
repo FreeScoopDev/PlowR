@@ -149,6 +149,8 @@ struct ProposalBuilderView: View {
             .sheet(isPresented: $showingPreview) {
                 if let data = generatedPDFData {
                     ProposalPreviewView(pdfData: data, client: client, isInvoice: isInvoiceMode,
+                                        documentNumber: pendingProposal?.invoiceNumber ?? "",
+                                        documentID: pendingProposal?.id ?? UUID(),
                                         onShared: {
                                             sharedProposalID = pendingProposal?.id
                                             sharedNumber = pendingProposal?.invoiceNumber ?? ""

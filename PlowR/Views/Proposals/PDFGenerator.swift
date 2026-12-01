@@ -149,65 +149,70 @@ struct PDFGenerator {
             drawHRule(x: margin, y: y, width: contentW, weight: 0.75, color: ruleLight)
             y += 24
 
-            y = drawServiceTable(proposal: proposal, contentW: contentW,
-                                 margin: margin, y: y, accent: accent,
-                                 ctx: ctx, profile: profile, pageW: pageW, pageH: pageH)
-            y += 16
-
-            // Totals — break page if not enough room
-            if y + 140 > pageBottom {
+            // A page's footer, then a new page with its accent bar; returns
+            // where its content starts.
+            func newPage() -> CGFloat {
                 drawFooter(profile: profile, pageW: pageW, pageH: pageH, margin: margin, contentW: contentW)
                 ctx.beginPage()
-                y = margin
                 accent.withAlphaComponent(0.9).setFill()
                 UIBezierPath(rect: CGRect(x: 0, y: 0, width: pageW, height: 5)).fill()
-                y += 10
+                return margin + 10
             }
+            let pageTop = margin + 10
+
+            // Totals: measured, and kept together. The table keeps its last
+            // row with them, so they never start a page alone.
+            let totalsHeight = measured {
+                drawTotals(proposal: proposal, isInvoice: isInvoice, contentW: contentW,
+                           margin: margin, y: 0, accent: accent)
+            }
+            y = drawServiceTable(proposal: proposal, contentW: contentW,
+                                 margin: margin, y: y, accent: accent, pageBottom: pageBottom,
+                                 pageTop: pageTop, keepWithLast: 16 + totalsHeight, newPage: newPage)
+            y += 16
+            if y + totalsHeight > pageBottom { y = newPage() }
             y = drawTotals(proposal: proposal, isInvoice: isInvoice,
                            contentW: contentW, margin: margin, y: y, accent: accent)
 
+            // Notes and the disclaimer: measured; a block that fits on a page
+            // moves whole to the next one, a longer one runs on to it.
             if !proposal.notes.isEmpty {
                 y += 26
-                let noteLines = max(1, (proposal.notes.count / 85) + 1)
-                if y + CGFloat(noteLines) * 14 + 30 > pageBottom {
-                    drawFooter(profile: profile, pageW: pageW, pageH: pageH, margin: margin, contentW: contentW)
-                    ctx.beginPage()
-                    y = margin
-                    accent.withAlphaComponent(0.9).setFill()
-                    UIBezierPath(rect: CGRect(x: 0, y: 0, width: pageW, height: 5)).fill()
-                    y += 10
+                let font = bodyFont(10.5)
+                let block = 15 + textHeight(proposal.notes, width: contentW, font: font)
+                let firstLine = 15 + textHeight("A", width: contentW, font: font)
+                if y + block > pageBottom, block <= pageBottom - pageTop || y + firstLine > pageBottom {
+                    y = newPage()
                 }
-                y = drawNotes(proposal: proposal, contentW: contentW, margin: margin, y: y)
+                y = drawNotes(proposal: proposal, contentW: contentW, margin: margin, y: y,
+                              pageBottom: pageBottom, pageTop: pageTop, newPage: newPage)
             }
 
             if !proposal.disclaimer.isEmpty {
                 y += 18
-                let lines = max(1, (proposal.disclaimer.count / 88) + 1)
-                if y + CGFloat(lines) * 12 + 30 > pageBottom {
-                    drawFooter(profile: profile, pageW: pageW, pageH: pageH, margin: margin, contentW: contentW)
-                    ctx.beginPage()
-                    y = margin
-                    accent.withAlphaComponent(0.9).setFill()
-                    UIBezierPath(rect: CGRect(x: 0, y: 0, width: pageW, height: 5)).fill()
-                    y += 10
+                let font = italicFont(9)
+                let block = 10 + textHeight(proposal.disclaimer, width: contentW, font: font)
+                let firstLine = 10 + textHeight("A", width: contentW, font: font)
+                if y + block > pageBottom, block <= pageBottom - pageTop || y + firstLine > pageBottom {
+                    y = newPage()
                 }
-                drawDisclaimer(proposal: proposal, contentW: contentW, margin: margin, y: y)
-                y += CGFloat(lines) * 12 + 14
+                y = drawDisclaimer(proposal: proposal, contentW: contentW, margin: margin, y: y,
+                                   pageBottom: pageBottom, pageTop: pageTop, newPage: newPage)
             }
 
             let activeMethods = paymentMethods.filter { $0.isActive }
             if isInvoice && !activeMethods.isEmpty {
                 y += 22
-                if y + 120 > pageBottom {
-                    drawFooter(profile: profile, pageW: pageW, pageH: pageH, margin: margin, contentW: contentW)
-                    ctx.beginPage()
-                    y = margin
-                    accent.withAlphaComponent(0.9).setFill()
-                    UIBezierPath(rect: CGRect(x: 0, y: 0, width: pageW, height: 5)).fill()
-                    y += 10
+                let mailTo = addressLine(profile?.address ?? "")
+                let height = measured {
+                    drawPaymentSection(methods: activeMethods, mailTo: mailTo, contentW: contentW,
+                                       margin: margin, y: 0, accent: accent, pageBottom: .greatestFiniteMagnitude,
+                                       newPage: { 0 })
                 }
-                drawPaymentSection(methods: activeMethods, mailTo: addressLine(profile?.address ?? ""),
-                                   contentW: contentW, margin: margin, y: y, accent: accent)
+                if y + height > pageBottom { y = newPage() }
+                drawPaymentSection(methods: activeMethods, mailTo: mailTo,
+                                   contentW: contentW, margin: margin, y: y, accent: accent,
+                                   pageBottom: pageBottom, newPage: newPage)
             }
 
             drawFooter(profile: profile, pageW: pageW, pageH: pageH,
@@ -324,18 +329,20 @@ struct PDFGenerator {
         drawText("BILLED TO", x: margin, y: leftY, width: leftW,
                  font: labelFont(8), color: accent, kern: 1.8)
         leftY += 15
+        // Each measured: a name or address that wraps (beside the map, the
+        // column is narrow) pushes what follows down instead of under it.
         drawText(proposal.clientName, x: margin, y: leftY, width: leftW,
                  font: headingFont(14), color: ink)
-        leftY += 19
+        leftY += 19 + extraLines(proposal.clientName, width: leftW, font: headingFont(14))
         if !proposal.clientAddress.isEmpty {
             drawText(proposal.clientAddress, x: margin, y: leftY, width: leftW - 8,
                      font: bodyFont(11), color: inkDark)
-            leftY += 15
+            leftY += 15 + extraLines(proposal.clientAddress, width: leftW - 8, font: bodyFont(11))
         }
         if !proposal.clientPhone.isEmpty {
             drawText(proposal.clientPhone, x: margin, y: leftY, width: leftW - 8,
                      font: bodyFont(11), color: inkDark)
-            leftY += 15
+            leftY += 15 + extraLines(proposal.clientPhone, width: leftW - 8, font: bodyFont(11))
         }
 
         if isInvoice, let due = proposal.invoiceDueDate {
@@ -512,19 +519,78 @@ struct PDFGenerator {
 
     // MARK: - Service Table
 
+    /// The line-item table's columns: description, zone, quantity, amount.
+    static func tableColumns(contentW: CGFloat) -> (c1: CGFloat, c2: CGFloat, c3: CGFloat, c4: CGFloat) {
+        let c1 = contentW * 0.44, c2 = contentW * 0.22, c3 = contentW * 0.14
+        return (c1, c2, c3, contentW - c1 - c2 - c3)
+    }
+
+    static var rowNameFont: UIFont { bodyBoldFont(11) }
+    static var rowDataFont: UIFont { bodyFont(11) }
+    static var rowNoteFont: UIFont { italicFont(9) }
+
+    /// A line's row in the table: where its note starts below the row's
+    /// first line, and how tall the row is.
+    struct LineRow: Equatable {
+        var noteOffset: CGFloat
+        var height: CGFloat
+    }
+
+    /// The row for a line, measured at the columns' real widths: the name,
+    /// then the note under the name's last line; the zone beside them. A
+    /// row with one line of each is 26 pt, or 34 with a note, as it always
+    /// was; each line more makes it taller. (Rows were 26 or 34 whatever
+    /// the text, so a wrapped name printed over its note and a wrapped note
+    /// over the next row.)
+    static func lineRow(name: String, note: String, zone: String, contentW: CGFloat) -> LineRow {
+        let columns = tableColumns(contentW: contentW)
+        let textW = columns.c1 - 15
+        let nameExtra = extraLines(name, width: textW, font: rowNameFont)
+        let zoneExtra = extraLines(zone, width: columns.c2, font: rowDataFont)
+        let noteOffset = 14 + nameExtra
+        guard !note.isEmpty else {
+            return LineRow(noteOffset: noteOffset, height: 26 + max(nameExtra, zoneExtra))
+        }
+        let noteExtra = extraLines(note, width: textW, font: rowNoteFont)
+        return LineRow(noteOffset: noteOffset, height: 34 + max(nameExtra + noteExtra, zoneExtra))
+    }
+
+    /// How many rows go on each page of the table. `firstSpace` is what's
+    /// left on the first page under the column headers, `pageSpace` what a
+    /// continued page has. A row is never split; a row taller than a whole
+    /// page gets a page of its own (its note runs on). The last row goes to
+    /// the next page with `keepWithLast` (the totals) when they don't fit
+    /// after it, so the totals never start a page with nothing above them,
+    /// unless the last row is alone on its page already.
+    static func rowsPerPage(_ heights: [CGFloat], firstSpace: CGFloat, pageSpace: CGFloat,
+                            keepWithLast: CGFloat) -> [Int] {
+        var pages = [0]
+        var space = firstSpace
+        for height in heights {
+            let onFreshPage = pages.count > 1 && pages[pages.count - 1] == 0
+            if height > space, !onFreshPage {
+                pages.append(0)
+                space = pageSpace
+            }
+            pages[pages.count - 1] += 1
+            space -= height
+        }
+        if let last = heights.last, keepWithLast > space, pages[pages.count - 1] > 1,
+           last + keepWithLast <= pageSpace {
+            pages[pages.count - 1] -= 1
+            pages.append(1)
+        }
+        return pages
+    }
+
     @discardableResult
     private static func drawServiceTable(
         proposal: Proposal, contentW: CGFloat, margin: CGFloat,
-        y: CGFloat, accent: UIColor,
-        ctx: UIGraphicsPDFRendererContext, profile: BusinessProfile?,
-        pageW: CGFloat, pageH: CGFloat
+        y: CGFloat, accent: UIColor, pageBottom: CGFloat, pageTop: CGFloat,
+        keepWithLast: CGFloat, newPage: () -> CGFloat
     ) -> CGFloat {
         var curY = y
-        let pageBottom = pageH - margin - 40
-        let c1 = contentW * 0.44
-        let c2 = contentW * 0.22
-        let c3 = contentW * 0.14
-        let c4 = contentW - c1 - c2 - c3
+        let (c1, c2, c3, c4) = tableColumns(contentW: contentW)
 
         // Section label
         drawText("DESCRIPTION OF SERVICES", x: margin, y: curY, width: contentW,
@@ -533,52 +599,61 @@ struct PDFGenerator {
 
         curY = drawServiceTableHeaders(contentW: contentW, margin: margin, y: curY,
                                        accent: accent, c1: c1, c2: c2, c3: c3, c4: c4)
+        let headersHeight = curY - y
 
-        let nameFont = bodyBoldFont(11)
-        let dataFont = bodyFont(11)
-        let noteFont = italicFont(9)
+        let nameFont = rowNameFont
+        let dataFont = rowDataFont
+        let noteFont = rowNoteFont
         let items    = proposal.sortedLineItems
-        for item in items {
-            let hasNotes = !item.itemNotes.isEmpty
-            let rowH: CGFloat = hasNotes ? 34 : 26
-
-            if curY + rowH > pageBottom {
-                drawFooter(profile: profile, pageW: pageW, pageH: pageH, margin: margin, contentW: contentW)
-                ctx.beginPage()
-                curY = margin
-                accent.withAlphaComponent(0.9).setFill()
-                UIBezierPath(rect: CGRect(x: 0, y: 0, width: pageW, height: 5)).fill()
-                curY += 10
+        let rows = items.map { lineRow(name: $0.serviceName, note: $0.itemNotes, zone: $0.zoneLabel, contentW: contentW) }
+        let pages = rowsPerPage(rows.map(\.height), firstSpace: pageBottom - curY,
+                                pageSpace: pageBottom - pageTop - headersHeight, keepWithLast: keepWithLast)
+        var index = 0
+        for (page, count) in pages.enumerated() {
+            if page > 0 {
+                curY = newPage()
                 drawText("DESCRIPTION OF SERVICES (continued)", x: margin, y: curY, width: contentW,
                          font: labelFont(8.5), color: accent, kern: 2)
                 curY += 16
                 curY = drawServiceTableHeaders(contentW: contentW, margin: margin, y: curY,
                                                accent: accent, c1: c1, c2: c2, c3: c3, c4: c4)
             }
-
-            let rY = curY + 7
-            drawServiceIcon(name: iconForService(item.serviceName),
-                            rect: CGRect(x: margin, y: rY, width: 11, height: 11),
-                            color: accent.withAlphaComponent(0.45))
-            drawText(item.serviceName, x: margin + 15, y: rY, width: c1 - 15, font: nameFont, color: ink)
-            if hasNotes {
-                drawText(item.itemNotes, x: margin + 15, y: rY + 14, width: c1 - 15,
-                         font: noteFont, color: inkMid)
+            for _ in 0..<count {
+                let item = items[index], row = rows[index]
+                index += 1
+                let hasNotes = !item.itemNotes.isEmpty
+                let rY = curY + 7
+                drawServiceIcon(name: iconForService(item.serviceName),
+                                rect: CGRect(x: margin, y: rY, width: 11, height: 11),
+                                color: accent.withAlphaComponent(0.45))
+                drawText(item.serviceName, x: margin + 15, y: rY, width: c1 - 15, font: nameFont, color: ink)
+                drawText(item.zoneLabel, x: margin + c1, y: rY, width: c2, font: dataFont, color: inkDark)
+                let qtyStr: String
+                switch item.unitType {
+                case "flat":    qtyStr = "—"
+                case "perSqFt": qtyStr = "\(Int(item.quantity)) ft²"
+                default:        qtyStr = "\(Int(item.quantity))"
+                }
+                drawText(qtyStr, x: margin + c1 + c2, y: rY, width: c3,
+                         font: dataFont, color: inkMid, alignment: .right)
+                drawText(Money.text(item.lineTotal),
+                         x: margin + c1 + c2 + c3, y: rY, width: c4 - 4,
+                         font: nameFont, color: ink, alignment: .right)
+                if hasNotes, curY + row.height > pageBottom {
+                    // Taller than a page: the note runs on to the next.
+                    let end = drawFlowing(item.itemNotes, x: margin + 15, y: rY + row.noteOffset, width: c1 - 15,
+                                          font: noteFont, color: inkMid, pageBottom: pageBottom,
+                                          pageTop: pageTop, newPage: newPage)
+                    curY = end + 4
+                } else {
+                    if hasNotes {
+                        drawText(item.itemNotes, x: margin + 15, y: rY + row.noteOffset, width: c1 - 15,
+                                 font: noteFont, color: inkMid)
+                    }
+                    curY += row.height
+                }
+                drawHRule(x: margin, y: curY, width: contentW, weight: 0.5, color: ruleLight)
             }
-            drawText(item.zoneLabel, x: margin + c1, y: rY, width: c2, font: dataFont, color: inkDark)
-            let qtyStr: String
-            switch item.unitType {
-            case "flat":    qtyStr = "—"
-            case "perSqFt": qtyStr = "\(Int(item.quantity)) ft²"
-            default:        qtyStr = "\(Int(item.quantity))"
-            }
-            drawText(qtyStr, x: margin + c1 + c2, y: rY, width: c3,
-                     font: dataFont, color: inkMid, alignment: .right)
-            drawText(Money.text(item.lineTotal),
-                     x: margin + c1 + c2 + c3, y: rY, width: c4 - 4,
-                     font: nameFont, color: ink, alignment: .right)
-            curY += rowH
-            drawHRule(x: margin, y: curY, width: contentW, weight: 0.5, color: ruleLight)
         }
         return curY
     }
@@ -707,35 +782,50 @@ struct PDFGenerator {
 
     // MARK: - Notes
 
+    /// The notes under their label, measured with the font they're drawn
+    /// in, running on to the next page where this one ends: nothing typed is
+    /// cut off. (Their height was guessed from the character count, and
+    /// anything past 300 pt wasn't drawn.)
     @discardableResult
     private static func drawNotes(
-        proposal: Proposal, contentW: CGFloat, margin: CGFloat, y: CGFloat
+        proposal: Proposal, contentW: CGFloat, margin: CGFloat, y: CGFloat,
+        pageBottom: CGFloat, pageTop: CGFloat, newPage: () -> CGFloat
     ) -> CGFloat {
         drawText("NOTES", x: margin, y: y, width: contentW,
                  font: labelFont(7.5), color: inkLight, kern: 1.5)
-        let textY = y + 15
-        drawText(proposal.notes, x: margin, y: textY, width: contentW,
-                 font: bodyFont(10.5), color: inkDark)
-        let lines = max(1, (proposal.notes.count / 85) + 1)
-        return textY + CGFloat(lines) * 14
+        let font = bodyFont(10.5)
+        let end = drawFlowing(proposal.notes, x: margin, y: y + 15, width: contentW, font: font, color: inkDark,
+                              pageBottom: pageBottom, pageTop: pageTop, newPage: newPage)
+        // One line takes 14 pt, as it always did.
+        return end + max(0, 14 - textHeight("A", width: contentW, font: font))
     }
 
     // MARK: - Disclaimer
 
+    @discardableResult
     private static func drawDisclaimer(
-        proposal: Proposal, contentW: CGFloat, margin: CGFloat, y: CGFloat
-    ) {
+        proposal: Proposal, contentW: CGFloat, margin: CGFloat, y: CGFloat,
+        pageBottom: CGFloat, pageTop: CGFloat, newPage: () -> CGFloat
+    ) -> CGFloat {
         drawHRule(x: margin, y: y, width: contentW, weight: 0.5, color: ruleLight)
-        drawText(proposal.disclaimer, x: margin, y: y + 10, width: contentW,
-                 font: italicFont(9), color: inkLight)
+        let font = italicFont(9)
+        let end = drawFlowing(proposal.disclaimer, x: margin, y: y + 10, width: contentW, font: font, color: inkLight,
+                              pageBottom: pageBottom, pageTop: pageTop, newPage: newPage)
+        // One line: 26 pt from the rule, as it always was.
+        return end + max(0, 16 - textHeight("A", width: contentW, font: font))
     }
 
     // MARK: - Payment Section
 
+    /// Payment Options: each method measured (a long link wraps), and the
+    /// QR code beside them. Returns the section's bottom. The caller moves
+    /// the section to a new page when it doesn't fit; a list longer than a
+    /// page carries on to the next (`newPage`).
+    @discardableResult
     private static func drawPaymentSection(
         methods: [PaymentMethod], mailTo: String, contentW: CGFloat, margin: CGFloat,
-        y: CGFloat, accent: UIColor
-    ) {
+        y: CGFloat, accent: UIColor, pageBottom: CGFloat, newPage: () -> CGFloat
+    ) -> CGFloat {
         drawHRule(x: margin, y: y, width: contentW, weight: 0.75, color: ruleLight)
         var curY = y + 14
         drawText("PAYMENT OPTIONS", x: margin, y: curY, width: contentW,
@@ -745,26 +835,36 @@ struct PDFGenerator {
         let qrSize: CGFloat = 72
         let firstURL = methods.first { $0.isURLBased && !$0.value.isEmpty }
         let listW = firstURL != nil ? contentW - qrSize - 20 : contentW
+        let font = bodyFont(10.5)
 
         for method in methods {
             let (text, color) = paymentLine(method)
-            drawText(text, x: margin, y: curY, width: listW, font: bodyFont(10.5), color: color)
-            curY += 17
+            let lineH = 17 + extraLines(text, width: listW, font: font)
+            if curY + lineH > pageBottom { curY = newPage() }
+            drawText(text, x: margin, y: curY, width: listW, font: font, color: color)
+            curY += lineH
             // Where to send the check.
             if method.isCheck && !mailTo.isEmpty {
+                if curY + 17 > pageBottom { curY = newPage() }
                 // One line, cut short if it can't fit: wrapped, its second
                 // line was drawn over the next payment method.
-                drawText("Mail to: \(mailTo)", x: margin, y: curY, width: listW, font: bodyFont(10.5), color: inkDark,
+                drawText("Mail to: \(mailTo)", x: margin, y: curY, width: listW, font: font, color: inkDark,
                          singleLine: true)
                 curY += 17
             }
         }
 
+        var bottom = curY
         if let urlMethod = firstURL, let qrImg = makeQRCode(from: urlMethod.value, size: qrSize) {
-            qrImg.draw(in: CGRect(x: margin + listW + 20, y: y + 28, width: qrSize, height: qrSize))
-            drawText("Scan to pay", x: margin + listW + 20, y: y + 28 + qrSize + 3, width: qrSize,
+            if !measuring {
+                qrImg.draw(in: CGRect(x: margin + listW + 20, y: y + 28, width: qrSize, height: qrSize))
+            }
+            let captionY = y + 28 + qrSize + 3
+            drawText("Scan to pay", x: margin + listW + 20, y: captionY, width: qrSize,
                      font: italicFont(7), color: inkLight, alignment: .center)
+            bottom = max(bottom, captionY + textHeight("Scan to pay", width: qrSize, font: italicFont(7)))
         }
+        return bottom
     }
 
     private static func paymentLine(_ method: PaymentMethod) -> (String, UIColor) {
@@ -1095,6 +1195,7 @@ struct PDFGenerator {
     // MARK: - Primitives
 
     private static func drawHRule(x: CGFloat, y: CGFloat, width: CGFloat, weight: CGFloat, color: UIColor) {
+        guard !measuring else { return }
         color.setStroke()
         let p = UIBezierPath()
         p.move(to: CGPoint(x: x, y: y)); p.addLine(to: CGPoint(x: x + width, y: y))
@@ -1102,11 +1203,90 @@ struct PDFGenerator {
     }
 
     /// The height `text` takes wrapped to `width` (as drawText draws it).
-    private static func textHeight(_ text: String, width: CGFloat, font: UIFont) -> CGFloat {
+    static func textHeight(_ text: String, width: CGFloat, font: UIFont) -> CGFloat {
         let box = NSAttributedString(string: text, attributes: [.font: font])
             .boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
                           options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
         return ceil(box.height)
+    }
+
+    /// How much taller than one line `text` is, wrapped to `width`: 0 for a
+    /// line, so what fit on one line is laid out as it always was.
+    static func extraLines(_ text: String, width: CGFloat, font: UIFont) -> CGFloat {
+        max(0, textHeight(text, width: width, font: font) - textHeight("A", width: width, font: font))
+    }
+
+    /// While set, the drawing helpers draw nothing: a block is laid out
+    /// once to measure it, by the same code that draws it.
+    @TaskLocal private static var measuring = false
+
+    /// The height `layout` (which returns its bottom, laid out from y 0)
+    /// takes, with nothing drawn.
+    private static func measured(_ layout: () -> CGFloat) -> CGFloat {
+        $measuring.withValue(true) { layout() }
+    }
+
+    /// `text` split into what goes on each page: the first piece fits in
+    /// `firstSpace`, each one after in `pageSpace`. Breaks fall between
+    /// words (between lines where they can), and every word is in a piece.
+    static func pagePieces(_ text: String, width: CGFloat, font: UIFont,
+                           firstSpace: CGFloat, pageSpace: CGFloat) -> [String] {
+        var pieces: [String] = []
+        var current: [String] = []
+        var space = firstSpace
+        func fits(_ lines: [String]) -> Bool {
+            textHeight(lines.joined(separator: "\n"), width: width, font: font) <= space
+        }
+        func endPage() {
+            pieces.append(current.joined(separator: "\n"))
+            current = []
+            space = pageSpace
+        }
+        for paragraph in text.components(separatedBy: "\n") {
+            var words = paragraph.split(separator: " ", omittingEmptySubsequences: false).map { String($0) }
+            while !words.isEmpty {
+                if fits(current + [words.joined(separator: " ")]) {
+                    current.append(words.joined(separator: " "))
+                    break
+                }
+                // The most words that fit what's left of the page.
+                var low = 0, high = words.count - 1
+                while low < high {
+                    let mid = (low + high + 1) / 2
+                    if fits(current + [words[..<mid].joined(separator: " ")]) { low = mid } else { high = mid - 1 }
+                }
+                if low == 0 {
+                    guard current.isEmpty else { endPage(); continue }
+                    // Nothing placed yet, on a part of a page: start on the
+                    // next page rather than print over the footer.
+                    if pieces.isEmpty && firstSpace < pageSpace { endPage(); continue }
+                    low = 1     // not even a word fits a whole page: it goes anyway
+                }
+                current.append(words[..<low].joined(separator: " "))
+                words.removeFirst(low)
+                if !words.isEmpty { endPage() }
+            }
+        }
+        if !current.isEmpty || pieces.isEmpty { pieces.append(current.joined(separator: "\n")) }
+        return pieces
+    }
+
+    /// Draws `text` from `y`, carrying on at `pageTop` of a new page
+    /// (`newPage`) where this one ends at `pageBottom`. Returns the bottom of
+    /// what was drawn.
+    private static func drawFlowing(
+        _ text: String, x: CGFloat, y: CGFloat, width: CGFloat, font: UIFont, color: UIColor,
+        pageBottom: CGFloat, pageTop: CGFloat, newPage: () -> CGFloat
+    ) -> CGFloat {
+        let pieces = pagePieces(text, width: width, font: font,
+                                firstSpace: pageBottom - y, pageSpace: pageBottom - pageTop)
+        var curY = y
+        for (index, piece) in pieces.enumerated() {
+            if index > 0 { curY = newPage() }
+            drawText(piece, x: x, y: curY, width: width, font: font, color: color)
+            curY += textHeight(piece, width: width, font: font)
+        }
+        return curY
     }
 
     private static func drawText(
@@ -1115,6 +1295,7 @@ struct PDFGenerator {
         kern: CGFloat = 0, alignment: NSTextAlignment = .left,
         singleLine: Bool = false
     ) {
+        guard !measuring else { return }
         let para = NSMutableParagraphStyle()
         para.alignment = alignment
         if singleLine { para.lineBreakMode = .byTruncatingTail }
@@ -1122,7 +1303,9 @@ struct PDFGenerator {
             .font: font, .foregroundColor: color, .paragraphStyle: para
         ]
         if kern != 0 { attrs[.kern] = kern }
-        let height: CGFloat = singleLine ? ceil(font.lineHeight) + 4 : 300
+        // Wrapped text is measured by its callers, never cut off here (it
+        // used to stop at 300 pt).
+        let height: CGFloat = singleLine ? ceil(font.lineHeight) + 4 : 10_000
         NSAttributedString(string: text, attributes: attrs)
             .draw(in: CGRect(x: x, y: y, width: width, height: height))
     }
