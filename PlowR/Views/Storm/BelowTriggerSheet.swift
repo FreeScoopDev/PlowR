@@ -11,6 +11,11 @@ struct BelowTriggerSheet: View {
     /// Saves the check with this note and these photos, and moves on.
     /// Returns how many of the photos couldn't be stored.
     let save: (String, [CapturedPhoto]) -> Int
+    /// A check already kept at this stop on this run (saved while the
+    /// long-run question was open): its note, shown to edit, and how many
+    /// photos it has. Saving updates it and adds only the new photos.
+    let keptNote: String
+    let keptPhotoCount: Int
 
     @Environment(\.dismiss) private var dismiss
     @State private var note = ""
@@ -21,6 +26,16 @@ struct BelowTriggerSheet: View {
     @State private var photosNotLoaded = 0
     /// Saved, with photos not added: said, then it closes.
     @State private var photoNotice: String?
+
+    init(clientName: String, triggerLabel: String, keptNote: String = "", keptPhotoCount: Int = 0,
+         save: @escaping (String, [CapturedPhoto]) -> Int) {
+        self.clientName = clientName
+        self.triggerLabel = triggerLabel
+        self.keptNote = keptNote
+        self.keptPhotoCount = keptPhotoCount
+        self.save = save
+        _note = State(initialValue: keptNote)
+    }
 
     var body: some View {
         NavigationStack {
@@ -75,7 +90,13 @@ struct BelowTriggerSheet: View {
                     Text("Photos")
                         .foregroundStyle(PlowRColor.inkSecondary)
                 } footer: {
-                    SectionNote("A photo of what's on the ground shows the trigger wasn't reached.")
+                    if keptPhotoCount > 0 {
+                        SectionNote(keptPhotoCount == 1
+                                    ? "1 photo is already kept with this check. New ones are added to it."
+                                    : "\(keptPhotoCount) photos are already kept with this check. New ones are added to it.")
+                    } else {
+                        SectionNote("A photo of what's on the ground shows the trigger wasn't reached.")
+                    }
                 }
                 .listRowBackground(PlowRColor.surface)
             }
@@ -112,7 +133,7 @@ struct BelowTriggerSheet: View {
                 }
                 pickerItems = []
             }
-            .interactiveDismissDisabled(!note.isEmpty || !photos.isEmpty || photoNotice != nil)
+            .interactiveDismissDisabled(note != keptNote || !photos.isEmpty || photoNotice != nil)
             .alert(photoNotice ?? "", isPresented: Binding(get: { photoNotice != nil },
                                                            set: { if !$0 { photoNotice = nil } })) {
                 Button("OK") {

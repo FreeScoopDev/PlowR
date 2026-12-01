@@ -18,6 +18,14 @@ nonisolated enum CantService {
         return preset == other ? note : "\(preset): \(note)"
     }
 
+    /// What Can't Service had picked and typed for a stop it couldn't skip
+    /// yet (the long-run question was open), shown again when it reopens.
+    struct Draft: Equatable {
+        let stopID: UUID
+        let preset: String
+        let note: String
+    }
+
     /// Whether work is already recorded at a stop this run: services on the
     /// stop, or a Service Log record for it. Then neither Can't Service nor
     /// Below Trigger is offered, so neither stands beside recorded (or

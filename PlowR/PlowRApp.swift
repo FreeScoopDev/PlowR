@@ -232,7 +232,9 @@ struct PlowRApp: App {
                     // A subscription that ran out while away sends no update.
                     Task { await Subscription.shared.refresh() }
                 }
-                ActiveRouteStore.shared.validate()
+                // Also asks about a route left running for hours, and brings
+                // back a Live Activity the system ended.
+                ActiveRouteStore.shared.sceneBecameActive()
                 authManager.recheckIfSignedOut()
                 CalendarSync.shared.refresh()
             }

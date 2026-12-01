@@ -20,6 +20,9 @@ extension TodayRouteWidgetData {
     static let allDone = TodayRouteWidgetData(routeName: "Monday Route", totalStops: 8, completedStops: 8, isActive: true)
     /// Ended.
     static let ended = TodayRouteWidgetData(routeName: "Monday Route", totalStops: 8, completedStops: 8, isActive: false)
+    /// Ended with stops left.
+    static let endedEarly = TodayRouteWidgetData(routeName: "Monday Route", totalStops: 10, completedStops: 3,
+                                                 isActive: false)
 }
 
 // MARK: - Timeline Entry
@@ -109,6 +112,19 @@ struct PlowRWidgetEntryView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
+            } else if entry.data.isEndedEarly {
+                // Ended with stops left: never "Route Complete".
+                Spacer()
+                Image(systemName: "flag.checkered")
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+                Text(TodayRouteWidgetData.endedLine(completed: entry.data.completedStops,
+                                                    total: entry.data.totalStops))
+                    .font(.subheadline.bold())
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .padding(.top, 4)
+                Spacer()
             } else {
                 Spacer()
                 Image(systemName: "map")
@@ -192,6 +208,21 @@ struct PlowRWidgetEntryView: View {
                         .foregroundStyle(.secondary)
                     Text("\(entry.data.completedStops) stops completed")
                         .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+
+            } else if entry.data.isEndedEarly {
+                // Ended with stops left: never "Route Complete".
+                Image(systemName: "flag.checkered")
+                    .font(.system(size: 36))
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(TodayRouteWidgetData.endedLine(completed: entry.data.completedStops,
+                                                        total: entry.data.totalStops))
+                        .font(.headline.bold())
+                    Text(entry.data.routeName)
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()

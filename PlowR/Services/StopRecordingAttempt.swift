@@ -33,9 +33,11 @@ struct StopRecordingAttempt {
     var photos: [StopPhoto] = []
 
     /// Taken just before saving, as `ServiceLog.saveRecording` will look the record up.
-    init(_ stop: RouteStop, of client: Client, run: UUID, startedAt: Date, in context: ModelContext) {
+    init(_ stop: RouteStop, of client: Client, run: UUID, startedAt: Date, runStartedAt: Date? = nil,
+         in context: ModelContext) {
         self.stop = stop
-        let target = ServiceLog.targetForStop(stop, of: client, run: run, startedAt: startedAt, in: context)
+        let target = ServiceLog.targetForStop(stop, of: client, run: run, startedAt: startedAt,
+                                              runStartedAt: runStartedAt, in: context)
         existing = target.record
         recordBefore = target.record.map { ServiceRecord.Fields(of: $0) }
         stopNotes = stop.completedNotes

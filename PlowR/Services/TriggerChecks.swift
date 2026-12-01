@@ -66,12 +66,38 @@ enum TriggerChecks {
         return made
     }
 
+    /// The check already made at `stop` on this run, if any: Below Trigger
+    /// saved while the long-run question was open, or before another device
+    /// changed the route. nil without a run.
+    static func existingCheckAtStop(_ stopID: UUID, run: UUID?, in context: ModelContext) -> TriggerCheck? {
+        guard let run else { return nil }
+        let runID = run.uuidString
+        let stopKey = stopID.uuidString
+        let descriptor = FetchDescriptor<TriggerCheck>(predicate: #Predicate {
+            $0.runID == runID && $0.stopID == stopKey && $0.sourceRaw == "stop"
+        })
+        return ((try? context.fetch(descriptor)) ?? []).min { $0.createdAt < $1.createdAt }
+    }
+
     /// The check made at the stop on a route: the stop's place, on `day`
     /// (the run's: a storm route past midnight is the storm day's work, as
     /// in the Service Log), with the run and the GPS arrival if one was caught.
+    /// Saved again at the same stop on the same run, the check already made
+    /// there is updated instead of a second one made: the time, the note (the
+    /// sheet opens with the kept one, so an empty note was cleared) and an
+    /// arrival caught (none keeps the one already there). Completing the stop
+    /// on the run deletes it (ActiveRouteStore.moveOn).
     static func checkAtStop(_ stop: RouteStop, of client: Client, run: UUID?, routeName: String, arrivedAt: Date?,
                             day: Date, note: String, operatorID: String, in context: ModelContext, now: Date = .now,
                             calendar: Calendar = .current) -> TriggerCheck {
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let existing = existingCheckAtStop(stop.id, run: run, in: context) {
+            existing.checkedAt = now
+            existing.note = trimmed
+            if let arrivedAt { existing.arrivedAt = arrivedAt }
+            if !routeName.isEmpty { existing.routeName = routeName }
+            return existing
+        }
         let check = TriggerCheck(operatorID: operatorID, clientID: client.id.uuidString, clientName: client.name,
                                  placeID: Place.id(of: client, propertyID: stop.propertyID),
                                  day: calendar.startOfDay(for: day))
@@ -81,7 +107,7 @@ enum TriggerChecks {
         check.stopID = stop.id.uuidString
         check.routeName = routeName
         check.arrivedAt = arrivedAt
-        check.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        check.note = trimmed
         context.insert(check)
         return check
     }
@@ -141,11 +167,18 @@ enum TriggerChecks {
         /// Another device changed the route: the check is kept (it's about the
         /// place), but the route didn't move on.
         case routeChanged
+        /// The long-run question is open: nothing moved on, but the check is
+        /// kept with its note and photos, as for `routeChanged`. After
+        /// Continue the stop is still current; Below Trigger saved again there
+        /// updates that check (checkAtStop) rather than making a second.
+        case longRunQuestionOpen
     }
 
     /// Below Trigger, saved at `stop`: moves the route past it without
     /// crediting a visit (ActiveRouteStore.passCurrentStop), then keeps the
     /// check with the note, the photos and the GPS arrival if one was caught.
+    /// The photos are added to the check: saved again after Continue, only
+    /// the new ones are passed (the sheet shows how many are already kept).
     @discardableResult
     static func passBelowTrigger(_ stop: RouteStop, of client: Client, store: ActiveRouteStore, routeName: String,
                                  operatorID: String, note: String, photos: [CapturedPhoto], in context: ModelContext,
@@ -159,6 +192,7 @@ enum TriggerChecks {
         let outcome: PassOutcome
         switch result {
         case .noActiveRoute, .allStopsAlreadyDone: return .alreadyPast
+        case .longRunQuestionOpen: outcome = .longRunQuestionOpen
         case .stopChanged: outcome = .routeChanged
         case .finishedLastStop: outcome = .finishedRoute
         case .advanced: outcome = .movedOn

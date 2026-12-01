@@ -33,6 +33,15 @@ nonisolated struct TodayRouteWidgetData: Codable, Equatable {
 
     /// The route was ended with every stop done.
     var isComplete: Bool { !isActive && completedStops == totalStops && totalStops > 0 }
+    /// The route was ended with stops left. Data written by 1.10 and earlier counted
+    /// every stop as done when a route ended, so it reads as complete.
+    var isEndedEarly: Bool { !isActive && totalStops > 0 && completedStops < totalStops }
+
+    /// "Route Complete" when every stop was done, else "Route ended · 3 of 10".
+    /// Shared by the widget and the Live Activity's final state.
+    static func endedLine(completed: Int, total: Int) -> String {
+        completed >= total ? "Route Complete" : "Route ended · \(max(0, completed)) of \(total)"
+    }
     var progress: Double { totalStops > 0 ? min(1, Double(completedStops) / Double(totalStops)) : 0 }
 
     /// "Stop 4 of 8", or once every stop is done, "All 8 stops done". After the

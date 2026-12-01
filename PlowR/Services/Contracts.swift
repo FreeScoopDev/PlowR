@@ -397,7 +397,9 @@ enum Contracts {
     }
 
     /// The contract covering a job in the Service Log: at its place, on the
-    /// day it started (a route that runs past midnight is the day's work).
+    /// stop's real start (`startedAt`). The visit itself belongs to the night
+    /// the route started (ServiceLog.matchDay); the contract used for billing
+    /// goes by when the stop really started, here and in Bill Unbilled Work.
     static func contract(covering record: ServiceRecord, among contracts: [Contract],
                          calendar: Calendar = .current) -> Contract? {
         contract(coveringPlace: record.propertyID.isEmpty ? record.clientID : record.propertyID,

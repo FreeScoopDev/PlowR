@@ -173,7 +173,8 @@ struct RouteRecapView: View {
                 client: allClients.first { $0.id == stop.clientID },
                 operatorID: route.operatorID,
                 runID: runID,
-                stopStartedAt: runStartedAt
+                stopStartedAt: runStartedAt,
+                runStartedAt: runStartedAt
             )
         }
         .sheet(item: $confirmingExpected, onDismiss: showExpectedNote) { plan in
@@ -272,88 +273,115 @@ struct RouteRecapView: View {
         ServiceLog.timesOnSite(runRecords)
     }
 
+    /// Whether Record Services can save for `stop`: it needs the stop's
+    /// client. A custom stop, or one whose client is gone, would open a form
+    /// whose Save can't be tapped, so its row isn't a button.
+    private func canRecordServices(at stop: RouteStop) -> Bool {
+        !stop.isCustomStop && allClients.contains { $0.id == stop.clientID }
+    }
+
+    @ViewBuilder
     private func stopRow(_ stop: RouteStop, index: Int, completed: Bool,
                          onSite: [UUID: TimeInterval] = [:]) -> some View {
-        Button {
-            editingStop = stop
-        } label: {
-            let large = typeSize.isAccessibilitySize
-            let mark = ZStack {
-                Circle()
-                    .fill(completed ? PlowRColor.Status.done.soft : PlowRColor.raised)
-                    .frame(width: 32, height: 32)
-                Image(systemName: completed ? "checkmark" : "minus")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(completed ? PlowRColor.Status.done.text : PlowRColor.inkSecondary)
+        if canRecordServices(at: stop) {
+            Button {
+                editingStop = stop
+            } label: {
+                stopRowContent(stop, completed: completed, onSite: onSite, canRecord: true)
             }
-            let main = VStack(alignment: .leading, spacing: 2) {
-                Text(stop.clientName)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                if !stop.clientAddress.isEmpty {
-                    Text(stop.clientAddress)
-                        .font(.caption)
-                        .foregroundStyle(PlowRColor.inkSecondary)
-                        .lineLimit(large ? nil : 1)
-                }
-                // Can't Service on this run only, never an older run's reason.
-                if !completed, let line = CantService.recapLine(reason: stop.cantServiceReason,
-                                                                at: stop.cantServiceAt, runStartedAt: runStartedAt) {
-                    Text(line)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(PlowRColor.Status.owed.text)
-                }
+            .buttonStyle(.plain)
+        } else {
+            stopRowContent(stop, completed: completed, onSite: onSite, canRecord: false)
+                .accessibilityElement(children: .combine)
+        }
+    }
+
+    @ViewBuilder
+    private func stopRowContent(_ stop: RouteStop, completed: Bool, onSite: [UUID: TimeInterval],
+                                canRecord: Bool) -> some View {
+        let large = typeSize.isAccessibilitySize
+        let mark = ZStack {
+            Circle()
+                .fill(completed ? PlowRColor.Status.done.soft : PlowRColor.raised)
+                .frame(width: 32, height: 32)
+            Image(systemName: completed ? "checkmark" : "minus")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(completed ? PlowRColor.Status.done.text : PlowRColor.inkSecondary)
+        }
+        let main = VStack(alignment: .leading, spacing: 2) {
+            Text(stop.clientName)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+            if !stop.clientAddress.isEmpty {
+                Text(stop.clientAddress)
+                    .font(.caption)
+                    .foregroundStyle(PlowRColor.inkSecondary)
+                    .lineLimit(large ? nil : 1)
             }
-            let details = VStack(alignment: typeSize.trailingColumnAlignment, spacing: 2) {
-                if !stop.completedServiceIDs.isEmpty {
-                    Text("\(stop.completedServiceIDs.count) service\(stop.completedServiceIDs.count == 1 ? "" : "s")")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(PlowRColor.Status.done.text)
-                } else {
-                    Text("No services")
-                        .font(.caption)
-                        .foregroundStyle(PlowRColor.inkSecondary)
-                }
-                if stop.actualMinutes > 0 {
-                    Text("\(stop.actualMinutes) min")
-                        .font(.caption2)
-                        .foregroundStyle(PlowRColor.inkSecondary)
-                }
-                // GPS's time at the job site, once it has seen the crew
-                // arrive and leave (a departure seen later shows then).
-                if completed, let onSite = onSite[stop.id] {
-                    Text(ProofOfService.onSiteListText(onSite))
-                        .font(.caption2)
-                        .foregroundStyle(PlowRColor.inkSecondary)
-                }
+            // Can't Service on this run only, never an older run's reason.
+            if !completed, let line = CantService.recapLine(reason: stop.cantServiceReason,
+                                                            at: stop.cantServiceAt, runStartedAt: runStartedAt) {
+                Text(line)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(PlowRColor.Status.owed.text)
             }
-            let pencil = Image(systemName: "pencil.circle")
-                .foregroundStyle(PlowRColor.brand.opacity(0.7))
-                .font(.subheadline)
-            // Large text: the pencil sits on the mark's line, so the name,
-            // address and services get the full width.
-            if large {
-                VStack(alignment: .leading, spacing: PlowRLayout.space2) {
-                    HStack {
-                        mark
-                        Spacer(minLength: 0)
-                        pencil
-                    }
-                    main
-                    details
-                }
-                .padding(.vertical, 2)
-            } else {
-                HStack(spacing: 12) {
-                    mark
-                    main
-                    Spacer()
-                    details
-                    pencil
-                }
-                .padding(.vertical, 2)
+            if !canRecord {
+                Text("No client on file, so no services to record.")
+                    .font(.caption)
+                    .foregroundStyle(PlowRColor.inkSecondary)
             }
         }
-        .buttonStyle(.plain)
+        let details = VStack(alignment: typeSize.trailingColumnAlignment, spacing: 2) {
+            if !stop.completedServiceIDs.isEmpty {
+                Text("\(stop.completedServiceIDs.count) service\(stop.completedServiceIDs.count == 1 ? "" : "s")")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(PlowRColor.Status.done.text)
+            } else {
+                Text("No services")
+                    .font(.caption)
+                    .foregroundStyle(PlowRColor.inkSecondary)
+            }
+            if stop.actualMinutes > 0 {
+                Text("\(stop.actualMinutes) min")
+                    .font(.caption2)
+                    .foregroundStyle(PlowRColor.inkSecondary)
+            }
+            // GPS's time at the job site, once it has seen the crew
+            // arrive and leave (a departure seen later shows then).
+            if completed, let onSite = onSite[stop.id] {
+                Text(ProofOfService.onSiteListText(onSite))
+                    .font(.caption2)
+                    .foregroundStyle(PlowRColor.inkSecondary)
+            }
+        }
+        // Only on a row that opens Record Services.
+        let pencil = Image(systemName: "pencil.circle")
+            .foregroundStyle(PlowRColor.brand.opacity(0.7))
+            .font(.subheadline)
+            .opacity(canRecord ? 1 : 0)
+            .accessibilityHidden(!canRecord)
+        // Large text: the pencil sits on the mark's line, so the name,
+        // address and services get the full width.
+        if large {
+            VStack(alignment: .leading, spacing: PlowRLayout.space2) {
+                HStack {
+                    mark
+                    Spacer(minLength: 0)
+                    pencil
+                }
+                main
+                details
+            }
+            .padding(.vertical, 2)
+        } else {
+            HStack(spacing: 12) {
+                mark
+                main
+                Spacer()
+                details
+                pencil
+            }
+            .padding(.vertical, 2)
+        }
     }
 }
