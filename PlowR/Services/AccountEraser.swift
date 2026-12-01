@@ -75,6 +75,9 @@ struct AccountEraser {
     /// The "PlowR" calendar and every event PlowR added: client names and
     /// addresses, with reminders.
     var eraseCalendar: @MainActor () throws -> Void = { try CalendarSync.shared.eraseAll() }
+    /// What iCloud sync reported, held in memory after its preferences go.
+    var forgetSyncHealth: @MainActor () -> Void = { SyncHealth.shared.forget() }
+    var now: () -> Date = { Date() }
 
     /// Removes everything it can. Returns the steps that failed; empty means
     /// everything on this device is gone.
@@ -83,7 +86,22 @@ struct AccountEraser {
     /// them resets the app to its first screen, which would hide the message
     /// saying what's left, and the role kept there lets the user try again.
     func eraseAll() -> [Failure] {
+        let erased = eraseAllButPreferences()
+        return finishErase(erased.failures)
+    }
+
+    /// What Delete Everything did before its preferences step: the steps
+    /// that failed, and when the deletions were saved (nil if that save
+    /// failed), for the wait for iCloud (ICloudDeleteWait).
+    struct Erased {
+        var failures: [Failure]
+        var savedAt: Date?
+    }
+
+    /// Delete Everything up to, not including, the preferences.
+    func eraseAllButPreferences() -> Erased {
         var failures: [Failure] = []
+        var savedAt: Date?
         func attempt(_ step: String, _ body: () throws -> Void) {
             do { try body() } catch { failures.append(Failure(step: step, reason: error.localizedDescription)) }
         }
@@ -99,17 +117,52 @@ struct AccountEraser {
         // iOS 26 the records are already gone before this (a test that drops
         // the save stays green), so it is kept for the documented behaviour,
         // and so a failed save is reported rather than left to autosave.
-        attempt("saving the deletions") { try context.save() }
+        // Taken before the save: an upload that started after it began can
+        // carry the deletions.
+        let saving = now()
+        attempt("saving the deletions") {
+            try context.save()
+            savedAt = saving
+        }
         failures += eraseFromDevice()
         // Before preferences: they say which calendar is PlowR's.
         attempt(Self.calendarStep) { try eraseCalendar() }
+        return Erased(failures: failures, savedAt: savedAt)
+    }
+
+    /// Delete Everything's last step: the preferences, only when every
+    /// other step worked. Returns `failures`.
+    @discardableResult
+    func finishErase(_ failures: [Failure]) -> [Failure] {
         if failures.isEmpty, let defaultsDomain {
             defaults.removePersistentDomain(forName: defaultsDomain)
+            forgetSyncHealth()
             // After the preferences go: the tips store can be erased only at
             // the next launch, before TipKit opens it.
             PlowRTips.scheduleReset(defaults: defaults)
         }
         return failures
+    }
+
+    /// The preferences step and the sign-out, only when nothing failed.
+    func finishErase(_ failures: [Failure], thenSignOut signOut: () -> Void) -> [Failure] {
+        finishErase(failures)
+        if failures.isEmpty { signOut() }
+        return failures
+    }
+
+    /// Delete Everything with the wait for iCloud: the records go and are
+    /// saved, then, with `wait` (the iCloud database open and sync on),
+    /// `waiting()` puts up the "Removing your data from iCloud…" screen and
+    /// this waits for an upload that started after the save to end
+    /// (ICloudDeleteWait). The preferences step and the sign-out are left
+    /// to `finishErase`, so whatever iCloud answered can be said first.
+    func eraseAllWaitingForICloud(_ wait: ICloudDeleteWait?,
+                                  waiting: () -> Void = {}) async -> (erased: Erased, iCloud: ICloudDeleteWait.Outcome) {
+        let erased = eraseAllButPreferences()
+        guard let wait, let savedAt = erased.savedAt else { return (erased, .skipped) }
+        waiting()
+        return (erased, await wait.wait(forUploadAfter: savedAt))
     }
 
     /// Remove from This Device: everything PlowR keeps on this device only,
@@ -129,6 +182,7 @@ struct AccountEraser {
         // the failures stay on screen (Settings) to retry.
         if failures.isEmpty {
             if let defaultsDomain { defaults.removePersistentDomain(forName: defaultsDomain) }
+            forgetSyncHealth()
             // After the preferences go: these are about the device, not the account.
             DeviceSync.scheduleRemoval(defaults: defaults)
             PlowRTips.scheduleReset(defaults: defaults)
@@ -176,7 +230,7 @@ struct AccountEraser {
     }
 
     /// Erases everything, then signs out only if nothing failed, so what's
-    /// left can be retried while still signed in.
+    /// left can be retried while still signed in. No wait for iCloud.
     func eraseAll(thenSignOut signOut: () -> Void) -> [Failure] {
         let failures = eraseAll()
         if failures.isEmpty { signOut() }
@@ -251,4 +305,64 @@ struct AccountEraser {
         guard fileManager.fileExists(atPath: url.path) else { return }
         try fileManager.removeItem(at: url)
     }
+}
+
+/// Delete Everything's wait for iCloud. Saving the deletions only starts
+/// their upload: going straight on to sign out, someone closing PlowR at
+/// once could leave them unsent. So with the iCloud database open and sync
+/// on, Settings waits, at most `limit`, for an upload that started after
+/// the save to end (SyncHealth.latestExport). Purging iCloud's copy
+/// directly isn't possible: SwiftData doesn't expose the CloudKit
+/// container's purge.
+@MainActor
+struct ICloudDeleteWait {
+    /// The longest Delete Everything waits for iCloud.
+    static let limit: TimeInterval = 60
+    /// How often it looks.
+    static let interval: TimeInterval = 0.5
+
+    enum Outcome: Equatable {
+        /// iCloud took the deletions.
+        case confirmed
+        /// The upload carrying them failed.
+        case failed
+        /// No upload ended in time.
+        case timedOut
+        /// Nothing to wait for: sync off, no iCloud database, or the save failed.
+        case skipped
+
+        /// Deleted here, but iCloud hasn't confirmed it.
+        var unconfirmed: Bool { self == .failed || self == .timedOut }
+    }
+
+    /// The latest upload that ended (SyncHealth.latestExport).
+    var latestUpload: () -> SyncEvent?
+    var now: () -> Date = { Date() }
+    var sleep: (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+
+    /// Whether there's an iCloud to wait for.
+    nonisolated static func applies(databaseOpened: Bool, syncOff: Bool) -> Bool {
+        databaseOpened && !syncOff
+    }
+
+    /// The app's wait, or nil when there's nothing to wait for.
+    static func forApp() -> ICloudDeleteWait? {
+        guard applies(databaseOpened: PlowRApp.isCloudKitAvailable, syncOff: PlowRApp.isSyncTurnedOff) else { return nil }
+        return ICloudDeleteWait(latestUpload: { SyncHealth.shared.latestExport })
+    }
+
+    /// Waits for an upload that started at or after `saved` to end.
+    func wait(forUploadAfter saved: Date) async -> Outcome {
+        let start = now()
+        while true {
+            if let upload = latestUpload(), upload.started >= saved {
+                return upload.succeeded ? .confirmed : .failed
+            }
+            if now().timeIntervalSince(start) >= Self.limit || Task.isCancelled { return .timedOut }
+            await sleep(Self.interval)
+        }
+    }
+
+    /// What Settings says before signing out when iCloud hasn't confirmed.
+    static let unconfirmedMessage = "Your data was deleted from this device, but iCloud hasn't confirmed it has removed its copy yet. Keep PlowR installed and open it once more where you have a signal, so the deletion can reach iCloud and your other devices."
 }

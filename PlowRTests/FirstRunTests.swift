@@ -1,3 +1,4 @@
+import CloudKit
 import AuthenticationServices
 import CoreData
 import Foundation
@@ -273,6 +274,29 @@ struct CloudImportWaitTests {
         let watch = CloudImportWatch()
         watch.record(importEnded: false)
         #expect(!CloudImportWait(watch: watch).isReady)
+    }
+
+    /// Every finished import and export goes on to SyncHealth; a failed
+    /// import ends the wait but isn't an import that worked (the photo
+    /// pass waits for one of those).
+    @Test func aFailedImportEndsTheWaitButDoesntCountAsWorked() throws {
+        let suite = "CloudImportWatch-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let health = SyncHealth(defaults: defaults)
+        let watch = CloudImportWatch(health: health)
+        let failed = SyncEvent(kind: .importing, started: .now, ended: .now, succeeded: false,
+                               error: SyncError(domain: CKError.errorDomain, code: CKError.Code.networkFailure.rawValue))
+        watch.record(failed)
+        #expect(watch.importEnded)
+        #expect(!watch.importSucceeded)
+        #expect(health.lastError?.kind == .importing)
+        let upload = SyncEvent(kind: .exporting, started: .now, ended: .now, succeeded: true)
+        watch.record(upload)
+        #expect(!watch.importSucceeded)
+        #expect(health.lastExport == upload.ended)
+        watch.record(SyncEvent(kind: .importing, started: .now, ended: .now, succeeded: true))
+        #expect(watch.importSucceeded)
     }
 
     /// A wait finished for one business doesn't count for the next, in

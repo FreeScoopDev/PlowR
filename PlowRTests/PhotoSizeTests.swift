@@ -1,3 +1,4 @@
+import CloudKit
 import Foundation
 import ImageIO
 import SwiftData
@@ -115,6 +116,23 @@ struct PhotoSizeTests {
         let bottom = try TestPicture.colour(of: shrunk, atX: 300, y: 1900)
         #expect(top.red > 200 && top.blue < 60)
         #expect(bottom.blue > 200 && bottom.red < 60)
+    }
+
+    // A square stored sideways (orientation 6): its shape can't show a
+    // quarter turn, so the colours must. The stored left half (red) shows
+    // at the top once turned clockwise.
+    @Test func aSquareSidewaysPhotoComesOutUpright() throws {
+        let sideways = try TestPicture.data(width: 3000, height: 3000,
+                                            properties: [kCGImagePropertyOrientation: 6])
+        let shrunk = try #require(PhotoSize.shrunk(sideways, .photo))
+        let size = try #require(TestPicture.size(of: shrunk))
+        #expect(size.width == 2000 && size.height == 2000)
+        let top = try TestPicture.colour(of: shrunk, atX: 1000, y: 100)
+        let bottom = try TestPicture.colour(of: shrunk, atX: 1000, y: 1900)
+        let topLeft = try TestPicture.colour(of: shrunk, atX: 100, y: 100)
+        #expect(top.red > 200 && top.blue < 60)
+        #expect(bottom.blue > 200 && bottom.red < 60)
+        #expect(topLeft.red > 200 && topLeft.blue < 60)
     }
 
     @Test func aLogoWithTransparencyStaysAPNGWithItsAlpha() throws {
@@ -531,6 +549,26 @@ struct PhotoShrinkPassTests {
 
     // A finished pass holds for a week, then runs again: full-size photos
     // an older PlowR on another device synced since get shrunk too.
+    // The account status, as the app's own check maps it: only none or
+    // restricted means nothing to import; one CloudKit couldn't give isn't.
+    @Test func theAccountStatusMapsToMissingOrUnknown() {
+        #expect(PhotoShrinking.accountMissing(.noAccount) == true)
+        #expect(PhotoShrinking.accountMissing(.restricted) == true)
+        #expect(PhotoShrinking.accountMissing(.available) == false)
+        #expect(PhotoShrinking.accountMissing(.couldNotDetermine) == nil)
+        #expect(PhotoShrinking.accountMissing(.temporarilyUnavailable) == nil)
+        #expect(PhotoShrinking.accountMissing(nil) == nil)
+    }
+
+    // A pass that went through everything runs once per launch, or once
+    // more if it ran before the import had worked and one has since.
+    @Test func aFullPassRunsOncePerLaunchOrAgainAfterTheImport() {
+        #expect(PhotoShrinking.mayStart(finishedPassSawImport: nil, importSucceeded: false))
+        #expect(!PhotoShrinking.mayStart(finishedPassSawImport: true, importSucceeded: true))
+        #expect(!PhotoShrinking.mayStart(finishedPassSawImport: false, importSucceeded: false))
+        #expect(PhotoShrinking.mayStart(finishedPassSawImport: false, importSucceeded: true))
+    }
+
     @Test func aFinishedPassRunsAgainAfterAWeek() async throws {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         let defaults = try #require(UserDefaults(suiteName: "PhotoShrinkPassWeek-\(UUID().uuidString)"))
@@ -564,11 +602,18 @@ struct PhotoShrinkPassTests {
         try store.container.mainContext.save()
         struct SaveFailed: Error {}
         let listing = PhotoShrinkPass.itemsToCheck(in: store.container)
+        var failedContext: ModelContext?
         let result = PhotoShrinkPass.shrinkBatch(listing.items, in: store.container,
                                                  shrink: { PhotoSize.shrunk($0, $1) },
-                                                 save: { _ in throw SaveFailed() })
+                                                 save: { context in
+                                                     failedContext = context
+                                                     throw SaveFailed()
+                                                 })
         #expect(result.shrunk == 0)
         #expect(result.left == 2)
+        // Taken back, not left pending for a later save of that context.
+        let context = try #require(failedContext)
+        #expect(!context.hasChanges)
         let photos = try store.photos()
         #expect(photos.first { $0.caption == "a" }?.imageData == first)
         #expect(photos.first { $0.caption == "b" }?.imageData == second)

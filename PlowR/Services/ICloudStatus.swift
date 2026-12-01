@@ -46,7 +46,7 @@ final class ICloudStatus {
     }
 
     static let shared = ICloudStatus(check: accountStatus, databaseOpened: { PlowRApp.isCloudKitAvailable },
-                                     syncTurnedOff: { PlowRApp.isSyncTurnedOff })
+                                     syncTurnedOff: { PlowRApp.isSyncTurnedOff }, health: .shared)
     /// The warning the user closed on the Dashboard. It comes back when the
     /// problem does, after iCloud has worked in between.
     static let dismissedKey = "iCloudWarningDismissed"
@@ -66,6 +66,9 @@ final class ICloudStatus {
     @ObservationIgnored private let databaseOpened: () -> Bool
     @ObservationIgnored private let syncTurnedOff: () -> Bool
     @ObservationIgnored private let defaults: UserDefaults
+    /// What iCloud sync has reported: whether uploads are getting through.
+    let health: SyncHealth
+    @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let notifications: NotificationCenter
     @ObservationIgnored private var isWatching = false
     /// Bumped by every check, so one that answers late can't overwrite a
@@ -74,9 +77,12 @@ final class ICloudStatus {
     @ObservationIgnored private var generation = 0
 
     init(check: @escaping () async throws -> CKAccountStatus, databaseOpened: @escaping () -> Bool,
-         syncTurnedOff: @escaping () -> Bool = { false },
-         defaults: UserDefaults = .standard, notifications: NotificationCenter = .default) {
+         syncTurnedOff: @escaping () -> Bool = { false }, health: SyncHealth,
+         defaults: UserDefaults = .standard, notifications: NotificationCenter = .default,
+         now: @escaping () -> Date = { Date() }) {
         self.check = check
+        self.health = health
+        self.now = now
         self.databaseOpened = databaseOpened
         self.syncTurnedOff = syncTurnedOff
         self.defaults = defaults
@@ -141,17 +147,51 @@ final class ICloudStatus {
     /// The Dashboard card: the warning, unless the user closed it.
     var banner: Warning? { state == dismissed ? nil : warning }
 
+    /// Uploads to iCloud are blocked (SyncHealth's rule): what the red Home
+    /// card and Settings say. Nil while the iCloud database isn't open or
+    /// sync is off here, where nothing uploads by design.
+    var blocked: Warning? {
+        guard databaseOpened(), !syncTurnedOff(), let since = health.failingSince,
+              let blockage = health.blockage(now: now()) else { return nil }
+        return SyncHealth.message(for: blockage, since: since, now: now())
+    }
+
+    /// What Home shows about iCloud: the red card while uploads are
+    /// blocked, which can't be closed and goes by itself after the next
+    /// upload that works; otherwise the account's card, unless closed.
+    /// Never both.
+    enum HomeCard: Equatable {
+        case blocked(Warning)
+        case account(Warning)
+    }
+
+    var homeCard: HomeCard? {
+        if let blocked { return .blocked(blocked) }
+        return banner.map { .account($0) }
+    }
+
     func dismissBanner() {
         dismissed = state
         defaults.set(state.rawValue, forKey: Self.dismissedKey)
     }
 
-    /// What Settings > Data & Backup says. "Backed Up" only when iCloud said
-    /// so; it used to say that whatever iCloud's state.
+    /// What Settings > Data & Backup says. "Backed Up" only when the
+    /// account is available, the last upload worked and nothing has failed
+    /// since; it used to say that from the account alone, even with
+    /// iCloud full and nothing uploaded for weeks.
     var summary: Summary {
         if let warning { return Summary(kind: .problem, title: warning.title, message: warning.message) }
         switch state {
         case .available:
+            if let blocked { return Summary(kind: .problem, title: blocked.title, message: blocked.message) }
+            if health.lastExport == nil {
+                return Summary(kind: .unknown, title: "Syncing with iCloud",
+                               message: "PlowR hasn't seen an upload to iCloud from this device yet. Your clients, routes, and documents sync automatically across your devices through your private iCloud account.")
+            }
+            if health.failingSince != nil {
+                return Summary(kind: .unknown, title: "Syncing with iCloud",
+                               message: "iCloud hasn't taken the latest changes yet, and PlowR keeps trying. They're safe on this device meanwhile.")
+            }
             return Summary(kind: .backedUp, title: "Data Backed Up to iCloud",
                            message: "Your clients, routes, and documents sync automatically across your devices and are stored securely in your private iCloud account.")
         case .checking:

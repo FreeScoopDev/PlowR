@@ -179,23 +179,44 @@ nonisolated enum PhotoShrinkPass {
 /// the front, until it's done (and again a week after): never under
 /// tests, never while a route is running, and paused when the app leaves
 /// the front. At utility priority, so it gives way to what's on screen.
+/// A pass that went through everything runs at most once per launch
+/// (`mayStart`), or once more after iCloud's first import has worked if
+/// it ran before: a picture that can't be shrunk, or a store still
+/// waiting for its import, made it re-read every picture each time the
+/// app came back.
 final class PhotoShrinking {
     static let shared = PhotoShrinking()
     private var task: Task<Void, Never>?
     private var generation = 0
+    /// Whether the import had settled for the last pass that went through
+    /// everything this launch; nil while none has.
+    private var finishedPassSawImport: Bool?
 
     func resume(container: ModelContainer) {
         guard !PlowRApp.isRunningUnderTests, task == nil, !PhotoShrinkPass.isDone(.standard),
-              !ActiveRouteStore.shared.isActive else { return }
+              !ActiveRouteStore.shared.isActive,
+              Self.mayStart(finishedPassSawImport: finishedPassSawImport,
+                            importSucceeded: CloudImportWatch.shared.importSucceeded) else { return }
         generation += 1
         let mine = generation
         task = Task(priority: .utility) {
-            _ = await PhotoShrinkPass.run(container: container, defaults: .standard,
-                                          importSettled: { await Self.importSettled() }) {
+            // Asked once, before the pass reads the store (as `run` would).
+            let settled = await Self.importSettled()
+            let outcome = await PhotoShrinkPass.run(container: container, defaults: .standard,
+                                                    importSettled: { settled }) {
                 await MainActor.run { !ActiveRouteStore.shared.isActive }
             }
+            if outcome.finished { self.finishedPassSawImport = settled }
             if mine == self.generation { self.task = nil }
         }
+    }
+
+    /// A pass may start: none has gone through everything this launch, or
+    /// the last one did before the import had settled and an import has
+    /// worked since. A pass cut short (the app left the front) carries on.
+    nonisolated static func mayStart(finishedPassSawImport: Bool?, importSucceeded: Bool) -> Bool {
+        guard let saw = finishedPassSawImport else { return true }
+        return !saw && importSucceeded
     }
 
     /// Stops after the batch in hand (saved, or not at all).
@@ -204,22 +225,29 @@ final class PhotoShrinking {
         task = nil
     }
 
-    /// iCloud's first import since launch has finished (CloudImportWatch,
-    /// started in PlowRApp.init), or there's nothing to import. The account
+    /// iCloud's first import since launch has finished and worked
+    /// (CloudImportWatch, started in PlowRApp.init: a failed one may have
+    /// left the store partial), or there's nothing to import. The account
     /// is asked only when neither already says so.
     nonisolated static func importSettled() async -> Bool {
-        let (ended, opened, syncOff) = await MainActor.run {
-            (CloudImportWatch.shared.importEnded, PlowRApp.isCloudKitAvailable, PlowRApp.isSyncTurnedOff)
+        let (succeeded, opened, syncOff) = await MainActor.run {
+            (CloudImportWatch.shared.importSucceeded, PlowRApp.isCloudKitAvailable, PlowRApp.isSyncTurnedOff)
         }
-        if PhotoShrinkPass.importSettled(importEnded: ended, databaseOpened: opened, syncOff: syncOff,
+        if PhotoShrinkPass.importSettled(importEnded: succeeded, databaseOpened: opened, syncOff: syncOff,
                                          accountMissing: false) { return true }
         let status = try? await ICloudStatus.accountStatus()
-        let missing: Bool? = switch status {
+        return PhotoShrinkPass.importSettled(importEnded: succeeded, databaseOpened: opened, syncOff: syncOff,
+                                             accountMissing: accountMissing(status))
+    }
+
+    /// Whether an account status says there's no iCloud account to import
+    /// from: none, or restricted. Available isn't; one CloudKit couldn't
+    /// give (or anything else) is unknown, never taken as none.
+    nonisolated static func accountMissing(_ status: CKAccountStatus?) -> Bool? {
+        switch status {
         case .noAccount?, .restricted?: true
         case .available?: false
         default: nil
         }
-        return PhotoShrinkPass.importSettled(importEnded: ended, databaseOpened: opened, syncOff: syncOff,
-                                             accountMissing: missing)
     }
 }

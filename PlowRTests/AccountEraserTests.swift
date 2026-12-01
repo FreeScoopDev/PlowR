@@ -39,7 +39,7 @@ struct AccountEraserTests {
                            "notifyIncludeLocation", "operatorName", ActiveRouteStore.checkpointKey,
                            CalendarSync.enabledKey, CalendarSync.seenKey, CalendarSync.removalOwedKey,
                            EventKitVisitCalendarStore.calendarIDKey, SiteEvents.placedKey,
-                           SiteEvents.accessKey, SiteDepartures.key]
+                           SiteEvents.accessKey, SiteDepartures.key] + SyncHealth.keys
 
         let container: ModelContainer
         let context: ModelContext
@@ -325,6 +325,45 @@ struct AccountEraserTests {
         #expect(eraser.eraseAll().isEmpty)
         let after = (try? FileManager.default.contentsOfDirectory(atPath: external.path)) ?? []
         #expect(after.isEmpty, "receipt files left: \(after)")
+    }
+
+    // Delete Everything with iCloud on: the records go and are saved, then
+    // it waits for an upload that started after the save, and only then
+    // do the preferences go and the sign-out happen (finishErase).
+    @Test func deleteEverythingWaitsForICloudBeforeThePreferences() async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        let saved = Date(timeIntervalSince1970: 1_800_000_000)
+        var eraser = account.eraser()
+        eraser.now = { saved }
+        var upload: SyncEvent?
+        var shown = false
+        let wait = ICloudDeleteWait(latestUpload: { upload }, now: { saved }, sleep: { _ in
+            upload = SyncEvent(kind: .exporting, started: saved.addingTimeInterval(1), ended: saved.addingTimeInterval(3),
+                               succeeded: true)
+        })
+        let (erased, iCloud) = await eraser.eraseAllWaitingForICloud(wait) { shown = true }
+        #expect(iCloud == .confirmed)
+        #expect(shown)
+        #expect(erased.failures.isEmpty)
+        #expect(erased.savedAt == saved)
+        for model in PlowRApp.models { #expect(try count(model, in: account.context) == 0, "\(model)") }
+        #expect(account.defaults.object(forKey: "userRole") != nil)     // not yet
+        var signedOut = false
+        #expect(eraser.finishErase(erased.failures, thenSignOut: { signedOut = true }).isEmpty)
+        #expect(signedOut)
+        for key in Account.keys { #expect(account.defaults.object(forKey: key) == nil, "\(key)") }
+    }
+
+    // Sync off, or no iCloud database: no wait, no waiting screen.
+    @Test func deleteEverythingDoesntWaitWithNoICloud() async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        var shown = false
+        let (erased, iCloud) = await account.eraser().eraseAllWaitingForICloud(nil) { shown = true }
+        #expect(iCloud == .skipped)
+        #expect(!shown)
+        #expect(erased.failures.isEmpty)
     }
 
     @Test func signedOutOnlyWhenEverythingIsGone() throws {

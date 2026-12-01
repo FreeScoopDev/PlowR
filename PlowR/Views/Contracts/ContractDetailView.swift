@@ -163,7 +163,9 @@ struct ContractDetailView: View {
             }
             Button("Not Now", role: .cancel) {}
         } message: { _ in
-            Text("Its earlier invoice was deleted, so this payment hasn't been billed.")
+            // Hedged until iCloud's first import here has worked, or there's none to wait for.
+            Text(ContractInstallments.makeAgainMessage(importSettled: CloudImportWatch.shared.importSucceeded
+                                                       || !PlowRApp.isCloudKitAvailable || PlowRApp.isSyncTurnedOff))
         }
     }
 

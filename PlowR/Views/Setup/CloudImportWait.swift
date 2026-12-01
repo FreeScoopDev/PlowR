@@ -2,18 +2,32 @@ import CloudKit
 import CoreData
 import SwiftUI
 
-/// Watches, from launch, for the database's first import from iCloud to
-/// finish. The import starts when the store opens (PlowRApp), usually
-/// before the role and sign-in screens are done: a watch started at
-/// sign-in missed it and waited out its whole time limit.
+/// Watches, from launch, iCloud sync's events: the one observer of
+/// `eventChangedNotification`. It keeps whether the first import from
+/// iCloud has ended (first-run setup waits for it) and whether one has
+/// succeeded (the photo pass counts as done only after one), and hands
+/// every finished import and export to SyncHealth. The import starts when
+/// the store opens (PlowRApp), usually before the role and sign-in screens
+/// are done: a watch started at sign-in missed it and waited out its whole
+/// time limit.
 @MainActor @Observable
 final class CloudImportWatch {
     static let shared = CloudImportWatch()
 
-    /// An import from iCloud has finished since launch.
+    /// An import from iCloud has finished since launch, worked or not.
     private(set) var importEnded = false
+    /// An import from iCloud has finished and worked since launch: what's
+    /// in the store is what iCloud had then.
+    private(set) var importSucceeded = false
     let launchedAt = Date()
-    private var observer: NSObjectProtocol?
+    @ObservationIgnored private var observer: NSObjectProtocol?
+    @ObservationIgnored private let health: SyncHealth
+
+    /// `health` defaults to the app's (a default argument can't name the
+    /// main-actor `shared` without a Swift 6 warning).
+    init(health: SyncHealth? = nil) {
+        self.health = health ?? .shared
+    }
 
     func start(center: NotificationCenter = .default) {
         guard observer == nil else { return }
@@ -23,8 +37,8 @@ final class CloudImportWatch {
             // without making the poster wait (MainActorNotice).
             let event = note.userInfo?[NSPersistentCloudKitContainer.eventNotificationUserInfoKey]
                 as? NSPersistentCloudKitContainer.Event
-            let ended = Self.endsImport(isImport: event?.type == .import, endDate: event?.endDate)
-            MainActorNotice.run { self.record(importEnded: ended) }
+            guard let finished = event.flatMap({ SyncEvent.from($0) }) else { return }
+            MainActorNotice.run { self.record(finished) }
         }
     }
 
@@ -36,6 +50,15 @@ final class CloudImportWatch {
 
     func record(importEnded ended: Bool) {
         if ended { importEnded = true }
+    }
+
+    /// A finished import or export.
+    func record(_ event: SyncEvent) {
+        if event.kind == .importing {
+            importEnded = true
+            if event.succeeded { importSucceeded = true }
+        }
+        health.record(event)
     }
 }
 
