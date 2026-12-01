@@ -101,6 +101,7 @@ struct ContentView: View {
         .onChange(of: destinationKey, initial: true) { openDestination() }
         // A request that came in while another was open opens once it closes.
         .onChange(of: leadWindow.isShowing) { showLeadWindow() }
+        .onChange(of: destinationWindow.isShowing) { showLeadWindow() }
         .alert(rootAlert?.title ?? "", isPresented: Binding(get: { rootAlert != nil },
                                                            set: { if !$0 { dismissRootAlert() } })) {
             Button("OK", role: .cancel) {}
@@ -193,7 +194,8 @@ struct ContentView: View {
 
     /// The New Lead screen, or why a link can't be read, when one is due.
     private func showLeadWindow() {
-        guard let route, route.opensWindow, !leadWindow.isShowing else { return }
+        // One window at a time: a link that arrives while a visit is open waits for it.
+        guard let route, route.opensWindow, !leadWindow.isShowing, !destinationWindow.isShowing else { return }
         leadWindow.show(route, container: modelContext.container, authManager: authManager)
     }
 
