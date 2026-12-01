@@ -159,6 +159,35 @@ struct PhotoSizeTests {
         #expect(!PhotoSize.isGoodCopy(Data("broken".utf8), of: original, .photo))
     }
 
+    // A tall, narrow picture (a phone screenshot, a long receipt): the
+    // copy's short edge is rounded, so working the shape out from it was
+    // many pixels off on the long edge and every good copy failed.
+    @Test func aTallNarrowPictureShrinksAndItsCopyPasses() throws {
+        let sizes: [(width: Int, height: Int)] = [(1290, 8000), (1000, 3333), (8000, 1290)]
+        for size in sizes {
+            let original = try TestPicture.data(width: size.width, height: size.height)
+            let shrunk = try #require(PhotoSize.shrunk(original, .photo))
+            let shown = try #require(TestPicture.size(of: shrunk))
+            let longEdge = max(shown.width, shown.height)
+            let isTall = shown.height > shown.width
+            #expect(longEdge == 2000)
+            #expect(isTall == (size.height > size.width))
+            #expect(PhotoSize.isGoodCopy(shrunk, of: original, .photo))
+        }
+    }
+
+    // A copy far smaller than the limit loses detail for nothing: it isn't
+    // taken, though it has the right shape.
+    @Test func aCopyThatIsTooSmallIsNotGood() throws {
+        let original = try TestPicture.data(width: 4000, height: 3000)
+        let tiny = try TestPicture.data(width: 100, height: 75)
+        let atLimit = try TestPicture.data(width: 2000, height: 1500)
+        let pixelShort = try TestPicture.data(width: 1999, height: 1499)
+        #expect(!PhotoSize.isGoodCopy(tiny, of: original, .photo))
+        #expect(PhotoSize.isGoodCopy(atLimit, of: original, .photo))
+        #expect(PhotoSize.isGoodCopy(pixelShort, of: original, .photo))
+    }
+
     // MARK: - Save paths
 
     @Test func aCameraPhotoIsStoredAtMostTheLimit() throws {
@@ -186,6 +215,19 @@ struct PhotoSizeTests {
         #expect(size.width == 2000 && size.height == 1500)
         #expect(saved.capture.capturedAt == Date(timeIntervalSince1970: 1_799_920_500))
         #expect(saved.capture.source == .file)
+    }
+
+    // Should no smaller copy come out, a picked photo is still kept, at
+    // full size and without its location, as a camera photo is: never
+    // dropped without a word.
+    @Test func aLibraryPhotoThatCantBeShrunkIsKeptWithoutItsLocation() async throws {
+        let original = try TestPicture.data(width: 3000, height: 2000, properties: TestPicture.gps)
+        let saved = try #require(await PhotoCapture.saving(library: original, shrink: { _ in nil }))
+        #expect(!PhotoCapture.hasLocation(saved.data))
+        #expect(TestPicture.size(of: saved.data) == CGSize(width: 3000, height: 2000))
+        // Not an image at all: nothing to keep.
+        let broken = await PhotoCapture.saving(library: Data("not an image".utf8), shrink: { _ in nil })
+        #expect(broken == nil)
     }
 
     @Test func aRecordServicesPhotoIsStoredAtMostTheLimit() throws {
@@ -285,7 +327,7 @@ struct PhotoShrinkPassTests {
         try context.save()
 
         let outcome = await PhotoShrinkPass.run(container: store.container, defaults: store.defaults,
-                                                mayContinue: Self.always)
+                                                importSettled: Self.always, mayContinue: Self.always)
         #expect(outcome == PhotoShrinkPass.Outcome(shrunk: 3, left: 0, finished: true))
         #expect(PhotoShrinkPass.isDone(store.defaults))
 
@@ -326,7 +368,8 @@ struct PhotoShrinkPassTests {
         try store.container.mainContext.save()
 
         let asked = Counter()
-        let first = await PhotoShrinkPass.run(container: store.container, defaults: store.defaults, batchSize: 2) {
+        let first = await PhotoShrinkPass.run(container: store.container, defaults: store.defaults, batchSize: 2,
+                                              importSettled: Self.always) {
             await asked.next() == 0
         }
         #expect(first == PhotoShrinkPass.Outcome(shrunk: 2, left: 0, finished: false))
@@ -339,7 +382,7 @@ struct PhotoShrinkPassTests {
 
         var calls = 0
         let second = await PhotoShrinkPass.run(container: store.container, defaults: store.defaults, batchSize: 2,
-                                               mayContinue: Self.always)
+                                               importSettled: Self.always, mayContinue: Self.always)
         #expect(second == PhotoShrinkPass.Outcome(shrunk: 3, left: 0, finished: true))
         #expect(PhotoShrinkPass.isDone(store.defaults))
         for photo in try store.photos() {
@@ -367,7 +410,7 @@ struct PhotoShrinkPassTests {
             return PhotoSize.shrunk(data, kind)
         }
         let outcome = await PhotoShrinkPass.run(container: store.container, defaults: store.defaults,
-                                                shrink: shrink, mayContinue: Self.always)
+                                                shrink: shrink, importSettled: Self.always, mayContinue: Self.always)
         #expect(outcome == PhotoShrinkPass.Outcome(shrunk: 1, left: 2, finished: true))
         #expect(!PhotoShrinkPass.isDone(store.defaults))
         let photos = try store.photos()
@@ -384,8 +427,10 @@ struct PhotoShrinkPassTests {
         _ = try addPhoto(store, "gone", width: 3000, height: 1500)
         _ = try addPhoto(store, "kept", width: 3000, height: 1500)
         try store.container.mainContext.save()
-        let items = PhotoShrinkPass.itemsToCheck(in: store.container)
+        let listing = PhotoShrinkPass.itemsToCheck(in: store.container)
+        let items = listing.items
         #expect(items.count == 2)
+        #expect(listing.complete)
         let context = store.container.mainContext
         let gone = try #require(try context.fetch(FetchDescriptor<StopPhoto>()).first { $0.caption == "gone" })
         context.delete(gone)
@@ -401,11 +446,136 @@ struct PhotoShrinkPassTests {
         defer { store.erase() }
         let big = try addPhoto(store, "big", width: 3000, height: 1500)
         try store.container.mainContext.save()
-        store.defaults.set(true, forKey: PhotoShrinkPass.doneKey)
+        store.defaults.set(Date(), forKey: PhotoShrinkPass.doneKey)
         let outcome = await PhotoShrinkPass.run(container: store.container, defaults: store.defaults,
-                                                mayContinue: Self.always)
+                                                importSettled: Self.always, mayContinue: Self.always)
         #expect(outcome.shrunk == 0)
         #expect(try store.photos().first?.imageData == big)
+    }
+
+    // MARK: - Done only on a complete store
+
+    /// A store whose pictures are all small: nothing for a pass to do.
+    private func smallOnlyStore() throws -> Store {
+        let store = try Store()
+        _ = try addPhoto(store, "small", width: 800, height: 600)
+        try store.container.mainContext.save()
+        return store
+    }
+
+    private static let never: @Sendable () async -> Bool = { false }
+
+    // A fetch that failed isn't "nothing left": the pass isn't done.
+    @Test func aFetchErrorLeavesThePassNotDone() async throws {
+        let store = try smallOnlyStore()
+        defer { store.erase() }
+        let unread: @Sendable (ModelContainer) -> PhotoShrinkPass.Listing = { _ in
+            PhotoShrinkPass.Listing(items: [], complete: false)
+        }
+        let outcome = await PhotoShrinkPass.run(container: store.container, defaults: store.defaults, list: unread,
+                                                importSettled: Self.always, mayContinue: Self.always)
+        #expect(outcome.finished)
+        #expect(!PhotoShrinkPass.isDone(store.defaults))
+        #expect(store.defaults.object(forKey: PhotoShrinkPass.doneKey) == nil)
+    }
+
+    // A new phone: the first look comes before iCloud's first import, so
+    // an empty store says nothing about what's coming.
+    @Test func anEmptyStoreBeforeTheImportLeavesThePassNotDone() async throws {
+        let store = try Store()
+        defer { store.erase() }
+        let before = await PhotoShrinkPass.run(container: store.container, defaults: store.defaults,
+                                               importSettled: Self.never, mayContinue: Self.always)
+        #expect(before.finished)
+        #expect(!PhotoShrinkPass.isDone(store.defaults))
+        // After the import, with nothing over the limit: done.
+        _ = try addPhoto(store, "small", width: 800, height: 600)
+        try store.container.mainContext.save()
+        let after = await PhotoShrinkPass.run(container: store.container, defaults: store.defaults,
+                                              importSettled: Self.always, mayContinue: Self.always)
+        #expect(after == PhotoShrinkPass.Outcome(shrunk: 0, left: 0, finished: true))
+        #expect(PhotoShrinkPass.isDone(store.defaults))
+    }
+
+    // Before the import, what's there is still shrunk; the pass just
+    // doesn't count as done.
+    @Test func beforeTheImportThePassStillShrinksWhatIsThere() async throws {
+        let store = try Store()
+        defer { store.erase() }
+        _ = try addPhoto(store, "big", width: 3000, height: 1500)
+        try store.container.mainContext.save()
+        let outcome = await PhotoShrinkPass.run(container: store.container, defaults: store.defaults,
+                                                importSettled: Self.never, mayContinue: Self.always)
+        #expect(outcome == PhotoShrinkPass.Outcome(shrunk: 1, left: 0, finished: true))
+        #expect(!PhotoShrinkPass.isDone(store.defaults))
+    }
+
+    // The import has finished, or there is none to wait for.
+    @Test func theImportIsSettledOnlyWhenFinishedOrThereIsNone() {
+        let waiting = PhotoShrinkPass.importSettled(importEnded: false, databaseOpened: true, syncOff: false,
+                                                    accountMissing: false)
+        let unknownAccount = PhotoShrinkPass.importSettled(importEnded: false, databaseOpened: true, syncOff: false,
+                                                           accountMissing: nil)
+        let ended = PhotoShrinkPass.importSettled(importEnded: true, databaseOpened: true, syncOff: false,
+                                                  accountMissing: false)
+        let localOnly = PhotoShrinkPass.importSettled(importEnded: false, databaseOpened: false, syncOff: false,
+                                                      accountMissing: nil)
+        let syncOff = PhotoShrinkPass.importSettled(importEnded: false, databaseOpened: true, syncOff: true,
+                                                    accountMissing: nil)
+        let signedOut = PhotoShrinkPass.importSettled(importEnded: false, databaseOpened: true, syncOff: false,
+                                                      accountMissing: true)
+        #expect(!waiting)
+        #expect(!unknownAccount)
+        #expect(ended && localOnly && syncOff && signedOut)
+    }
+
+    // A finished pass holds for a week, then runs again: full-size photos
+    // an older PlowR on another device synced since get shrunk too.
+    @Test func aFinishedPassRunsAgainAfterAWeek() async throws {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let defaults = try #require(UserDefaults(suiteName: "PhotoShrinkPassWeek-\(UUID().uuidString)"))
+        #expect(!PhotoShrinkPass.isDone(defaults, now: now))
+        defaults.set(now.addingTimeInterval(-6 * 24 * 3600), forKey: PhotoShrinkPass.doneKey)
+        #expect(PhotoShrinkPass.isDone(defaults, now: now))
+        defaults.set(now.addingTimeInterval(-8 * 24 * 3600), forKey: PhotoShrinkPass.doneKey)
+        #expect(!PhotoShrinkPass.isDone(defaults, now: now))
+        defaults.set(now.addingTimeInterval(3600), forKey: PhotoShrinkPass.doneKey)   // clock moved back
+        #expect(!PhotoShrinkPass.isDone(defaults, now: now))
+
+        // A week on, a photo synced since is shrunk, and the date moves on.
+        let store = try Store()
+        defer { store.erase() }
+        _ = try addPhoto(store, "synced later", width: 3000, height: 1500)
+        try store.container.mainContext.save()
+        store.defaults.set(now.addingTimeInterval(-8 * 24 * 3600), forKey: PhotoShrinkPass.doneKey)
+        let outcome = await PhotoShrinkPass.run(container: store.container, defaults: store.defaults, now: { now },
+                                                importSettled: Self.always, mayContinue: Self.always)
+        #expect(outcome.shrunk == 1)
+        #expect(store.defaults.object(forKey: PhotoShrinkPass.doneKey) as? Date == now)
+    }
+
+    // A save that fails takes back the whole batch: every original stays
+    // byte for byte, and the pass isn't done, so the next one tries again.
+    @Test func aFailedSaveLeavesEveryOriginalAsItWas() async throws {
+        let store = try Store()
+        defer { store.erase() }
+        let first = try addPhoto(store, "a", width: 3000, height: 1500)
+        let second = try addPhoto(store, "b", width: 2600, height: 1300)
+        try store.container.mainContext.save()
+        struct SaveFailed: Error {}
+        let listing = PhotoShrinkPass.itemsToCheck(in: store.container)
+        let result = PhotoShrinkPass.shrinkBatch(listing.items, in: store.container,
+                                                 shrink: { PhotoSize.shrunk($0, $1) },
+                                                 save: { _ in throw SaveFailed() })
+        #expect(result.shrunk == 0)
+        #expect(result.left == 2)
+        let photos = try store.photos()
+        #expect(photos.first { $0.caption == "a" }?.imageData == first)
+        #expect(photos.first { $0.caption == "b" }?.imageData == second)
+        // The next pass, saving as usual, shrinks them.
+        let next = await PhotoShrinkPass.run(container: store.container, defaults: store.defaults,
+                                             importSettled: Self.always, mayContinue: Self.always)
+        #expect(next.shrunk == 2)
     }
 
     // MARK: - Gallery

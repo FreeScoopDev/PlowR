@@ -7,7 +7,13 @@ import UIKit
 /// photos at full size for 110 pt cells made the gallery slow.
 final class PhotoThumbnails {
     static let shared = PhotoThumbnails()
-    private let cache = NSCache<NSString, UIImage>()
+    private let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        // A cell's copy is about 320 px square, some 400 KB decoded: a few
+        // hundred is a gallery's worth without holding every photo there is.
+        cache.countLimit = 300
+        return cache
+    }()
 
     private func key(_ id: UUID, _ side: CGFloat) -> NSString { "\(id.uuidString)-\(Int(side))" as NSString }
 
@@ -43,6 +49,11 @@ struct PhotoThumbnail: View {
             }
         }
         .task(id: photo.id) {
+            // The cache first: the photo's full bytes are read only to make a copy.
+            if let cached = PhotoThumbnails.shared.cached(photo.id, side: side) {
+                image = cached
+                return
+            }
             image = await PhotoThumbnails.shared.thumbnail(photo.id, data: photo.imageData, side: side)
         }
     }

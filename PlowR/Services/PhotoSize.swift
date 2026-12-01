@@ -78,19 +78,29 @@ nonisolated enum PhotoSize {
     /// Whether `copy` can stand in for `original`: it decodes in full, it's
     /// within `kind`'s limit, it carries no location, and it has the
     /// original's shape as shown (the same width to height, within a pixel's
-    /// rounding: a picture turned or squashed fails). The background pass
-    /// asks this again of every copy before it replaces anything.
+    /// rounding: a picture turned or squashed fails), and it isn't smaller
+    /// than it should be (its long edge at the limit, or the original's if
+    /// that was smaller, within a pixel). The background pass asks this
+    /// again of every copy before it replaces anything.
     static func isGoodCopy(_ copy: Data, of original: Data, _ kind: Kind) -> Bool {
-        guard let before = pixelSize(of: original), let after = pixelSize(of: copy),
-              Int(max(after.width, after.height)) <= kind.longEdge,
+        guard let before = pixelSize(of: original), let after = pixelSize(of: copy) else { return false }
+        let beforeLong = max(before.width, before.height), beforeShort = min(before.width, before.height)
+        let afterLong = max(after.width, after.height), afterShort = min(after.width, after.height)
+        let isLandscape = before.width >= before.height, staysLandscape = after.width >= after.height
+        guard afterLong <= CGFloat(kind.longEdge),
+              afterLong >= min(CGFloat(kind.longEdge), beforeLong) - 1,
+              // Turned a quarter: the long edge went the other way (a square stays a square).
+              isLandscape == staysLandscape || abs(after.width - after.height) <= 1,
               !PhotoCapture.hasLocation(copy),
               let source = CGImageSourceCreateWithData(copy as CFData, nil),
               let decoded = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
               decoded.width > 0, decoded.height > 0 else { return false }
         // The short edge the copy should have, from its long edge and the
-        // original's shape; ImageIO rounds it to a whole pixel.
-        let expectedHeight = after.width * before.height / before.width
-        return abs(expectedHeight - after.height) <= 1.5
+        // original's shape. Worked out from the long edge, which is exact
+        // (the limit), never from the rounded short edge: for a tall, narrow
+        // picture a pixel's rounding there is many pixels on the long edge.
+        let expectedShort = afterLong * beforeShort / beforeLong
+        return abs(expectedShort - afterShort) <= 1
     }
 
     /// An upright copy of the picture with its long edge at most `longEdge`

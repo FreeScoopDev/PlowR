@@ -144,10 +144,13 @@ enum PhotoCapture {
     /// A library photo as it's stored: at most PhotoSize's photo size
     /// (a smaller one keeps its file), without the location, made off the
     /// main thread, with the time read from the original before it's
-    /// shrunk. Nil when it isn't an image or the location couldn't be taken
-    /// out: such a photo isn't kept.
-    static func saving(library data: Data, timeZone: TimeZone = .current) async -> PhotoToSave? {
-        guard let kept = await Task.detached(operation: { PhotoSize.shrunk(data, .photo) }).value,
+    /// shrunk. Should the smaller copy fail, the photo is kept at full size
+    /// without its location rather than lost, as a camera photo is. Nil
+    /// when it isn't an image or the location couldn't be taken out: such a
+    /// photo isn't kept.
+    static func saving(library data: Data, timeZone: TimeZone = .current,
+                       shrink: @escaping @Sendable (Data) -> Data? = { PhotoSize.shrunk($0, .photo) }) async -> PhotoToSave? {
+        guard let kept = await Task.detached(operation: { shrink(data) ?? removingLocation(from: data) }).value,
               let capture = fromLibrary(data, timeZone: timeZone) else { return nil }
         return PhotoToSave(data: kept, capture: capture)
     }

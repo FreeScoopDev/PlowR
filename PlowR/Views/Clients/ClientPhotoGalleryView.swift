@@ -255,7 +255,12 @@ private struct PhotoDetailView: View {
             }
             .task(id: photo.id) {
                 let data = photo.imageData
-                image = await Task.detached(priority: .userInitiated) { UIImage(data: data) }.value
+                // UIImage(data:) only reads the file; preparing it decodes it
+                // here, off the main thread, not when it's first drawn.
+                image = await Task.detached(priority: .userInitiated) { () async -> UIImage? in
+                    guard let file = UIImage(data: data) else { return nil }
+                    return await file.byPreparingForDisplay() ?? file
+                }.value
             }
             .navigationTitle("\(photo.kindLabel) Photo")
             .navigationBarTitleDisplayMode(.inline)
