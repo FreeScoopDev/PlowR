@@ -18,7 +18,8 @@ struct ListsAtScaleTests {
         let invoice = Proposal(operatorID: operatorID, client: client)
         invoice.invoiceNumber = number
         if let sentDaysAgo { invoice.invoiceSentAt = h.clock.addingTimeInterval(-86_400 * sentDaysAgo) }
-        if let dueDaysAgo { invoice.invoiceDueDate = h.clock.addingTimeInterval(-86_400 * dueDaysAgo) }
+        // Overdue goes by today's real date (`invoiceStatus`), not the harness clock.
+        if let dueDaysAgo { invoice.invoiceDueDate = Date().addingTimeInterval(-86_400 * dueDaysAgo) }
         let item = ProposalLineItem(serviceName: "Clear", zoneLabel: "", quantity: 1, unitType: "flat", unitPrice: total)
         h.context.insert(item)
         h.context.insert(invoice)
