@@ -336,11 +336,11 @@ struct AccountEraserTests {
         let saved = Date(timeIntervalSince1970: 1_800_000_000)
         var eraser = account.eraser()
         eraser.now = { saved }
-        var upload: SyncEvent?
+        var uploads = SyncHealth.Uploads()
         var shown = false
-        let wait = ICloudDeleteWait(latestUpload: { upload }, now: { saved }, sleep: { _ in
-            upload = SyncEvent(kind: .exporting, started: saved.addingTimeInterval(1), ended: saved.addingTimeInterval(3),
-                               succeeded: true)
+        let wait = ICloudDeleteWait(uploads: { uploads }, now: { saved }, sleep: { _ in
+            uploads.ended = [SyncEvent(kind: .exporting, started: saved.addingTimeInterval(1),
+                                       ended: saved.addingTimeInterval(3), succeeded: true)]
         })
         let (erased, iCloud) = await eraser.eraseAllWaitingForICloud(wait) { shown = true }
         #expect(iCloud == .confirmed)
@@ -355,35 +355,34 @@ struct AccountEraserTests {
         for key in Account.keys { #expect(account.defaults.object(forKey: key) == nil, "\(key)") }
     }
 
-    // The time an upload must start after is taken before any deletion
-    // work: the records can be gone, and their upload begun, before the
-    // save, and an upload that started then must count.
-    @Test func theWaitCountsFromBeforeTheDeletions() async throws {
+    // The time an upload must start after is taken once the last deletion
+    // is saved: an upload that started while the models were being deleted
+    // one by one may carry only some of them, so it doesn't confirm.
+    @Test func theWaitCountsFromTheLastSave() async throws {
         let account = try Account()
         defer { account.removeFiles() }
-        let before = Date(timeIntervalSince1970: 1_800_000_000)
+        let saved = Date(timeIntervalSince1970: 1_800_000_000)
         var eraser = account.eraser()
         var clientsWhenTaken: Int?
-        var pinsStoppedWhenTaken: Bool?
         eraser.now = { [account] in
             clientsWhenTaken = try? account.context.fetchCount(FetchDescriptor<Client>())
-            pinsStoppedWhenTaken = account.importPinsStopped
-            return before
+            return saved
         }
-        // The upload carrying the deletions started while they were being
-        // made, before the save.
-        let upload = SyncEvent(kind: .exporting, started: before.addingTimeInterval(1),
-                               ended: before.addingTimeInterval(2), succeeded: true)
-        let wait = ICloudDeleteWait(latestUpload: { upload }, now: { before }, sleep: { _ in })
+        // Started part-way through the deletes, ended after the last save.
+        let partial = SyncEvent(kind: .exporting, started: saved.addingTimeInterval(-1),
+                                ended: saved.addingTimeInterval(2), succeeded: true)
+        var clock = saved
+        let wait = ICloudDeleteWait(uploads: { SyncHealth.Uploads(ended: [partial]) }, now: { clock },
+                                    sleep: { clock += $0 })
         let (erased, iCloud) = await eraser.eraseAllWaitingForICloud(wait)
-        #expect(clientsWhenTaken == 1)
-        #expect(pinsStoppedWhenTaken == false)
-        #expect(erased.savedAt == before)
-        #expect(iCloud == .confirmed)
+        #expect(clientsWhenTaken == 0)
+        #expect(erased.savedAt == saved)
+        #expect(iCloud == .timedOut)
+        #expect(iCloud.unconfirmed)
     }
 
-    // Nothing to delete: nothing goes to iCloud, so no wait, no waiting
-    // screen and no "iCloud hasn't confirmed".
+    // Nothing to delete, and this device has iCloud's data: nothing goes to
+    // iCloud, so no wait, no waiting screen and no "iCloud hasn't confirmed".
     @Test func deleteEverythingOnAnEmptyStoreDoesntWait() async throws {
         let account = try Account()
         defer { account.removeFiles() }
@@ -393,10 +392,10 @@ struct AccountEraserTests {
         var eraser = account.eraser()
         eraser.context = empty.mainContext
         var asked = false
-        let wait = ICloudDeleteWait(latestUpload: {
+        let wait = ICloudDeleteWait(uploads: {
             asked = true
-            return nil
-        }, sleep: { _ in })
+            return SyncHealth.Uploads()
+        }, importSucceeded: { true }, sleep: { _ in })
         var shown = false
         let (erased, iCloud) = await eraser.eraseAllWaitingForICloud(wait) { shown = true }
         #expect(!erased.hadRecords)
@@ -404,6 +403,45 @@ struct AccountEraserTests {
         #expect(!iCloud.unconfirmed)
         #expect(!shown)
         #expect(!asked)
+    }
+
+    // An empty store before this device's first import has worked: the
+    // data may be in iCloud and not here. Nothing is deleted, the
+    // preferences stay, and there's no wait.
+    @Test func deleteEverythingBeforeICloudsDataArrivedDeletesNothing() async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        let empty = try ModelContainer(for: Schema(PlowRApp.models),
+                                       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        empty.mainContext.autosaveEnabled = false   // see ActiveRouteStoreTests.Harness
+        var eraser = account.eraser()
+        eraser.context = empty.mainContext
+        let wait = ICloudDeleteWait(uploads: { SyncHealth.Uploads() }, importSucceeded: { false }, sleep: { _ in })
+        var shown = false
+        let (erased, iCloud) = await eraser.eraseAllWaitingForICloud(wait) { shown = true }
+        #expect(iCloud == .notArrived)
+        #expect(!iCloud.unconfirmed)
+        #expect(!shown)
+        #expect(erased.failures.isEmpty)
+        #expect(!account.widgetCleared && !account.importPinsStopped)   // nothing ran
+        #expect(account.defaults.object(forKey: "userRole") != nil)
+    }
+
+    // iCloud couldn't say whether the account is signed in: deleted here,
+    // said unconfirmed at once, with no waiting screen.
+    @Test func deleteEverythingWithAnUnknownAccountIsUnconfirmedAtOnce() async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        var slept = false
+        let wait = ICloudDeleteWait(uploads: { SyncHealth.Uploads() }, accountKnown: false,
+                                    importSucceeded: { false }, sleep: { _ in slept = true })
+        var shown = false
+        let (erased, iCloud) = await account.eraser().eraseAllWaitingForICloud(wait) { shown = true }
+        #expect(iCloud == .accountUnknown)
+        #expect(iCloud.unconfirmed)
+        #expect(!shown && !slept)
+        #expect(erased.failures.isEmpty)
+        for model in PlowRApp.models { #expect(try count(model, in: account.context) == 0, "\(model)") }
     }
 
     // Sync off, or no iCloud database: no wait, no waiting screen.

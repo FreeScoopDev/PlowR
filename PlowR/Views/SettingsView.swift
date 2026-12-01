@@ -40,6 +40,7 @@ struct SettingsView: View {
     /// Delete Everything is waiting for iCloud to take the deletions.
     @State private var removingFromICloud = false
     @State private var unconfirmedErase: PendingErase?
+    @State private var iCloudDataNotArrived = false
     private let iCloud = ICloudStatus.shared
 
     private var iCloudSymbol: String {
@@ -373,6 +374,11 @@ struct SettingsView: View {
         } message: {
             Text(ICloudDeleteWait.unconfirmedMessage)
         }
+        .alert("Your iCloud Data Isn't Here Yet", isPresented: $iCloudDataNotArrived) {
+            Button("OK") {}
+        } message: {
+            Text(ICloudDeleteWait.notArrivedMessage)
+        }
         .confirmationDialog("Delete Account & Data", isPresented: $showingDeleteConfirmation, titleVisibility: .visible) {
             Button("Export My Data First") { showingExportFirst = true }
             Button("Remove from This Device", role: .destructive, action: removeFromThisDevice)
@@ -433,7 +439,10 @@ struct SettingsView: View {
                 removingFromICloud = true
             }
             removingFromICloud = false
-            if iCloud.unconfirmed {
+            if iCloud == .notArrived {
+                // Nothing was deleted: no preferences step, no sign-out.
+                iCloudDataNotArrived = true
+            } else if iCloud.unconfirmed {
                 // Said first, then the preferences step and the sign-out.
                 unconfirmedErase = PendingErase(eraser: eraser, failures: erased.failures)
             } else {

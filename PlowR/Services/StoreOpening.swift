@@ -86,6 +86,8 @@ final class OpenedStore {
     @ObservationIgnored private let opened: (ModelContainer) -> Void
     @ObservationIgnored private let notifications: NotificationCenter
     @ObservationIgnored private var unlockObserver: NSObjectProtocol?
+    /// Whether it's watching for the phone to be unlocked (for tests).
+    var isWatchingForUnlock: Bool { unlockObserver != nil }
 
     /// `open` tries the store; `opened` runs once, when it first opens.
     init(open: @escaping () -> StoreOpening.Result<ModelContainer>, opened: @escaping (ModelContainer) -> Void,

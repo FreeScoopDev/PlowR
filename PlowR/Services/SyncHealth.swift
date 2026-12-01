@@ -18,6 +18,9 @@ nonisolated struct SyncEvent: Equatable, Sendable {
     var ended: Date
     var succeeded: Bool
     var error: SyncError?
+    /// The event's identifier: the same in the notice that it started and
+    /// the one that it ended, so the two can be paired.
+    var id: UUID?
 
     /// The finished import or export a CoreData event says, read on
     /// CoreData's thread. Nil for setup, and for one that hasn't ended.
@@ -30,7 +33,15 @@ nonisolated struct SyncEvent: Equatable, Sendable {
         }
         guard let ended = event.endDate else { return nil }
         return SyncEvent(kind: kind, started: event.startDate, ended: ended, succeeded: event.succeeded,
-                         error: event.error.map { SyncError($0) })
+                         error: event.error.map { SyncError($0) }, id: event.identifier)
+    }
+
+    /// An upload that has started and not ended yet: CoreData posts the
+    /// event once with no end date when it starts, and again, same
+    /// identifier, with one when it ends.
+    static func exportStart(_ event: NSPersistentCloudKitContainer.Event) -> (id: UUID, at: Date)? {
+        guard event.type == .export, event.endDate == nil else { return nil }
+        return (event.identifier, event.startDate)
     }
 }
 
@@ -153,6 +164,33 @@ final class SyncHealth {
     /// what Delete Everything waits for (ICloudDeleteWait).
     private(set) var latestExport: SyncEvent?
 
+    /// This launch's uploads, for Delete Everything's wait (not kept): the
+    /// latest that ended, and those started and not ended yet.
+    nonisolated struct Uploads: Equatable, Sendable {
+        /// The latest uploads that ended (at most `recentLimit`), oldest first.
+        var ended: [SyncEvent] = []
+        /// When each upload still running started.
+        var inProgress: [Date] = []
+    }
+
+    static let recentLimit = 50
+
+    @ObservationIgnored private var recentExports: [SyncEvent] = []
+    @ObservationIgnored private var exportsInProgress: [UUID: Date] = [:]
+    /// Uploads that have ended, so a start notice that arrives after its
+    /// end (the two reach the main actor separately) doesn't count as running.
+    @ObservationIgnored private var endedExportIDs: Set<UUID> = []
+
+    var uploads: Uploads {
+        Uploads(ended: recentExports, inProgress: exportsInProgress.values.sorted())
+    }
+
+    /// An upload has started (SyncEvent.exportStart).
+    func exportStarted(id: UUID, at: Date) {
+        guard !endedExportIDs.contains(id) else { return }
+        exportsInProgress[id] = at
+    }
+
     @ObservationIgnored private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -171,7 +209,15 @@ final class SyncHealth {
     }
 
     func record(_ event: SyncEvent) {
-        if event.kind == .exporting { latestExport = event }
+        if event.kind == .exporting {
+            latestExport = event
+            recentExports.append(event)
+            if recentExports.count > Self.recentLimit { recentExports.removeFirst(recentExports.count - Self.recentLimit) }
+            if let id = event.id {
+                exportsInProgress[id] = nil
+                endedExportIDs.insert(id)
+            }
+        }
         if event.succeeded {
             switch event.kind {
             case .exporting:
@@ -211,6 +257,9 @@ final class SyncHealth {
         exportFailure = nil
         lastError = nil
         latestExport = nil
+        recentExports = []
+        exportsInProgress = [:]
+        endedExportIDs = []
         for key in Self.keys { defaults.removeObject(forKey: key) }
     }
 

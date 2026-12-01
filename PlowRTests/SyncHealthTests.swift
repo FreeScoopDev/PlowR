@@ -279,51 +279,114 @@ struct SyncHealthTests {
 
     // MARK: Delete Everything waits for iCloud
 
-    final class Clock {
-        static let saved = Date(timeIntervalSince1970: 1_800_000_000)
-        var now = Clock.saved
-        var slept: TimeInterval = 0
-        /// After this much waiting, an upload that started after the save ends.
-        var uploadAt: TimeInterval?
-        var upload: SyncEvent?
+    nonisolated static let saved = Date(timeIntervalSince1970: 1_800_000_000)
+
+    static func upload(_ started: TimeInterval, _ ended: TimeInterval, ok: Bool = true) -> SyncEvent {
+        SyncEvent(kind: .exporting, started: saved.addingTimeInterval(started), ended: saved.addingTimeInterval(ended),
+                  succeeded: ok, error: ok ? nil : quota, id: UUID())
     }
 
-    func wait(_ clock: Clock) -> ICloudDeleteWait {
-        ICloudDeleteWait(latestUpload: { clock.upload }, now: { clock.now }, sleep: { seconds in
+    final class Clock {
+        var now = SyncHealthTests.saved
+        var slept: TimeInterval = 0
+        var uploads = SyncHealth.Uploads()
+        /// What changes after this much waiting.
+        var at: [(TimeInterval, (Clock) -> Void)] = []
+    }
+
+    func wait(_ clock: Clock, accountKnown: Bool = true) -> ICloudDeleteWait {
+        ICloudDeleteWait(uploads: { clock.uploads }, accountKnown: accountKnown, now: { clock.now }, sleep: { seconds in
             clock.now += seconds
             clock.slept += seconds
-            if let at = clock.uploadAt, clock.slept >= at {
-                clock.upload = SyncEvent(kind: .exporting, started: Clock.saved.addingTimeInterval(1),
-                                         ended: clock.now, succeeded: true)
-            }
+            let due = clock.at.filter { $0.0 <= clock.slept }
+            clock.at.removeAll { $0.0 <= clock.slept }
+            for (_, change) in due { change(clock) }
         })
     }
 
-    @Test func theWaitEndsWhenAnUploadAfterTheSaveWorks() async {
+    /// The rule alone: only an upload that started at or after the last
+    /// save, ended OK, with none still running, confirms.
+    @Test func onlyAnUploadStartedAfterTheLastSaveConfirms() {
+        let saved = Self.saved
+        // Started part-way through the deletes, ended after the save: may
+        // carry only some of them.
+        let partial = SyncHealth.Uploads(ended: [Self.upload(-2, 1)])
+        #expect(ICloudDeleteWait.reading(partial, lastSave: saved) == .waiting)
+        let after = SyncHealth.Uploads(ended: [Self.upload(-2, 1), Self.upload(1, 3)])
+        #expect(ICloudDeleteWait.reading(after, lastSave: saved) == .confirmed)
+        var running = after
+        running.inProgress = [saved.addingTimeInterval(2)]
+        #expect(ICloudDeleteWait.reading(running, lastSave: saved) == .waiting)
+        let failed = SyncHealth.Uploads(ended: [Self.upload(1, 3, ok: false)])
+        #expect(ICloudDeleteWait.reading(failed, lastSave: saved) == .failed)
+        let retried = SyncHealth.Uploads(ended: [Self.upload(1, 3, ok: false), Self.upload(4, 5)])
+        #expect(ICloudDeleteWait.reading(retried, lastSave: saved) == .confirmed)
+    }
+
+    @Test func aPartialUploadEndingBeforeTheLastSaveDoesntConfirm() async {
         let clock = Clock()
-        // An upload from before the save doesn't count.
-        clock.upload = SyncEvent(kind: .exporting, started: Self.at(-1), ended: Self.at(-0.5), succeeded: true)
-        clock.uploadAt = 3
-        let outcome = await wait(clock).wait(forUploadAfter: Self.at(0))
+        // Carried some deletions, ended before the last one was saved.
+        clock.uploads.ended = [Self.upload(-3, -1)]
+        let outcome = await wait(clock).wait(forUploadAfter: Self.saved)
+        #expect(outcome == .timedOut)
+        #expect(outcome.unconfirmed)
+    }
+
+    @Test func anUploadStartedAfterTheLastSaveConfirms() async {
+        let clock = Clock()
+        clock.uploads.ended = [Self.upload(-3, -1)]
+        clock.at = [(3, { $0.uploads.ended.append(Self.upload(1, 3)) })]
+        let outcome = await wait(clock).wait(forUploadAfter: Self.saved)
         #expect(outcome == .confirmed)
         #expect(clock.slept >= 3 && clock.slept < ICloudDeleteWait.limit)
     }
 
-    @Test func theWaitSaysWhenTheUploadFailed() async {
+    @Test func anUploadInProgressKeepsItWaiting() async {
         let clock = Clock()
-        clock.upload = SyncEvent(kind: .exporting, started: Self.at(0).addingTimeInterval(2), ended: Self.at(0.01),
-                                 succeeded: false, error: Self.quota)
-        let outcome = await wait(clock).wait(forUploadAfter: Self.at(0))
+        // One ended OK after the save, but another is still running.
+        clock.uploads.ended = [Self.upload(1, 2)]
+        clock.uploads.inProgress = [Self.saved.addingTimeInterval(1.5)]
+        clock.at = [(10, { $0.uploads.inProgress = [] })]
+        let outcome = await wait(clock).wait(forUploadAfter: Self.saved)
+        #expect(outcome == .confirmed)
+        #expect(clock.slept >= 10)
+    }
+
+    @Test func aFailedUploadIsUnconfirmedAtTheLimit() async {
+        let clock = Clock()
+        clock.uploads.ended = [Self.upload(1, 2, ok: false)]
+        let outcome = await wait(clock).wait(forUploadAfter: Self.saved)
         #expect(outcome == .failed)
         #expect(outcome.unconfirmed)
+        // It waited for a retry first.
+        #expect(clock.slept >= ICloudDeleteWait.limit)
     }
 
     @Test func theWaitTimesOutAfterAMinute() async {
         let clock = Clock()
-        let outcome = await wait(clock).wait(forUploadAfter: Self.at(0))
+        let outcome = await wait(clock).wait(forUploadAfter: Self.saved)
         #expect(outcome == .timedOut)
         #expect(clock.slept >= ICloudDeleteWait.limit && clock.slept < ICloudDeleteWait.limit + 1)
         #expect(ICloudDeleteWait.limit == 60)
+    }
+
+    /// Start and end notices are paired by the event's identifier, in
+    /// either order.
+    @Test func uploadsStartedAndNotEndedAreTracked() throws {
+        let h = try Health()
+        let id = UUID()
+        h.health.exportStarted(id: id, at: Self.saved)
+        #expect(h.health.uploads.inProgress == [Self.saved])
+        var ended = Self.upload(0, 2)
+        ended.id = id
+        h.health.record(ended)
+        #expect(h.health.uploads.inProgress.isEmpty)
+        #expect(h.health.uploads.ended == [ended])
+        // A start notice arriving after its end doesn't count as running.
+        h.health.exportStarted(id: id, at: Self.saved)
+        #expect(h.health.uploads.inProgress.isEmpty)
+        h.health.forget()
+        #expect(h.health.uploads == SyncHealth.Uploads())
     }
 
     @Test func noWaitWithSyncOffOrNoICloudDatabase() {
@@ -332,23 +395,51 @@ struct SyncHealthTests {
         #expect(!ICloudDeleteWait.applies(databaseOpened: false, syncOff: false, account: .available))
     }
 
-    /// The iCloud database opens with no account too: signed out (or not
-    /// known yet), there's no upload to wait for, so no wait and no
-    /// "iCloud hasn't confirmed".
+    /// No account, or a restricted one: nothing goes to iCloud, so no wait
+    /// and no "iCloud hasn't confirmed". An account iCloud can't say about
+    /// (still checking, needs attention, unknown): unconfirmed at once.
     @Test func noWaitUnlessTheICloudAccountIsAvailable() async throws {
         let s = try Status()
-        for account in [CKAccountStatus.noAccount, .restricted, .temporarilyUnavailable, .couldNotDetermine] {
+        func plan() -> ICloudDeleteWait? {
+            ICloudDeleteWait.forApp(databaseOpened: true, syncOff: false, iCloud: s.status, health: s.h.health,
+                                    importSucceeded: { true })
+        }
+        // Not asked yet: checking.
+        #expect(s.status.state == .checking)
+        #expect(plan()?.accountKnown == false)
+        for account in [CKAccountStatus.noAccount, .restricted] {
             s.account = account
             await s.status.refresh()
-            #expect(ICloudDeleteWait.forApp(databaseOpened: true, syncOff: false, iCloud: s.status,
-                                            health: s.h.health) == nil, "\(account)")
+            #expect(plan() == nil, "\(account)")
+        }
+        for account in [CKAccountStatus.temporarilyUnavailable, .couldNotDetermine] {
+            s.account = account
+            await s.status.refresh()
+            #expect(plan()?.accountKnown == false, "\(account)")
         }
         s.account = .available
         await s.status.refresh()
-        #expect(ICloudDeleteWait.forApp(databaseOpened: true, syncOff: false, iCloud: s.status,
-                                        health: s.h.health) != nil)
+        #expect(plan()?.accountKnown == true)
         #expect(ICloudDeleteWait.forApp(databaseOpened: true, syncOff: true, iCloud: s.status,
-                                        health: s.h.health) == nil)
+                                        health: s.h.health, importSucceeded: { true }) == nil)
+    }
+
+    @Test func anUnknownAccountIsUnconfirmedAtOnce() async {
+        let clock = Clock()
+        let outcome = await wait(clock, accountKnown: false).wait(forUploadAfter: Self.saved)
+        #expect(outcome == .accountUnknown)
+        #expect(outcome.unconfirmed)
+        #expect(clock.slept == 0)
+    }
+
+    /// An empty store isn't "nothing to delete" while iCloud's data may
+    /// not have arrived: iCloud available and no import worked yet.
+    @Test func anEmptyStoreBeforeTheFirstImportIsNotNothingToDelete() {
+        #expect(ICloudDeleteWait.notArrivedYet(hasRecords: false, accountKnown: true, importSucceeded: false))
+        #expect(!ICloudDeleteWait.notArrivedYet(hasRecords: false, accountKnown: true, importSucceeded: true))
+        #expect(!ICloudDeleteWait.notArrivedYet(hasRecords: true, accountKnown: true, importSucceeded: false))
+        #expect(!ICloudDeleteWait.notArrivedYet(hasRecords: false, accountKnown: false, importSucceeded: false))
+        #expect(!ICloudDeleteWait.Outcome.notArrived.unconfirmed)
     }
 
     // MARK: A store that can't open
@@ -454,12 +545,13 @@ struct SyncHealthTests {
         }, opened: { _ in startUps += 1 }, notifications: notifications)
         store.tryOpening()
         #expect(store.problem == .locked)
+        #expect(store.isWatchingForUnlock)
         unlocked = true
         notifications.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         #expect(store.container != nil)
         #expect(startUps == 1)
-        // Opened: it stops watching.
-        notifications.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         #expect(opens == 2)
+        // Opened: it stops watching (its observer is removed).
+        #expect(!store.isWatchingForUnlock)
     }
 }

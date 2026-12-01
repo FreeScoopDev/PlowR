@@ -37,8 +37,13 @@ final class CloudImportWatch {
             // without making the poster wait (MainActorNotice).
             let event = note.userInfo?[NSPersistentCloudKitContainer.eventNotificationUserInfoKey]
                 as? NSPersistentCloudKitContainer.Event
-            guard let finished = event.flatMap({ SyncEvent.from($0) }) else { return }
-            MainActorNotice.run { self.record(finished) }
+            guard let event else { return }
+            if let finished = SyncEvent.from(event) {
+                MainActorNotice.run { self.record(finished) }
+            } else if let started = SyncEvent.exportStart(event) {
+                // Delete Everything's wait needs to know an upload is running.
+                MainActorNotice.run { self.health.exportStarted(id: started.id, at: started.at) }
+            }
         }
     }
 
