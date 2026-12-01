@@ -132,16 +132,20 @@ enum CSVExport {
     /// (`Payments.receiptEntries`): each payment, and the rest of an invoice
     /// marked paid without a payment for it, on the day it was marked paid.
     /// Those used to be left out, so this file added up to less than Money In.
+    /// Sales Tax is the tax in each amount (`Payments.taxedReceipts`), the
+    /// same rule as Expenses' Sales Tax Collected.
     static func payments(_ documents: [Proposal], operatorID: String) -> String {
-        let rows = Payments.receiptEntries(documents.filter { $0.operatorID == operatorID })
-            .sorted { $0.date < $1.date }
-            .map { receipt -> [Cell] in
-                [day(receipt.date), .text(receipt.invoice.invoiceNumber), .text(receipt.invoice.clientName),
-                 money(receipt.amount),
-                 .text(method(of: receipt)),
-                 .text(receipt.payment?.note ?? "Marked paid with no payment recorded")]
+        let rows = Payments.taxedReceipts(documents.filter { $0.operatorID == operatorID })
+            .sorted { $0.receipt.date < $1.receipt.date }
+            .map { entry -> [Cell] in
+                let receipt = entry.receipt
+                return [day(receipt.date), .text(receipt.invoice.invoiceNumber), .text(receipt.invoice.clientName),
+                        money(receipt.amount),
+                        .text(method(of: receipt)),
+                        .text(receipt.payment?.note ?? "Marked paid with no payment recorded"),
+                        money(entry.tax)]
             }
-        return document(header: ["Received", "Invoice", "Client", "Amount", "Method", "Note"], rows: rows)
+        return document(header: ["Received", "Invoice", "Client", "Amount", "Method", "Note", "Sales Tax"], rows: rows)
     }
 
     /// "Marked Paid" for money an invoice was marked paid with, whether it's

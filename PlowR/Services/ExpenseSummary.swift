@@ -3,7 +3,9 @@ import Foundation
 /// The summary at the top of Home → Expenses: for a period, what was spent
 /// by category, how far the business drove, the money that came in and
 /// what's left. Income is `Payments.received(_:in:)`, the Season Report's
-/// figure, never a sum of invoice totals. Viewing it is free.
+/// figure, never a sum of invoice totals: sales tax included. Net is before
+/// tax: the sales tax in that money (`Payments.salesTax`) is owed to the
+/// state, not the business's. Viewing it is free.
 enum ExpenseSummary {
     /// The periods the summary can cover. The month cases are
     /// `WorkBilling.Period`'s and the year and 12-month cases
@@ -103,7 +105,11 @@ enum ExpenseSummary {
         let distance: Double
         /// Money received in the period (`Payments.received(_:in:)`).
         let income: Double
-        /// Income less spent, to the cent: below zero for a loss.
+        /// The sales tax in that money (`Payments.salesTax(_:in:)`), the
+        /// same receipts as `income`.
+        let salesTax: Double
+        /// Net before tax: income less its sales tax and less spent, to the
+        /// cent; below zero for a loss.
         let net: Double
     }
 
@@ -122,7 +128,9 @@ enum ExpenseSummary {
         }
         let spent = Expenses.total(spending)
         let income = Payments.received(invoices, in: period)
+        let salesTax = Payments.salesTax(invoices, in: period)
         return Figures(byCategory: byCategory, spent: spent, distance: Mileage.total(trips, in: unit),
-                       income: income, net: InvoiceLines.roundedToCent(income - spent))
+                       income: income, salesTax: salesTax,
+                       net: InvoiceLines.roundedToCent(income - salesTax - spent))
     }
 }

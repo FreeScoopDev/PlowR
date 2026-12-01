@@ -149,7 +149,7 @@ struct ExpensesView: View {
                          status: figures.income > 0 ? .done : nil)
                 StatTile(value: Money.whole(figures.spent), label: "Spent")
                 // A loss is red; a zero has no status.
-                StatTile(value: Money.whole(figures.net), label: "Net",
+                StatTile(value: Money.whole(figures.net), label: "Net before tax",
                          status: figures.net < 0 ? .overdue : nil)
             }
             .listRowBackground(Color.clear)
@@ -188,6 +188,16 @@ struct ExpensesView: View {
                         .foregroundStyle(PlowRColor.ink)
                 }
             }
+            if figures.salesTax > 0 {
+                LabeledContent {
+                    Text(Money.text(figures.salesTax))
+                        .font(PlowRFont.number)
+                        .foregroundStyle(PlowRColor.ink)
+                } label: {
+                    Label("Sales tax collected", systemImage: PlowRSymbol.salesTax.name)
+                        .foregroundStyle(PlowRColor.ink)
+                }
+            }
             LabeledContent {
                 Text(Mileage.text(figures.distance, unit: distanceUnit))
                     .font(PlowRFont.number)
@@ -204,7 +214,7 @@ struct ExpensesView: View {
                 }
             }
         } footer: {
-            SectionNote("Income is money received in the period. Spent is what you logged. Not tax advice.")
+            SectionNote("Income is money received in the period, sales tax included. Net before tax is Income less the sales tax collected and what you spent. Not tax advice.")
         }
         .listRowBackground(PlowRColor.surface)
     }

@@ -335,6 +335,8 @@ nonisolated enum PlowRSymbol: String, CaseIterable {
     case choosePhoto = "photo.on.rectangle"
     /// A trip in the mileage log.
     case mileage = "car.fill"
+    /// The sales tax in money received (Expenses' summary).
+    case salesTax = "percent"
     /// Home's Search: clients, documents, routes and jobs at once.
     case search = "magnifyingglass"
 
