@@ -33,8 +33,8 @@ enum ContractPDF {
                 .map { $0.isMain ? $0.address : "\($0.label): \($0.address)" }
             if !places.isEmpty { sections.append(Section(heading: places.count == 1 ? "Property" : "Properties", lines: places)) }
         }
-        let services = catalog.filter { contract.serviceIDs.contains($0.id.uuidString) }
-            .sorted { ServiceLog.catalogOrder($0, $1) }.map(\.name)
+        // A signed contract's own copy of the names (Contracts.serviceNames).
+        let services = Contracts.serviceNames(of: contract, catalog: catalog)
         sections.append(Section(heading: "Services Covered", lines: services.isEmpty ? ["As agreed"] : services))
         let rate = Contracts.taxRate(of: contract, defaultRate: defaultTaxRate)
         func amount(_ value: Double) -> String {

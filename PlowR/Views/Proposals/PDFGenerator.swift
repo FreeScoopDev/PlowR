@@ -79,6 +79,29 @@ struct PDFGenerator {
         addressLines(address).joined(separator: ", ")
     }
 
+    /// The header's "Date:": an invoice's own date (InvoiceDates), a
+    /// proposal's the day it was made. The due line's terms count from it.
+    static func headerDate(of proposal: Proposal, isInvoice: Bool) -> Date {
+        InvoiceDates.date(isInvoice: isInvoice, invoiceDate: proposal.invoiceDate,
+                          sentAt: proposal.invoiceSentAt, createdAt: proposal.createdAt)
+    }
+
+    /// An invoice's due line (dueLine), its terms counted as InvoiceDates
+    /// says: from its own date, or for one from before, as it always was.
+    static func dueLine(of proposal: Proposal, isInvoice: Bool, due: Date) -> String {
+        let dates = InvoiceDates.dates(isInvoice: isInvoice, invoiceDate: proposal.invoiceDate,
+                                       sentAt: proposal.invoiceSentAt, createdAt: proposal.createdAt)
+        return dueLine(issued: dates.date, sent: dates.termsSent, due: due)
+    }
+
+    /// "Tax ID: …" under the license line, on an invoice only (paid and void
+    /// ones too), never a proposal; nil with no tax number.
+    static func taxIDLine(profile: BusinessProfile?, isInvoice: Bool) -> String? {
+        let number = (profile?.taxNumber ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isInvoice, !number.isEmpty else { return nil }
+        return "Tax ID: \(number)"
+    }
+
     /// What an invoice prints under DUE DATE: the date, and beside it the
     /// terms its own dates state (InvoiceTerms.statedTerms), if any.
     nonisolated static func dueLine(issued: Date, sent: Date? = nil, due: Date, calendar: Calendar = .current) -> String {
@@ -135,7 +158,7 @@ struct PDFGenerator {
             UIBezierPath(rect: CGRect(x: 0, y: 0, width: pageW, height: 5)).fill()
 
             y = drawHeader(profile: profile, isInvoice: isInvoice,
-                           invoiceNumber: proposal.invoiceNumber, createdAt: proposal.createdAt,
+                           invoiceNumber: proposal.invoiceNumber, date: headerDate(of: proposal, isInvoice: isInvoice),
                            contentW: contentW, margin: margin, y: y, accent: accent,
                            compactHeader: compactHeader)
             y += 18
@@ -225,7 +248,7 @@ struct PDFGenerator {
     @discardableResult
     private static func drawHeader(
         profile: BusinessProfile?, isInvoice: Bool,
-        invoiceNumber: String, createdAt: Date,
+        invoiceNumber: String, date: Date,
         contentW: CGFloat, margin: CGFloat, y: CGFloat, accent: UIColor,
         compactHeader: Bool = false
     ) -> CGFloat {
@@ -245,7 +268,7 @@ struct PDFGenerator {
                 .draw(in: CGRect(x: margin + leftW + 14, y: metaY, width: rightW, height: 20))
             metaY += 15
         }
-        labeled("Date:", value: dateFmt.string(from: createdAt))
+        labeled("Date:", value: dateFmt.string(from: date))
             .draw(in: CGRect(x: margin + leftW + 14, y: metaY, width: rightW, height: 20))
         metaY += 15
 
@@ -281,6 +304,11 @@ struct PDFGenerator {
         }
         if let lic = profile?.licenseNumber, !lic.isEmpty {
             drawText("License: \(lic)", x: margin + logoOffset, y: leftY,
+                     width: leftW - logoOffset, font: bodyFont(9), color: inkLight)
+            leftY += 12
+        }
+        if let taxID = taxIDLine(profile: profile, isInvoice: isInvoice) {
+            drawText(taxID, x: margin + logoOffset, y: leftY,
                      width: leftW - logoOffset, font: bodyFont(9), color: inkLight)
             leftY += 12
         }
@@ -350,9 +378,11 @@ struct PDFGenerator {
             drawText("DUE DATE", x: margin, y: leftY, width: leftW,
                      font: labelFont(8), color: accent, kern: 1.8)
             leftY += 14
-            // The terms from the invoice's own dates, never the profile's
-            // choice now: a document mustn't restate its terms later.
-            drawText(dueLine(issued: proposal.createdAt, sent: proposal.invoiceSentAt, due: due), x: margin, y: leftY, width: leftW,
+            // The terms from the invoice's own dates (InvoiceDates: one from
+            // before reads as it always did), never the profile's choice
+            // now: a document mustn't restate its terms later.
+            drawText(dueLine(of: proposal, isInvoice: isInvoice, due: due),
+                     x: margin, y: leftY, width: leftW,
                      font: bodyBoldFont(11), color: ink)
             leftY += 15
         } else if !isInvoice, let validUntil = proposal.validUntil {
@@ -791,13 +821,30 @@ struct PDFGenerator {
         proposal: Proposal, contentW: CGFloat, margin: CGFloat, y: CGFloat,
         pageBottom: CGFloat, pageTop: CGFloat, newPage: () -> CGFloat
     ) -> CGFloat {
+        let font = bodyFont(10.5)
+        var y = y
+        // Nothing of the note fits under the heading on this page (a first
+        // word longer than a line): heading and note start the next page
+        // together, so "NOTES" is never left alone at a page's bottom.
+        if notesStartNextPage(proposal.notes, y: y, contentW: contentW, font: font,
+                              pageBottom: pageBottom, pageTop: pageTop) {
+            y = newPage()
+        }
         drawText("NOTES", x: margin, y: y, width: contentW,
                  font: labelFont(7.5), color: inkLight, kern: 1.5)
-        let font = bodyFont(10.5)
         let end = drawFlowing(proposal.notes, x: margin, y: y + 15, width: contentW, font: font, color: inkDark,
                               pageBottom: pageBottom, pageTop: pageTop, newPage: newPage)
         // One line takes 14 pt, as it always did.
         return end + max(0, 14 - textHeight("A", width: contentW, font: font))
+    }
+
+    /// Whether the notes' first piece on this page, under a heading at `y`,
+    /// comes back empty (pagePieces): then the heading moves on with them.
+    static func notesStartNextPage(_ notes: String, y: CGFloat, contentW: CGFloat, font: UIFont,
+                                   pageBottom: CGFloat, pageTop: CGFloat) -> Bool {
+        let pieces = pagePieces(notes, width: contentW, font: font,
+                                firstSpace: pageBottom - (y + 15), pageSpace: pageBottom - pageTop)
+        return pieces.count > 1 && (pieces.first ?? "").isEmpty
     }
 
     // MARK: - Disclaimer
