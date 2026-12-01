@@ -88,7 +88,8 @@ struct ProSettingsSection: View {
     }
 
     static func title(for access: Access) -> String {
-        switch (access.plan, access.tier) {
+        if access.needsPaymentFix { return ProStatusBanner.paymentTitle }
+        return switch (access.plan, access.tier) {
         case (.pro, _): "PlowR Pro is on"
         case (.free, _): "Free"
         case (.lapsed, .readOnly): "Your subscription ended"
@@ -97,6 +98,7 @@ struct ProSettingsSection: View {
     }
 
     static func message(for access: Access) -> String {
+        if access.needsPaymentFix { return ProStatusBanner.paymentMessage }
         let limit = Access.freeClientLimit
         switch (access.plan, access.tier) {
         case (.pro, _):

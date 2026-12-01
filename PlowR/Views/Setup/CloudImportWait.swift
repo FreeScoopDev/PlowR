@@ -16,8 +16,11 @@ final class CloudImportWatch {
 
     /// An import from iCloud has finished since launch, worked or not.
     private(set) var importEnded = false
-    /// An import from iCloud has finished and worked since launch: what's
-    /// in the store is what iCloud had then.
+    /// An import from iCloud has finished without an error since launch:
+    /// what's in the store is what iCloud had then. The sample-data offer
+    /// and Delete Everything wait for it. A failed first import (a new
+    /// phone on a poor connection) ends setup's wait but proves nothing
+    /// about whether the business is empty.
     private(set) var importSucceeded = false
     let launchedAt = Date()
     @ObservationIgnored private var observer: NSObjectProtocol?
@@ -59,8 +62,15 @@ final class CloudImportWatch {
         health.exportStarted(id: id, at: at)
     }
 
-    func record(importEnded ended: Bool) {
+    /// An event that finishes an import without an error.
+    nonisolated static func endsImportSuccessfully(isImport: Bool, endDate: Date?, succeeded: Bool) -> Bool {
+        endsImport(isImport: isImport, endDate: endDate) && succeeded
+    }
+
+    /// Once true, each stays true: a later failed import takes nothing back.
+    func record(importEnded ended: Bool, succeeded: Bool = false) {
         if ended { importEnded = true }
+        if ended && succeeded { importSucceeded = true }
     }
 
     /// A finished import or export.

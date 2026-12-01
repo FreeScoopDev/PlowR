@@ -318,6 +318,26 @@ struct CloudImportWaitTests {
         #expect(health.uploads.ended == [ended])
     }
 
+    /// A failed import ends setup's wait but isn't a succeeded one; a later
+    /// successful import is, and a failure after it takes nothing back.
+    @Test func aFailedThenSucceededImport() {
+        #expect(CloudImportWatch.endsImportSuccessfully(isImport: true, endDate: .now, succeeded: true))
+        #expect(!CloudImportWatch.endsImportSuccessfully(isImport: true, endDate: .now, succeeded: false))
+        #expect(!CloudImportWatch.endsImportSuccessfully(isImport: true, endDate: nil, succeeded: true))
+        #expect(!CloudImportWatch.endsImportSuccessfully(isImport: false, endDate: .now, succeeded: true))
+        let watch = CloudImportWatch()
+        watch.record(importEnded: CloudImportWatch.endsImport(isImport: true, endDate: .now),
+                     succeeded: CloudImportWatch.endsImportSuccessfully(isImport: true, endDate: .now, succeeded: false))
+        #expect(watch.importEnded)
+        #expect(!watch.importSucceeded)
+        #expect(CloudImportWait(watch: watch).isReady)
+        watch.record(importEnded: CloudImportWatch.endsImport(isImport: true, endDate: .now),
+                     succeeded: CloudImportWatch.endsImportSuccessfully(isImport: true, endDate: .now, succeeded: true))
+        #expect(watch.importSucceeded)
+        watch.record(importEnded: true, succeeded: false)
+        #expect(watch.importSucceeded)
+    }
+
     /// A wait finished for one business doesn't count for the next, in
     /// either order of reset and finish.
     @Test func aNewBusinessWaitsAfresh() async {

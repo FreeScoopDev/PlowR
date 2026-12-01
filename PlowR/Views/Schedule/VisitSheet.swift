@@ -237,7 +237,7 @@ struct VisitSheet: View {
             }
         case .openClient:
             if let client {
-                NavigationLink { EditClientView(client: client) } label: { label }
+                NavigationLink { ClientPageView(client: client) } label: { label }
                     .buttonStyle(.plowRSecondary)
             }
         default:
