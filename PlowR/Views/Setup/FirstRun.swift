@@ -72,6 +72,24 @@ enum FirstRun {
         var taxRate = ""
     }
 
+    /// The setup steps that take answers.
+    enum Part: Hashable, CaseIterable { case business, services, tax }
+
+    /// What Finish saves: the answers, less every part skipped. Skip keeps
+    /// what was typed on screen (Back shows it, and Continue on that step
+    /// takes the skip back), but a step left skipped saves nothing.
+    static func toSave(_ answers: Answers, skipped: Set<Part>) -> Answers {
+        var saved = answers
+        if skipped.contains(.business) {
+            saved.companyName = ""
+            saved.address = ""
+            saved.logoData = nil
+        }
+        if skipped.contains(.services) { saved.categories = [] }
+        if skipped.contains(.tax) { saved.taxRate = "" }
+        return saved
+    }
+
     /// Saves the answers: the business profile (made if there's none),
     /// the chosen standard services, the default tax rate.
     @MainActor
@@ -121,14 +139,23 @@ enum FirstRun {
     @MainActor
     static func checklist(operatorID: String, in context: ModelContext, alertsUndecided: Bool) -> Checklist {
         let profiles = (try? context.fetch(FetchDescriptor<BusinessProfile>())) ?? []
-        let clients = (try? context.fetch(FetchDescriptor<Client>(predicate: #Predicate { $0.operatorID == operatorID })))?
-            .count ?? 0
-        let routes = (try? context.fetch(FetchDescriptor<PlowRoute>(predicate: #Predicate { $0.operatorID == operatorID })))?
-            .count ?? 0
+        let clients = (try? context.fetch(FetchDescriptor<Client>(predicate: #Predicate { $0.operatorID == operatorID })))
+            ?? []
+        let routes = (try? context.fetch(FetchDescriptor<PlowRoute>(predicate: #Predicate { $0.operatorID == operatorID })))
+            ?? []
         let documents = (try? context.fetch(FetchDescriptor<Proposal>(predicate: #Predicate { $0.operatorID == operatorID })))
             ?? []
         return checklist(profile: BusinessProfiles.current(profiles, operatorID: operatorID), clients: clients,
                          routes: routes, documents: documents, alertsUndecided: alertsUndecided)
+    }
+
+    /// The steps from the business's records, sample data left out
+    /// (SampleData.realRecords): it never ticks a step off.
+    static func checklist(profile: BusinessProfile?, clients: [Client], routes: [PlowRoute], documents: [Proposal],
+                          alertsUndecided: Bool) -> Checklist {
+        let real = SampleData.realRecords(clients: clients, routes: routes, documents: documents)
+        return checklist(profile: profile, clients: real.clients.count, routes: real.routes.count,
+                         documents: real.documents, alertsUndecided: alertsUndecided)
     }
 
     static func checklist(profile: BusinessProfile?, clients: Int, routes: Int, documents: [Proposal],

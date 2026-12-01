@@ -4,7 +4,10 @@ import Foundation
 /// live: every screen, Siri action, link and import that adds, reports or runs
 /// a route asks this, so they can't drift apart.
 ///
-/// - Pro (the free trial, paid, or Apple's billing grace period): everything.
+/// - Pro (the free trial, paid, Apple's billing grace period, billing retry,
+///   or `Subscription`'s offline hold while the App Store can't be asked):
+///   everything. In grace or billing retry a renewal charge is failing, and
+///   PlowR asks for the payment to be fixed (`needsPaymentFix`); Pro is Pro.
 /// - Free (never subscribed, or cancelled with 10 clients or fewer): up to
 ///   10 clients and one route; documents carry "Made with PlowR"; none of the
 ///   Pro tools.
@@ -16,7 +19,8 @@ import Foundation
 /// Nothing is ever deleted or hidden because of the plan.
 struct Access: Equatable {
     enum Plan: String {
-        /// Subscribed now: the trial, paid, or in Apple's billing grace period.
+        /// Subscribed now: the trial, paid, Apple's billing grace period or
+        /// billing retry; or held while the App Store can't be asked.
         case pro
         /// Never subscribed.
         case free
@@ -33,15 +37,19 @@ struct Access: Equatable {
     let plan: Plan
     /// Clients counted against the free limit (`countedClients`).
     let clientCount: Int
+    /// A renewal charge is failing (`Subscription.paymentIssue`).
+    let paymentIssue: Bool
 
-    init(plan: Plan, clientCount: Int) {
+    init(plan: Plan, clientCount: Int, paymentIssue: Bool = false) {
         self.plan = plan
         self.clientCount = clientCount
+        self.paymentIssue = paymentIssue
     }
 
     /// From the business's clients (all on the device; only theirs count).
-    init(plan: Plan, clients: [Client], operatorID: String) {
-        self.init(plan: plan, clientCount: Self.countedClients(clients, operatorID: operatorID))
+    init(plan: Plan, clients: [Client], operatorID: String, paymentIssue: Bool = false) {
+        self.init(plan: plan, clientCount: Self.countedClients(clients, operatorID: operatorID),
+                  paymentIssue: paymentIssue)
     }
 
     var tier: Tier {
@@ -51,6 +59,10 @@ struct Access: Equatable {
         case .lapsed: clientCount <= Self.freeClientLimit ? .free : .readOnly
         }
     }
+
+    /// Pro, but the App Store couldn't charge the renewal: PlowR asks for the
+    /// payment method to be updated. Nothing else changes.
+    var needsPaymentFix: Bool { plan == .pro && paymentIssue }
 
     /// Cancelled, and small enough for the free tier: PlowR tells them so.
     var isFreeAfterCancelling: Bool { plan == .lapsed && tier == .free }

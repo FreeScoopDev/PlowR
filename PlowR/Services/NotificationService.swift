@@ -109,6 +109,14 @@ final class NotificationService {
         if let request = Self.overdueReminderRequest(count: count) { center.add(request) }
     }
 
+    /// How many invoices the overdue reminder counts: overdue ones, except
+    /// those of a sample client (SampleData.isSample), so made-up invoices
+    /// never send a reminder.
+    static func overdueReminderCount(_ proposals: [Proposal], clients: [Client]) -> Int {
+        let sample = Set(clients.filter { SampleData.isSample($0) }.map(\.id.uuidString))
+        return proposals.filter { $0.invoiceStatus == .overdue && !sample.contains($0.clientID) }.count
+    }
+
     /// The daily 9 AM reminder for `count` overdue invoices, or nil when none
     /// are overdue: then the old reminder is only cancelled, never replaced.
     static func overdueReminderRequest(count: Int) -> UNNotificationRequest? {
