@@ -24,13 +24,19 @@ enum FollowUpReminders {
         }
     }
 
+    /// The follow-ups due for `operatorID`'s clients (none when signed
+    /// out). Sample clients (SampleData.isSample) never get one.
+    static func due(operatorID: String, in context: ModelContext, now: Date = .now) -> [(client: Client, date: Date)] {
+        guard !operatorID.isEmpty else { return [] }
+        let clients = ((try? context.fetch(FetchDescriptor<Client>())) ?? []).filter { !SampleData.isSample($0) }
+        let entries = Pipeline.entries(clients, operatorID: operatorID, facts: Pipeline.Facts(in: context), now: now)
+        return Pipeline.followUpDates(entries, now: now)
+    }
+
     /// Replaces the pending reminders with those due now for `operatorID`'s
     /// clients (none when signed out).
     static func refresh(operatorID: String, in context: ModelContext, now: Date = .now) {
-        let clients = (try? context.fetch(FetchDescriptor<Client>())) ?? []
-        let entries = operatorID.isEmpty ? []
-            : Pipeline.entries(clients, operatorID: operatorID, facts: Pipeline.Facts(in: context), now: now)
-        let wanted = requests(Pipeline.followUpDates(entries, now: now))
+        let wanted = requests(due(operatorID: operatorID, in: context, now: now))
         let center = UNUserNotificationCenter.current()
         center.getPendingNotificationRequests { pending in
             let old = pending.map(\.identifier).filter { $0.hasPrefix(prefix) }

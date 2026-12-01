@@ -145,14 +145,17 @@ struct SettingsView: View {
             }
             .listRowBackground(PlowRColor.surface)
 
-            Section(title: "Discover") {
-                Button {
-                    showingFindService = true
-                } label: {
-                    Label("Find Services Near Me", systemImage: "location.magnifyingglass")
+            // Client Mode is hidden (UserRole.offersClientMode); its code stays.
+            if UserRole.offersClientMode {
+                Section(title: "Discover") {
+                    Button {
+                        showingFindService = true
+                    } label: {
+                        Label("Find Services Near Me", systemImage: "location.magnifyingglass")
+                    }
                 }
+                .listRowBackground(PlowRColor.surface)
             }
-            .listRowBackground(PlowRColor.surface)
 
             Section {
                 // It said "Backed Up" whatever iCloud's state (ICloudStatus).
@@ -214,6 +217,8 @@ struct SettingsView: View {
                     Label("Show Tips Again", systemImage: "lightbulb")
                 }
                 .disabled(tipsComeBack)
+                // Only while a client tagged Sample exists (SampleData).
+                ClearSampleDataButton()
                 if offersGetStarted {
                     Button {
                         FirstRun.showChecklistAgain(operatorID: authManager.userID)
@@ -251,10 +256,12 @@ struct SettingsView: View {
                 // The role chosen on PlowR's first screen, changeable: looking
                 // for a service yourself. Nothing of the business changes;
                 // client mode's menu switches back.
-                Button {
-                    userRole = UserRole.client
-                } label: {
-                    Label("Switch to Client Mode", systemImage: "arrow.left.arrow.right")
+                if UserRole.offersClientMode {
+                    Button {
+                        userRole = UserRole.client
+                    } label: {
+                        Label("Switch to Client Mode", systemImage: "arrow.left.arrow.right")
+                    }
                 }
                 Button(role: .destructive) {
                     showingSignOutConfirmation = true
