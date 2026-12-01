@@ -90,11 +90,14 @@ enum CSVExport {
                  day(invoice.voidedAt), .text(invoice.voidNote),
                  money(invoice.subtotal), money(invoice.appliedDiscount),
                  .plain(Proposal.percentText(invoice.taxRate)), money(invoice.taxAmount),
-                 money(invoice.total), money(invoice.amountPaid), money(invoice.balanceDue), .text(invoice.revisionOf)]
+                 money(invoice.total), money(invoice.creditApplied), money(invoice.amountPaid),
+                 money(invoice.balanceDue), .text(invoice.revisionOf)]
             }
+        // Total − Credit Applied − Amount Paid = Balance Due on every row
+        // owed (client credit pays after tax, like a payment).
         return document(header: ["Invoice", "Client", "Status", "Invoice Date", "Created", "Sent", "Due", "Paid",
-                                 "Voided", "Void Reason", "Subtotal", "Discount", "Tax Rate %", "Tax", "Total", "Amount Paid", "Balance Due",
-                                 "Revision Of"],
+                                 "Voided", "Void Reason", "Subtotal", "Discount", "Tax Rate %", "Tax", "Total",
+                                 "Credit Applied", "Amount Paid", "Balance Due", "Revision Of"],
                         rows: rows)
     }
 
@@ -147,8 +150,14 @@ enum CSVExport {
     /// (`Payments.receiptEntries`): each payment, and the rest of an invoice
     /// marked paid without a payment for it, on the day it was marked paid.
     /// Those used to be left out, so this file added up to less than Money In.
-    /// Sales Tax is the tax in each amount (`Payments.taxedReceipts`), the
-    /// same rule as Expenses' Sales Tax Collected.
+    /// Amount is the cash received; Tip and Kept as Credit are the parts of
+    /// it above the invoice's balance (client credit applied isn't money
+    /// received: see Client Credit). Sales Tax is the tax in each amount
+    /// (`Payments.taxedReceipts`), the same rule as Expenses' Sales Tax
+    /// Collected. Credit used on an invoice carries its share of the tax,
+    /// so it has a row of its own: Amount 0.00 (no money came in), Method
+    /// "Client Credit", the credit in its Note and that share in Sales Tax.
+    /// Amount still adds up to Money In and Sales Tax to Sales Tax Collected.
     static func payments(_ documents: [Proposal], operatorID: String) -> String {
         let rows = Payments.taxedReceipts(documents.filter { $0.operatorID == operatorID })
             .sorted { $0.receipt.date < $1.receipt.date }
@@ -157,19 +166,54 @@ enum CSVExport {
                 return [day(receipt.date), .text(receipt.invoice.invoiceNumber), .text(receipt.invoice.clientName),
                         money(receipt.amount),
                         .text(method(of: receipt)),
-                        .text(receipt.payment?.note ?? "Marked paid with no payment recorded"),
-                        money(entry.tax)]
+                        .text(note(of: receipt)),
+                        money(receipt.tip), money(receipt.keptAsCredit), money(entry.tax)]
             }
-        return document(header: ["Received", "Invoice", "Client", "Amount", "Method", "Note", "Sales Tax"], rows: rows)
+        return document(header: ["Received", "Invoice", "Client", "Amount", "Method", "Note", "Tip", "Kept as Credit",
+                                 "Sales Tax"], rows: rows)
+    }
+
+    /// Every client's credit, newest first per client as the Client Credit
+    /// screen lists it (ClientCredits.entries): given by hand, kept from a
+    /// payment (+), and applied to an invoice (−). Its Amount column sums to
+    /// each client's available credit.
+    static func clientCredit(credits: [ClientCredit], payments: [Payment], operatorID: String) -> String {
+        let rows = credits.filter { $0.operatorID == operatorID }
+        let kept = payments.filter { $0.operatorID == operatorID && $0.keptAsCredit > 0 }
+        let clientIDs = Set(rows.map(\.clientID)).union(kept.map(\.clientID)).sorted()
+        let lines = clientIDs.flatMap { id -> [[Cell]] in
+            let entries = ClientCredits.entries(rows: rows.filter { $0.clientID == id },
+                                                kept: kept.filter { $0.clientID == id })
+            let name = entries.first { !$0.clientName.isEmpty }?.clientName ?? ""
+            return entries.map { entry -> [Cell] in
+                let kind: String = switch entry.source {
+                case .given(let given): given.title
+                case .kept: "Kept from payment"
+                case .applied: "Applied"
+                }
+                return [day(entry.date), .text(entry.clientName.isEmpty ? name : entry.clientName), .plain(kind),
+                        .text(entry.invoiceNumber), money(entry.amount), .text(entry.note)]
+            }
+        }
+        return document(header: ["Date", "Client", "Kind", "Invoice", "Amount", "Note"], rows: lines)
     }
 
     /// "Marked Paid" for money an invoice was marked paid with, whether it's
     /// still on that invoice or a revision took it as a payment
     /// (InvoiceRecords.recordImpliedPayment: no method, "Marked paid on …").
     static func method(of receipt: Payments.Receipt) -> String {
+        if receipt.credit != nil { return "Client Credit" }
         guard let payment = receipt.payment else { return "Marked Paid" }
         if payment.method.isEmpty, payment.note.hasPrefix(InvoiceRecords.impliedPaymentNotePrefix) { return "Marked Paid" }
         return payment.method
+    }
+
+    /// A Payments row's Note: the payment's own, or what the row is.
+    static func note(of receipt: Payments.Receipt) -> String {
+        if let credit = receipt.credit {
+            return "Credit applied: \(String(format: "%.2f", credit)) (no money received)"
+        }
+        return receipt.payment?.note ?? "Marked paid with no payment recorded"
     }
 
     /// Every job in the Service Log, oldest first, one row per job.

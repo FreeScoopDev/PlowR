@@ -279,9 +279,10 @@ struct RouteRecordsTests {
     }
 
     // Below Trigger kept under the question, then Continue and the stop is
-    // completed after all: the kept check and its photo go, so the report,
-    // a restart of the route and the storm card don't read the serviced stop
-    // as below trigger. A check from another run or at another stop stays.
+    // completed after all: the kept check and its photo go once Undo can't
+    // bring them back, so the report, a restart of the route and the storm
+    // card don't read the serviced stop as below trigger. A check from
+    // another run or at another stop stays.
     @Test func completingTheStopDeletesTheCheckKeptThere() throws {
         let h = try Harness()
         let store = relaunched(after: 13, h)
@@ -307,6 +308,10 @@ struct RouteRecordsTests {
         let done = NotifyAdvance.Completion.button(drawnStop: stop.id, recording: []).run(store: store)
         #expect(done == .movedOn)
         #expect(h.clients[0].totalVisits == 1)
+        // Held while Undo could bring it back (RouteOneTapDoneTests), then gone.
+        #expect(TriggerChecks.existingCheckAtStop(stop.id, run: run, in: h.context) != nil)
+        h.clock += ActiveRouteStore.undoWindow + 1
+        store.undoWindowEnded()
         #expect(TriggerChecks.existingCheckAtStop(stop.id, run: run, in: h.context) == nil)
         let checks = try h.context.fetch(FetchDescriptor<TriggerCheck>())
         let left = Set(checks.map(\.id))

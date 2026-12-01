@@ -210,12 +210,12 @@
           ],
           "steps": [
             "Tap **Start Route** on the route page or on Home's Today card.",
-            "Tap **Navigate** to get directions in Apple Maps, Google Maps or Waze.",
-            "At the stop, tap **Record Services** to add before and after photos, the services done (**Add Expected** fills them in), and notes. Then **Save**.",
-            "Tap **Complete · Text Next Client** to finish the stop and move on. (It says **Complete Stop** when there's no one to text.)",
+            "Tap **Navigate** to get directions in Apple Maps, Google Maps or Waze. Pick one once and PlowR uses it from then on; to pick again, touch and hold **Navigate** and choose **Choose Map App…**.",
+            "At the stop, tap **Record Services** to add before and after photos, the services done (**Add Expected** fills them in), and notes. Then **Save** at the bottom. To make an invoice too, choose **Draft** or **Mark Sent** under **Invoice** first. Just a photo? Tap **Camera** on the stop: the photo is saved on the stop as an after photo straight away.",
+            "Tap **Complete Stop** at the bottom of the screen to finish the stop and move on. Then PlowR offers to text the next client; the text is optional. Tapped it by mistake? Tap **Undo**, in the bar at the bottom or on the text offer.",
             "When a stop has expected services and nothing is recorded for it yet, the button names them instead, like **Done: Mow, Trim**. One tap completes the stop and records those services at your catalog prices, as **Add Expected** and **Save** would. A service priced per square foot is named only where the property has a measured area: elsewhere it would be $0, so add it in **Record Services**, which asks for its price. Did something else? Tap **Complete Without Services**, or record the work in **Record Services** first. Tapped it by mistake? On any stop but the last, tap **Undo** in the bar at the bottom: the services come off with it. After the last stop, change them from the **Route Recap**.",
             "Couldn't do a stop (a vehicle in the way, a locked gate)? Tap **Can't Service**, pick a reason and tap **Save & Move On**. PlowR moves on without recording a visit, time or services, and the reason shows in the **Route Recap** and on the route's page until its next run.",
-            "After the last stop, tap **Review & End Route** to see the **Route Recap**, then **End Route**. Stops completed with nothing recorded, from Siri or Control Center, say, can get their expected services there: tap **Record Expected Services**, check the stops and services it lists, and confirm. Nothing already recorded or invoiced is changed.",
+            "After the last stop, tap **Review & End Route** to see the **Route Recap**, then **End Route**. Ending with stops not done yet, PlowR says how many and asks first. Stops completed with nothing recorded, from Siri or Control Center, say, can get their expected services there: tap **Record Expected Services**, check the stops and services it lists, and confirm. Nothing already recorded or invoiced is changed.",
             "A visit that isn't on a route? Tap it in Home's **Today** for **Record Services**, **Complete** and **Complete & Invoice**, as on **Schedule**."
           ],
           "note": "Set Location to **Always** so PlowR records arrival and departure times even when the app is closed."
@@ -230,10 +230,10 @@
             { "file": "run-messages-compose.jpg", "alt": "Messages compose" }
           ],
           "steps": [
-            "When you complete a stop, PlowR offers **Notify Next Client?** with a ready message: \"I'm on my way and about N minutes out.\"",
+            "When you complete a stop, PlowR offers **Notify Next Client?** with a ready message: \"I'm on my way and about N minutes out.\" The stop is already completed; the text is up to you.",
             "Add a quick note if you need one, like Running Late, Weather Delay or Gate / Access, or type your own.",
             "Turn on **Include my location link** if you want them to see where you are.",
-            "Tap **Send Message**. It goes from your own Messages app. Or tap **Complete Without Text**.",
+            "Tap **Send Message**. It goes from your own Messages app. Or tap **No Text**.",
             "Drove off without completing the stop? Shortly after you leave its area, PlowR offers the same text. It says what **Send Message** or **Complete Without Text** will do: complete the stop you left and record the services it names, the same ones as the **Done:** button. To complete it without them, tap **Cancel**, then **Complete Without Services** on the stop. If something was recorded there meanwhile, PlowR says which of those services aren't recorded."
           ],
           "note": "Client doesn't want texts? Turn on **Skip arrival message prompt** in **Edit** on their page."
@@ -274,14 +274,15 @@
           "id": "bill-work",
           "title": "Bill your unbilled work",
           "summary": "A draft invoice for every client's recorded jobs, at once.",
-          "screens": ["documents"],
+          "screens": ["documents", "home"],
           "steps": [
-            "Open **Documents**, tap **+**, and choose **Bill Unbilled Work**.",
+            "Open **Documents**, tap **+**, and choose **Bill Unbilled Work**. Or tap the row on Home's **Needs You** that says how much isn't billed yet and for how many clients; the route recap offers the same, above **End Route**.",
             "Choose **This Month**, **Last Month** or **All Unbilled**. Untick any client you're not billing yet.",
             "Tap **Create Draft Invoices** (it shows how many and the total). Each client gets one draft, a line per service done, with its day.",
             "Check each draft in **Documents**, then send it. **Search Documents** finds one by client, invoice number or notes, and the filter button sorts the list by **Newest**, **Due Date**, **Amount** or **Client**.",
             "A draft invoice is dated the day you send it, or share it to the client. To give it another date, open it, tap **Edit** and change **Invoice Date**: sending it then keeps that date. A sent invoice's date changes only with a revision."
           ],
+          "note": "Home's figure is all work not billed yet, after each client's discount and before tax (it says so when any invoice will charge tax), the same as **Bill Unbilled Work** shows for **All Unbilled**. Work a contract covers isn't in it, and jobs with no services recorded are counted apart until you record them.",
           "tips": [
             { "id": "tip-bill-work", "title": "Bill everyone at once", "message": "Tap **+** and **Bill Unbilled Work** for a draft invoice per client." }
           ]
@@ -299,6 +300,19 @@
           "tips": [
             { "id": "tip-reminder", "title": "Nudge a late payer", "message": "Touch and hold an overdue invoice and tap **Send Reminder**." }
           ]
+        },
+        {
+          "id": "client-credit",
+          "title": "Tips and client credit",
+          "summary": "Record more than is owed as a tip or credit, give credit by hand, and use it on the next invoice.",
+          "screens": ["documents", "clients"],
+          "steps": [
+            "On an invoice's **Payments**, type the whole amount received. When it's more than the balance, choose whether **The extra** is a **Tip** or **Credit for** the client. A tip counts as money received and shows as **Tips** in your reports; it is never put toward the invoice or taxed.",
+            "To give credit by hand (a refund owed, goodwill or a referral reward), open the client, tap **Credit**, then **Give Credit**.",
+            "On the client's next invoice, tap **Apply** in the banner at the top, or **Apply Credit** in **Payments**. PlowR also asks before you share an invoice while the client has credit. Credit comes off after tax, like a payment, and is never applied by itself.",
+            "Tap **Remove** beside the credit in **Payments** to give it back to the client. Voiding the invoice gives it back too."
+          ],
+          "note": "Credit isn't money received, so it doesn't count in Money In or your reports. Every device should run the newest PlowR: an older one doesn't know about credit and would ask for the full balance."
         },
         {
           "id": "payment-methods",

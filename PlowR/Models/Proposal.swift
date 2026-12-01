@@ -43,6 +43,9 @@ final class Proposal {
     @Relationship(deleteRule: .cascade, inverse: \ProposalLineItem.proposal) var lineItems: [ProposalLineItem]?
     /// Money received against it, in parts or all at once (Payments).
     @Relationship(deleteRule: .cascade, inverse: \Payment.invoice) var payments: [Payment]?
+    /// Client credit used on it (ClientCredits: `applied` rows). Deleting
+    /// the invoice gives the credit back to the client.
+    @Relationship(deleteRule: .cascade, inverse: \ClientCredit.invoice) var creditUses: [ClientCredit]?
 
     /// The sum of the lines as billed: each to the cent, as the PDF prints
     /// them, so the printed rows add up to the printed sub-total.
@@ -69,9 +72,30 @@ final class Proposal {
         subtotal - discountedTotal
     }
 
-    /// Its payments, oldest first.
+    /// Its payments, oldest first. Two with the same dates (made at once,
+    /// or synced copies) keep one order everywhere, by ID: the sales tax
+    /// each carries depends on the order (Payments.taxedReceipts).
     var sortedPayments: [Payment] {
-        (payments ?? []).sorted { ($0.receivedAt, $0.createdAt) < ($1.receivedAt, $1.createdAt) }
+        (payments ?? []).sorted {
+            ($0.receivedAt, $0.createdAt) != ($1.receivedAt, $1.createdAt)
+                ? ($0.receivedAt, $0.createdAt) < ($1.receivedAt, $1.createdAt)
+                : $0.id.uuidString < $1.id.uuidString
+        }
+    }
+
+    /// Its `applied` credit rows still in the store.
+    var liveCreditUses: [ClientCredit] {
+        (creditUses ?? []).filter { !$0.isDeleted && $0.modelContext != nil && $0.creditKind == .applied }
+    }
+
+    /// Client credit used on it, to the cent. An invoice has one applied
+    /// row (applying more adds to it); two devices applying credit before
+    /// they synced leave two, and only the larger counts, so the same
+    /// credit is never taken off twice (ClientCredits.applied). Nothing on
+    /// a proposal or a void invoice: voiding gives it back.
+    var creditApplied: Double {
+        guard isInvoice, voidedAt == nil else { return 0 }
+        return ClientCredits.applied(liveCreditUses)
     }
 
     /// What its payments add up to.
@@ -79,30 +103,35 @@ final class Proposal {
         InvoiceLines.roundedToCent((payments ?? []).reduce(0) { $0 + $1.amount })
     }
 
-    /// What's been paid: its payments, and a paid invoice at least its total
-    /// (one marked paid before payments were kept, or on a device with an
-    /// older PlowR, has fewer or none). More, if it was overpaid.
+    /// What's been paid in money: its payments, and a paid invoice at least
+    /// its total less the credit used on it (one marked paid before payments
+    /// were kept, or on a device with an older PlowR, has fewer or none).
+    /// More, if it was overpaid. Credit applied is never in it: credit isn't
+    /// money received.
     var amountPaid: Double {
         guard isInvoice else { return 0 }
         // A voided invoice's "paid" was moved to its revision as a payment
         // (ServiceLog.movePayments): only what's still recorded on it counts.
-        return invoicePaidAt != nil && voidedAt == nil ? max(total, paymentsTotal) : paymentsTotal
+        return invoicePaidAt != nil && voidedAt == nil
+            ? max(InvoiceLines.roundedToCent(total - creditApplied), paymentsTotal) : paymentsTotal
     }
 
-    /// Paid more than its total (edited down after it was paid, or the same
-    /// payment recorded on two devices).
+    /// Paid more than its total, counting credit used (edited down after it
+    /// was paid, or the same payment or credit recorded on two devices).
     var overpaid: Double {
-        isInvoice ? max(0, InvoiceLines.roundedToCent(paymentsTotal - total)) : 0
+        isInvoice ? max(0, InvoiceLines.roundedToCent(paymentsTotal + creditApplied - total)) : 0
     }
 
-    /// What the client still owes on it: nothing on a proposal or a paid invoice.
+    /// What the client still owes on it: the total less what's been paid and
+    /// the credit used; nothing on a proposal or a paid invoice.
     var balanceDue: Double {
         guard isInvoice, invoicePaidAt == nil, voidedAt == nil else { return 0 }
-        return max(0, InvoiceLines.roundedToCent(total - amountPaid))
+        return max(0, InvoiceLines.roundedToCent(total - amountPaid - creditApplied))
     }
 
-    /// Paid in part: some money received, some still owed.
-    var isPartlyPaid: Bool { balanceDue > 0 && amountPaid > 0 }
+    /// Paid in part: some money received or credit used, some still owed
+    /// (a list row shows what's due after both: BalanceDueCaption).
+    var isPartlyPaid: Bool { balanceDue > 0 && (amountPaid > 0 || creditApplied > 0) }
 
     var sortedLineItems: [ProposalLineItem] {
         (lineItems ?? []).sorted { $0.sortOrder < $1.sortOrder }
@@ -234,11 +263,12 @@ extension Proposal {
     /// A payment reminder to text the client. The amount is to the cent; it was
     /// rounded to whole dollars, so a $149.50 invoice was texted as $150. It was
     /// also written out separately on two screens.
-    /// Paid in part, it asks for the balance, as the PDF does.
+    /// Paid in part, or with credit used, it asks for the balance, as the PDF does.
     func reminderMessage(locale: Locale = .current) -> String {
         let statusWord = invoiceStatus == .overdue ? "overdue" : "outstanding"
         var message: String
-        if isPartlyPaid {
+        // Payments or credit took some off: the balance is what's asked for.
+        if balanceDue > 0, amountPaid > 0 || creditApplied > 0 {
             let balance = Money.text(balanceDue)
             message = "Hi \(clientName), just a friendly reminder that the balance of \(balance) on invoice \(invoiceNumber) is \(statusWord)."
         } else {

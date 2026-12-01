@@ -39,8 +39,11 @@ private struct ClientDocumentActionsModifier: ViewModifier {
     let client: Client
     @Environment(\.modelContext) private var modelContext
     @Environment(\.access) private var access
+    @Environment(UndoCenter.self) private var undoCenter
     @Query private var allProfiles: [BusinessProfile]
     @Query private var allPaymentMethods: [PaymentMethod]
+    /// Asked before sharing an invoice while the client has credit (ClientCredits.offerBeforeSending).
+    @State private var creditOffer: ClientCredits.SendOffer?
 
     func body(content: Content) -> some View {
         content
@@ -51,6 +54,17 @@ private struct ClientDocumentActionsModifier: ViewModifier {
                 ProposalEditView(proposal: proposal,
                                  termsDays: DocumentEdits.termsDays(for: proposal, profiles: allProfiles),
                                  client: client)
+            }
+            .alert(creditOffer?.question ?? "", isPresented: Binding(get: { creditOffer != nil },
+                                                                     set: { if !$0 { creditOffer = nil } }),
+                   presenting: creditOffer) { offer in
+                Button("Apply") {
+                    undoCenter.applyCredit(offer.amount, to: offer.invoice)
+                    writeShare(offer.invoice)
+                }
+                Button("Not Now", role: .cancel) { writeShare(offer.invoice) }
+            } message: { offer in
+                Text("It comes off the balance before it's sent: \(Money.text(offer.amount)), after tax, like a payment.")
             }
             // Sent to the client from the share sheet (Mark Sent on): they're
             // awaiting a response.
@@ -94,6 +108,16 @@ private struct ClientDocumentActionsModifier: ViewModifier {
     private func shareDocument(_ proposal: Proposal) {
         // A draft going out is dated today before its PDF is made (InvoiceDates).
         InvoiceDates.prepareToShare(proposal)
+        // Credit the client has is offered first, never applied unasked.
+        if let offer = ClientCredits.offerBeforeSending(proposal, in: modelContext) {
+            creditOffer = offer
+        } else {
+            writeShare(proposal)
+        }
+    }
+
+    /// The document's PDF written and the share sheet opened.
+    private func writeShare(_ proposal: Proposal) {
         let methods = allPaymentMethods
             .filter { $0.operatorID == client.operatorID && $0.isActive }
             .sorted { $0.sortOrder < $1.sortOrder }

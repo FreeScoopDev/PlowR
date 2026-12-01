@@ -20,7 +20,8 @@ nonisolated enum MapLinks {
         var isReachable: Bool { hasPin || !typedAddress.isEmpty }
     }
 
-    enum App: CaseIterable {
+    /// Raw values are kept in preferences (`rememberedAppKey`): don't rename.
+    enum App: String, CaseIterable {
         case appleMaps, googleMaps, waze
 
         var title: String {
@@ -90,6 +91,30 @@ nonisolated enum MapLinks {
         apps(for: place) { scheme in
             URL(string: scheme).map { UIApplication.shared.canOpenURL($0) } ?? false
         }
+    }
+
+    // MARK: - The route screen's remembered app
+
+    /// Standard preferences: the app last picked in the route screen's
+    /// "Open in Maps" dialog, used from then on (Navigate, Next Up).
+    static let rememberedAppKey = "routeNavigationApp"
+
+    /// What the route screen's Navigate does.
+    enum NavigationChoice: Equatable {
+        case open(App)
+        /// Show "Open in Maps"; what's picked there is remembered.
+        case ask
+    }
+
+    /// With one app (or none) to offer, Apple Maps opens, as it always did;
+    /// otherwise the remembered app, while it's still offered for this place
+    /// (installed, and able to take it: Waze needs a pin); otherwise ask.
+    /// `choosing`: Navigate's long-press "Choose Map App…" asks whatever is
+    /// remembered.
+    static func navigationChoice(offered: [App], remembered: String?, choosing: Bool = false) -> NavigationChoice {
+        if offered.count <= 1 { return .open(offered.first ?? .appleMaps) }
+        if !choosing, let app = remembered.flatMap({ App(rawValue: $0) }), offered.contains(app) { return .open(app) }
+        return .ask
     }
 
     @MainActor

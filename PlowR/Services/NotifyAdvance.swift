@@ -31,6 +31,9 @@ enum NotifyAdvance {
         case .stopChanged: return .stopChanged
         case .longRunQuestionOpen: return .longRunQuestionOpen
         case .advanced, .finishedLastStop, .noActiveRoute, .allStopsAlreadyDone: return .movedOn
+        // Not asked for (no guardingRepeat): a sheet's button doesn't
+        // redraw for the next stop. Nothing was completed.
+        case .tooSoon: return .confirmed
         }
     }
 

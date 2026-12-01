@@ -283,6 +283,7 @@ struct TipsTests {
         _ = CompleteStopAction.controlCenter(stopID: first, in: store, role: UserRole.business)
         #expect(done == [SiriTip.helpID], "an already-done stop completes nothing")
         let second = try #require(store.currentStopID)
+        h.clock += CompletionLockout.duration   // Control Center's tap isn't a bounce of Siri's
         _ = CompleteStopAction.controlCenter(stopID: second, in: store, role: UserRole.business)
         #expect(done == [SiriTip.helpID, SiriTip.helpID])
     }

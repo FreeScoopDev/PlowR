@@ -22,18 +22,54 @@ enum Payments {
 
     // MARK: - Recording
 
+    /// What money received above an invoice's balance is, as the business
+    /// says each time (Joe): a gratuity, or kept as the client's credit
+    /// (ClientCredits). Not TipKit's tips (`Services/Tips`).
+    enum Overpayment: String, CaseIterable, Identifiable {
+        case tip
+        case credit
+
+        var id: String { rawValue }
+    }
+
+    /// Whether the extra above a balance can be kept as `invoice`'s client's
+    /// credit: only while the client still exists.
+    static func canKeepAsCredit(on invoice: Proposal, in context: ModelContext) -> Bool {
+        Clients.of(invoice, in: context) != nil
+    }
+
     /// Records `amount` received on `invoice`, never dated in the future.
-    /// Nil for nothing (a proposal, an amount not above zero, or more than
-    /// is owed: an overpayment isn't a payment of this invoice).
+    /// More than the balance needs `extra`: the payment's `amount` is the
+    /// balance, and the rest is its tip or kept as credit. Nil for nothing
+    /// (a proposal, an amount not above zero, more than is owed with no
+    /// choice for the extra, nothing owed, or credit for a client who's gone).
     @discardableResult
     static func record(_ amount: Double, method: String, note: String = "", receivedAt: Date,
+                       extra: Overpayment? = nil,
                        on invoice: Proposal, in context: ModelContext, now: Date = .now) -> Payment? {
         let amount = InvoiceLines.roundedToCent(amount)
-        guard invoice.isInvoice, amount > 0, amount <= invoice.balanceDue + tolerance else { return nil }
-        let payment = Payment(amount: amount, method: method, receivedAt: min(receivedAt, now),
+        let balance = invoice.balanceDue
+        guard invoice.isInvoice, amount > 0, balance > 0 else { return nil }
+        var toward = amount
+        var tip = 0.0
+        var kept = 0.0
+        if amount > balance + tolerance {
+            guard let extra else { return nil }
+            toward = balance
+            let rest = InvoiceLines.roundedToCent(amount - balance)
+            switch extra {
+            case .tip: tip = rest
+            case .credit:
+                guard canKeepAsCredit(on: invoice, in: context) else { return nil }
+                kept = rest
+            }
+        }
+        let payment = Payment(amount: toward, method: method, receivedAt: min(receivedAt, now),
                               operatorID: invoice.operatorID)
         payment.clientID = invoice.clientID
         payment.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        payment.tipAmount = tip
+        payment.keptAsCredit = kept
         context.insert(payment)
         payment.invoice = invoice
         settle(invoice, in: context)
@@ -61,31 +97,47 @@ enum Payments {
 
     /// Takes a payment back (recorded by mistake). What it paid is owed
     /// again, if the payments were what made it paid: one marked paid in
-    /// full some other way (Mark Paid on an older PlowR) stays paid.
-    static func delete(_ payment: Payment, in context: ModelContext) {
+    /// full some other way (Mark Paid on an older PlowR) stays paid. Its tip
+    /// and kept credit go with it. Refused (false, nothing touched) when
+    /// the credit it kept has been used (`ClientCredits.whyNotDelete` says where).
+    @discardableResult
+    static func delete(_ payment: Payment, in context: ModelContext) -> Bool {
+        guard ClientCredits.whyNotDelete(payment, in: context) == nil else { return false }
         let invoice = payment.invoice
         let paidByPayments = invoice.map { covered($0) } ?? false
         payment.invoice = nil
         context.delete(payment)
-        guard let invoice, invoice.invoicePaidAt == nil || paidByPayments else { return }
-        if live(invoice).isEmpty {
+        if let invoice { afterTakingBack(invoice, paidByCovered: paidByPayments, in: context) }
+        return true
+    }
+
+    /// After a payment or credit was taken off `invoice`: owed again, if its
+    /// payments and credit were what made it paid (`paidByCovered`, before);
+    /// one marked paid in full some other way stays paid.
+    static func afterTakingBack(_ invoice: Proposal, paidByCovered: Bool, in context: ModelContext) {
+        guard invoice.invoicePaidAt == nil || paidByCovered else { return }
+        if live(invoice).isEmpty && invoice.liveCreditUses.isEmpty {
             invoice.invoicePaidAt = nil
         } else {
             settle(invoice, in: context)
         }
     }
 
-    /// Paid once its payments cover its total, on the day the last one
-    /// came; owed again if they no longer do (a payment taken back, the
-    /// invoice edited up). An invoice with no payments is left as it is:
-    /// one marked paid before payments were kept stays paid.
+    /// Paid once its payments and the credit used on it cover its total,
+    /// on the day the last of them came; owed again if they no longer do (a
+    /// payment or credit taken back, the invoice edited up). An invoice with
+    /// neither is left as it is: one marked paid before payments were kept
+    /// stays paid.
     static func settle(_ invoice: Proposal, in context: ModelContext) {
         let payments = live(invoice)
-        guard invoice.isInvoice, let last = payments.map(\.receivedAt).max() else { return }
-        let paid = InvoiceLines.roundedToCent(payments.reduce(0) { $0 + $1.amount })
+        let credits = invoice.liveCreditUses
+        guard invoice.isInvoice,
+              let last = (payments.map(\.receivedAt) + credits.map(\.date)).max() else { return }
+        let paid = InvoiceLines.roundedToCent(payments.reduce(0) { $0 + $1.amount } + invoice.creditApplied)
         if paid + tolerance >= invoice.total {
-            if invoice.invoicePaidAt == nil {
-                // A payment is the client's response (DocumentSent.markPaid).
+            if invoice.invoicePaidAt == nil, !payments.isEmpty {
+                // A payment is the client's response (DocumentSent.markPaid);
+                // credit used alone is the business's doing, not theirs.
                 DocumentSent.markPaid(invoice, in: context, now: last)
             } else {
                 invoice.invoicePaidAt = last
@@ -106,7 +158,8 @@ enum Payments {
         guard let invoices = try? context.fetch(FetchDescriptor<Proposal>(
             predicate: #Predicate { $0.invoicePaidAt == nil && $0.invoiceSentAt != nil })) else { return }
         var changed = false
-        for invoice in invoices where invoice.isInvoice && !live(invoice).isEmpty {
+        for invoice in invoices where invoice.isInvoice
+            && (!live(invoice).isEmpty || !invoice.liveCreditUses.isEmpty) {
             settle(invoice, in: context)
             changed = changed || invoice.invoicePaidAt != nil
         }
@@ -117,10 +170,12 @@ enum Payments {
         (invoice.payments ?? []).filter { !$0.isDeleted && $0.modelContext != nil }
     }
 
-    private static func covered(_ invoice: Proposal) -> Bool {
+    /// Its payments and credit used (some of either) cover its total.
+    static func covered(_ invoice: Proposal) -> Bool {
         let payments = live(invoice)
-        return !payments.isEmpty
-            && InvoiceLines.roundedToCent(payments.reduce(0) { $0 + $1.amount }) + tolerance >= invoice.total
+        guard !payments.isEmpty || !invoice.liveCreditUses.isEmpty else { return false }
+        return InvoiceLines.roundedToCent(payments.reduce(0) { $0 + $1.amount } + invoice.creditApplied) + tolerance
+            >= invoice.total
     }
 
     // MARK: - Methods
@@ -235,49 +290,93 @@ enum Payments {
     }
 
     /// One amount received, with where it came from: a payment, or (with no
-    /// `payment`) the rest of an invoice marked paid without one.
+    /// `payment`) the rest of an invoice marked paid without one. `amount`
+    /// is the cash that came in: what went toward the invoice, its tip and
+    /// what was kept as credit. Credit applied is never a receipt; only the
+    /// sales tax rule lists it, as an entry with no cash (`credit`).
     struct Receipt {
         let date: Date
         let amount: Double
         let invoice: Proposal
         let payment: Payment?
+        /// The client credit used on the invoice, for the tax entry
+        /// `taxedReceipts` adds for it (`amount` is 0: no cash came in).
+        /// Nil for money received.
+        var credit: Double?
+        /// What went toward the invoice's balance (the payment's `amount`,
+        /// or the credit used).
+        var towardInvoice: Double {
+            credit ?? payment.map { InvoiceLines.roundedToCent($0.amount) } ?? amount
+        }
+        var tip: Double { payment.map { InvoiceLines.roundedToCent($0.tipAmount) } ?? 0 }
+        var keptAsCredit: Double { payment.map { InvoiceLines.roundedToCent($0.keptAsCredit) } ?? 0 }
     }
 
     /// `receipts`, each with its invoice and payment: the bookkeeping export
-    /// lists the same money the reports count.
+    /// lists the same money the reports count. Each payment once, as the
+    /// cash it brought (`Payment.cashReceived`).
     static func receiptEntries(_ documents: [Proposal]) -> [Receipt] {
         documents.filter(\.isInvoice).flatMap { invoice -> [Receipt] in
             let payments = invoice.sortedPayments
-            var receipts = payments.map { Receipt(date: $0.receivedAt, amount: $0.amount, invoice: invoice, payment: $0) }
+            var receipts = payments.map {
+                Receipt(date: $0.receivedAt, amount: $0.cashReceived, invoice: invoice, payment: $0)
+            }
             // A voided invoice's "paid" went to its revision as a payment
             // (ServiceLog.movePayments): only its own payments count here.
+            // Credit used on it paid that part, not money.
             if let paidAt = invoice.invoicePaidAt, invoice.voidedAt == nil {
-                let rest = InvoiceLines.roundedToCent(invoice.total - payments.reduce(0) { $0 + $1.amount })
+                let rest = InvoiceLines.roundedToCent(invoice.total - invoice.creditApplied
+                                                      - payments.reduce(0) { $0 + $1.amount })
                 if rest > tolerance { receipts.append(Receipt(date: paidAt, amount: rest, invoice: invoice, payment: nil)) }
             }
             return receipts
         }
     }
 
-    /// `receiptEntries`, each with the sales tax in it: the one rule for
-    /// the tax in money received (Expenses' Sales Tax Collected, the
-    /// Payments file's Sales Tax). An invoice's receipts, in the order
-    /// listed, take it in turn: with `S` what has gone toward the invoice so
-    /// far (never above its total), a receipt's tax is `R(S after) −
-    /// R(S before)`, `R(x)` being `x × taxAmount / total` to the cent. So
-    /// the parts always add up to the tax on what's been paid, and an
-    /// invoice paid in full carries exactly its `taxAmount`, however it was
-    /// split. An overpayment's extra carries none; so does a zero total.
+    /// Each invoice's client credit used, as an entry with no cash
+    /// (`Receipt.credit`), dated by the applied row that counts
+    /// (`ClientCredits.counting`): only for the tax it carries
+    /// (`taxedReceipts`). Never in `receiptEntries`: credit isn't money in.
+    static func creditEntries(_ documents: [Proposal]) -> [Receipt] {
+        documents.filter(\.isInvoice).compactMap { invoice -> Receipt? in
+            let credit = invoice.creditApplied
+            guard credit > tolerance, let row = ClientCredits.counting(invoice.liveCreditUses) else { return nil }
+            return Receipt(date: row.date, amount: 0, invoice: invoice, payment: nil, credit: credit)
+        }
+    }
+
+    /// The tips received during `period` (start included, end not): the
+    /// Season Report's Tips, from the same receipts as `received`.
+    static func tips(_ documents: [Proposal], in period: DateInterval) -> Double {
+        InvoiceLines.roundedToCent(receiptEntries(documents)
+            .filter { $0.date >= period.start && $0.date < period.end }
+            .reduce(0) { $0 + $1.tip })
+    }
+
+    /// `receiptEntries` and `creditEntries`, each with the sales tax in it:
+    /// the one rule for the tax collected (Expenses' Sales Tax Collected and
+    /// Net before tax, the Payments file's Sales Tax). An invoice's entries,
+    /// its credit first, then its receipts in the order listed, take it in
+    /// turn: with `S` what has gone toward the invoice so far (never above
+    /// its total), an entry's tax is `R(S after) − R(S before)`, `R(x)`
+    /// being `x × taxAmount / total` to the cent. So the parts always add up
+    /// to the tax on what's been paid, and an invoice paid in full carries
+    /// exactly its `taxAmount`, however it was split between cash and
+    /// credit. An overpayment's extra carries none; so does a zero total.
+    /// Only what went toward the invoice counts: a tip and credit kept carry
+    /// none. Client credit used on it is not money received, but its share
+    /// of the tax was charged: that share is collected on the applied row's
+    /// date, in an entry with no cash (`Receipt.credit`).
     static func taxedReceipts(_ documents: [Proposal]) -> [(receipt: Receipt, tax: Double)] {
         var paidSoFar: [UUID: Double] = [:]
-        return receiptEntries(documents).map { receipt in
+        return (creditEntries(documents) + receiptEntries(documents)).map { receipt in
             let invoice = receipt.invoice
             let total = invoice.total
             let taxAmount = invoice.taxAmount
             guard total > 0, taxAmount > 0 else { return (receipt, 0) }
             func taxOn(_ paid: Double) -> Double { InvoiceLines.roundedToCent(paid * taxAmount / total) }
-            let before = paidSoFar[invoice.id, default: 0]
-            let after = min(total, before + receipt.amount)
+            let before = paidSoFar[invoice.id] ?? 0
+            let after = min(total, before + receipt.towardInvoice)
             paidSoFar[invoice.id] = after
             return (receipt, InvoiceLines.roundedToCent(taxOn(after) - taxOn(before)))
         }

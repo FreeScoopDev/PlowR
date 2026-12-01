@@ -39,7 +39,7 @@ struct AccountEraserTests {
                            "notifyIncludeLocation", "operatorName", ActiveRouteStore.checkpointKey,
                            CalendarSync.enabledKey, CalendarSync.seenKey, CalendarSync.removalOwedKey,
                            EventKitVisitCalendarStore.calendarIDKey, SiteEvents.placedKey,
-                           SiteEvents.accessKey, SiteDepartures.key] + SyncHealth.keys
+                           SiteEvents.accessKey, SiteDepartures.key, MapLinks.rememberedAppKey] + SyncHealth.keys
 
         let container: ModelContainer
         let context: ModelContext
@@ -127,6 +127,10 @@ struct AccountEraserTests {
             let payment = Payment(amount: 10, method: "Cash", receivedAt: Date(), operatorID: "op")
             context.insert(payment)
             payment.invoice = proposal
+            let credit = ClientCredit(kind: .applied, amount: 5, clientID: client.id.uuidString, clientName: client.name,
+                                      operatorID: "op", date: Date())
+            context.insert(credit)
+            credit.invoice = proposal
             try context.save()
             routeStore.configure(context: context)
             routeStore.start(route)
@@ -674,5 +678,25 @@ struct AccountEraserTests {
         }
         #expect(center.offer == nil)
         #expect(center.pendingDeletions.isEmpty)
+    }
+
+    // The last weather per place, and the service area, kept in Caches.
+    @Test(arguments: [false, true])
+    func theWeatherFileIsErased(removeFromDevice: Bool) async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        let file = account.folder.appending(path: "Weather.json")
+        let report = WeatherStoreTests.report()
+        let store = WeatherStore(fetcher: { _ in report }, fileURL: file)
+        let place = WeatherPlace(latitude: 43.1, longitude: -72.4)
+        store.setServiceArea(place, owner: "op")
+        await store.refresh(place)
+        #expect(account.exists(file), "the store wrote no file, so this checks nothing")
+        var eraser = account.eraser()
+        eraser.weather = store
+        let failures = removeFromDevice ? eraser.removeFromThisDevice() : eraser.eraseAll()
+        #expect(failures.isEmpty)
+        #expect(!account.exists(file))
+        #expect(store.report(for: place) == nil)
     }
 }

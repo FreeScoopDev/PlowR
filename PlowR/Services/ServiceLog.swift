@@ -477,7 +477,11 @@ enum ServiceLog {
         record.notes = notes
         if locked { return false }
         if invoice(of: record, in: context) == nil { record.invoiceID = "" }
-        record.lines = recording.recordLines
+        // Only when they differ: written again equal (a photo-only save),
+        // the encoded lines can come out in another order, a change that
+        // iCloud would sync for nothing.
+        let lines = recording.recordLines
+        if record.lines != lines { record.lines = lines }
         return true
     }
 
@@ -623,6 +627,8 @@ enum ServiceLog {
         let payments = (original.payments ?? []).filter { !$0.isDeleted }
         InvoiceRecords.recordImpliedPayment(of: original, onto: revision, in: context)
         for payment in payments { payment.invoice = revision }
+        // Client credit used on it pays the revision too.
+        ClientCredits.move(from: original, to: revision)
         Payments.settle(revision, in: context)
     }
 
@@ -667,7 +673,12 @@ enum ServiceLog {
         for record in billed(on: document, in: context) { record.invoiceID = replacement }
         for visit in linkedVisits(to: document, in: context) { visit.proposalID = replacement }
         // A revision taken back before it went out: its original is owed again.
-        if otherRevision == nil { InvoiceRecords.restoreOriginal(of: document, in: context) }
+        // It hands back the client credit it took over, which would
+        // otherwise go with it (deleted with it: the client's again).
+        if otherRevision == nil, let original = InvoiceRecords.restoreOriginal(of: document, in: context) {
+            ClientCredits.move(from: document, to: original)
+            Payments.settle(original, in: context)
+        }
         // A contract payment's draft: the payment is due again, unless an
         // invoice that isn't void (the restored original, another copy)
         // still bills it.

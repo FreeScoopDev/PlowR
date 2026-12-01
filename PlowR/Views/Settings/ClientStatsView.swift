@@ -34,6 +34,12 @@ struct ClientStatsView: View {
         Payments.received(allProposals.filter { $0.operatorID == authManager.userID })
     }
 
+    /// Tips received, all of them in Revenue.
+    private var totalTips: Double {
+        Payments.tips(allProposals.filter { $0.operatorID == authManager.userID },
+                      in: DateInterval(start: .distantPast, end: .distantFuture))
+    }
+
     private var totalOutstanding: Double {
         Payments.owed(allProposals.filter { $0.operatorID == authManager.userID })
     }
@@ -116,6 +122,10 @@ struct ClientStatsView: View {
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
 
+            if totalTips > 0 {
+                LabeledContent("Tips", value: Money.text(totalTips))
+                    .font(.subheadline)
+            }
             if totalMinutes > 0 {
                 let hours = Int(totalMinutes) / 60
                 let mins = Int(totalMinutes) % 60

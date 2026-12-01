@@ -47,11 +47,11 @@ struct OneTapServicesTests {
     }
 
     /// The button the route screen draws for the store's current stop.
-    private func button(_ h: Harness, _ store: ActiveRouteStore, skipsText: Bool = false) throws -> OneTapServices.MainButton {
+    private func button(_ h: Harness, _ store: ActiveRouteStore) throws -> OneTapServices.MainButton {
         let stop = try #require(store.currentStop)
         let client = stop.isCustomStop ? nil : h.clients.first { $0.id == stop.clientID }
         return OneTapServices.mainButton(for: stop, client: client, catalog: try allServices(h), operatorID: "op",
-                                         store: store, skipsText: skipsText, in: h.context)
+                                         store: store, in: h.context)
     }
 
     private func records(_ h: Harness) throws -> [ServiceRecord] {
@@ -79,13 +79,12 @@ struct OneTapServicesTests {
         let store = h.makeStore()
         store.start(h.route)
         // No expected services at all.
-        #expect(try button(h, store) == .completeAndText)
-        #expect(try button(h, store, skipsText: true) == .completeStop)
+        #expect(try button(h, store) == .completeStop)
         store.completeShownStop()
         #expect(try button(h, store) == .completeRoute)
-        #expect(OneTapServices.ordinaryTitle(isLastStop: true, skipsText: false) == "Complete Route")
-        #expect(OneTapServices.ordinaryTitle(isLastStop: false, skipsText: true) == "Complete Stop")
-        #expect(OneTapServices.ordinaryTitle(isLastStop: false, skipsText: false) == "Complete · Text Next Client")
+        // No text promised: it's offered after completing, when there's one to text.
+        #expect(OneTapServices.ordinaryTitle(isLastStop: true) == "Complete Route")
+        #expect(OneTapServices.ordinaryTitle(isLastStop: false) == "Complete Stop")
     }
 
     @Test func theLastStopGetsDoneToo() throws {
@@ -148,7 +147,7 @@ struct OneTapServicesTests {
                                       typedPrices: [c.mow.id.uuidString: "55"])
         ServiceLog.saveRecording(recording, notes: "", for: stop, of: h.client, run: try #require(store.runID),
                                  operatorID: "op", startedAt: try #require(store.stopStartedAt), in: h.context)
-        #expect(try button(h, store) == .completeAndText)
+        #expect(try button(h, store) == .completeStop)
         // Handed the services anyway, completing neither adds to nor replaces them.
         store.completeCurrentStop(expecting: stop.id, recordingServices: [c.mow.id.uuidString, c.edge.id.uuidString])
         #expect(stop.completedServiceIDs == [c.mow.id.uuidString])
@@ -169,7 +168,7 @@ struct OneTapServicesTests {
         let store = h.makeStore()
         store.start(h.route)
         let stop = try #require(store.currentStop)
-        #expect(try button(h, store) == .completeAndText)
+        #expect(try button(h, store) == .completeStop)
         store.completeCurrentStop(expecting: stop.id, recordingServices: [c.edge.id.uuidString])
         #expect(stop.completedServiceIDs.isEmpty)
         #expect(try records(h).flatMap(\.lines).map(\.name) == ["Mow"])
@@ -189,7 +188,7 @@ struct OneTapServicesTests {
         let store = h.makeStore()
         store.start(h.route)
         let stop = try #require(store.currentStop)
-        #expect(try button(h, store) == .completeAndText)
+        #expect(try button(h, store) == .completeStop)
         store.completeCurrentStop(expecting: stop.id, recordingServices: [c.mow.id.uuidString])
         #expect(stop.completedServiceIDs.isEmpty)
         let saved = try #require(try record(h, store, stop: stop))
@@ -326,7 +325,7 @@ struct OneTapServicesTests {
         let exit = NotifyAdvance.Completion.exitOffer(leftStop: drawn, clientName: "Client 0",
                                                       main: .done(serviceIDs: ["a", "b"], names: ["A", "B"]))
         #expect(exit.stopID == drawn && exit.serviceIDs == ["a", "b"] && exit.notice != nil)
-        let plain = NotifyAdvance.Completion.exitOffer(leftStop: drawn, clientName: "Client 0", main: .completeAndText)
+        let plain = NotifyAdvance.Completion.exitOffer(leftStop: drawn, clientName: "Client 0", main: .completeStop)
         #expect(plain.stopID == drawn && plain.serviceIDs.isEmpty && plain.notice != nil)
         #expect(NotifyAdvance.Completion.headsUp.stopID == nil && NotifyAdvance.Completion.headsUp.serviceIDs.isEmpty)
         #expect(fromButton.cancelled() == .nothing)
@@ -461,7 +460,7 @@ struct OneTapServicesTests {
                                   typedPrices: [c.mow.id.uuidString: "55"])
         ServiceLog.saveRecording(sheet, notes: "", for: stop, of: h.client, run: try #require(store.runID),
                                  operatorID: "op", startedAt: try #require(store.stopStartedAt), in: h.context)
-        #expect(try button(h, store) == .completeAndText)
+        #expect(try button(h, store) == .completeStop)
         store.completeCurrentStop(expecting: stop.id)
         #expect(store.undoLastCompletion(expecting: stop.id) == .undone)
         #expect(stop.completedServiceIDs == [c.mow.id.uuidString])
@@ -502,7 +501,7 @@ struct OneTapServicesTests {
         let memo = MainButtonMemo()
         func draw(_ version: Int) throws -> OneTapServices.MainButton {
             OneTapServices.mainButton(for: stop, client: h.client, catalog: try allServices(h), operatorID: "op",
-                                      store: store, skipsText: false, in: h.context, memo: memo, dataVersion: version)
+                                      store: store, in: h.context, memo: memo, dataVersion: version)
         }
         let first = try draw(0)
         #expect(first.recordedServiceIDs.count == 2)
@@ -516,7 +515,7 @@ struct OneTapServicesTests {
         h.context.insert(visit)
         _ = try #require(ServiceLog.complete(visit, among: [visit], in: h.context, now: h.clock))
         try h.context.save()
-        #expect(try draw(1) == .completeAndText)
+        #expect(try draw(1) == .completeStop)
         #expect(memo.computed == 2)
         // The stop's own services are part of what it depends on.
         stop.completedServiceIDs = ["x"]
@@ -529,11 +528,10 @@ struct OneTapServicesTests {
     /// The exit offer for the store's current stop, as the route screen
     /// opens it once the phone has left that stop's area.
     /// Built from the card's button, worked out afresh (no memo).
-    private func exitOffer(_ h: Harness, _ store: ActiveRouteStore,
-                           skipsText: Bool = false) throws -> NotifyAdvance.Completion {
+    private func exitOffer(_ h: Harness, _ store: ActiveRouteStore) throws -> NotifyAdvance.Completion {
         let stop = try #require(store.currentStop)
         return NotifyAdvance.Completion.exitOffer(leftStop: stop.id, clientName: stop.clientName,
-                                                  main: try button(h, store, skipsText: skipsText))
+                                                  main: try button(h, store))
     }
 
     /// The sentence for a stop whose button records nothing new.
@@ -555,8 +553,6 @@ struct OneTapServicesTests {
         #expect(offer.serviceIDs == main.recordedServiceIDs)
         #expect(offer.serviceIDs == [c.mow.id.uuidString, c.edge.id.uuidString])
         #expect(offer.notice == OneTapServices.exitOfferNotice(clientName: "Client 0", names: ["Mow", "Edge"]))
-        // Whether the next client skips texts changes nothing recorded.
-        #expect(try exitOffer(h, store, skipsText: true) == offer)
     }
 
     /// Every way the button is the ordinary Complete: the exit offer records
@@ -935,6 +931,7 @@ struct OneTapServicesTests {
         store.start(h.route)
         let stops = h.route.sortedStops
         #expect(CompleteStopAction.siri(in: store, role: UserRole.business).completed)
+        h.clock += CompletionLockout.duration   // Control Center's tap isn't a bounce of Siri's
         #expect(CompleteStopAction.controlCenter(stopID: stops[1].id, in: store, role: UserRole.business) == nil)
         #expect(store.currentStopID == stops[2].id)
         #expect(stops[0].completedServiceIDs.isEmpty && stops[1].completedServiceIDs.isEmpty)
@@ -1016,7 +1013,7 @@ struct OneTapServicesTests {
         try unmeasure(h.client, h)
         let store = h.makeStore()
         store.start(h.route)
-        #expect(try button(h, store) == .completeAndText)
+        #expect(try button(h, store) == .completeStop)
         #expect(!(try button(h, store)).offersCompletingWithout)
     }
 
@@ -1142,14 +1139,14 @@ struct OneTapServicesTests {
         let memo = MainButtonMemo()
         func draw() throws -> OneTapServices.MainButton {
             OneTapServices.mainButton(for: stop, client: h.client, catalog: try allServices(h), operatorID: "op",
-                                      store: store, skipsText: false, in: h.context, memo: memo, dataVersion: 0)
+                                      store: store, in: h.context, memo: memo, dataVersion: 0)
         }
         #expect(try draw().recordedServiceIDs == [c.mow.id.uuidString, c.edge.id.uuidString])
         try unmeasure(h.client, h)
         #expect(try draw().recordedServiceIDs == [c.mow.id.uuidString])
         // A service switched to per square foot changes it too.
         c.mow.unitType = "perSqFt"
-        #expect(try draw() == .completeAndText)
+        #expect(try draw() == .completeStop)
         #expect(memo.computed == 3)
     }
 }

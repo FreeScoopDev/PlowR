@@ -39,6 +39,21 @@ struct NotifyPromptView: View {
     /// (the exit offer: NotifyAdvance.Completion.notice). Wraps onto as
     /// many lines as it needs, so no service's name is cut off.
     var completionNotice: String?
+    /// After Done: the stop just completed, with Undo while its window is
+    /// open (ActiveRouteStore.undoWindow). The route screen's Undo bar sits
+    /// under this sheet; this is the same Undo. It closes the sheet without
+    /// texting. Nil from every other way in.
+    var completedUndo: CompletedUndo?
+
+    /// "Completed <client> · Undo" on the text sheet.
+    struct CompletedUndo {
+        var clientName: String
+        var expiresAt: Date
+        var undo: () -> Void
+    }
+
+    /// Whether the completed line still offers Undo (its window is open).
+    @State private var undoOpen = true
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
@@ -137,6 +152,16 @@ struct NotifyPromptView: View {
                 .padding(.top, 24)
                 .padding(.bottom, 40)
             }
+            .safeAreaInset(edge: .top) {
+                if let completedUndo, undoOpen {
+                    UndoBar(title: "Completed \(completedUndo.clientName)", systemImage: PlowRSymbol.complete.name,
+                            accessibilityLabel: "Undo completing \(completedUndo.clientName)") {
+                        undoOpen = false
+                        completedUndo.undo()
+                        dismiss()
+                    }
+                }
+            }
             .safeAreaInset(edge: .bottom) { actionButtons }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -145,6 +170,16 @@ struct NotifyPromptView: View {
                 }
             }
         }
+        // The completed line's Undo goes when its window ends.
+        .task {
+            guard let completedUndo else { return }
+            let wait = completedUndo.expiresAt.timeIntervalSinceNow
+            if wait > 0 {
+                do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+            }
+            undoOpen = false
+        }
+        .animation(.easeInOut(duration: 0.2), value: undoOpen)
         // Again when a fresh fix arrives: opened as the app comes back, the
         // phone's position comes a moment later (LocationManager.stopTracking).
         .task(id: locationManager.currentLocation != nil) {

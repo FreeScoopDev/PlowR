@@ -79,6 +79,12 @@ struct ClientTimelineView: View {
             if let document = try? modelContext.fetch(FetchDescriptor<Proposal>()).first(where: { $0.id == id }) {
                 NavigationLink { ProposalDetailView(proposal: document) } label: { content }
             } else { content }
+        case .creditApplied(let id?):
+            if let document = try? modelContext.fetch(FetchDescriptor<Proposal>()).first(where: { $0.id == id }) {
+                NavigationLink { ProposalDetailView(proposal: document) } label: { content }
+            } else { content }
+        case .creditGiven, .creditApplied:
+            NavigationLink { ClientCreditView(client: client) } label: { content }
         case .photos:
             NavigationLink { ClientPhotoGalleryView(client: client) } label: { content }
         default:
@@ -102,6 +108,8 @@ struct ClientTimelineView: View {
         case .invoiceSent: "Invoice sent"
         case .invoicePaid: "Invoice paid"
         case .payment: "Payment received"
+        case .creditGiven: "Client credit"
+        case .creditApplied: "Client credit used"
         case .text: ""
         case .photos: "Photos taken"
         }
@@ -120,6 +128,7 @@ struct ClientTimelineView: View {
         case .invoiceSent: "paperplane.fill"
         case .invoicePaid: "dollarsign.circle.fill"
         case .payment: "banknote"
+        case .creditGiven, .creditApplied: "creditcard"
         case .text: "message.fill"
         case .photos: "photo.on.rectangle.angled"
         }
@@ -130,7 +139,7 @@ struct ClientTimelineView: View {
     private func status(_ kind: ClientTimelineKind) -> PlowRColor.Status? {
         switch kind {
         case .job, .invoicePaid, .payment: .done
-        case .upcomingVisit, .quote, .invoiceMade, .text, .photos: nil
+        case .upcomingVisit, .quote, .invoiceMade, .text, .photos, .creditGiven, .creditApplied: nil
         case .missedVisit, .skippedVisit, .invoiceSent: .owed
         case .cancelledVisit: .void
         }

@@ -29,6 +29,15 @@
 		<string>comgooglemaps</string>
 		<string>waze</string>
 		<string>tel</string>
+		<string>weather</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>Scoops.PlowR.weatherRefresh</string>
 	</array>
 </dict>
 </plist>

@@ -21,7 +21,6 @@ struct PropertyScannerView: View {
     @State private var pendingLabel = ""
     @State private var editingZoneIndex: Int? = nil
     @State private var selectedVertexIndex: Int? = nil
-    @State private var isSaving = false
     @State private var zoneColors: [Color] = [.blue, .green, .orange, .purple, .yellow]
 
     struct ZoneDraft: Identifiable {
@@ -111,12 +110,8 @@ struct PropertyScannerView: View {
                 }
                 if addressConfirmed && !isDrawing && editingZoneIndex == nil {
                     ToolbarItem(placement: .confirmationAction) {
-                        if isSaving {
-                            ProgressView().scaleEffect(0.8)
-                        } else {
-                            Button("Save") { saveZones() }
-                                .disabled(zones.isEmpty)
-                        }
+                        Button("Save") { saveZones() }
+                            .disabled(zones.isEmpty)
                     }
                 }
                 if editingZoneIndex != nil {
@@ -434,7 +429,6 @@ struct PropertyScannerView: View {
             actionBar
         }
         .background(.regularMaterial)
-        .disabled(isSaving)     // no zone edits while their slopes are being looked up
     }
 
     private var zoneList: some View {
@@ -586,32 +580,17 @@ struct PropertyScannerView: View {
 
     // MARK: - Save
 
+    /// Saves the zones at once, each with the grade it had, and closes; the
+    /// slopes are looked up afterwards and written onto the saved zones
+    /// (SlopeLookup). A slow lookup used to hold Save, and the zones with it;
+    /// if it fails, the client's page says so.
     private func saveZones() {
-        isSaving = true
-        let drafts = zones
-        Task {
-            // Look up every zone's slope first, then replace the saved zones in
-            // one go. Deleting first meant a slow lookup, or the app closing
-            // during it, could leave the client with no zones at all.
-            let grades = await ElevationService.shared.fetchGrades(for: drafts.map(\.coordinates))
-            for zone in client.sortedZones {
-                modelContext.delete(zone)
-            }
-            for (index, draft) in drafts.enumerated() {
-                let zone = PropertyZone(label: draft.label, rateType: draft.rateType, sortOrder: index)
-                zone.setCoordinates(draft.coordinates)
-                zone.areaSquareFeet = draft.areaSquareFeet
-                // A failed lookup keeps the grade the zone already had.
-                zone.elevationGrade = grades.indices.contains(index) ? grades[index] ?? draft.elevationGrade
-                                                                    : draft.elevationGrade
-                zone.client = client
-                modelContext.insert(zone)
-            }
-            await MainActor.run {
-                isSaving = false
-                dismiss()
-            }
+        let drafts = zones.map {
+            SlopeLookup.Draft(label: $0.label, coordinates: $0.coordinates, areaSquareFeet: $0.areaSquareFeet,
+                              rateType: $0.rateType, elevationGrade: $0.elevationGrade)
         }
+        SlopeLookup.shared.save(drafts, for: client, in: modelContext)
+        dismiss()
     }
 
     /// Which zone is being edited after zone `deleted` is removed from the list:

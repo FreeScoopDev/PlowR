@@ -53,7 +53,7 @@ struct ClientServiceHistoryView: View {
                         Button {
                             showingBillWork = true
                         } label: {
-                            Label("Bill Unbilled Work", systemImage: "tray.and.arrow.up")
+                            Label("Bill Unbilled Work", systemImage: PlowRSymbol.billWork.name)
                         }
                     }
                     Button {
