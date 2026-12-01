@@ -72,6 +72,24 @@ enum FirstRun {
         var taxRate = ""
     }
 
+    /// The setup steps that take answers.
+    enum Part: Hashable, CaseIterable { case business, services, tax }
+
+    /// What Finish saves: the answers, less every part skipped. Skip keeps
+    /// what was typed on screen (Back shows it, and Continue on that step
+    /// takes the skip back), but a step left skipped saves nothing.
+    static func toSave(_ answers: Answers, skipped: Set<Part>) -> Answers {
+        var saved = answers
+        if skipped.contains(.business) {
+            saved.companyName = ""
+            saved.address = ""
+            saved.logoData = nil
+        }
+        if skipped.contains(.services) { saved.categories = [] }
+        if skipped.contains(.tax) { saved.taxRate = "" }
+        return saved
+    }
+
     /// Saves the answers: the business profile (made if there's none),
     /// the chosen standard services, the default tax rate.
     @MainActor

@@ -195,8 +195,9 @@ struct HelpGuideTests {
     @Test(arguments: guidePaths)
     func everyScreenshotIsInDocs(_ path: String) throws {
         let shots = Self.topics(of: try rawGuide(path)).flatMap { $0["shots"] as? [[String: Any]] ?? [] }
-        // At least the 23 the page had when it moved to the JSON; more is fine.
-        #expect(shots.count >= 23)
+        // At least the 23 the page had when it moved to the JSON, less the
+        // role screen's (gone when Client Mode was hidden); more is fine.
+        #expect(shots.count >= 22)
         for shot in shots {
             let file = try #require(shot["file"] as? String)
             #expect(!(shot["alt"] as? String ?? "").isEmpty, "\(file) has no alt text")

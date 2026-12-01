@@ -9,16 +9,34 @@ import UserNotifications
 /// what's free and what PlowR Pro adds. Every step can be skipped except the
 /// alerts step: its Continue always goes on to the system's permission
 /// requests (App Review 5.1.1(iv)), and the answer to those is the user's.
-/// Finish or Skip on the last step saves what was given and opens the app.
+/// Every step after the first has Back, which keeps every answer. Skip
+/// keeps what was typed on screen but saves nothing from that step unless
+/// Continue is tapped on it later (FirstRun.toSave). Not Now on the last
+/// step saves what was given and opens the app.
 struct SetupFlowView: View {
     @Environment(AuthManager.self) private var authManager
     @Environment(\.modelContext) private var modelContext
     let onFinish: () -> Void
 
-    private enum Step: Int, CaseIterable { case business, services, tax, alerts, pro }
+    private enum Step: Int, CaseIterable {
+        case business, services, tax, alerts, pro
+
+        /// The answers this step takes, if any.
+        var part: FirstRun.Part? {
+            switch self {
+            case .business: .business
+            case .services: .services
+            case .tax: .tax
+            case .alerts, .pro: nil
+            }
+        }
+    }
 
     @State private var step: Step = .business
     @State private var answers = FirstRun.Answers()
+    /// Steps skipped: their answers stay on screen but aren't saved
+    /// (FirstRun.toSave). Continue on one takes it out.
+    @State private var skipped: Set<FirstRun.Part> = []
     @State private var logoItem: PhotosPickerItem?
     @State private var logoImage: Image?
     // Made once the view is up: a @State default is built again on every
@@ -228,6 +246,17 @@ struct SetupFlowView: View {
 
     private var buttons: some View {
         VStack(spacing: PlowRLayout.space2) {
+            // Every step after the first, the Pro step too: what was
+            // answered stays as it was.
+            if step != .business {
+                Button { back() } label: {
+                    Label("Back", systemImage: "chevron.left")
+                        .font(.body.weight(.semibold))
+                        .frame(minHeight: PlowRLayout.minTapTarget)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .disabled(asking)
+            }
             if step == .pro {
                 Button { showingPaywall = true } label: {
                     Text(trialLength.map { "Try Pro Free for \($0)" } ?? "See PlowR Pro")
@@ -322,24 +351,32 @@ struct SetupFlowView: View {
 
     // MARK: - Moving on
 
+    /// Continue: this step's answers count again, even if it was skipped
+    /// before.
     private func advance() {
+        if let part = step.part { skipped.remove(part) }
+        moveOn()
+    }
+
+    private func moveOn() {
         guard let next = Step(rawValue: step.rawValue + 1) else { return finish() }
         withAnimation { step = next }
     }
 
-    /// A step skipped leaves its part as it was.
+    private func back() {
+        guard let previous = Step(rawValue: step.rawValue - 1) else { return }
+        withAnimation { step = previous }
+    }
+
+    /// Skip: what was typed stays on screen, but this step's part isn't
+    /// saved unless Continue is tapped on it later (FirstRun.toSave).
     private func skip() {
-        switch step {
-        case .business: answers.companyName = ""; answers.address = ""; answers.logoData = nil
-        case .services: answers.categories = []
-        case .tax: answers.taxRate = ""
-        case .alerts, .pro: break
-        }
-        advance()
+        if let part = step.part { skipped.insert(part) }
+        moveOn()
     }
 
     private func finish() {
-        FirstRun.save(answers, operatorID: authManager.userID, in: modelContext)
+        FirstRun.save(FirstRun.toSave(answers, skipped: skipped), operatorID: authManager.userID, in: modelContext)
         UserDefaults.standard.set(true, forKey: FirstRun.completedKey(authManager.userID))
         onFinish()
     }

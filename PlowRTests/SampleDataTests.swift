@@ -1,0 +1,274 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import PlowR
+
+/// First run, slice 2: no role screen, setup's Skip and Back, and Explore
+/// with Sample Data with its Clear.
+@MainActor
+struct SampleDataTests {
+    private let op = "op"
+    private let now = Date(timeIntervalSince1970: 1_795_000_000)
+
+    /// An in-memory store; the container is returned to keep it alive.
+    private func store() throws -> (ModelContainer, ModelContext) {
+        let container = try ModelContainer(
+            for: Schema(PlowRApp.models),
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        let context = container.mainContext
+        context.autosaveEnabled = false
+        return (container, context)
+    }
+
+    private func defaults() throws -> UserDefaults {
+        let name = "SampleDataTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    private func count<T: PersistentModel>(_ type: T.Type, in context: ModelContext) -> Int {
+        (try? context.fetchCount(FetchDescriptor<T>())) ?? -1
+    }
+
+    /// Every model's count, in `PlowRApp.models` order.
+    private func counts(in context: ModelContext) -> [Int] {
+        PlowRApp.models.map { count($0, in: context) }
+    }
+
+    private func fetch<T: PersistentModel>(_ type: T.Type, in context: ModelContext) throws -> [T] {
+        try context.fetch(FetchDescriptor<T>())
+    }
+
+    // MARK: - Role
+
+    @Test func anEmptyRoleIsABusinessAndClientStaysClient() {
+        let empty = UserRole.resolved("")
+        let client = UserRole.resolved(UserRole.client)
+        let business = UserRole.resolved(UserRole.business)
+        #expect(empty == "operator")
+        #expect(client == "client")
+        #expect(business == "operator")
+        #expect(!UserRole.offersClientMode)
+    }
+
+    // MARK: - Setup's Skip
+
+    @Test func typedThenSkippedSavesNothing() throws {
+        let (container, context) = try store()
+        defer { _ = container }
+        var answers = FirstRun.Answers()
+        answers.companyName = "Hillside Grounds"
+        answers.address = "1 Main St"
+        answers.categories = ["lawn"]
+        answers.taxRate = "7"
+        let skipped: Set<FirstRun.Part> = [.business, .services, .tax]
+        let saved = FirstRun.toSave(answers, skipped: skipped)
+        #expect(saved == FirstRun.Answers())
+        // What was typed is still there for Back.
+        #expect(answers.companyName == "Hillside Grounds")
+
+        FirstRun.save(saved, operatorID: op, in: context)
+        #expect(count(BusinessProfile.self, in: context) == 0)
+        #expect(count(ServiceItem.self, in: context) == 0)
+    }
+
+    @Test func typedSkippedThenBackAndContinueSavesIt() throws {
+        let (container, context) = try store()
+        defer { _ = container }
+        var answers = FirstRun.Answers()
+        answers.companyName = "Hillside Grounds"
+        answers.taxRate = "7"
+        var skipped: Set<FirstRun.Part> = [.business, .tax]
+        skipped.remove(.business)       // Back, then Continue on the business step
+        let saved = FirstRun.toSave(answers, skipped: skipped)
+        #expect(saved.companyName == "Hillside Grounds")
+        #expect(saved.taxRate.isEmpty)  // tax is still skipped
+
+        FirstRun.save(saved, operatorID: op, in: context)
+        let profile = try #require(try fetch(BusinessProfile.self, in: context).first)
+        #expect(profile.companyName == "Hillside Grounds")
+        #expect(profile.defaultTaxRate == 0)
+    }
+
+    // MARK: - Adding
+
+    @Test func sampleDataAddsWhatItSaysEveryClientTagged() throws {
+        let (container, context) = try store()
+        defer { _ = container }
+        let prefs = try defaults()
+        #expect(SampleData.add(operatorID: op, in: context, now: now, defaults: prefs))
+
+        let clients = try fetch(Client.self, in: context)
+        #expect(clients.count == 6)
+        #expect(clients.allSatisfy { SampleData.isSample($0) && $0.operatorID == op })
+        #expect(clients.allSatisfy { $0.phone.contains("555-01") && $0.address.hasSuffix("NH 03743") })
+        let routes = try fetch(PlowRoute.self, in: context)
+        #expect(routes.count == 1)
+        #expect((routes.first?.stops ?? []).count == 5)
+        #expect(prefs.string(forKey: SampleData.routeKey(op)) == routes.first?.id.uuidString)
+
+        let visits = try fetch(ScheduledVisit.self, in: context)
+        let today = visits.filter { Calendar.current.isDate($0.scheduledDate, inSameDayAs: now) }
+        #expect(visits.count == 3)
+        #expect(today.count == 2)
+        let documents = try fetch(Proposal.self, in: context)
+        let statuses = Set(documents.filter(\.isInvoice).map { $0.invoiceStatus(now: now) })
+        #expect(statuses == [.overdue, .sent, .paid, .draft])
+        #expect(documents.filter { !$0.isInvoice }.count == 1)
+        #expect(count(ServiceRecord.self, in: context) == 22)
+        #expect(count(SentText.self, in: context) == 3)
+        // Not a business profile, not services, not settings.
+        #expect(count(BusinessProfile.self, in: context) == 0)
+        #expect(count(ServiceItem.self, in: context) == 0)
+        // With no catalog, every line is "Service visit"; nothing snow-only.
+        let lineNames = Set(try fetch(ProposalLineItem.self, in: context).map(\.serviceName))
+        #expect(lineNames == ["Service visit"])
+        let words = clients.map(\.name) + clients.map(\.address) + routes.map(\.name)
+            + Array(lineNames) + (try fetch(SentText.self, in: context)).map(\.body)
+        let snowy = words.filter { $0.lowercased().contains("plow") || $0.lowercased().contains("snow") }
+        #expect(snowy.isEmpty)
+    }
+
+    @Test func theCatalogNamesTheLines() throws {
+        let (container, context) = try store()
+        defer { _ = container }
+        context.insert(ServiceItem(name: "Lawn Mowing", category: "lawn", unitType: "flat", pricePerUnit: 45,
+                                   operatorID: op, sortOrder: 0))
+        context.insert(ServiceItem(name: "Edging", category: "lawn", unitType: "flat", pricePerUnit: 30,
+                                   operatorID: op, sortOrder: 1))
+        #expect(SampleData.add(operatorID: op, in: context, now: now, defaults: try defaults()))
+        let lineNames = Set(try fetch(ProposalLineItem.self, in: context).map(\.serviceName))
+        #expect(lineNames == ["Lawn Mowing", "Edging"])
+    }
+
+    @Test func sampleDataIsNeverAddedTwice() throws {
+        let (container, context) = try store()
+        defer { _ = container }
+        let prefs = try defaults()
+        #expect(SampleData.add(operatorID: op, in: context, now: now, defaults: prefs))
+        let once = counts(in: context)
+        #expect(!SampleData.add(operatorID: op, in: context, now: now, defaults: prefs))
+        #expect(counts(in: context) == once)
+    }
+
+    @Test func notOfferedOnceARealClientOrRouteExists() throws {
+        #expect(SampleData.isOffered(clientCount: 0, routeCount: 0))
+        #expect(!SampleData.isOffered(clientCount: 1, routeCount: 0))
+        #expect(!SampleData.isOffered(clientCount: 0, routeCount: 1))
+
+        let (container, context) = try store()
+        defer { _ = container }
+        context.insert(Client(name: "Real Person", phone: "", address: "", operatorID: op))
+        try context.save()
+        #expect(!SampleData.add(operatorID: op, in: context, now: now, defaults: try defaults()))
+        #expect(count(Client.self, in: context) == 1)
+        #expect(count(Proposal.self, in: context) == 0)
+    }
+
+    // MARK: - Clearing
+
+    @Test func clearBringsEveryModelBackToItsCountBefore() throws {
+        let (container, context) = try store()
+        defer { _ = container }
+        let prefs = try defaults()
+        let before = counts(in: context)
+        #expect(SampleData.add(operatorID: op, in: context, now: now, defaults: prefs))
+        // Something the user made for a sample client goes with them.
+        let sample = try #require(try fetch(Client.self, in: context).first)
+        context.insert(ScheduledVisit(operatorID: op, clientID: sample.id.uuidString, clientName: sample.name,
+                                      clientAddress: sample.address, scheduledDate: now.addingTimeInterval(86_400 * 9)))
+        try context.save()
+        #expect(counts(in: context) != before)
+
+        #expect(SampleData.clear(operatorID: op, in: context, now: now, defaults: prefs))
+        let after = counts(in: context)
+        #expect(after == before)
+        #expect(prefs.string(forKey: SampleData.routeKey(op)) == nil)
+    }
+
+    @Test func clearLeavesARealClientAndOneWhoseTagWasRemoved() throws {
+        let (container, context) = try store()
+        defer { _ = container }
+        let prefs = try defaults()
+        #expect(SampleData.add(operatorID: op, in: context, now: now, defaults: prefs))
+        let real = Client(name: "Real Person", phone: "", address: "", operatorID: op)
+        context.insert(real)
+        let clients = try fetch(Client.self, in: context)
+        // Dana is on the route and has a visit coming; untagged, she's theirs.
+        let kept = try #require(clients.first { $0.name == "Dana Whitfield" })
+        kept.tags = []
+        try context.save()
+        let keptRecords = ServiceLog.records(ofClient: kept.id.uuidString, in: context).count
+        #expect(keptRecords == 4)
+
+        #expect(SampleData.clear(operatorID: op, in: context, now: now, defaults: prefs))
+        let left = try fetch(Client.self, in: context)
+        #expect(Set(left.map(\.name)) == ["Real Person", "Dana Whitfield"])
+        #expect(ServiceLog.records(ofClient: kept.id.uuidString, in: context).count == keptRecords)
+        // Her stop is still on the route, so the route is hers too.
+        let route = try #require(try fetch(PlowRoute.self, in: context).first)
+        #expect((route.stops ?? []).map(\.clientID) == [kept.id])
+        #expect(SampleData.sampleClients(operatorID: op, in: context).isEmpty)
+    }
+
+    /// On another device (no route ID in its preferences) the route is found
+    /// by its name while only sample clients are on it; a route of the same
+    /// name with a real client's stop is left.
+    @Test func clearFindsTheRouteByNameOnlyWhileItsStopsAreSample() throws {
+        let (container, context) = try store()
+        defer { _ = container }
+        #expect(SampleData.add(operatorID: op, in: context, now: now, defaults: try defaults()))
+        let elsewhere = try defaults()
+        #expect(SampleData.clear(operatorID: op, in: context, now: now, defaults: elsewhere))
+        #expect(count(PlowRoute.self, in: context) == 0)
+
+        #expect(SampleData.add(operatorID: op, in: context, now: now, defaults: try defaults()))
+        let real = Client(name: "Real Person", phone: "", address: "", operatorID: op)
+        context.insert(real)
+        let route = try #require(try fetch(PlowRoute.self, in: context).first)
+        let stop = RouteStop(order: 9, client: real)
+        context.insert(stop)
+        route.stops = (route.stops ?? []) + [stop]
+        try context.save()
+        #expect(SampleData.clear(operatorID: op, in: context, now: now, defaults: try defaults()))
+        let kept = try fetch(PlowRoute.self, in: context)
+        #expect(kept.count == 1)
+        #expect((kept.first?.stops ?? []).map(\.clientID) == [real.id])
+    }
+
+    // MARK: - Reminders
+
+    @Test func sampleInvoicesNeverCountAsOverdueForTheReminder() throws {
+        let (container, context) = try store()
+        defer { _ = container }
+        // Today: the reminder reads each invoice's status as of now.
+        #expect(SampleData.add(operatorID: op, in: context, now: .now, defaults: try defaults()))
+        let documents = try fetch(Proposal.self, in: context)
+        let clients = try fetch(Client.self, in: context)
+        #expect(documents.contains { $0.invoiceStatus == .overdue })
+        #expect(NotificationService.overdueReminderCount(documents, clients: clients) == 0)
+
+        // Once a client's Sample tag is off, their overdue invoice counts.
+        let overdue = try #require(documents.first { $0.invoiceStatus == .overdue })
+        let owner = try #require(clients.first { $0.id.uuidString == overdue.clientID })
+        owner.tags = []
+        #expect(NotificationService.overdueReminderCount(documents, clients: clients) == 1)
+    }
+
+    @Test func sampleClientsGetNoFollowUp() throws {
+        let (container, context) = try store()
+        defer { _ = container }
+        let quoted = Client(name: "Quoted", phone: "", address: "", operatorID: op)
+        quoted.tags = [SampleData.tag]
+        context.insert(quoted)
+        context.insert(Proposal(operatorID: op, client: quoted))
+        quoted.lastMessageSentAt = now.addingTimeInterval(-7 * 86_400)
+        try context.save()
+        #expect(FollowUpReminders.due(operatorID: op, in: context, now: now).isEmpty)
+
+        quoted.tags = []
+        let due = FollowUpReminders.due(operatorID: op, in: context, now: now)
+        #expect(due.map(\.client.name) == ["Quoted"])
+    }
+}

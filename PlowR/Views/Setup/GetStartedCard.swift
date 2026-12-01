@@ -8,6 +8,12 @@ struct GetStartedCard: View {
     let checklist: FirstRun.Checklist
     let addClient: () -> Void
     let newRoute: () -> Void
+    /// As Home's New Invoice: pick a client (or add one), then the builder.
+    let newInvoice: () -> Void
+    /// Explore with sample data, offered only to a business with no
+    /// clients and no routes (SampleData.isOffered).
+    var offersSampleData = false
+    var exploreSampleData: () -> Void = {}
     let hide: () -> Void
     @Binding var alertsUndecided: Bool
     /// Alerts were just allowed: schedule the ones waiting.
@@ -56,11 +62,20 @@ struct GetStartedCard: View {
                 }
                 .buttonStyle(.plain)
                 divider
-                NavigationLink { ProposalListView() } label: {
-                    row("Send your first invoice", detail: "Record the work at a stop, then bill it in Documents.",
+                Button(action: newInvoice) {
+                    row("Send your first invoice", detail: "Pick a client, add the work, and send it.",
                         symbol: PlowRSymbol.document.name, done: checklist.invoiceSent)
                 }
                 .buttonStyle(.plain)
+                if offersSampleData {
+                    divider
+                    Button(action: exploreSampleData) {
+                        row("Explore with sample data",
+                            detail: "6 made-up clients, a route, visits, quotes, invoices and jobs. Clear them any time.",
+                            symbol: "sparkles", done: false)
+                    }
+                    .buttonStyle(.plain)
+                }
                 if alertsUndecided {
                     divider
                     Button {
