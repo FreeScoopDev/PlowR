@@ -26,10 +26,10 @@ struct ClientListView: View {
         ImportClientsTip()
     }
     @State private var gate: ProGate?
-    @State private var clientToDelete: Client?
+    @State private var deleteRequest: ClientDeletion.Request?
     @State private var clientToDeactivate: Client?
-    /// What deleting or deactivating the client above touches, worked out
-    /// when its prompt opens.
+    /// What deactivating the client above touches, worked out when its
+    /// prompt opens.
     @State private var removalFootprint = ClientRemoval.Footprint()
     @State private var statsClient: Client?
     /// Kept between launches (ClientListPrefs).
@@ -352,33 +352,8 @@ struct ClientListView: View {
         .sheet(item: $statsClient) { client in
             ClientVisitSummaryView(client: client)
         }
-        .confirmationDialog(
-            "Delete \(clientToDelete?.name ?? "this client")?",
-            isPresented: Binding(
-                get: { clientToDelete != nil },
-                set: { if !$0 { clientToDelete = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            if let client = clientToDelete {
-                if removalFootprint.hasRecords {
-                    Button("Delete, Keep Records") { delete(client, keepingRecords: true) }
-                    Button("Delete Everything", role: .destructive) { delete(client, keepingRecords: false) }
-                } else {
-                    // Nothing was listed to keep; anything that turns up meanwhile stays.
-                    Button("Delete", role: .destructive) { delete(client, keepingRecords: true) }
-                }
-                if client.isActive {
-                    Button("Mark Inactive Instead") {
-                        ClientRemoval.setActive(false, for: client, in: modelContext)
-                        clientToDelete = nil
-                    }
-                }
-            }
-            Button("Cancel", role: .cancel) { clientToDelete = nil }
-        } message: {
-            Text(ClientRemoval.deleteMessage(for: removalFootprint, isActive: clientToDelete?.isActive ?? false))
-        }
+        // The same dialog as the client's page (ClientDeletion).
+        .clientDeleteDialog($deleteRequest)
         .confirmationDialog(
             "Mark \(clientToDeactivate?.name ?? "this client") Inactive?",
             isPresented: Binding(
@@ -435,7 +410,7 @@ struct ClientListView: View {
     private func clientRow(_ client: Client) -> some View {
         let figures = ClientMoney.figures(for: client.id.uuidString, in: money)
         NavigationLink {
-            EditClientView(client: client)
+            ClientPageView(client: client)
         } label: {
             ClientRowView(
                 client: client,
@@ -495,13 +470,7 @@ extension ClientListView {
     }
 
     private func askToDelete(_ client: Client) {
-        removalFootprint = ClientRemoval.footprint(of: client, in: modelContext)
-        clientToDelete = client
-    }
-
-    private func delete(_ client: Client, keepingRecords: Bool) {
-        ClientRemoval.delete(client, keepingRecords: keepingRecords, in: modelContext)
-        clientToDelete = nil
+        deleteRequest = ClientDeletion.Request(client, in: modelContext)
     }
 
     /// Mark Inactive takes the client off their routes, so it asks first
@@ -620,7 +589,7 @@ struct ClientRowView: View {
                 badge("COMP", status: .neutral)
             }
             if !client.preferredPayment.isEmpty {
-                badge(client.preferredPayment.capitalized, status: .neutral)
+                badge(ClientPageRules.paymentTitle(client.preferredPayment), status: .neutral)
             }
             if client.skipNotificationPrompt {
                 Image(systemName: "bell.slash.fill")

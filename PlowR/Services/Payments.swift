@@ -136,20 +136,31 @@ enum Payments {
         }
     }
 
-    /// How the invoice's client usually pays, as a method's name.
+    /// How the invoice's client usually pays, as a method's name: one of
+    /// the business's current methods (`methods`), or "" (not recorded).
     static func preferredMethod(for invoice: Proposal, in context: ModelContext) -> String {
         let preferred = Clients.of(invoice, in: context)?.preferredPayment ?? ""
-        return method(forPreferred: preferred)
+        let operatorID = invoice.operatorID
+        let own = (try? context.fetch(FetchDescriptor<PaymentMethod>(
+            predicate: #Predicate { $0.operatorID == operatorID }))) ?? []
+        return method(forPreferred: preferred, among: methods(own))
     }
 
-    /// The client's Preferred Payment (Edit Client) as a method's name.
-    static func method(forPreferred preferred: String) -> String {
+    /// The client's Preferred Payment (Edit details) as a method's name: an
+    /// older choice ("cash") named, or a payment method's label as chosen
+    /// when it's still one of `listed` (Paid By's choices). A method since
+    /// deleted or turned off is "" (not recorded), Paid By's default, so
+    /// the picker never starts on a choice it doesn't list.
+    static func method(forPreferred preferred: String, among listed: [String]) -> String {
         switch preferred {
-        case "cash": "Cash"
-        case "check": "Check"
-        case "zelle": "Zelle"
-        case "card": "Card"
-        default: ""
+        case "cash": return "Cash"
+        case "check": return "Check"
+        case "zelle": return "Zelle"
+        case "card": return "Card"
+        default:
+            let trimmed = preferred.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { return "" }
+            return listed.first { $0 == preferred || $0 == trimmed } ?? ""
         }
     }
 
