@@ -123,12 +123,14 @@ final class Subscription {
     /// - not, the App Store couldn't be asked (or says subscribed while the
     ///   device's own entitlements don't show it yet, as a cached answer
     ///   offline might), the last plan was Pro, and StoreKit confirmed Pro
-    ///   less than `offlineHold` ago: Pro (the hold), keeping the last
-    ///   payment issue (`lastPaymentIssue`) so a failing charge keeps its
-    ///   banner offline;
+    ///   less than `offlineHold` ago: Pro (the hold). While the App Store
+    ///   couldn't be asked the last payment issue (`lastPaymentIssue`) is
+    ///   kept, so a failing charge keeps its banner offline; once it says
+    ///   subscribed the issue is over;
     /// - otherwise subscribed before: lapsed; never: free.
-    /// A refund is never held: it is neither `unknown` nor `subscribed`, and
-    /// a refunded purchase isn't a subscription (`everSubscribed`).
+    /// A purchase that was only ever refunded is never held (it isn't a
+    /// subscription, `everSubscribed`). A stale "subscribed" answer can be,
+    /// but never past `offlineHold` from the last real confirmation.
     nonisolated static func plan(for entitlements: Entitlements, last: Access.Plan,
                                  lastPaymentIssue: Bool = false,
                                  confirmedAt: Date?, now: Date) -> Reading {
@@ -141,7 +143,10 @@ final class Subscription {
         let holdable = entitlements.renewal == .unknown || entitlements.renewal == .subscribed
         if holdable, entitlements.everSubscribed, last == .pro,
            let confirmedAt, isHeld(since: confirmedAt, now: now) {
-            return Reading(plan: .pro, paymentIssue: lastPaymentIssue, confirmsPro: false)
+            // Only an unanswered App Store keeps the last payment issue. One that
+            // says "subscribed" has taken the payment, so the banner goes.
+            let issue = entitlements.renewal == .unknown && lastPaymentIssue
+            return Reading(plan: .pro, paymentIssue: issue, confirmsPro: false)
         }
         return Reading(plan: entitlements.everSubscribed ? .lapsed : .free, paymentIssue: false, confirmsPro: false)
     }

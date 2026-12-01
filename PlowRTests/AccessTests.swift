@@ -490,6 +490,17 @@ struct AccessTests {
         #expect(past == Self.reading(.lapsed, issue: false, confirms: false))
     }
 
+    // The payment was fixed and the App Store says subscribed before this
+    // device's own list catches up: Pro is held, the banner is not.
+    @Test func aFixedPaymentDropsTheBannerDuringTheHold() {
+        let confirmed = Self.start
+        let now = confirmed.addingTimeInterval(60)
+        let lagging = Entitlements(active: false, everSubscribed: true, renewal: .subscribed)
+        let reading = Subscription.plan(for: lagging, last: .pro, lastPaymentIssue: true,
+                                        confirmedAt: confirmed, now: now)
+        #expect(reading == Self.reading(.pro, issue: false, confirms: false))
+    }
+
     @Test func billingRetryThenOfflineKeepsTheBanner() async throws {
         let store = try Store()
         store.answer = Entitlements(active: false, everSubscribed: true, renewal: .inBillingRetry)
