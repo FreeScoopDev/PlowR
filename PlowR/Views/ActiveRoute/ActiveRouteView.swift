@@ -1396,8 +1396,8 @@ struct ActiveRouteView: View {
     private func skip(_ stop: RouteStop, preset: String, note: String) {
         guard !store.isBehindCurrentStop(stop.id) else { return }
         cantServicePassedID = stop.id
-        cantServiceResult = store.skipCurrentStop(expecting: stop.id,
-                                                  reason: CantService.reason(preset: preset, note: note))
+        let reason = CantService.reason(preset: preset, note: note)
+        cantServiceResult = store.skipCurrentStop(expecting: stop.id, reason: reason)
         cantServiceDraft = cantServiceResult == .longRunQuestionOpen
             ? CantService.Draft(stopID: stop.id, preset: preset, note: note) : nil
     }
