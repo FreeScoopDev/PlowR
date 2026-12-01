@@ -285,8 +285,10 @@ struct ListsAtScaleTests {
             let snow = ServiceItem(name: "Plowing", category: ServiceCatalog.snowKey, unitType: "flat",
                                    pricePerUnit: 50, operatorID: op, sortOrder: 1)
             h.context.insert(snow)
-            let client = Client(name: "Lead \(op)", phone: "", address: "", operatorID: op)
+            let client = Client(name: "Customer \(op)", phone: "", address: "", operatorID: op)
             h.context.insert(client)
+            // A lead with no work at all: the Pipeline lists them.
+            h.context.insert(Client(name: "Lead \(op)", phone: "", address: "", operatorID: op))
             let route = PlowRoute(name: "Route \(op)", operatorID: op)
             h.context.insert(route)
             let stop = RouteStop(order: 0, client: client)
