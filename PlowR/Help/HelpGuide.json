@@ -426,6 +426,12 @@
           "screens": ["settings"]
         },
         {
+          "id": "payment-problem",
+          "title": "PlowR says there's a payment problem",
+          "summary": "The App Store couldn't charge your PlowR Pro renewal and is still trying. You keep Pro meanwhile. Tap Update Payment (or Settings → PlowR Pro → Manage Subscription) to fix your payment method; the note goes once the App Store has charged it.",
+          "screens": ["settings"]
+        },
+        {
           "id": "client-limit",
           "title": "I hit the 10-client limit",
           "summary": "Clients you mark inactive don't count. Or try PlowR Pro for unlimited clients and routes.",

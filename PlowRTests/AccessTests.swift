@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import StoreKit
 import SwiftData
 import Testing
 @testable import PlowR
@@ -167,11 +168,22 @@ struct AccessTests {
 
     // MARK: The plan from StoreKit
 
+    typealias Entitlements = Subscription.Entitlements
+    static let subscribed = Entitlements(active: true, everSubscribed: true, renewal: .subscribed)
+    static let expired = Entitlements(active: false, everSubscribed: true, renewal: .expired)
+    static let never = Entitlements(active: false, everSubscribed: false, renewal: .none)
+    static let start = Date(timeIntervalSinceReferenceDate: 813_000_000)
+
+    /// The plan from one read, with no hold in play.
+    private func plan(_ entitlements: Entitlements, last: Access.Plan = .free) -> Access.Plan {
+        Subscription.plan(for: entitlements, last: last, confirmedAt: nil, now: Self.start).plan
+    }
+
     @Test func planFromWhatStoreKitSays() {
-        #expect(Subscription.plan(for: .init(active: true, everSubscribed: true)) == .pro)
-        #expect(Subscription.plan(for: .init(active: true, everSubscribed: false)) == .pro)
-        #expect(Subscription.plan(for: .init(active: false, everSubscribed: true)) == .lapsed)
-        #expect(Subscription.plan(for: .init(active: false, everSubscribed: false)) == .free)
+        #expect(plan(.init(active: true, everSubscribed: true, renewal: .subscribed)) == .pro)
+        #expect(plan(.init(active: true, everSubscribed: false, renewal: .subscribed)) == .pro)
+        #expect(plan(.init(active: false, everSubscribed: true, renewal: .expired)) == .lapsed)
+        #expect(plan(.init(active: false, everSubscribed: false, renewal: .none)) == .free)
     }
 
     typealias Purchase = Subscription.Purchase
@@ -179,32 +191,32 @@ struct AccessTests {
 
     @Test func aVerifiedPurchaseIsPro() {
         let bought = Purchase(verified: true, productID: pro, revoked: false)
-        #expect(Subscription.entitlements(current: [bought], history: [bought])
-                == .init(active: true, everSubscribed: true))
+        #expect(Subscription.entitlements(current: [bought], history: [bought], renewal: .subscribed)
+                == Self.subscribed)
     }
 
     @Test func anUnverifiedPurchaseCountsForNothing() {
         let forged = Purchase(verified: false, productID: pro, revoked: false)
-        #expect(Subscription.entitlements(current: [forged], history: [forged])
-                == .init(active: false, everSubscribed: false))
+        #expect(Subscription.entitlements(current: [forged], history: [forged], renewal: .none)
+                == Self.never)
     }
 
     @Test func aRefundedPurchaseCountsForNothing() {
         // As if never bought: the free tier, never read only.
         let refunded = Purchase(verified: true, productID: pro, revoked: true)
-        #expect(Subscription.entitlements(current: [refunded], history: [refunded])
-                == .init(active: false, everSubscribed: false))
+        #expect(Subscription.entitlements(current: [refunded], history: [refunded], renewal: .none)
+                == Self.never)
     }
 
     @Test func anotherProductIsNotPro() {
         let other = Purchase(verified: true, productID: "Scoops.PlowR.other", revoked: false)
-        #expect(Subscription.entitlements(current: [other], history: [other])
-                == .init(active: false, everSubscribed: false))
+        #expect(Subscription.entitlements(current: [other], history: [other], renewal: .none)
+                == Self.never)
     }
 
     @Test func aPurchaseOnlyInTheHistoryIsCancelled() {
         let past = Purchase(verified: true, productID: pro, revoked: false)
-        #expect(Subscription.plan(for: Subscription.entitlements(current: [], history: [past])) == .lapsed)
+        #expect(plan(Subscription.entitlements(current: [], history: [past], renewal: .expired)) == .lapsed)
     }
 
     // MARK: A purchase just made, before StoreKit's lists show it
@@ -250,10 +262,10 @@ struct AccessTests {
         let store = try Store()
         let subscription = store.make()
         await subscription.purchased(bought(expiresIn: 30 * 86_400, from: store.now))
-        store.answer = .init(active: true, everSubscribed: true)
+        store.answer = Self.subscribed
         await subscription.refresh()
         // Then refunded within the five minutes: StoreKit's word stands.
-        store.answer = .init(active: false, everSubscribed: false)
+        store.answer = .init(active: false, everSubscribed: false, renewal: .revoked)
         await subscription.refresh()
         #expect(subscription.plan == .free)
     }
@@ -299,8 +311,8 @@ struct AccessTests {
     final class Store {
         let suite = "AccessTests-\(UUID().uuidString)"
         let defaults: UserDefaults
-        var answer = Subscription.Entitlements(active: false, everSubscribed: false)
-        var now = Date(timeIntervalSinceReferenceDate: 813_000_000)
+        var answer = AccessTests.never
+        var now = AccessTests.start
         var holds = false
         var held: [CheckedContinuation<Subscription.Entitlements, Never>] = []
 
@@ -325,7 +337,7 @@ struct AccessTests {
 
     @Test func keepsThePlanForTheNextLaunch() async throws {
         let store = try Store()
-        store.answer = .init(active: true, everSubscribed: true)
+        store.answer = Self.subscribed
         let first = store.make()
         await first.refresh()
         #expect(first.plan == .pro)
@@ -337,10 +349,10 @@ struct AccessTests {
 
     @Test func runningOutIsReadOnTheNextRefresh() async throws {
         let store = try Store()
-        store.answer = .init(active: true, everSubscribed: true)
+        store.answer = Self.subscribed
         let subscription = store.make()
         await subscription.refresh()
-        store.answer = .init(active: false, everSubscribed: true)
+        store.answer = Self.expired
         await subscription.refresh()
         #expect(subscription.plan == .lapsed)
         #expect(store.defaults.string(forKey: Subscription.planKey) == "lapsed")
@@ -355,10 +367,241 @@ struct AccessTests {
         let newer = Task { await subscription.refresh() }
         while store.held.count < 2 { await Task.yield() }
         // The newer read answers first: subscribed. Then the older: not.
-        store.held[1].resume(returning: .init(active: true, everSubscribed: true))
+        store.held[1].resume(returning: Self.subscribed)
         await newer.value
-        store.held[0].resume(returning: .init(active: false, everSubscribed: false))
+        store.held[0].resume(returning: Self.never)
         await older.value
         #expect(subscription.plan == .pro)
+    }
+
+    // MARK: Billing retry, grace and the offline hold (Joe, 2026-11-30)
+
+    private static func reading(_ plan: Access.Plan, issue: Bool, confirms: Bool) -> Subscription.Reading {
+        Subscription.Reading(plan: plan, paymentIssue: issue, confirmsPro: confirms)
+    }
+
+    @Test func activeIsProAndGraceAsksForPayment() {
+        let now = Self.start
+        let paid = Subscription.plan(for: Self.subscribed, last: .free, confirmedAt: nil, now: now)
+        #expect(paid == Self.reading(.pro, issue: false, confirms: true))
+        let grace = Entitlements(active: true, everSubscribed: true, renewal: .inGracePeriod)
+        let inGrace = Subscription.plan(for: grace, last: .pro, confirmedAt: nil, now: now)
+        #expect(inGrace == Self.reading(.pro, issue: true, confirms: true))
+    }
+
+    @Test func billingRetryAndGraceWithoutEntitlementAreProWithAPaymentIssue() {
+        for renewal in [Subscription.Renewal.inBillingRetry, .inGracePeriod] {
+            let failing = Entitlements(active: false, everSubscribed: true, renewal: renewal)
+            for last in [Access.Plan.pro, .lapsed, .free] {
+                let reading = Subscription.plan(for: failing, last: last, confirmedAt: nil, now: Self.start)
+                #expect(reading == Self.reading(.pro, issue: true, confirms: true))
+            }
+        }
+    }
+
+    @Test func aFailingChargeWithNoSubscriptionIsNotPro() {
+        // A refund leaves no subscription: a status alone never grants Pro.
+        let stray = Entitlements(active: false, everSubscribed: false, renewal: .inBillingRetry)
+        let reading = Subscription.plan(for: stray, last: .pro, confirmedAt: Self.start, now: Self.start)
+        #expect(reading == Self.reading(.free, issue: false, confirms: false))
+    }
+
+    static let offline = Entitlements(active: false, everSubscribed: true, renewal: .unknown)
+
+    @Test func offlineHoldJustInsideThreeDays() {
+        let confirmed = Self.start
+        let now = confirmed.addingTimeInterval(Subscription.offlineHold - 1)
+        let reading = Subscription.plan(for: Self.offline, last: .pro, confirmedAt: confirmed, now: now)
+        #expect(reading == Self.reading(.pro, issue: false, confirms: false))
+        #expect(Subscription.offlineHold == 3 * 86_400)
+    }
+
+    @Test func offlineHoldEndsAtThreeDays() {
+        let confirmed = Self.start
+        let atEnd = Subscription.plan(for: Self.offline, last: .pro, confirmedAt: confirmed,
+                                      now: confirmed.addingTimeInterval(Subscription.offlineHold))
+        #expect(atEnd.plan == .lapsed)
+        let past = Subscription.plan(for: Self.offline, last: .pro, confirmedAt: confirmed,
+                                     now: confirmed.addingTimeInterval(Subscription.offlineHold + 1))
+        #expect(past == Self.reading(.lapsed, issue: false, confirms: false))
+    }
+
+    @Test func noHoldWithoutAConfirmedDate() {
+        let reading = Subscription.plan(for: Self.offline, last: .pro, confirmedAt: nil, now: Self.start)
+        #expect(reading.plan == .lapsed)
+    }
+
+    @Test func noHoldWithTheClockSetBack() {
+        let confirmed = Self.start
+        let reading = Subscription.plan(for: Self.offline, last: .pro, confirmedAt: confirmed,
+                                        now: confirmed.addingTimeInterval(-60))
+        #expect(reading.plan == .lapsed)
+    }
+
+    @Test func aRefundIsNeverHeld() {
+        let confirmed = Self.start
+        let now = confirmed.addingTimeInterval(60)
+        let revoked = Entitlements(active: false, everSubscribed: false, renewal: .revoked)
+        #expect(Subscription.plan(for: revoked, last: .pro, confirmedAt: confirmed, now: now).plan == .free)
+        // Offline, but the device already knows of the refund.
+        let refundedOffline = Entitlements(active: false, everSubscribed: false, renewal: .unknown)
+        #expect(Subscription.plan(for: refundedOffline, last: .pro, confirmedAt: confirmed, now: now).plan == .free)
+    }
+
+    @Test func onlyUnknownIsHeld() {
+        let confirmed = Self.start
+        let now = confirmed.addingTimeInterval(60)
+        for renewal in [Subscription.Renewal.expired, .revoked, .none] {
+            let answer = Entitlements(active: false, everSubscribed: true, renewal: renewal)
+            #expect(Subscription.plan(for: answer, last: .pro, confirmedAt: confirmed, now: now).plan == .lapsed)
+        }
+    }
+
+    @Test func aLastPlanNotProIsNotHeld() {
+        let confirmed = Self.start
+        let now = confirmed.addingTimeInterval(60)
+        let fromLapsed = Subscription.plan(for: Self.offline, last: .lapsed, confirmedAt: confirmed, now: now)
+        #expect(fromLapsed.plan == .lapsed)
+        let neverOffline = Entitlements(active: false, everSubscribed: false, renewal: .unknown)
+        let fromFree = Subscription.plan(for: neverOffline, last: .free, confirmedAt: confirmed, now: now)
+        #expect(fromFree.plan == .free)
+    }
+
+    @Test func storeKitReadsConfirmProAndTheHoldDoesNot() async throws {
+        let store = try Store()
+        store.answer = Self.subscribed
+        let subscription = store.make()
+        await subscription.refresh()
+        let first = store.defaults.object(forKey: Subscription.proConfirmedAtKey) as? Date
+        #expect(first == store.now)
+
+        // Offline a day later: held, and the date stays where StoreKit left it.
+        store.now += 86_400
+        store.answer = Self.offline
+        await subscription.refresh()
+        #expect(subscription.plan == .pro)
+        let held = store.defaults.object(forKey: Subscription.proConfirmedAtKey) as? Date
+        #expect(held == first)
+
+        // Still offline past three days from StoreKit's word: the hold ends.
+        store.now += Subscription.offlineHold
+        await subscription.refresh()
+        #expect(subscription.plan == .lapsed)
+    }
+
+    @Test func billingRetryConfirmsPro() async throws {
+        let store = try Store()
+        store.answer = Entitlements(active: false, everSubscribed: true, renewal: .inBillingRetry)
+        let subscription = store.make()
+        await subscription.refresh()
+        let confirmed = store.defaults.object(forKey: Subscription.proConfirmedAtKey) as? Date
+        #expect(confirmed == store.now)
+    }
+
+    @Test func aPurchaseJustMadeConfirmsPro() async throws {
+        let store = try Store()
+        let subscription = store.make()
+        await subscription.purchased(bought(expiresIn: 30 * 86_400, from: store.now))
+        let confirmed = store.defaults.object(forKey: Subscription.proConfirmedAtKey) as? Date
+        #expect(confirmed == store.now)
+    }
+
+    @Test func theHoldSurvivesARelaunch() async throws {
+        let store = try Store()
+        store.answer = Self.subscribed
+        await store.make().refresh()
+        // Next launch, a day later, with no signal.
+        store.now += 86_400
+        store.answer = Self.offline
+        let relaunched = store.make()
+        await relaunched.refresh()
+        #expect(relaunched.plan == .pro)
+    }
+
+    @Test func thePaymentIssueIsKeptAndCleared() async throws {
+        let store = try Store()
+        store.answer = Entitlements(active: false, everSubscribed: true, renewal: .inBillingRetry)
+        let subscription = store.make()
+        await subscription.refresh()
+        #expect(subscription.plan == .pro)
+        #expect(subscription.paymentIssue)
+        #expect(store.defaults.bool(forKey: Subscription.paymentIssueKey))
+
+        // Next launch, before StoreKit answers: the banner shows at once.
+        store.holds = true
+        let relaunched = store.make()
+        #expect(relaunched.paymentIssue)
+        #expect(relaunched.plan == .pro)
+        store.holds = false
+
+        // The payment is fixed in the App Store: the next read clears it.
+        store.answer = Self.subscribed
+        await subscription.refresh()
+        #expect(!subscription.paymentIssue)
+        #expect(!store.defaults.bool(forKey: Subscription.paymentIssueKey))
+    }
+
+    @Test func billingRetryEndingLapses() async throws {
+        let store = try Store()
+        store.answer = Entitlements(active: false, everSubscribed: true, renewal: .inBillingRetry)
+        let subscription = store.make()
+        await subscription.refresh()
+        store.answer = Self.expired
+        await subscription.refresh()
+        #expect(subscription.plan == .lapsed)
+        #expect(!subscription.paymentIssue)
+    }
+
+    @Test func aLateAnswerDoesNotOverwriteANewerPaymentIssue() async throws {
+        let store = try Store()
+        store.holds = true
+        let subscription = store.make()
+        let older = Task { await subscription.refresh() }
+        while store.held.count < 1 { await Task.yield() }
+        let newer = Task { await subscription.refresh() }
+        while store.held.count < 2 { await Task.yield() }
+        let retrying = Entitlements(active: false, everSubscribed: true, renewal: .inBillingRetry)
+        store.held[1].resume(returning: retrying)
+        await newer.value
+        store.held[0].resume(returning: Self.subscribed)
+        await older.value
+        #expect(subscription.paymentIssue)
+    }
+
+    @Test func needsPaymentFixIsProWithAPaymentIssue() {
+        #expect(Access(plan: .pro, clientCount: 40, paymentIssue: true).needsPaymentFix)
+        #expect(!Access(plan: .pro, clientCount: 40).needsPaymentFix)
+        #expect(!Access(plan: .lapsed, clientCount: 40, paymentIssue: true).needsPaymentFix)
+        #expect(!Access(plan: .free, clientCount: 3, paymentIssue: true).needsPaymentFix)
+        // Pro is Pro: nothing else changes.
+        let fixing = Access(plan: .pro, clientCount: 40, paymentIssue: true)
+        #expect(fixing.tier == .pro)
+        #expect(fixing.canUseProFeatures)
+    }
+
+    @Test func settingsSaysThePaymentProblem() {
+        let fixing = Access(plan: .pro, clientCount: 40, paymentIssue: true)
+        #expect(ProSettingsSection.title(for: fixing) == "Payment problem")
+        #expect(ProSettingsSection.message(for: fixing) == ProStatusBanner.paymentMessage)
+        #expect(ProStatusBanner.paymentMessage.contains("Update your payment method"))
+    }
+
+    @Test func renewalFromTheAppStoresStatuses() {
+        typealias Status = Subscription.Status
+        let pro = Subscription.productID
+        #expect(Subscription.renewal(from: nil) == .unknown)
+        #expect(Subscription.renewal(from: []) == .unknown)
+        let forged = [Status(verified: false, productID: pro, state: .subscribed)]
+        #expect(Subscription.renewal(from: forged) == .unknown)
+        let other = [Status(verified: true, productID: "Scoops.PlowR.other", state: .subscribed)]
+        #expect(Subscription.renewal(from: other) == .unknown)
+        let retry = [Status(verified: true, productID: pro, state: .inBillingRetry)]
+        #expect(Subscription.renewal(from: retry) == .inBillingRetry)
+        let shared = [Status(verified: true, productID: pro, state: .expired),
+                      Status(verified: true, productID: pro, state: .subscribed)]
+        #expect(Subscription.renewal(from: shared) == .subscribed)
+        #expect(Subscription.renewal(.inBillingRetryPeriod) == .inBillingRetry)
+        #expect(Subscription.renewal(.inGracePeriod) == .inGracePeriod)
+        #expect(Subscription.renewal(.revoked) == .revoked)
     }
 }
