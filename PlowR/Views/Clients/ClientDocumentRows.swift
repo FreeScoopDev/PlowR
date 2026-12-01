@@ -92,6 +92,8 @@ private struct ClientDocumentActionsModifier: ViewModifier {
     }
 
     private func shareDocument(_ proposal: Proposal) {
+        // A draft going out is dated today before its PDF is made (InvoiceDates).
+        InvoiceDates.prepareToShare(proposal)
         let methods = allPaymentMethods
             .filter { $0.operatorID == client.operatorID && $0.isActive }
             .sorted { $0.sortOrder < $1.sortOrder }

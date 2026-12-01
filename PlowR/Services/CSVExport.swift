@@ -67,7 +67,7 @@ enum CSVExport {
 
     static func clients(_ clients: [Client], operatorID: String) -> String {
         let rows = clients.filter { $0.operatorID == operatorID }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            .sorted { ClientSearch.byName($0, $1) }
             .map { client -> [Cell] in
                 [.text(client.name), .text(client.phone), .text(client.email), .text(client.address),
                  .plain(client.isActive ? "Active" : "Inactive"), .text(client.tags.joined(separator: "; ")),
@@ -84,13 +84,16 @@ enum CSVExport {
             .sorted { $0.createdAt < $1.createdAt }
             .map { invoice -> [Cell] in
                 [.text(invoice.invoiceNumber), .text(invoice.clientName), .plain(invoice.invoiceStatus.rawValue),
+                 day(InvoiceDates.date(isInvoice: true, invoiceDate: invoice.invoiceDate, sentAt: invoice.invoiceSentAt,
+                                       createdAt: invoice.createdAt)),
                  day(invoice.createdAt), day(invoice.invoiceSentAt), day(invoice.invoiceDueDate), day(invoice.invoicePaidAt),
+                 day(invoice.voidedAt), .text(invoice.voidNote),
                  money(invoice.subtotal), money(invoice.appliedDiscount),
                  .plain(Proposal.percentText(invoice.taxRate)), money(invoice.taxAmount),
                  money(invoice.total), money(invoice.amountPaid), money(invoice.balanceDue), .text(invoice.revisionOf)]
             }
-        return document(header: ["Invoice", "Client", "Status", "Created", "Sent", "Due", "Paid",
-                                 "Subtotal", "Discount", "Tax Rate %", "Tax", "Total", "Amount Paid", "Balance Due",
+        return document(header: ["Invoice", "Client", "Status", "Invoice Date", "Created", "Sent", "Due", "Paid",
+                                 "Voided", "Void Reason", "Subtotal", "Discount", "Tax Rate %", "Tax", "Total", "Amount Paid", "Balance Due",
                                  "Revision Of"],
                         rows: rows)
     }
@@ -240,14 +243,13 @@ enum CSVExport {
     /// Every contract, oldest first: what was agreed, and where it stands.
     static func contracts(_ contracts: [Contract], operatorID: String, catalog: [ServiceItem],
                           now: Date = .now) -> String {
-        let names = Dictionary(catalog.map { ($0.id.uuidString, $0.name) }, uniquingKeysWith: { first, _ in first })
         let rows = contracts.filter { $0.operatorID == operatorID }
             .sorted { $0.startDate < $1.startDate }
             .map { contract -> [Cell] in
                 [.text(contract.name), .text(contract.clientName), .plain(Contracts.status(of: contract, now: now).title),
                  day(contract.startDate), day(contract.endDate), .plain(Contracts.pricing(of: contract).title),
                  money(contract.price), .plain(Contracts.pricing(of: contract) == .season ? "\(contract.installments)" : ""),
-                 .text(contract.serviceIDs.compactMap { names[$0] }.joined(separator: "; ")),
+                 .text(Contracts.serviceNames(of: contract, catalog: catalog).joined(separator: "; ")),
                  .text(ContractSchedule.hasSchedule(contract) ? ContractSchedule.summary(of: contract) : ""),
                  day(contract.signedAt), day(contract.cancelledAt), .text(contract.notes)]
             }

@@ -10,6 +10,9 @@ final class BusinessProfile {
     var email: String = ""
     var tagline: String = ""
     var licenseNumber: String = ""
+    /// The business's tax number, printed as "Tax ID" on its invoices
+    /// (never on proposals). Empty prints nothing.
+    var taxNumber: String = ""
     /// Where the business takes mail: printed on its documents, and beside
     /// "Make check payable to" on an invoice. Free text, one or more lines.
     var address: String = ""

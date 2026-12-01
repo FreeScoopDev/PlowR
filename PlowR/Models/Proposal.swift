@@ -18,6 +18,13 @@ final class Proposal {
     var createdAt: Date = Date()
 
     var invoiceNumber: String = ""
+    /// The invoice's own date, printed as its "Date:" (InvoiceDates). Set
+    /// to the day it's made, then moved to the day it's sent unless the
+    /// business chose it. Nil on invoices from before 2.0, which read as
+    /// their sent day, or the day they were made.
+    var invoiceDate: Date?
+    /// The business chose `invoiceDate` on the Edit screen: sending keeps it.
+    var invoiceDateSetByHand: Bool = false
     var invoiceDueDate: Date?
     var invoiceSentAt: Date?
     var invoicePaidAt: Date?

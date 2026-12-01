@@ -563,7 +563,10 @@ private struct ClientPage: View {
         clientDocuments.filter { !undoCenter.isPendingDeletion($0) }
     }
 
-    private var clientInvoices: [Proposal] { liveDocuments.filter(\.isInvoice) }
+    /// This business's invoices only: the list's and Stats' rule (ClientMoney).
+    private var clientInvoices: [Proposal] {
+        liveDocuments.filter { $0.isInvoice && ClientMoney.counts($0, operatorID: client.operatorID) }
+    }
 
     private var outstandingBalance: Double { Payments.owed(clientInvoices) }
 

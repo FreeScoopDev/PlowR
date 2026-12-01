@@ -553,6 +553,7 @@ enum ServiceLog {
                                 now: Date, in context: ModelContext) -> Proposal {
         let proposal = Proposal(operatorID: operatorID, client: client)
         proposal.invoiceNumber = InvoiceNumbering.next(operatorID: operatorID, in: context)
+        InvoiceDates.dateNew(proposal, now: now)
         let profile = BusinessProfiles.current((try? context.fetch(FetchDescriptor<BusinessProfile>())) ?? [], operatorID: operatorID)
         proposal.invoiceDueDate = InvoiceTerms.dueDate(from: now, profile: profile)
         proposal.disclaimer = profile?.defaultDisclaimer ?? ""
@@ -594,6 +595,7 @@ enum ServiceLog {
         revision.invoiceNumber = InvoiceNumbering.nextRevision(of: original.invoiceNumber,
                                                                operatorID: original.operatorID, in: context)
         revision.revisionOf = original.invoiceNumber
+        InvoiceDates.dateNew(revision, now: now)
         revision.discountAmount = original.discountAmount
         revision.taxRate = original.taxRate
         revision.disclaimer = original.disclaimer

@@ -56,7 +56,7 @@ struct StormCard: View {
     private var reachedWithPhones: [Client] {
         let ids = Set(storm.met.map(\.clientID))
         return clients.filter { ids.contains($0.id.uuidString) && !$0.phone.isEmpty }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            .sorted { ClientSearch.byName($0, $1) }
     }
 
     private var textButton: some View {

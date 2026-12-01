@@ -481,16 +481,29 @@ struct ProposalBuilderView: View {
 
     // MARK: - Build
 
-    private func buildProposalObject() -> Proposal {
-        let proposal = Proposal(operatorID: authManager.userID, client: client)
-        proposal.notes = notes
-        proposal.disclaimer = disclaimer
-        if isInvoiceMode {
-            proposal.invoiceNumber = InvoiceNumbering.next(operatorID: authManager.userID, in: modelContext)
-            proposal.invoiceDueDate = invoiceDueDate
-        } else if validUntilEnabled {
+    /// The document Save makes, before its lines: an invoice gets its
+    /// number, its date (InvoiceDates.dateNew) and due date; a proposal its
+    /// expiry, if any.
+    static func newDocument(operatorID: String, client: Client, isInvoice: Bool, number: () -> String,
+                            dueDate: Date, validUntil: Date?, now: Date = .now) -> Proposal {
+        let proposal = Proposal(operatorID: operatorID, client: client)
+        if isInvoice {
+            proposal.invoiceNumber = number()
+            InvoiceDates.dateNew(proposal, now: now)
+            proposal.invoiceDueDate = dueDate
+        } else if let validUntil {
             proposal.validUntil = validUntil
         }
+        return proposal
+    }
+
+    private func buildProposalObject() -> Proposal {
+        let proposal = Self.newDocument(
+            operatorID: authManager.userID, client: client, isInvoice: isInvoiceMode,
+            number: { InvoiceNumbering.next(operatorID: authManager.userID, in: modelContext) },
+            dueDate: invoiceDueDate, validUntil: validUntilEnabled ? validUntil : nil)
+        proposal.notes = notes
+        proposal.disclaimer = disclaimer
 
         // Priced by the same draft that gives the estimate, so the two agree.
         draft.apply(to: proposal, grouped: grouped)
