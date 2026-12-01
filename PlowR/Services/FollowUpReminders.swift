@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import UserNotifications
 
 /// Reminders to follow up on quotes with no reply (Pipeline.followUpDates):
@@ -20,5 +21,14 @@ enum FollowUpReminders {
             return UNNotificationRequest(identifier: prefix + client.id.uuidString, content: content,
                                          trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false))
         }
+    }
+
+    /// The follow-ups due for `operatorID`'s clients (none when signed
+    /// out). Sample clients (SampleData.isSample) never get one.
+    static func due(operatorID: String, in context: ModelContext, now: Date = .now) -> [(client: Client, date: Date)] {
+        guard !operatorID.isEmpty else { return [] }
+        let clients = ((try? context.fetch(FetchDescriptor<Client>())) ?? []).filter { !SampleData.isSample($0) }
+        let entries = Pipeline.entries(clients, operatorID: operatorID, facts: Pipeline.Facts(in: context), now: now)
+        return Pipeline.followUpDates(entries, now: now)
     }
 }

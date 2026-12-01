@@ -153,6 +153,7 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: PlowRLayout.space4) {
                     header
                     getStarted
+                    SampleDataCard()
                     iCloudBanner
                     ProStatusBanner()
                     if let storm {
@@ -321,7 +322,7 @@ struct DashboardView: View {
     // MARK: - Get Started
 
     private var checklist: FirstRun.Checklist {
-        FirstRun.checklist(profile: profile, clients: myClients.count, routes: myRoutes.count,
+        FirstRun.checklist(profile: profile, clients: myClients, routes: myRoutes,
                            documents: myProposals, alertsUndecided: alertsUndecided)
     }
 
@@ -350,6 +351,11 @@ struct DashboardView: View {
                                $gate.unless(ProGate.createRoute(access, routes: allRoutes, operatorID: authManager.userID)) {
                                    showingCreateRoute = true
                                }
+                           },
+                           newInvoice: { pickingClientFor = .newInvoice },
+                           offersSampleData: SampleData.isOffered(clientCount: myClients.count, routeCount: myRoutes.count, iCloud: iCloud.state, watch: .shared),
+                           exploreSampleData: {
+                               SampleData.add(operatorID: authManager.userID, in: modelContext)
                            },
                            hide: {
                                FirstRun.hideChecklist(operatorID: authManager.userID)
@@ -807,7 +813,7 @@ struct DashboardView: View {
                     let client = allClients.first { $0.id.uuidString == visit.clientID }
                     let rowContent = upcomingVisitRow(visit)
                     if let client {
-                        NavigationLink { EditClientView(client: client) } label: { rowContent }
+                        NavigationLink { ClientPageView(client: client) } label: { rowContent }
                             .buttonStyle(.plain)
                     } else {
                         rowContent

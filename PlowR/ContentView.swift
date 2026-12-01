@@ -40,9 +40,7 @@ struct ContentView: View {
                 // Remove from This Device finishes when PlowR next opens: the
                 // database can't be removed while it's open.
                 RemovedFromDeviceView()
-            } else if userRole.isEmpty {
-                RoleSelectionView()
-            } else if userRole == UserRole.client {
+            } else if UserRole.resolved(userRole) == UserRole.client {
                 ClientHomeView()
             } else {
                 if authManager.isSignedIn {
@@ -78,6 +76,11 @@ struct ContentView: View {
             if let tab = DemoLaunch.tab { selectedTab = tab }
         }
         #endif
+        // No role screen (Client Mode is hidden): no role stored is a
+        // business, saved so everything that reads the role agrees.
+        .onChange(of: userRole, initial: true) { _, role in
+            if role.isEmpty { userRole = UserRole.resolved(role) }
+        }
         // Only the signed-in business's visits go in the calendar.
         .onChange(of: authManager.userID, initial: true) { _, userID in
             calendarSync.operatorID = userID
@@ -201,7 +204,7 @@ struct ContentView: View {
 
     private var route: IncomingLinks.Route? {
         incomingLinks.pending.flatMap {
-            IncomingLinks.route(for: $0, role: userRole, isChecking: authManager.isChecking,
+            IncomingLinks.route(for: $0, role: UserRole.resolved(userRole), isChecking: authManager.isChecking,
                                 isSignedIn: authManager.isSignedIn, removalPending: removalPending)
         }
     }

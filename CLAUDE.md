@@ -252,7 +252,8 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   a route doesn't mark a visit complete. Kept documents and visits carry the
   client's ID and a copy of their name.
 - **PlowR Pro (the subscription) has one rule book: `Access`.** Pro
-  (Apple's free trial, paid, billing grace) is everything; free is 10
+  (Apple's free trial, paid, billing grace, billing retry, or the offline
+  hold) is everything; free is 10
   active clients (leads included; marking one inactive frees a place) and
   one route (the business's oldest); a
   business that cancels keeps the free tier with 10 or fewer clients, and
@@ -284,7 +285,16 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   StoreKit (product `Scoops.PlowR.pro.monthly`), follows
   `Transaction.updates` from `PlowRApp.init`, re-reads when the app comes
   back (an expiry sends no update) and keeps the last plan in standard
-  preferences (`subscriptionPlan`), so Delete Account & Data removes it. A
+  preferences (`subscriptionPlan`, beside `subscriptionProConfirmedAt` and
+  `subscriptionPaymentIssue`), so Delete Account & Data removes them. The
+  plan is one pure function, `Subscription.plan(for:last:confirmedAt:now:)`,
+  over current entitlements and the App Store's renewal state
+  (`Product.SubscriptionInfo.Status`): billing grace and billing retry are
+  Pro with a "Payment problem" banner (`Access.needsPaymentFix`, Joe
+  2026-11-30); when the App Store can't be asked, a business that was Pro
+  stays Pro for `Subscription.offlineHold` (3 days) after StoreKit last
+  confirmed it, so read only never starts in the truck for want of a
+  signal. The hold ends on its own and never follows a refund. A
   refunded purchase counts as never made. A purchase made in the app counts
   for up to five minutes before StoreKit's lists show it
   (`Subscription.purchased`): they reach a just-made purchase a moment

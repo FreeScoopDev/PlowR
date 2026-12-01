@@ -102,4 +102,12 @@ final class NotificationService {
         let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
         return UNNotificationRequest(identifier: "weather_alert", content: content, trigger: trigger)
     }
+
+    /// How many invoices are overdue, except those of a sample client
+    /// (SampleData.isSample): made-up invoices never send a reminder
+    /// (NotificationPlanner.wanted leaves them out the same way).
+    static func overdueReminderCount(_ proposals: [Proposal], clients: [Client]) -> Int {
+        let sample = Set(clients.filter { SampleData.isSample($0) }.map(\.id.uuidString))
+        return proposals.filter { $0.invoiceStatus == .overdue && !sample.contains($0.clientID) }.count
+    }
 }

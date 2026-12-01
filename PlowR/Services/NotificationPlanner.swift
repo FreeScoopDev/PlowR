@@ -154,6 +154,9 @@ enum NotificationPlanner {
         // stop counts only for its own client, so another's never matter.
         let clients = ((try? context.fetch(FetchDescriptor<Client>(
             predicate: #Predicate { $0.operatorID == operatorID }))) ?? []).filter { !$0.isDeleted }
+        // Sample clients (SampleData.isSample) never send a reminder.
+        let sample = Set(clients.filter { SampleData.isSample($0) }.map(\.id.uuidString))
+        let real = clients.filter { !SampleData.isSample($0) }
         let proposals = (try? context.fetch(FetchDescriptor<Proposal>(
             predicate: #Predicate { $0.operatorID == operatorID }))) ?? []
         let records = (try? context.fetch(FetchDescriptor<ServiceRecord>(
@@ -162,9 +165,10 @@ enum NotificationPlanner {
             predicate: #Predicate { $0.operatorID == operatorID }))) ?? []
         let stops = (try? context.fetch(FetchDescriptor<RouteStop>())) ?? []
         let facts = Pipeline.Facts(documents: proposals, records: records, visits: visits, stops: stops)
-        let entries = Pipeline.entries(clients, operatorID: operatorID, facts: facts, now: now)
+        let entries = Pipeline.entries(real, operatorID: operatorID, facts: facts, now: now)
         return requests(followUps: Pipeline.followUpDates(entries, now: now, calendar: calendar),
-                        overdue: overdueMornings(proposals, operatorID: operatorID, now: now, calendar: calendar),
+                        overdue: overdueMornings(proposals.filter { !sample.contains($0.clientID) },
+                                                 operatorID: operatorID, now: now, calendar: calendar),
                         calendar: calendar)
     }
 

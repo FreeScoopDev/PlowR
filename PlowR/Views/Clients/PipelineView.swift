@@ -68,7 +68,7 @@ struct PipelineView: View {
         if !entries.isEmpty {
             Section {
                 ForEach(entries) { entry in
-                    NavigationLink { EditClientView(client: entry.client) } label: { row(entry) }
+                    NavigationLink { ClientPageView(client: entry.client) } label: { row(entry) }
                         .swipeActions {
                             if entry.stage == .lost {
                                 Button("Reopen") { $gate.unless(ProGate.edit(access)) { Pipeline.setLost(false, for: entry.client, in: modelContext) } }
