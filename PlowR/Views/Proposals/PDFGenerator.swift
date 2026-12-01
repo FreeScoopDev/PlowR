@@ -1257,6 +1257,9 @@ struct PDFGenerator {
                 }
                 if low == 0 {
                     guard current.isEmpty else { endPage(); continue }
+                    // Nothing placed yet, on a part of a page: start on the
+                    // next page rather than print over the footer.
+                    if pieces.isEmpty && firstSpace < pageSpace { endPage(); continue }
                     low = 1     // not even a word fits a whole page: it goes anyway
                 }
                 current.append(words[..<low].joined(separator: " "))

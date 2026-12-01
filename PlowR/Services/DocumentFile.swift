@@ -20,12 +20,22 @@ nonisolated enum DocumentFile {
         return name + ".pdf"
     }
 
+    /// The folder, in the temporary folder, that every shared PDF is
+    /// written under (one folder per document inside it). Named once here:
+    /// `AccountEraser` removes it at launch and on Delete Account & Data.
+    static let sharedFolderName = "PlowR Shared Documents"
+
+    /// `sharedFolderName` in `directory`.
+    static func sharedFolder(in directory: URL = FileManager.default.temporaryDirectory) -> URL {
+        directory.appendingPathComponent(sharedFolderName, isDirectory: true)
+    }
+
     /// Where a document's PDF is written to be shared: a folder of the
-    /// document's own (its ID) in the temporary folder, so two documents
+    /// document's own (its ID) in the shared folder, so two documents
     /// with the same name never share one file. Made if it isn't there.
     static func url(name: String, documentID: UUID,
                     in directory: URL = FileManager.default.temporaryDirectory) -> URL {
-        let folder = directory.appendingPathComponent("Documents", isDirectory: true)
+        let folder = sharedFolder(in: directory)
             .appendingPathComponent(documentID.uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder.appendingPathComponent(name, isDirectory: false)

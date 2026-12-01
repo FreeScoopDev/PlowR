@@ -456,6 +456,50 @@ struct AccountEraserTests {
         #expect(AccountEraser.removeSharedFiles(in: folder.appending(path: "gone")) == 0)
     }
 
+    // A shared PDF is written into a folder of its document's own
+    // (DocumentFile), not the top level: launch removes those folders too,
+    // and leaves any other subfolder alone.
+    @Test func sharedDocumentFoldersAreRemovedAtLaunch() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "SharedDocs-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pdf = DocumentFile.url(name: "Invoice INV-0042 – Dana Smith.pdf", documentID: UUID(), in: folder)
+        try Data("%PDF".utf8).write(to: pdf)
+        let other = DocumentFile.url(name: "Proposal – Dana Smith.pdf", documentID: UUID(), in: folder)
+        try Data("%PDF".utf8).write(to: other)
+        let inbox = folder.appending(path: "Inbox")
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        try Data([0]).write(to: inbox.appending(path: "Received.pdf"))
+        let removed = AccountEraser.removeSharedFiles(in: folder)
+        #expect(removed == 1)
+        #expect(!FileManager.default.fileExists(atPath: pdf.path))
+        #expect(!FileManager.default.fileExists(atPath: other.path))
+        #expect(!FileManager.default.fileExists(atPath: DocumentFile.sharedFolder(in: folder).path))
+        let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(left == ["Inbox"])
+        #expect(FileManager.default.fileExists(atPath: inbox.appending(path: "Received.pdf").path))
+    }
+
+    // Both Delete Account & Data paths remove the shared documents' folders,
+    // and leave another subfolder of the temporary folder.
+    @Test(arguments: [false, true])
+    func sharedDocumentFoldersAreErased(removeFromDevice: Bool) throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        let pdf = DocumentFile.url(name: "Invoice INV-0042 – Dana Smith.pdf", documentID: UUID(), in: account.tmp)
+        try Data("%PDF".utf8).write(to: pdf)
+        let inbox = account.tmp.appending(path: "Inbox")
+        try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+        try Data([0]).write(to: inbox.appending(path: "Received.pdf"))
+        let eraser = account.eraser()
+        let failures = removeFromDevice ? eraser.removeFromThisDevice() : eraser.eraseAll()
+        #expect(failures.isEmpty)
+        #expect(!account.exists(pdf))
+        #expect(!account.exists(DocumentFile.sharedFolder(in: account.tmp)))
+        #expect(account.exists(inbox.appending(path: "Received.pdf")))
+        #expect(account.exists(account.tmp.appending(path: "notes.txt")))
+    }
+
     // Both paths drop the Undo offer and its pending delete first, without
     // doing it: Remove from This Device deletes no record, so the visit stays.
     @Test(arguments: [false, true])

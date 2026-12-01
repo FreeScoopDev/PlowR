@@ -197,15 +197,22 @@ struct AccountEraser {
         return folders
     }
 
-    /// Documents and spreadsheets written to share (PDFs, CSVExport's CSVs):
-    /// the top level of `folder` only. No folder means none.
+    /// Documents and spreadsheets written to share: the PDFs and CSVs
+    /// (CSVExport's) at the top level of `folder`, and the folder that
+    /// `DocumentFile` writes each document's PDF under, which goes whole,
+    /// with every document's folder in it. Nothing else in `folder`, and no
+    /// other subfolder, is PlowR's to remove. No folder means none.
     nonisolated static func sharedFiles(in folder: URL, fileManager: FileManager = .default) throws -> [URL] {
-        try files(in: folder, fileManager: fileManager) { ["pdf", "csv"].contains($0.pathExtension.lowercased()) }
+        try files(in: folder, fileManager: fileManager) {
+            ["pdf", "csv"].contains($0.pathExtension.lowercased())
+                || $0.lastPathComponent == DocumentFile.sharedFolderName
+        }
     }
 
     /// Shared documents left from last time: a PDF holds a client's name,
     /// address and money, and nothing else removes it. At launch, when no
-    /// share sheet can still be using one. Returns how many were removed.
+    /// share sheet can still be using one. Returns how many were removed
+    /// (the shared documents' folder counts as one).
     @discardableResult
     nonisolated static func removeSharedFiles(in folder: URL = FileManager.default.temporaryDirectory,
                                               fileManager: FileManager = .default) -> Int {

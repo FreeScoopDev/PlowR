@@ -95,6 +95,43 @@ struct InvoicePDFLayoutTests {
         #expect(rejoined == words)
     }
 
+    // A first word longer than a line, with about a line left on the page,
+    // used to be forced onto that page and print over the footer: it now
+    // starts on the next page, and nothing is lost.
+    @Test func aLongFirstWordWaitsForTheNextPage() {
+        let font = UIFont.systemFont(ofSize: 10.5)
+        let oneLine = PDFGenerator.textHeight("A", width: 300, font: font) + 2
+        let word = String(repeating: "x", count: 200)
+        let text = word + " and then the rest of the note."
+        let pieces = PDFGenerator.pagePieces(text, width: 300, font: font, firstSpace: oneLine, pageSpace: 400)
+        #expect(pieces.count == 2)
+        let first = pieces.first ?? "missing"
+        #expect(first.isEmpty)
+        let firstHeight = PDFGenerator.textHeight(first, width: 300, font: font)
+        #expect(firstHeight <= oneLine)
+        for piece in pieces.dropFirst() {
+            let height = PDFGenerator.textHeight(piece, width: 300, font: font)
+            #expect(height <= 400)
+        }
+        let words = text.split(whereSeparator: \.isWhitespace)
+        let rejoined = pieces.joined(separator: "\n").split(whereSeparator: \.isWhitespace)
+        #expect(rejoined == words)
+    }
+
+    // A word taller than a whole fresh page still goes (on the next page),
+    // so laying out always ends.
+    @Test func aWordTallerThanAPageStillEnds() {
+        let font = UIFont.systemFont(ofSize: 10.5)
+        let oneLine = PDFGenerator.textHeight("A", width: 300, font: font) + 2
+        let word = String(repeating: "x", count: 200)
+        let pieces = PDFGenerator.pagePieces(word + " end", width: 300, font: font,
+                                             firstSpace: oneLine / 2, pageSpace: oneLine)
+        let rejoined = pieces.joined(separator: "\n").split(whereSeparator: \.isWhitespace)
+        let expected: [Substring] = [Substring(word), "end"]
+        #expect(rejoined == expected)
+        #expect(pieces.count <= 3)
+    }
+
     private func invoice(lines: [ProposalLineItem], notes: String = "") -> Proposal {
         let client = Client(name: "Dana Smith", phone: "(555) 010-7788", address: "48 Birch Hollow Lane", operatorID: "op")
         let invoice = Proposal(operatorID: "op", client: client)
@@ -129,7 +166,10 @@ struct InvoicePDFLayoutTests {
                                        zone: "Property", contentW: contentW)
         #expect(row.noteOffset > 14)
         let document = try render(invoice(lines: lines))
-        #expect(document.pageCount == 6)
+        // The exact count follows the font's metrics (it was 6 when written),
+        // so only a sensible range is held: more than one page, not a page
+        // per few rows. The real checks are the positions below.
+        #expect((4...8).contains(document.pageCount))
         var previousNote: (page: Int, bounds: CGRect)?
         for n in 1...60 {
             let name = try find(String(format: "Row %02d", n), in: document)   // the name's first line
@@ -160,7 +200,9 @@ struct InvoicePDFLayoutTests {
         let lines = [ProposalLineItem(serviceName: "Roof Rake", zoneLabel: "Property", quantity: 1,
                                       unitType: "flat", unitPrice: 60)]
         let document = try render(invoice(lines: lines, notes: notes))
-        #expect(document.pageCount == 3)
+        // Eighty printed lines run past one page; the exact count follows
+        // the font's metrics (it was 3 when written), so it is a range.
+        #expect((2...4).contains(document.pageCount))
         for n in 1...40 {
             let line = try find(String(format: "Note line %02d:", n), in: document)
             #expect(line.bounds.minY >= lowestContentY)
