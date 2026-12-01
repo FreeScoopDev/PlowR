@@ -88,6 +88,9 @@ struct StopServiceRecorderView: View {
     /// After a save with photos not added: what to say, then what to do on OK.
     @State private var photoNotice: (message: String, then: () -> Void)?
     @State private var saveFailure: SaveOrAlert.Failure?
+    /// The Invoice row: what Save does about an invoice. None every time the
+    /// sheet opens, so an invoice is never made out of habit.
+    @State private var invoiceChoice = StopRecordingSave.Invoice.none
 
     init(stop: RouteStop, client: Client?, operatorID: String, runID: UUID?, stopStartedAt: Date? = nil,
          runStartedAt: Date? = nil) {
@@ -139,7 +142,7 @@ struct StopServiceRecorderView: View {
         }
     }
 
-    /// Whether the Save menu offers invoices: never once the work is on one,
+    /// Whether the Invoice row shows: never once the work is on one,
     /// never read only, and for a visit only when its work is billable
     /// (`visitWorkBillable`: `ServiceLog.isVisitWorkBillable`, the same fact
     /// the visit sheet goes by). A stop passes nil: its rule is unchanged.
@@ -299,8 +302,15 @@ struct StopServiceRecorderView: View {
                         .lineLimit(3...)
                 }
                 .listRowBackground(PlowRColor.surface)
+
+                if offersInvoiceRow {
+                    invoiceRow
+                }
             }
             .plowRGrouped()
+            // The one main action, full width at the bottom, where a thumb
+            // in a glove finds it: it used to sit in a menu in the nav bar.
+            .safeAreaInset(edge: .bottom) { saveButton }
             .navigationTitle("Record Services")
             .navigationBarTitleDisplayMode(.inline)
             .scrollDismissesKeyboard(.interactively)
@@ -309,41 +319,6 @@ struct StopServiceRecorderView: View {
                     // A visit isn't skipped from here: closing just doesn't save.
                     Button(visit == nil ? "Skip" : "Cancel") {
                         if hasUnsavedWork { showingDiscardConfirm = true } else { dismiss() }
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if invoiceOnSave, let visit, visitWorkBillable {
-                        Button(visit.status == .scheduled ? "Complete & Draft Invoice" : "Draft Invoice") {
-                            save(invoice: .draft)
-                        }
-                        .disabled(client == nil || !hasAnythingToSave
-                                  || !recording.unreadableFields(locked: servicesLocked).isEmpty)
-                    } else {
-                    Menu("Save") {
-                        Button {
-                            save(invoice: .none)
-                        } label: {
-                            Label("Save", systemImage: "checkmark.circle")
-                        }
-                        // Read only (a route that was running when the
-                        // subscription ended): the stop still saves, no invoices.
-                        if Self.offersInvoiceItems(invoicedAs: invoicedAs, canEdit: access.canEdit,
-                                                   visitWorkBillable: visit == nil ? nil : visitWorkBillable) {
-                            Button {
-                                save(invoice: .draft)
-                            } label: {
-                                Label("Save & Draft Invoice", systemImage: "doc.badge.clock")
-                            }
-                            .disabled(invoiceLines.isEmpty)
-                            Button {
-                                save(invoice: .sent)
-                            } label: {
-                                Label("Save & Mark Invoice Sent", systemImage: "paperplane.fill")
-                            }
-                            .disabled(invoiceLines.isEmpty)
-                        }
-                    }
-                    .disabled(client == nil || !hasAnythingToSave || !recording.unreadableFields(locked: servicesLocked).isEmpty)
                     }
                 }
             }
@@ -381,8 +356,72 @@ struct StopServiceRecorderView: View {
                 loadImages(from: items) { afterImages.append($0) }
                 afterPickerItems = []
             }
+            // Nothing priced to bill any more: Save saves, as the menu's
+            // invoice items were disabled then.
+            .onChange(of: invoiceLines.isEmpty) { _, empty in
+                if empty { invoiceChoice = .none }
+            }
         }
         .modifier(VisitEditsNeedPro(applies: visit != nil))
+    }
+
+    // MARK: - Save button and Invoice row
+
+    /// Visit mode's Complete & Invoice or Invoice Work: its one button
+    /// saves and drafts the invoice.
+    private var draftsOnSave: Bool { invoiceOnSave && visit != nil && visitWorkBillable }
+
+    /// The Invoice row, where invoices are offered (`offersInvoiceItems`).
+    /// Read only (a route that was running when the subscription ended):
+    /// the stop still saves, no invoices.
+    private var offersInvoiceRow: Bool {
+        !draftsOnSave && Self.offersInvoiceItems(invoicedAs: invoicedAs, canEdit: access.canEdit,
+                                                  visitWorkBillable: visit == nil ? nil : visitWorkBillable)
+    }
+
+    /// What the bottom button does about an invoice.
+    private var saveChoice: StopRecordingSave.Invoice {
+        if draftsOnSave { return .draft }
+        return offersInvoiceRow && !invoiceLines.isEmpty ? invoiceChoice : .none
+    }
+
+    private var saveTitle: String {
+        if draftsOnSave, let visit {
+            return visit.status == .scheduled ? "Complete & Draft Invoice" : "Draft Invoice"
+        }
+        return saveChoice.saveTitle
+    }
+
+    private var saveButton: some View {
+        Button { save(invoice: saveChoice) } label: {
+            Text(saveTitle)
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plowRAction)
+        .disabled(client == nil || !hasAnythingToSave || !recording.unreadableFields(locked: servicesLocked).isEmpty)
+        .padding(.horizontal)
+        .padding(.vertical, PlowRLayout.space2)
+        .background(.ultraThinMaterial)
+    }
+
+    private var invoiceRow: some View {
+        Section {
+            Picker("Invoice", selection: $invoiceChoice) {
+                ForEach(StopRecordingSave.Invoice.allCases, id: \.self) { choice in
+                    Text(choice.choiceLabel).tag(choice)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(invoiceLines.isEmpty)
+            .accessibilityLabel("Invoice")
+        } header: {
+            SectionTitle("Invoice")
+        } footer: {
+            if invoiceLines.isEmpty {
+                SectionNote("Nothing priced to invoice yet.")
+            }
+        }
+        .listRowBackground(PlowRColor.surface)
     }
 
     // MARK: - Photo Section
@@ -494,8 +533,6 @@ struct StopServiceRecorderView: View {
 
     // MARK: - Save
 
-    private enum InvoiceChoice { case none, draft, sent }
-
     /// What was saved before: the prices typed and the custom items, which
     /// the stop alone doesn't keep, and whether it's invoiced already.
     private func loadRecord() {
@@ -549,68 +586,33 @@ struct StopServiceRecorderView: View {
         keptLines = loaded.keptLines
     }
 
-    private func save(invoice choice: InvoiceChoice) {
+    private func save(invoice choice: StopRecordingSave.Invoice) {
         guard let client else { dismiss(); return }
         if let visit {
             saveVisit(visit, client: client, invoice: choice)
             return
         }
         guard case .stop(let stop) = subject else { return }
-        let recording = recording
-        var attempt = StopRecordingAttempt(stop, of: client, run: runID, startedAt: stopStartedAt,
-                                           runStartedAt: runStartedAt, in: modelContext)
-        let record = ServiceLog.saveRecording(recording, notes: notes, for: stop, of: client, run: runID,
-                                              operatorID: operatorID, startedAt: stopStartedAt,
-                                              runStartedAt: runStartedAt, in: modelContext)
-        attempt.record = record
-
-        let added = insertPhotos(clientID: client.id.uuidString, routeID: stop.route?.id.uuidString ?? "",
-                                 recordID: record.id.uuidString)
-        attempt.photos = added.inserted
-
-        // Billed as its contract says: nothing for work it covers, its price per visit.
-        if choice != .none, ServiceLog.invoice(of: record, in: modelContext) == nil,
-           let proposal = ServiceLog.invoice(record, recording: recording, under: coveringContract(client),
-                                             client: client, operatorID: operatorID, notes: notes, in: modelContext) {
-            attempt.invoice = proposal
-            if choice == .sent {
-                DocumentSent.markSent(proposal, in: modelContext)
-            }
-        }
-        // Saved before it says done: it used to buzz and close with nothing saved.
-        // On a failure what this attempt wrote is taken back (StopRecordingAttempt),
-        // so trying again, or leaving, doesn't keep it.
-        if let failure = SaveOrAlert.save(modelContext, line: Self.notSavedLine,
-                                          undo: { attempt.undo(in: modelContext) }) {
+        // The one stop save, shared with the route card's Camera
+        // (StopRecordingSave): saved before it says done, and on a failure
+        // what it wrote is taken back (StopRecordingAttempt).
+        let outcome = StopRecordingSave.save(recording, notes: notes, photos: sheetPhotos, invoice: choice,
+                                             contract: coveringContract(client), for: stop, of: client, run: runID,
+                                             operatorID: operatorID, startedAt: stopStartedAt,
+                                             runStartedAt: runStartedAt, in: modelContext)
+        if let failure = outcome.failure {
             saveFailure = failure
             return
         }
         Haptics.success()
         PlowRTips.done(RecordServicesTip(), RecordServicesTip.servicesRecorded)
-        closeTellingOfPhotos(added.notAdded) { dismiss() }
+        closeTellingOfPhotos(outcome.photosNotAdded) { dismiss() }
     }
 
-    /// What the save-failed alert says before the system's message.
-    static let notSavedLine = "What you recorded wasn't saved, and the sheet is still open to try again."
-
-    /// The sheet's photos as records of this work. Returns those inserted,
-    /// and how many couldn't be (StopPhoto.make couldn't store them).
-    private func insertPhotos(clientID: String, routeID: String,
-                              recordID: String) -> (inserted: [StopPhoto], notAdded: Int) {
-        var inserted: [StopPhoto] = []
-        var notAdded = 0
-        for (images, isBefore) in [(beforeImages, true), (afterImages, false)] {
-            for captured in images {
-                guard let photo = StopPhoto.make(from: captured, isBefore: isBefore, operatorID: operatorID,
-                                                 clientID: clientID, routeID: routeID, recordID: recordID) else {
-                    notAdded += 1
-                    continue
-                }
-                modelContext.insert(photo)
-                inserted.append(photo)
-            }
-        }
-        return (inserted, notAdded)
+    /// The sheet's photos, before then after.
+    private var sheetPhotos: [StopRecordingSave.Photo] {
+        beforeImages.map { StopRecordingSave.Photo(captured: $0, isBefore: true) }
+            + afterImages.map { StopRecordingSave.Photo(captured: $0, isBefore: false) }
     }
 
     /// Closes, first saying how many photos couldn't be added, if any
@@ -624,16 +626,21 @@ struct StopServiceRecorderView: View {
     /// A visit's save: `ServiceLog.saveVisitRecording` (completing a scheduled
     /// visit as Complete does), its photos, and the invoice asked for, made
     /// by the same `ServiceLog.invoice` a stop's is.
-    private func saveVisit(_ visit: ScheduledVisit, client: Client, invoice choice: InvoiceChoice) {
+    private func saveVisit(_ visit: ScheduledVisit, client: Client, invoice choice: StopRecordingSave.Invoice) {
         let recording = recording
+        var attempt = VisitRecordingAttempt(visit, of: client, in: modelContext)
         let record = ServiceLog.saveVisitRecording(recording, notes: notes, for: visit, client: client,
                                                    operatorID: operatorID, in: modelContext)
-        let added = insertPhotos(clientID: client.id.uuidString, routeID: "", recordID: record.id.uuidString)
+        attempt.record = record
+        let added = StopRecordingSave.insert(sheetPhotos, operatorID: operatorID, clientID: client.id.uuidString,
+                                             routeID: "", recordID: record.id.uuidString, in: modelContext)
+        attempt.photos = added.inserted
         var outcome = VisitSaveOutcome.saved
         if choice != .none, ServiceLog.invoice(of: record, in: modelContext) == nil {
             let contract = coveringContract(client)
             if let proposal = ServiceLog.invoice(record, recording: recording, under: contract, client: client,
                                                  operatorID: operatorID, notes: notes, in: modelContext) {
+                attempt.invoice = proposal
                 if choice == .sent { DocumentSent.markSent(proposal, in: modelContext) }
                 outcome = .invoiced(proposal)
             } else if invoiceOnSave {
@@ -642,10 +649,12 @@ struct StopServiceRecorderView: View {
             }
         }
         // As a stop's: saved before it says done; on a failure the alert, and
-        // the sheet stays open. Its photos are taken back, so trying again
-        // doesn't add them twice.
-        if let failure = SaveOrAlert.save(modelContext, line: Self.notSavedLine,
-                                          undo: { added.inserted.forEach { modelContext.delete($0) } }) {
+        // the sheet stays open. Everything this save did is taken back
+        // (VisitRecordingAttempt): the completion, the series' next visit,
+        // the record, the invoice, the sent mark and the photos, so Try
+        // Again saves what's on screen then.
+        if let failure = SaveOrAlert.save(modelContext, line: StopRecordingSave.notSavedLine,
+                                          undo: { attempt.undo(in: modelContext) }) {
             saveFailure = failure
             return
         }

@@ -20,6 +20,10 @@ struct RouteRecapView: View {
     }
     /// When the run started: which day's visit a stop never completed is.
     var runStartedAt: Date?
+    /// The clients of the stops the run hasn't reached (the current one and
+    /// those after it, `ActiveRouteStore.notDone`): End Route asks first.
+    var notDone: [String] = []
+    @State private var confirmingEnd = false
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -41,8 +45,9 @@ struct RouteRecapView: View {
     @State private var dataVersion = 0
 
     init(route: PlowRoute, stops: [RouteStop], allClients: [Client], onEndRoute: @escaping () -> Void,
-         runID: UUID? = nil, runStartedAt: Date? = nil) {
+         runID: UUID? = nil, runStartedAt: Date? = nil, notDone: [String] = []) {
         self.route = route
+        self.notDone = notDone
         self.stops = stops
         self.allClients = allClients
         self.onEndRoute = onEndRoute
@@ -139,8 +144,8 @@ struct RouteRecapView: View {
 
                 Section {
                     Button {
-                        dismiss()
-                        onEndRoute()
+                        // Stops not reached yet: said, and asked, before ending.
+                        if notDone.isEmpty { endRoute() } else { confirmingEnd = true }
                     } label: {
                         Label("End Route", systemImage: "checkmark.circle.fill")
                             .frame(maxWidth: .infinity)
@@ -185,12 +190,23 @@ struct RouteRecapView: View {
                                                           notRecorded: outcome.notRecorded)
             }
         }
+        .alert(EndRouteCheck.title(notDone: notDone.count), isPresented: $confirmingEnd) {
+            Button("End Route", role: .destructive) { endRoute() }
+            Button("Keep Going", role: .cancel) {}
+        } message: {
+            Text(EndRouteCheck.message(names: notDone))
+        }
         .alert("Not Recorded", isPresented: Binding(get: { shownExpectedNote != nil },
                                                     set: { if !$0 { shownExpectedNote = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(shownExpectedNote ?? "")
         }
+    }
+
+    private func endRoute() {
+        dismiss()
+        onEndRoute()
     }
 
     /// Once the confirmation has closed: an alert can't show over a closing sheet.
@@ -383,5 +399,20 @@ struct RouteRecapView: View {
             }
             .padding(.vertical, 2)
         }
+    }
+}
+
+/// What End Route asks when the run hasn't reached every stop: how many
+/// aren't done, naming up to three of their clients.
+nonisolated enum EndRouteCheck {
+    static func title(notDone count: Int) -> String {
+        "End route with \(count) \(count == 1 ? "stop" : "stops") not done?"
+    }
+
+    static func message(names: [String]) -> String {
+        let shown = Array(names.prefix(3))
+        let more = names.count - shown.count
+        let list = OneTapServices.englishList(more > 0 ? shown + ["\(more) more"] : shown)
+        return "\(list) \(names.count == 1 ? "isn't" : "aren't") done yet."
     }
 }
