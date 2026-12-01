@@ -5,12 +5,22 @@ import SwiftUI
 /// the stop through ActiveRouteStore. Cancel changes nothing.
 struct CantServiceSheet: View {
     let clientName: String
-    /// Skips the stop with this reason (CantService.reason) and moves on.
-    let save: (String) -> Void
+    /// Skips the stop with this reason and note (CantService.reason) and
+    /// moves on.
+    let save: (_ preset: String, _ note: String) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var preset = CantService.presets[0]
-    @State private var note = ""
+    @State private var preset: String
+    @State private var note: String
+
+    /// `draft`: what was picked and typed when the stop couldn't be skipped
+    /// (the long-run question was open), shown again rather than lost.
+    init(clientName: String, draft: CantService.Draft? = nil, save: @escaping (_ preset: String, _ note: String) -> Void) {
+        self.clientName = clientName
+        self.save = save
+        _preset = State(initialValue: draft?.preset ?? CantService.presets[0])
+        _note = State(initialValue: draft?.note ?? "")
+    }
 
     var body: some View {
         NavigationStack {
@@ -45,7 +55,7 @@ struct CantServiceSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save & Move On") {
-                        save(CantService.reason(preset: preset, note: note))
+                        save(preset, note)
                         dismiss()
                     }
                     .fontWeight(.semibold)

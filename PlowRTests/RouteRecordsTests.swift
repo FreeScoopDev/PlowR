@@ -8,6 +8,7 @@ import CoreLocation
 import Foundation
 import SwiftData
 import Testing
+import UIKit
 @testable import PlowR
 
 /// A route recording the right thing and showing it: the night a stop belongs
@@ -204,12 +205,16 @@ struct RouteRecordsTests {
         // The text sheet's Send or Complete Without Text.
         let sent = NotifyAdvance.Completion.button(drawnStop: shown, recording: []).run(store: store)
         #expect(sent == .longRunQuestionOpen)
-        // Below Trigger: nothing kept, the stop is still current after Continue.
+        // Below Trigger: nothing moves on, but the check is kept with its note and photo.
         let below = TriggerChecks.passBelowTrigger(h.route.sortedStops[0], of: h.clients[0], store: store,
-                                                   routeName: "", operatorID: "op", note: "", photos: [],
-                                                   in: h.context, now: h.clock)
+                                                   routeName: "", operatorID: "op", note: "Dusting",
+                                                   photos: [photo(h)], in: h.context, now: h.clock)
         #expect(below == .longRunQuestionOpen)
-        #expect(try h.context.fetch(FetchDescriptor<TriggerCheck>()).isEmpty)
+        let checks = try h.context.fetch(FetchDescriptor<TriggerCheck>())
+        #expect(checks.count == 1)
+        let check = try #require(checks.first)
+        #expect(check.note == "Dusting")
+        #expect(TriggerChecks.photos(of: check, in: h.context).count == 1)
         let stop = h.route.sortedStops[0]
         #expect(store.currentStopIndex == 0)
         #expect(store.currentStopID == shown)
@@ -219,6 +224,39 @@ struct RouteRecordsTests {
         #expect(tonight.status == .scheduled)
         #expect(try h.context.fetch(FetchDescriptor<ServiceRecord>()).isEmpty)
         #expect(store.isLongRunQuestionOpen)
+    }
+
+    private func photo(_ h: Harness) -> CapturedPhoto {
+        CapturedPhoto(image: UIImage(systemName: "circle") ?? UIImage(), capturedAt: h.clock, source: .camera)
+    }
+
+    // Below Trigger saved while it asked, then again after Continue: the one
+    // check is updated (its note, the new photo added), and the stop moves on.
+    @Test func belowTriggerSavedAgainAfterContinueUpdatesTheOneCheck() throws {
+        let h = try Harness()
+        let store = relaunched(after: 13, h)
+        let stop = h.route.sortedStops[0]
+        let first = TriggerChecks.passBelowTrigger(stop, of: h.clients[0], store: store, routeName: "",
+                                                   operatorID: "op", note: "Dusting", photos: [photo(h)],
+                                                   in: h.context, now: h.clock)
+        #expect(first == .longRunQuestionOpen)
+        store.continueLongRun()
+        h.clock += 5 * 60
+        let again = TriggerChecks.passBelowTrigger(stop, of: h.clients[0], store: store, routeName: "",
+                                                   operatorID: "op", note: "Half an inch", photos: [photo(h)],
+                                                   in: h.context, now: h.clock)
+        #expect(again == .movedOn)
+        let checks = try h.context.fetch(FetchDescriptor<TriggerCheck>())
+        #expect(checks.count == 1)
+        let check = try #require(checks.first)
+        #expect(check.note == "Half an inch")
+        #expect(check.checkedAt == h.clock)
+        #expect(TriggerChecks.photos(of: check, in: h.context).count == 2)
+        let photos = try h.context.fetch(FetchDescriptor<StopPhoto>())
+        #expect(photos.count == 2)
+        #expect(store.currentStopIndex == 1)
+        #expect(stop.actualMinutes == 0)
+        #expect(h.clients[0].totalVisits == 0)
     }
 
     // After Continue the same sheet completes the stop, timed from Continue.

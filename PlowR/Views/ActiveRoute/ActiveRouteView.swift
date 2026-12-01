@@ -61,6 +61,9 @@ struct ActiveRouteView: View {
     @State private var cantServiceResult: ActiveRouteStore.CompletionResult?
     /// The stop Can't Service moved past, for the heads-up offered after it.
     @State private var cantServicePassedID: UUID?
+    /// What Can't Service had picked and typed when the long-run question
+    /// kept it from skipping the stop: shown again when it reopens there.
+    @State private var cantServiceDraft: CantService.Draft?
     @State private var showingMassMessage = false
     @State private var showingFirstStopPrompt = false
     /// Siri's "Notify next client": a text to this stop's client, completing
@@ -519,11 +522,18 @@ struct ActiveRouteView: View {
         }
         .proGateSheet($gate)
         .sheet(item: $belowTriggerStop, onDismiss: belowTriggerDismissed) { stop in
+            // A check already kept here this run (saved while the long-run
+            // question was open) is shown to edit; saving updates it.
+            let kept = TriggerChecks.existingCheckAtStop(stop.id, run: store.runID, in: modelContext)
             BelowTriggerSheet(clientName: stop.clientName, triggerLabel: belowTrigger(for: stop)?.label ?? "",
+                              keptNote: kept?.note ?? "",
+                              keptPhotoCount: kept.map { TriggerChecks.photos(of: $0, in: modelContext).count } ?? 0,
                               save: { passBelowTrigger(stop, note: $0, photos: $1) })
         }
         .sheet(item: $cantServiceStop, onDismiss: cantServiceDismissed) { stop in
-            CantServiceSheet(clientName: stop.clientName, save: { skip(stop, reason: $0) })
+            CantServiceSheet(clientName: stop.clientName,
+                             draft: cantServiceDraft?.stopID == stop.id ? cantServiceDraft : nil,
+                             save: { skip(stop, preset: $0, note: $1) })
         }
         .alert("Route Changed", isPresented: $showingBelowTriggerChangedAlert) {
             Button("OK", role: .cancel) {}
@@ -1260,7 +1270,9 @@ struct ActiveRouteView: View {
         guard ExitPrompt.shouldOffer(exitStopID: exit.stopID, exitedAt: exit.time,
                                      currentStopID: left?.id, site: store.site,
                                      hasNextStop: nextStop != nil, canText: canText,
-                                     isPresentingSomething: isPresentingSomething, now: Date()),
+                                     // The long-run question drops the offer, as another sheet does.
+                                     isPresentingSomething: isPresentingSomething || store.isLongRunQuestionOpen,
+                                     now: Date()),
               let left else { return }
         openNotifyPrompt(.exitOffer(leftStop: left.id, clientName: left.clientName,
                                     main: mainButton(for: left, memoized: false)))
@@ -1379,10 +1391,15 @@ struct ActiveRouteView: View {
     /// Can't Service, saved: the store skips the stop the sheet opened for,
     /// if it's still the current one. A stop already behind (a double tap,
     /// Siri) changes nothing. What follows waits for the sheet to close.
-    private func skip(_ stop: RouteStop, reason: String) {
+    /// Refused while the long-run question is open, the reason and note are
+    /// kept for the sheet to show again.
+    private func skip(_ stop: RouteStop, preset: String, note: String) {
         guard !store.isBehindCurrentStop(stop.id) else { return }
         cantServicePassedID = stop.id
-        cantServiceResult = store.skipCurrentStop(expecting: stop.id, reason: reason)
+        cantServiceResult = store.skipCurrentStop(expecting: stop.id,
+                                                  reason: CantService.reason(preset: preset, note: note))
+        cantServiceDraft = cantServiceResult == .longRunQuestionOpen
+            ? CantService.Draft(stopID: stop.id, preset: preset, note: note) : nil
     }
 
     private func cantServiceDismissed() {
@@ -1400,7 +1417,8 @@ struct ActiveRouteView: View {
             hapticSuccess()
             showingRouteRecap = true
         case .stopChanged: showingRouteChangedAlert = true
-        // Nothing was skipped: the long-run question shows now the sheet has closed.
+        // Nothing was skipped: the long-run question shows now the sheet has
+        // closed. The reason is kept (cantServiceDraft) for the sheet reopened.
         case .noActiveRoute, .allStopsAlreadyDone, .longRunQuestionOpen, nil: break
         }
     }
@@ -1433,7 +1451,9 @@ struct ActiveRouteView: View {
             hapticSuccess()
             showingRouteRecap = true
         case .routeChanged: showingBelowTriggerChangedAlert = true
-        // Nothing kept: the long-run question shows now the sheet has closed.
+        // The check is kept but nothing moved on: the long-run question shows
+        // now the sheet has closed. Below Trigger reopened after Continue
+        // shows the check and updates it.
         case .alreadyPast, .longRunQuestionOpen, nil: break
         }
     }
