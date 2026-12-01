@@ -12,7 +12,8 @@ private struct AccessProvider: ViewModifier {
 
     func body(content: Content) -> some View {
         content.environment(\.access, Access(plan: subscription.plan, clients: allClients,
-                                              operatorID: authManager.userID))
+                                              operatorID: authManager.userID,
+                                              paymentIssue: subscription.paymentIssue))
     }
 }
 
