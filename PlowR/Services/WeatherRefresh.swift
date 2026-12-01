@@ -75,13 +75,17 @@ final class WeatherRefresh {
 
     /// Signing out (AuthManager.signOut): the business kept for the
     /// background refresh, its address's pin and its service area go, and
-    /// no background refresh is left asked for.
+    /// no background refresh or storm alert is left waiting.
     static func signedOut(defaults: UserDefaults = .standard, store: WeatherStore? = nil,
                           cancelsTask: Bool = !PlowRApp.isRunningUnderTests) {
         defaults.removeObject(forKey: ownerKey)
         defaults.removeObject(forKey: ServiceArea.addressPinKey)
         (store ?? .shared).forgetServiceArea()
-        if cancelsTask { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: taskIdentifier) }
+        if cancelsTask {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: taskIdentifier)
+            // A storm alert already scheduled was this business's: it goes too.
+            SystemWeatherAlerts().replaceWeatherAlert(with: nil)
+        }
     }
 
     /// The background refresh asked for on leaving the app.
