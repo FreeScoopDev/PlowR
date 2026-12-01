@@ -56,6 +56,8 @@ struct DashboardView: View {
     @State private var pickingClientFor: ClientShortcut?
     /// The client picked, and what for: Log Work or the invoice builder.
     @State private var clientShortcut: ClientShortcut.Target?
+    /// All work not billed yet (Needs You), nil until worked out (.unbilledWorkSummary).
+    @State private var unbilledWork: WorkBilling.Summary?
 
     // MARK: - Derived Data
 
@@ -138,6 +140,7 @@ struct DashboardView: View {
         let items = DashboardToday.attention(
             overdue: (overdue.count, Payments.balance(of: overdue)),
             paymentsDue: (due.count, ContractInstallments.amountDue(due, defaultTaxRate: profile?.defaultTaxRate)),
+            unbilled: unbilledWork,
             readyToSend: (drafts.count, Payments.balance(of: drafts)),
             followUps: pipeline.filter(\.needsFollowUp).count,
             billedTwice: billedTwice.count,
@@ -214,6 +217,7 @@ struct DashboardView: View {
         }
         .onChange(of: access.plan, initial: true) { _, plan in ProStatusBanner.reopenOnSubscribe(plan) }
         .onChange(of: scenePhase) { _, phase in if phase == .active { now = .now } }
+        .unbilledWorkSummary($unbilledWork)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
             now = .now
         }
@@ -669,6 +673,8 @@ struct DashboardView: View {
             }
             .padding(.horizontal, PlowRLayout.space4)
             .padding(.vertical, PlowRLayout.space2)
+        case .unbilledWork:
+            UnbilledWorkRow { attentionContent(item, symbol: PlowRSymbol.billWork.name, status: .owed, detail: item.detail) }
         case .readyToSend:
             NavigationLink { ProposalListView(initialFilter: .draft) } label: {
                 attentionContent(item, symbol: PlowRSymbol.document.name, status: nil)

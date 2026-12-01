@@ -72,7 +72,7 @@ struct BillWorkView: View {
     @ViewBuilder private var editor: some View {
         let works = works ?? []
         let chosen = works.filter { !leftOut.contains($0.id) }
-        let total = InvoiceLines.roundedToCent(chosen.reduce(0) { $0 + $1.total })
+        let total = WorkBilling.total(of: chosen)
         NavigationStack {
             List {
                 Section {

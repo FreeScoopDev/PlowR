@@ -339,6 +339,8 @@ nonisolated enum PlowRSymbol: String, CaseIterable {
     case salesTax = "percent"
     /// Home's Search: clients, documents, routes and jobs at once.
     case search = "magnifyingglass"
+    /// Bill Unbilled Work: work done, not billed yet.
+    case billWork = "tray.and.arrow.up"
 
     /// The name, for `Image(systemName:)` and `Label(_:systemImage:)`.
     var name: String { rawValue }
