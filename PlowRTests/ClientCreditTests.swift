@@ -360,6 +360,7 @@ struct ClientCreditTests {
         #expect(center.undo() == .undone)
         #expect(bill.creditApplied == 25)
 
+        give(10)                                             // 15 + 10 left: enough to pay it off
         #expect(center.applyCredit(25, to: bill, now: now))
         #expect(bill.invoicePaidAt != nil)
         #expect(center.undo() == .undone)
