@@ -46,6 +46,12 @@ struct ClientListView: View {
     @State private var filterOption: ClientFilterOption = .all
     @State private var activeTagFilter: String? = nil
     @State private var searchText = ""
+    /// A client a tapped follow-up reminder opens (IncomingDestinations).
+    @Binding var clientToOpen: Client?
+
+    init(clientToOpen: Binding<Client?> = .constant(nil)) {
+        _clientToOpen = clientToOpen
+    }
 
     private var availableTags: [String] {
         let mine = allClients.filter { $0.operatorID == authManager.userID }
@@ -319,6 +325,7 @@ struct ClientListView: View {
                 .accessibilityValue(isFiltered ? "On" : "Off")
             }
         }
+        .navigationDestination(item: $clientToOpen) { EditClientView(client: $0) }
         .sheet(isPresented: $showingAddClient) {
             AddClientView()
         }

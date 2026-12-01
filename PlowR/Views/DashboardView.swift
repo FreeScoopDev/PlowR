@@ -110,8 +110,6 @@ struct DashboardView: View {
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    private var overdueCount: Int { myProposals.filter { $0.invoiceStatus == .overdue }.count }
-
     // MARK: - Today, first (Joe, 2026-10-11)
 
     /// Can the plan start `route` (Access: free runs only the oldest).
@@ -257,7 +255,6 @@ struct DashboardView: View {
             // with why: the alert used to appear the moment Home did.
             alertsUndecided = await UNUserNotificationCenter.current().notificationSettings()
                 .authorizationStatus == .notDetermined
-            NotificationService.shared.scheduleOverdueReminder(count: overdueCount)
             await fetchDashboardWeather()
         }
     }
@@ -360,7 +357,7 @@ struct DashboardView: View {
                            },
                            alertsUndecided: $alertsUndecided,
                            alertsAllowed: {
-                               NotificationService.shared.scheduleOverdueReminder(count: overdueCount)
+                               AppNotifications.shared.rebuild(for: authManager)
                                NotificationService.shared.scheduleWeatherAlert(for: forecastDays, storm: storm)
                            })
         }

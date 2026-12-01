@@ -102,26 +102,4 @@ final class NotificationService {
         let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
         return UNNotificationRequest(identifier: "weather_alert", content: content, trigger: trigger)
     }
-
-    /// Schedule or cancel a repeating daily 9 AM overdue invoice reminder.
-    func scheduleOverdueReminder(count: Int) {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: ["overdue_invoices"])
-        if let request = Self.overdueReminderRequest(count: count) { center.add(request) }
-    }
-
-    /// The daily 9 AM reminder for `count` overdue invoices, or nil when none
-    /// are overdue: then the old reminder is only cancelled, never replaced.
-    static func overdueReminderRequest(count: Int) -> UNNotificationRequest? {
-        guard count > 0 else { return nil }
-        let content = UNMutableNotificationContent()
-        content.title = "Overdue Invoices"
-        content.body = overdueBody(count: count)
-        content.sound = .default
-        var components = DateComponents()
-        components.hour = 9
-        components.minute = 0
-        let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
-        return UNNotificationRequest(identifier: "overdue_invoices", content: content, trigger: trigger)
-    }
 }

@@ -10,6 +10,11 @@ struct ContentView: View {
     @AppStorage(DeviceSync.removeKey) private var removalPending = false
     @State private var incomingLinks = IncomingLinks.shared
     @State private var leadWindow = LeadRequestWindow.shared
+    @Environment(ActiveRouteStore.self) private var activeRoute
+    /// A tapped notification or a visit link, kept until it can open.
+    @State private var destinations = IncomingDestinations.shared
+    /// What a tapped notification or visit link was for, gone: said once.
+    @State private var destinationMissing: IncomingDestinations.Missing?
     /// The sign-in alert was seen: the link waits quietly for the sign-in.
     @State private var signInAcknowledged = false
     @Query private var profiles: [BusinessProfile]
@@ -91,6 +96,9 @@ struct ContentView: View {
         // opens in a window of its own over whatever is on screen
         // (LeadRequestWindow); where no business can take it, an alert says so.
         .onChange(of: route, initial: true) { showLeadWindow() }
+        // A tapped notification or visit link opens once it can: signed in,
+        // with the tabs up and no route running (IncomingDestinations).
+        .onChange(of: destinationKey, initial: true) { openDestination() }
         // A request that came in while another was open opens once it closes.
         .onChange(of: leadWindow.isShowing) { showLeadWindow() }
         .alert(rootAlert?.title ?? "", isPresented: Binding(get: { rootAlert != nil },
@@ -101,15 +109,80 @@ struct ContentView: View {
         }
     }
 
-    /// A link that opened the app: the route in progress, or Add to PlowR
-    /// (kept until it can be acted on).
+    /// A link that opened the app: the route in progress, a visit (kept
+    /// until it can be opened), or Add to PlowR (kept until it can be acted on).
     private func open(_ url: URL) {
-        if PlowRLink(url) == .activeRoute {
+        switch PlowRLink(url) {
+        case .activeRoute:
             selectedTab = 2
-        } else if RequestLink.isLeadLink(url) {
-            incomingLinks.pending = url
-            signInAcknowledged = false
+        case .visit(let id):
+            destinations.receive(.visit(id))
+        case nil:
+            if RequestLink.isLeadLink(url) {
+                incomingLinks.pending = url
+                signInAcknowledged = false
+            }
         }
+    }
+
+    /// The tabs are what's on screen (not setup, sign-in or another role).
+    private var showsTabs: Bool {
+        !removalPending && userRole == UserRole.business && authManager.isSignedIn && !needsSetup
+    }
+
+    /// Everything a destination's decision depends on.
+    private struct DestinationKey: Equatable {
+        let pending: UUID?
+        let role: String
+        let isChecking: Bool
+        let isSignedIn: Bool
+        let removalPending: Bool
+        let showsTabs: Bool
+        let routeActive: Bool
+    }
+
+    private var destinationKey: DestinationKey {
+        DestinationKey(pending: destinations.pending?.id, role: userRole, isChecking: authManager.isChecking,
+                       isSignedIn: authManager.isSignedIn, removalPending: removalPending, showsTabs: showsTabs,
+                       routeActive: activeRoute.isActive)
+    }
+
+    /// Opens the destination waiting, or says it's gone, once it can
+    /// (IncomingDestinations.decide).
+    private func openDestination() {
+        guard let pending = destinations.pending else { return }
+        let operatorID = authManager.userID
+        let context = modelContext
+        let decision = IncomingDestinations.decide(
+            pending, now: .now, role: userRole, isChecking: authManager.isChecking,
+            isSignedIn: authManager.isSignedIn, removalPending: removalPending, showsTabs: showsTabs,
+            routeActive: activeRoute.isActive) { destination in
+                switch destination {
+                case .client(let id): IncomingDestinations.client(id, operatorID: operatorID, in: context) != nil
+                case .visit(let id): IncomingDestinations.visit(id, operatorID: operatorID, in: context) != nil
+                case .overdueInvoices, .home: true
+                }
+            }
+        switch decision {
+        case .wait:
+            return
+        case .drop:
+            break
+        case .missing(let missing):
+            if missing == .client { selectedTab = 1 }
+            destinationMissing = missing
+        case .open(.home):
+            selectedTab = 0
+        case .open(.overdueInvoices):
+            selectedTab = 3
+            destinations.showOverdue = true
+        case .open(.client(let id)):
+            selectedTab = 1
+            destinations.clientToOpen = IncomingDestinations.client(id, operatorID: operatorID, in: context)
+        case .open(.visit(let id)):
+            destinations.visitToOpen = IncomingDestinations.visit(id, operatorID: operatorID, in: context)
+        }
+        destinations.pending = nil
     }
 
     /// The New Lead screen, or why a link can't be read, when one is due.
@@ -125,8 +198,14 @@ struct ContentView: View {
         }
     }
 
-    /// What the root says about a request it can't open here.
+    /// What the root says: about a request it can't open here, or a
+    /// notification's or visit link's client or visit that's gone.
     private var rootAlert: (title: String, message: String)? {
+        leadAlert ?? destinationMissing.map { ($0.title, $0.message) }
+    }
+
+    /// What the root says about a request it can't open here.
+    private var leadAlert: (title: String, message: String)? {
         switch route {
         case .signIn where !signInAcknowledged:
             ("Sign In to Add This Request", "This request is for your business's PlowR. Sign in, and it opens.")
@@ -142,6 +221,10 @@ struct ContentView: View {
     /// OK on the root's alert: the link goes, except one waiting for a
     /// sign-in, which opens once signed in.
     private func dismissRootAlert() {
+        guard leadAlert != nil else {
+            destinationMissing = nil
+            return
+        }
         switch route {
         case .signIn: signInAcknowledged = true
         case .notBusiness, .unavailable: incomingLinks.pending = nil

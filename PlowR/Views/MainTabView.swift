@@ -8,6 +8,9 @@ struct MainTabView: View {
     @Binding var selectedTab: Int
     /// Home's "+ N more" asks the Schedule to show today.
     @State private var scheduleTodayRequests = 0
+    /// A tapped notification's or visit link's client, visit or overdue
+    /// invoices, to open (ContentView decides when).
+    @State private var destinations = IncomingDestinations.shared
 
     private var documentsBadge: Int {
         DocumentsBadge.count(allProposals, operatorID: authManager.userID)
@@ -27,7 +30,7 @@ struct MainTabView: View {
                 .tabItem { Label("Home", systemImage: PlowRSymbol.home.name) }
                 .tag(0)
 
-            NavigationStack { ClientListView() }
+            NavigationStack { ClientListView(clientToOpen: $destinations.clientToOpen) }
                 .undoToast()
                 .tabItem { Label("Clients", systemImage: PlowRSymbol.client.name) }
                 .tag(1)
@@ -37,7 +40,7 @@ struct MainTabView: View {
                 .tabItem { Label("Routes", systemImage: PlowRSymbol.route.name) }
                 .tag(2)
 
-            NavigationStack { ProposalListView() }
+            NavigationStack { ProposalListView(showOverdue: $destinations.showOverdue) }
                 .undoToast()
                 .tabItem { Label("Documents", systemImage: PlowRSymbol.document.name) }
                 .badge(documentsBadge > 0 ? documentsBadge : 0)
@@ -56,6 +59,8 @@ struct MainTabView: View {
                 ActiveRouteView(route: route)
             }
         }
+        // A visit a calendar link opened (IncomingDestinations).
+        .sheet(item: $destinations.visitToOpen) { VisitSheet(visit: $0) }
         // What access says, for the tips' rules; inside providesAccess.
         .feedsTips()
         // PlowR Pro: what this business may do, for every screen below.

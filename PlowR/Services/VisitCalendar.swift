@@ -126,13 +126,14 @@ enum VisitCalendar {
         return spans
     }()
 
+    /// The event's link to its visit: the one the app opens (PlowRLink).
     static func link(for visitID: UUID) -> URL? {
-        URL(string: "plowr://visit/\(visitID.uuidString)")
+        PlowRLink.visit(visitID).url
     }
 
     static func visitID(fromLink url: URL?) -> UUID? {
-        guard let url, url.scheme == "plowr", url.host == "visit" else { return nil }
-        return UUID(uuidString: url.lastPathComponent)
+        guard let url, case .visit(let id)? = PlowRLink(url) else { return nil }
+        return id
     }
 
     /// What `visit`'s event says, or nil when it shouldn't have one: a

@@ -132,21 +132,6 @@ struct NotificationServiceTests {
         #expect(NotificationService.shared.weatherAlertRequest(for: forecasts, now: now, calendar: calendar) == nil)
     }
 
-    // Removing the guard that cancels at zero also passed: the reminder must
-    // only be cancelled, never replaced with "0 invoices past due".
-    @Test func noOverdueReminderWhenNothingIsOverdue() {
-        #expect(NotificationService.overdueReminderRequest(count: 0) == nil)
-    }
-
-    @Test func theOverdueReminderRepeatsDailyAtNine() throws {
-        let request = try #require(NotificationService.overdueReminderRequest(count: 3))
-        let trigger = try #require(request.trigger as? UNCalendarNotificationTrigger)
-        #expect(trigger.dateComponents.hour == 9)
-        #expect(trigger.dateComponents.minute == 0)
-        #expect(trigger.repeats)
-        #expect(request.content.body == NotificationService.overdueBody(count: 3))
-    }
-
     // MARK: - overdueBody
 
     @Test func overdueBody_singleInvoice_usesSingular() {
