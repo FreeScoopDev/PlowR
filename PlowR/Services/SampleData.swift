@@ -7,12 +7,14 @@ import SwiftData
 /// and texts), look around, then remove it all with Clear Sample Data.
 ///
 /// Nothing on a model says "sample" (no CloudKit schema change): a sample
-/// client is one tagged `tag`, which the user can see, search and take off
-/// (then the client is theirs and Clear leaves it). Everything else made
+/// client is one tagged `tag` that is still one of `clients` by name or
+/// phone. The user can see, search and take the tag off (then the client is
+/// theirs and Clear leaves it); tags are free text, so a real client tagged
+/// Sample by hand or by a CSV import is never taken for one. Everything else made
 /// here hangs off a sample client and goes with it, through the same
 /// `ClientRemoval.delete` a client delete uses. The route is found by the
 /// ID kept in preferences on this device, or by its name, and goes only
-/// while every stop on it is a sample client's.
+/// while every stop on it is a sample client's (see `clear`).
 ///
 /// No business profile, services or settings are made: the business's own
 /// catalog names the lines, and with none they read "Service visit".
@@ -45,21 +47,64 @@ enum SampleData {
         var serviceID: String
     }
 
-    /// The one test of "sample": the client carries the Sample tag. Overdue
-    /// and follow-up reminders skip such clients.
+    /// The one test of "sample": the client carries the Sample tag AND is
+    /// still one of `clients` by name or phone. A tag alone is free text (a
+    /// CSV import can bring it), and Clear deletes what this says is sample.
+    /// Overdue and follow-up reminders skip such clients.
     static func isSample(_ client: Client) -> Bool {
-        client.tags.contains(tag)
+        guard client.tags.contains(tag) else { return false }
+        return clients.contains { $0.name == client.name || (!client.phone.isEmpty && $0.phone == client.phone) }
     }
 
-    /// Offered on Get Started only to a business with no clients and no routes.
-    static func isOffered(clientCount: Int, routeCount: Int) -> Bool {
-        clientCount == 0 && routeCount == 0
+    /// Home's "You're looking at sample data" card (and Clear) show while
+    /// `operatorID` has a sample client.
+    static func showsNotice(clients: [Client], operatorID: String) -> Bool {
+        clients.contains { $0.operatorID == operatorID && isSample($0) }
     }
+
+    /// Offered on Get Started only to a business with no clients and no
+    /// routes, and, where iCloud is in use on this device, only once its
+    /// first import has ended: before then an existing business on a new
+    /// phone looks empty, and sample data would go into its real books on
+    /// every device. Where iCloud isn't in use (no account, the database
+    /// didn't open, sync off here) there's nothing to wait for.
+    static func isOffered(clientCount: Int, routeCount: Int, iCloudInUse: Bool, importEnded: Bool) -> Bool {
+        clientCount == 0 && routeCount == 0 && (importEnded || !iCloudInUse)
+    }
+
+    /// Whether this device syncs with iCloud, as far as `ICloudStatus`
+    /// knows: anything but a clear "no" counts as in use (not asked yet,
+    /// couldn't tell, an account needing attention), so the offer waits.
+    static func iCloudInUse(_ state: ICloudStatus.State) -> Bool {
+        switch state {
+        case .noAccount, .restricted, .localOnly, .turnedOff: false
+        case .checking, .available, .temporarilyUnavailable, .couldNotDetermine: true
+        }
+    }
+
+    /// The Get Started row's second line.
+    static let offerDetail = "To try PlowR before you add your own clients: "
+        + "6 made-up clients, a route, visits, quotes, invoices and jobs. Clear them any time."
 
     /// What Home's card and Settings' Clear ask before clearing.
     static let clearMessage = "Remove the sample clients and everything made for them? "
-        + "Anything you added for a sample client, like a visit or a job, goes with them. "
+        + "Anything you added for a sample client goes with them: visits, jobs, invoices, quotes and payments. "
         + "A sample client you took the Sample tag off is yours and stays."
+
+    /// Get Started counts only the business's own records: sample clients,
+    /// their documents and a route of only sample stops are left out, so
+    /// sample data never ticks off a step.
+    static func realRecords(clients: [Client], routes: [PlowRoute], documents: [Proposal])
+        -> (clients: [Client], routes: [PlowRoute], documents: [Proposal]) {
+        let sampleIDs = Set(clients.filter { isSample($0) }.map(\.id))
+        let sampleKeys = Set(sampleIDs.map(\.uuidString))
+        return (clients.filter { !sampleIDs.contains($0.id) },
+                routes.filter { route in
+                    let stops = route.stops ?? []
+                    return stops.isEmpty || !stops.allSatisfy { sampleIDs.contains($0.clientID) }
+                },
+                documents.filter { !sampleKeys.contains($0.clientID) })
+    }
 
     // MARK: - Adding
 
@@ -69,11 +114,14 @@ enum SampleData {
     @MainActor @discardableResult
     static func add(operatorID: String, in context: ModelContext, now: Date = .now,
                     defaults: UserDefaults = .standard) -> Bool {
+        // The iCloud wait is the caller's (isOffered); here, never into a
+        // business that has anything.
         guard !operatorID.isEmpty,
-              isOffered(clientCount: count(Client.self, operatorID: operatorID, in: context),
-                        routeCount: count(PlowRoute.self, operatorID: operatorID, in: context)) else { return false }
-        let route = seed(in: context, operatorID: operatorID, now: now,
-                         lines: lines(operatorID: operatorID, in: context), tag: tag)
+              count(Client.self, operatorID: operatorID, in: context) == 0,
+              count(PlowRoute.self, operatorID: operatorID, in: context) == 0 else { return false }
+        let lines = lines(operatorID: operatorID, in: context)
+        let route = seed(in: context, operatorID: operatorID, now: now, lines: lines,
+                         documents: .sample(lines), tag: tag)
         defaults.set(route.id.uuidString, forKey: routeKey(operatorID))
         do {
             try context.save()
@@ -99,11 +147,34 @@ enum SampleData {
         return lines.isEmpty ? [fallbackLine] : Array(lines)
     }
 
+    /// The invoices' and quote's lines (each flat, so a line's total is its
+    /// price) and their tax rate. The Debug demo has its own figures, which
+    /// the App Store screenshots show; sample data's follow the catalog.
+    struct Documents {
+        var overdue: [Line]
+        var owed: [Line]
+        var paid: [Line]
+        var draft: [Line]
+        var quote: [Line]
+        var taxRate: Double = 0
+        /// The start of each job's `sourceKey`.
+        var keyPrefix = "sample"
+
+        /// The first line carries a few visits' worth; the draft has both.
+        static func sample(_ lines: [Line]) -> Documents {
+            let lines = lines.isEmpty ? [fallbackLine] : lines
+            let times: (Double) -> [Line] = { [Line(name: lines[0].name, price: lines[0].price * $0,
+                                                    serviceID: lines[0].serviceID)] }
+            return Documents(overdue: times(4), owed: times(3), paid: times(5), draft: lines, quote: times(10))
+        }
+    }
+
     /// The records themselves, unsaved. Each client gets `tag` when given
-    /// (the demo business's aren't tagged). Returns the route.
+    /// (the demo business's aren't tagged). `lines` are the jobs' lines.
+    /// Returns the route.
     @MainActor @discardableResult
     static func seed(in context: ModelContext, operatorID: String, now: Date, lines: [Line],
-                     tag: String?) -> PlowRoute {
+                     documents: Documents, tag: String?) -> PlowRoute {
         let lines = lines.isEmpty ? [fallbackLine] : lines
         let calendar = Calendar.current
         let day: (Int) -> Date = { calendar.date(byAdding: .day, value: $0, to: now) ?? now }
@@ -136,39 +207,36 @@ enum SampleData {
                                     scheduledDate: day(2))
         context.insert(coming)
 
-        // Flat lines: a flat line's total is its price, so the first line
-        // carries `visits` visits' worth.
-        func items(_ visits: Double, _ withSecond: Bool) -> [ProposalLineItem] {
-            let used = withSecond ? lines : [lines[0]]
-            return used.enumerated().map { index, line in
+        func items(_ used: [Line]) -> [ProposalLineItem] {
+            used.enumerated().map { index, line in
                 let item = ProposalLineItem(serviceName: line.name, zoneLabel: "", quantity: 1, unitType: "flat",
-                                            unitPrice: index == 0 ? line.price * visits : line.price,
-                                            sortOrder: index)
+                                            unitPrice: line.price, sortOrder: index)
                 context.insert(item)
                 return item
             }
         }
-        func invoice(_ client: Client, visits: Double, created: Int, withSecond: Bool = false) -> Proposal {
+        func invoice(_ client: Client, _ used: [Line], created: Int) -> Proposal {
             let document = Proposal(operatorID: operatorID, client: client)
             document.invoiceNumber = InvoiceNumbering.next(operatorID: operatorID, in: context)
             document.createdAt = day(created)
-            document.lineItems = items(visits, withSecond)
+            document.taxRate = documents.taxRate
+            document.lineItems = items(used)
             context.insert(document)
             return document
         }
-        let overdue = invoice(clients[1], visits: 4, created: -45)
+        let overdue = invoice(clients[1], documents.overdue, created: -45)
         overdue.invoiceSentAt = day(-45)
         overdue.invoiceDueDate = day(-15)
-        let owed = invoice(clients[2], visits: 3, created: -6)
+        let owed = invoice(clients[2], documents.owed, created: -6)
         owed.invoiceSentAt = day(-6)
         owed.invoiceDueDate = day(24)
-        let paid = invoice(clients[3], visits: 5, created: -20)
+        let paid = invoice(clients[3], documents.paid, created: -20)
         paid.invoiceSentAt = day(-20)
         paid.invoiceDueDate = day(10)
         Payments.record(paid.total, method: "Check", receivedAt: day(-3), on: paid, in: context, now: now)
-        _ = invoice(clients[4], visits: 1, created: -1, withSecond: true)       // a draft
+        _ = invoice(clients[4], documents.draft, created: -1)       // a draft
         let quote = Proposal(operatorID: operatorID, client: clients[5])
-        quote.lineItems = items(10, false)
+        quote.lineItems = items(documents.quote)
         context.insert(quote)
 
         // A few weeks of finished route work and texts, so a client's page,
@@ -178,7 +246,7 @@ enum SampleData {
         for (clientIndex, client) in clients.enumerated() {
             let daysBack = [3, 10, 17, 24].prefix(clientIndex == 5 ? 2 : 4)
             for (visitIndex, back) in daysBack.enumerated() {
-                let key = "sample:\(client.id.uuidString):\(back)"
+                let key = "\(documents.keyPrefix):\(client.id.uuidString):\(back)"
                 let record = ServiceRecord(operatorID: operatorID, sourceKey: key, source: .route)
                 record.clientID = client.id.uuidString
                 record.propertyID = client.id.uuidString
@@ -247,11 +315,8 @@ enum SampleData {
         let recorded = defaults.string(forKey: routeKey(operatorID))
         let routes = (try? context.fetch(FetchDescriptor<PlowRoute>(predicate: #Predicate { $0.operatorID == operatorID }))) ?? []
         let sampleRoutes = routes.filter { route in
-            let stops = route.stops ?? []
-            let onlySampleStops = stops.allSatisfy { sampleIDs.contains($0.clientID) }
-            // By name only when it still has sample stops: an empty route
-            // of the same name may be the business's own.
-            return onlySampleStops && (route.id.uuidString == recorded || (route.name == routeName && !stops.isEmpty))
+            isSampleRoute(id: route.id.uuidString, name: route.name, stopClientIDs: (route.stops ?? []).map(\.clientID),
+                          sampleIDs: sampleIDs, recordedID: recorded)
         }
         for client in samples {
             ClientRemoval.delete(client, keepingRecords: false, in: context, now: now, saving: false)
@@ -265,6 +330,22 @@ enum SampleData {
         }
         defaults.removeObject(forKey: routeKey(operatorID))
         return true
+    }
+
+    /// Whether Clear takes a route: never one with a stop that isn't a
+    /// sample client's (`sampleIDs`, the clients being cleared). Otherwise
+    /// the route this device recorded, or one with the sample name that
+    /// still has stops, or one with the sample name and no stops left when
+    /// sample clients are being cleared too: on another device, or after a
+    /// reinstall, its stops may not have synced yet, and an empty route
+    /// left behind would take the free plan's one route. With no sample
+    /// clients, an empty route of that name is the business's own.
+    static func isSampleRoute(id: String, name: String, stopClientIDs: [UUID], sampleIDs: Set<UUID>,
+                              recordedID: String?) -> Bool {
+        guard stopClientIDs.allSatisfy({ sampleIDs.contains($0) }) else { return false }
+        if id == recordedID { return true }
+        guard name == routeName else { return false }
+        return !stopClientIDs.isEmpty || !sampleIDs.isEmpty
     }
 
     /// Where this device keeps the sample route's ID (standard preferences,

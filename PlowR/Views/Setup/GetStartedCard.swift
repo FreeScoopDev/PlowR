@@ -11,7 +11,7 @@ struct GetStartedCard: View {
     /// As Home's New Invoice: pick a client (or add one), then the builder.
     let newInvoice: () -> Void
     /// Explore with sample data, offered only to a business with no
-    /// clients and no routes (SampleData.isOffered).
+    /// clients and no routes, after iCloud's first import (SampleData.isOffered).
     var offersSampleData = false
     var exploreSampleData: () -> Void = {}
     let hide: () -> Void
@@ -71,7 +71,7 @@ struct GetStartedCard: View {
                     divider
                     Button(action: exploreSampleData) {
                         row("Explore with sample data",
-                            detail: "6 made-up clients, a route, visits, quotes, invoices and jobs. Clear them any time.",
+                            detail: SampleData.offerDetail,
                             symbol: "sparkles", done: false)
                     }
                     .buttonStyle(.plain)

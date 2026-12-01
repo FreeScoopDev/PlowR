@@ -38,12 +38,12 @@
           "summary": "Fill PlowR with made-up clients and work to look around, then clear it all in one tap.",
           "screens": ["home", "settings"],
           "steps": [
-            "On Home, before you've added a client or a route, tap **Explore with sample data** on the **Get Started** card.",
+            "To try PlowR before you add your own clients: on Home, before you've added a client or a route, tap **Explore with sample data** on the **Get Started** card.",
             "PlowR adds 6 made-up clients tagged **Sample**, a route, visits for today and the coming days, invoices in each state, a quote, and a few weeks of jobs and texts. Their services are named from your Service Catalog.",
             "Look around: run the route, open a client, send yourself an invoice. Sample clients never trigger overdue or follow-up reminders.",
             "When you're ready for your own, tap **Clear Sample Data** on Home's **You're looking at sample data** card, or in **Settings → Help**."
           ],
-          "note": "Clear removes every client still tagged Sample and everything made for them, including a visit or job you added for one, plus the sample route. Took the Sample tag off a client? They're yours, and Clear leaves them. Until you clear it, sample data counts toward the free plan's 10 clients and one route."
+          "note": "Clear removes the made-up clients still tagged Sample and everything made for them, including visits, jobs, invoices and payments you added for one, plus the sample route. Your own clients stay, even one you tagged Sample. Took the Sample tag off a client? They're yours, and Clear leaves them. Until you clear it, sample data counts toward the free plan's 10 clients and one route."
         }
       ]
     },

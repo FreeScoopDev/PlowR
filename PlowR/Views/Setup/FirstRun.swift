@@ -139,14 +139,23 @@ enum FirstRun {
     @MainActor
     static func checklist(operatorID: String, in context: ModelContext, alertsUndecided: Bool) -> Checklist {
         let profiles = (try? context.fetch(FetchDescriptor<BusinessProfile>())) ?? []
-        let clients = (try? context.fetch(FetchDescriptor<Client>(predicate: #Predicate { $0.operatorID == operatorID })))?
-            .count ?? 0
-        let routes = (try? context.fetch(FetchDescriptor<PlowRoute>(predicate: #Predicate { $0.operatorID == operatorID })))?
-            .count ?? 0
+        let clients = (try? context.fetch(FetchDescriptor<Client>(predicate: #Predicate { $0.operatorID == operatorID })))
+            ?? []
+        let routes = (try? context.fetch(FetchDescriptor<PlowRoute>(predicate: #Predicate { $0.operatorID == operatorID })))
+            ?? []
         let documents = (try? context.fetch(FetchDescriptor<Proposal>(predicate: #Predicate { $0.operatorID == operatorID })))
             ?? []
         return checklist(profile: BusinessProfiles.current(profiles, operatorID: operatorID), clients: clients,
                          routes: routes, documents: documents, alertsUndecided: alertsUndecided)
+    }
+
+    /// The steps from the business's records, sample data left out
+    /// (SampleData.realRecords): it never ticks a step off.
+    static func checklist(profile: BusinessProfile?, clients: [Client], routes: [PlowRoute], documents: [Proposal],
+                          alertsUndecided: Bool) -> Checklist {
+        let real = SampleData.realRecords(clients: clients, routes: routes, documents: documents)
+        return checklist(profile: profile, clients: real.clients.count, routes: real.routes.count,
+                         documents: real.documents, alertsUndecided: alertsUndecided)
     }
 
     static func checklist(profile: BusinessProfile?, clients: Int, routes: Int, documents: [Proposal],

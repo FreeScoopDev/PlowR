@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Clear Sample Data, wherever it's offered (Home's sample card, Settings →
 /// Help): asks once, then `SampleData.clear`. Shows nothing while the
-/// business has no client tagged Sample. Never gated by the plan: it only
+/// business has no sample client (SampleData.isSample). Never gated by the plan: it only
 /// deletes.
 struct ClearSampleDataButton: View {
     @Environment(AuthManager.self) private var authManager
@@ -15,7 +15,7 @@ struct ClearSampleDataButton: View {
     @State private var failed = false
 
     private var hasSampleData: Bool {
-        clients.contains { $0.operatorID == authManager.userID && SampleData.isSample($0) }
+        SampleData.showsNotice(clients: clients, operatorID: authManager.userID)
     }
 
     var body: some View {
@@ -54,7 +54,7 @@ struct SampleDataCard: View {
     @Query private var clients: [Client]
 
     var body: some View {
-        if clients.contains(where: { $0.operatorID == authManager.userID && SampleData.isSample($0) }) {
+        if SampleData.showsNotice(clients: clients, operatorID: authManager.userID) {
             PlowRCard {
                 VStack(alignment: .leading, spacing: PlowRLayout.space3) {
                     IconRow {

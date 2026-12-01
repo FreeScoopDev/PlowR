@@ -326,7 +326,7 @@ struct DashboardView: View {
     // MARK: - Get Started
 
     private var checklist: FirstRun.Checklist {
-        FirstRun.checklist(profile: profile, clients: myClients.count, routes: myRoutes.count,
+        FirstRun.checklist(profile: profile, clients: myClients, routes: myRoutes,
                            documents: myProposals, alertsUndecided: alertsUndecided)
     }
 
@@ -357,7 +357,9 @@ struct DashboardView: View {
                                }
                            },
                            newInvoice: { pickingClientFor = .newInvoice },
-                           offersSampleData: SampleData.isOffered(clientCount: myClients.count, routeCount: myRoutes.count),
+                           offersSampleData: SampleData.isOffered(clientCount: myClients.count, routeCount: myRoutes.count,
+                                                                  iCloudInUse: SampleData.iCloudInUse(iCloud.state),
+                                                                  importEnded: CloudImportWatch.shared.importEnded),
                            exploreSampleData: {
                                SampleData.add(operatorID: authManager.userID, in: modelContext)
                            },

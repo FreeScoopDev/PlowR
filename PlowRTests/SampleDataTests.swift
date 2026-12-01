@@ -153,9 +153,9 @@ struct SampleDataTests {
     }
 
     @Test func notOfferedOnceARealClientOrRouteExists() throws {
-        #expect(SampleData.isOffered(clientCount: 0, routeCount: 0))
-        #expect(!SampleData.isOffered(clientCount: 1, routeCount: 0))
-        #expect(!SampleData.isOffered(clientCount: 0, routeCount: 1))
+        #expect(SampleData.isOffered(clientCount: 0, routeCount: 0, iCloudInUse: false, importEnded: false))
+        #expect(!SampleData.isOffered(clientCount: 1, routeCount: 0, iCloudInUse: false, importEnded: false))
+        #expect(!SampleData.isOffered(clientCount: 0, routeCount: 1, iCloudInUse: false, importEnded: false))
 
         let (container, context) = try store()
         defer { _ = container }
@@ -166,7 +166,163 @@ struct SampleDataTests {
         #expect(count(Proposal.self, in: context) == 0)
     }
 
+    /// A new phone of a business already using PlowR looks empty until
+    /// iCloud's first import ends: no offer before then where iCloud is in
+    /// use, and still none once the import brought clients or routes.
+    @Test func notOfferedBeforeICloudsFirstImportWhereICloudIsInUse() {
+        #expect(!SampleData.isOffered(clientCount: 0, routeCount: 0, iCloudInUse: true, importEnded: false))
+        #expect(SampleData.isOffered(clientCount: 0, routeCount: 0, iCloudInUse: true, importEnded: true))
+        #expect(!SampleData.isOffered(clientCount: 3, routeCount: 0, iCloudInUse: true, importEnded: true))
+        #expect(!SampleData.isOffered(clientCount: 0, routeCount: 1, iCloudInUse: true, importEnded: true))
+        // Not in use: nothing to wait for.
+        for state in [ICloudStatus.State.noAccount, .restricted, .localOnly, .turnedOff] {
+            #expect(!SampleData.iCloudInUse(state))
+        }
+        // In use, or not known yet: wait.
+        for state in [ICloudStatus.State.checking, .available, .temporarilyUnavailable, .couldNotDetermine] {
+            #expect(SampleData.iCloudInUse(state))
+        }
+        #expect(SampleData.offerDetail.contains("before you add your own clients"))
+    }
+
+    /// Sample records never tick off a Get Started step.
+    @Test func sampleDataTicksOffNoGetStartedStep() throws {
+        let (container, context) = try store()
+        defer { _ = container }
+        #expect(SampleData.add(operatorID: op, in: context, now: now, defaults: try defaults()))
+        var list = FirstRun.checklist(operatorID: op, in: context, alertsUndecided: false)
+        #expect(!list.clientAdded)
+        #expect(!list.routeMade)
+        #expect(!list.invoiceSent)
+
+        // The business's own client, route and sent invoice do.
+        let real = Client(name: "Real Person", phone: "", address: "", operatorID: op)
+        context.insert(real)
+        let route = PlowRoute(name: "Tuesday", operatorID: op)
+        context.insert(route)
+        let invoice = Proposal(operatorID: op, client: real)
+        invoice.invoiceNumber = "INV-0100"
+        invoice.invoiceSentAt = now
+        context.insert(invoice)
+        try context.save()
+        list = FirstRun.checklist(operatorID: op, in: context, alertsUndecided: false)
+        #expect(list.clientAdded)
+        #expect(list.routeMade)
+        #expect(list.invoiceSent)
+    }
+
+    // MARK: - What counts as sample
+
+    @Test func aRealClientTaggedSampleIsNotSample() {
+        let real = Client(name: "Jordan Reyes", phone: "555-867-5309", address: "", operatorID: op)
+        real.tags = [SampleData.tag]
+        #expect(!SampleData.isSample(real))
+        #expect(!SampleData.showsNotice(clients: [real], operatorID: op))
+        // Still a sample by name, or by phone after a rename.
+        let byName = Client(name: "Dana Whitfield", phone: "", address: "", operatorID: op)
+        byName.tags = [SampleData.tag]
+        #expect(SampleData.isSample(byName))
+        let byPhone = Client(name: "Dana W.", phone: "603-555-0101", address: "", operatorID: op)
+        byPhone.tags = [SampleData.tag]
+        #expect(SampleData.isSample(byPhone))
+        #expect(SampleData.showsNotice(clients: [real, byPhone], operatorID: op))
+        byPhone.tags = []
+        #expect(!SampleData.isSample(byPhone))
+    }
+
     // MARK: - Clearing
+
+    /// A real client tagged Sample (tags are free text, and come in by CSV)
+    /// and an untagged one keep their invoices and payments through Clear.
+    @Test func clearLeavesRealClientsInvoicesAndPayments() throws {
+        let (container, context) = try store()
+        defer { _ = container }
+        let prefs = try defaults()
+        #expect(SampleData.add(operatorID: op, in: context, now: now, defaults: prefs))
+        var owners: [Client] = []
+        for (index, tags) in [[SampleData.tag], []].enumerated() {
+            let client = Client(name: "Real Person \(index)", phone: "555-867-530\(index)", address: "", operatorID: op)
+            client.tags = tags
+            context.insert(client)
+            let item = ProposalLineItem(serviceName: "Work", zoneLabel: "", quantity: 1, unitType: "flat", unitPrice: 100)
+            context.insert(item)
+            let invoice = Proposal(operatorID: op, client: client)
+            invoice.invoiceNumber = "INV-09\(index)0"
+            invoice.invoiceSentAt = now
+            invoice.lineItems = [item]
+            context.insert(invoice)
+            #expect(Payments.record(40, method: "Check", receivedAt: now, on: invoice, in: context, now: now) != nil)
+            owners.append(client)
+        }
+        try context.save()
+        let ownerKeys = Set(owners.map(\.id.uuidString))
+        #expect(!SampleData.showsNotice(clients: owners, operatorID: op))
+
+        #expect(SampleData.clear(operatorID: op, in: context, now: now, defaults: prefs))
+        #expect(Set(try fetch(Client.self, in: context).map(\.id)) == Set(owners.map(\.id)))
+        let documents = try fetch(Proposal.self, in: context)
+        #expect(documents.count == 2)
+        #expect(Set(documents.map(\.clientID)) == ownerKeys)
+        let payments = try fetch(Payment.self, in: context)
+        #expect(payments.count == 2)
+        #expect(Set(payments.map(\.clientID)) == ownerKeys)
+        // Home's notice is gone, and the tagged real client didn't keep it up.
+        #expect(!SampleData.showsNotice(clients: try fetch(Client.self, in: context), operatorID: op))
+    }
+
+    /// On another device, or after a reinstall, the route's stops may not
+    /// have synced: a route with the sample name and no stops goes with the
+    /// sample clients. With no sample clients left to clear, it's the
+    /// business's own and stays.
+    @Test func clearTakesAnEmptySampleNamedRouteOnlyWithSampleClients() throws {
+        let (container, context) = try store()
+        defer { _ = container }
+        #expect(SampleData.add(operatorID: op, in: context, now: now, defaults: try defaults()))
+        let route = try #require(try fetch(PlowRoute.self, in: context).first)
+        for stop in route.stops ?? [] { context.delete(stop) }
+        route.stops = []
+        try context.save()
+        #expect(SampleData.clear(operatorID: op, in: context, now: now, defaults: try defaults()))
+        #expect(count(PlowRoute.self, in: context) == 0)
+
+        context.insert(PlowRoute(name: SampleData.routeName, operatorID: op))
+        try context.save()
+        #expect(SampleData.clear(operatorID: op, in: context, now: now, defaults: try defaults()))
+        #expect(count(PlowRoute.self, in: context) == 1)
+    }
+
+    /// Never a route with a stop that isn't a sample client's: not by name,
+    /// and not even the one this device recorded.
+    @Test func clearNeverTakesARouteWithARealStop() throws {
+        let sample = UUID()
+        let real = UUID()
+        let recorded = UUID().uuidString
+        #expect(!SampleData.isSampleRoute(id: recorded, name: "Renamed", stopClientIDs: [sample, real],
+                                          sampleIDs: [sample], recordedID: recorded))
+        #expect(!SampleData.isSampleRoute(id: "x", name: SampleData.routeName, stopClientIDs: [real],
+                                          sampleIDs: [sample], recordedID: nil))
+        #expect(SampleData.isSampleRoute(id: recorded, name: "Renamed", stopClientIDs: [sample],
+                                         sampleIDs: [sample], recordedID: recorded))
+        #expect(!SampleData.isSampleRoute(id: "x", name: "Renamed", stopClientIDs: [],
+                                          sampleIDs: [sample], recordedID: nil))
+
+        let (container, context) = try store()
+        defer { _ = container }
+        let prefs = try defaults()
+        #expect(SampleData.add(operatorID: op, in: context, now: now, defaults: prefs))
+        let client = Client(name: "Real Person", phone: "", address: "", operatorID: op)
+        context.insert(client)
+        let route = try #require(try fetch(PlowRoute.self, in: context).first)
+        route.name = "My Monday"
+        let stop = RouteStop(order: 9, client: client)
+        context.insert(stop)
+        route.stops = (route.stops ?? []) + [stop]
+        try context.save()
+        #expect(SampleData.clear(operatorID: op, in: context, now: now, defaults: prefs))
+        let kept = try fetch(PlowRoute.self, in: context)
+        #expect(kept.map(\.name) == ["My Monday"])
+        #expect((kept.first?.stops ?? []).map(\.clientID) == [client.id])
+    }
 
     @Test func clearBringsEveryModelBackToItsCountBefore() throws {
         let (container, context) = try store()
@@ -259,7 +415,8 @@ struct SampleDataTests {
     @Test func sampleClientsGetNoFollowUp() throws {
         let (container, context) = try store()
         defer { _ = container }
-        let quoted = Client(name: "Quoted", phone: "", address: "", operatorID: op)
+        // A sample client (tagged, and one of SampleData.clients by name).
+        let quoted = Client(name: "Dana Whitfield", phone: "", address: "", operatorID: op)
         quoted.tags = [SampleData.tag]
         context.insert(quoted)
         context.insert(Proposal(operatorID: op, client: quoted))
@@ -269,6 +426,6 @@ struct SampleDataTests {
 
         quoted.tags = []
         let due = FollowUpReminders.due(operatorID: op, in: context, now: now)
-        #expect(due.map(\.client.name) == ["Quoted"])
+        #expect(due.map(\.client.name) == ["Dana Whitfield"])
     }
 }

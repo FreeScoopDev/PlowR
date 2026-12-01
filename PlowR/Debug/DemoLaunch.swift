@@ -70,11 +70,16 @@ enum DemoLaunch {
         ServiceCatalog.addStandard(ServiceCatalog.standardCategories[0], operatorID: operatorID, existing: [], to: context)
 
         // The same records Explore with Sample Data adds (SampleData), not
-        // tagged Sample, with the demo's own lines.
+        // tagged Sample, with the demo's own lines and figures (6% tax), which
+        // the App Store screenshots show.
+        let line: (String, Double) -> [SampleData.Line] = { [SampleData.Line(name: $0, price: $1, serviceID: "")] }
         SampleData.seed(in: context, operatorID: operatorID, now: now, lines: [
             SampleData.Line(name: "Plow driveway", price: 60, serviceID: "demo-0"),
             SampleData.Line(name: "Salt walkway", price: 25, serviceID: "demo-1")
-        ], tag: nil)
+        ], documents: SampleData.Documents(overdue: line("Plow driveway", 240), owed: line("Plow driveway", 180),
+                                           paid: line("Plow driveway", 320), draft: line("Plow driveway", 95),
+                                           quote: line("Seasonal plowing", 1_200), taxRate: 6, keyPrefix: "demo"),
+           tag: nil)
         try? context.save()
     }
 }
