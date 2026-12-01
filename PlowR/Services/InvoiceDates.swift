@@ -10,25 +10,43 @@ import SwiftData
 /// `invoiceDate` (the day it's made, or converted), and sending a draft moves
 /// it to the send day unless the business set it by hand (Joe, 2026-11-30).
 ///
-/// An invoice from before has none, and reads as the day it was sent, or the
-/// day it was made if never sent. Nothing rewrites those records. A proposal's
-/// date is the day it was made, as before.
+/// An invoice from before has none, and shows exactly what it showed before:
+/// the day it was made, with its due line's terms counted as they were (from
+/// that day and the day it was sent). So an old invoice reprints and exports
+/// the same, sent or not, and nothing rewrites those records. A draft from
+/// before is dated when it's sent, as a new one is. A proposal's date is the
+/// day it was made, as before.
 ///
 /// `nonisolated`: plain date choices, used from tests and the PDF.
 nonisolated enum InvoiceDates {
-    /// The date of a document: an invoice's `invoiceDate`, else its sent
-    /// day, else the day it was made; a proposal's, the day it was made.
+    /// A document's date, and the send day its due line's terms are also
+    /// weighed against (InvoiceTerms.statedTerms). An invoice with its own
+    /// `invoiceDate`: that date, and terms from it alone. One with none (from
+    /// before, any status): the day it was made and its send day, as the PDF
+    /// and export always read it. A proposal: the day it was made.
+    static func dates(isInvoice: Bool, invoiceDate: Date?, sentAt: Date?,
+                      createdAt: Date) -> (date: Date, termsSent: Date?) {
+        guard isInvoice else { return (createdAt, nil) }
+        if let invoiceDate { return (invoiceDate, nil) }
+        return (createdAt, sentAt)
+    }
+
+    /// The date of a document (dates, above): the screen, the PDF's "Date:"
+    /// and the export's Invoice Date.
     static func date(isInvoice: Bool, invoiceDate: Date?, sentAt: Date?, createdAt: Date) -> Date {
-        guard isInvoice else { return createdAt }
-        return invoiceDate ?? sentAt ?? createdAt
+        dates(isInvoice: isInvoice, invoiceDate: invoiceDate, sentAt: sentAt, createdAt: createdAt).date
+    }
+
+    /// `document`'s dates (above).
+    @MainActor
+    static func dates(of document: Proposal) -> (date: Date, termsSent: Date?) {
+        dates(isInvoice: document.isInvoice, invoiceDate: document.invoiceDate,
+              sentAt: document.invoiceSentAt, createdAt: document.createdAt)
     }
 
     /// `document`'s date (above).
     @MainActor
-    static func date(of document: Proposal) -> Date {
-        date(isInvoice: document.isInvoice, invoiceDate: document.invoiceDate,
-             sentAt: document.invoiceSentAt, createdAt: document.createdAt)
-    }
+    static func date(of document: Proposal) -> Date { dates(of: document).date }
 
     /// A new invoice is dated `now`, a default that sending moves. Every way
     /// an invoice is made (the builder, Record Services, Bill Unbilled Work, a

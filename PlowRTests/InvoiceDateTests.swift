@@ -37,9 +37,14 @@ struct InvoiceDateTests {
         // No date of its own, never sent: the day it was made.
         let unsent = InvoiceDates.date(isInvoice: true, invoiceDate: nil, sentAt: nil, createdAt: created)
         #expect(unsent == created)
-        // No date of its own, sent (an invoice from before): the send day.
-        let old = InvoiceDates.date(isInvoice: true, invoiceDate: nil, sentAt: sent, createdAt: created)
-        #expect(old == sent)
+        // No date of its own, sent (an invoice from before): what it always
+        // showed, the day it was made, with terms weighed against the send day.
+        let old = InvoiceDates.dates(isInvoice: true, invoiceDate: nil, sentAt: sent, createdAt: created)
+        #expect(old.date == created)
+        #expect(old.termsSent == sent)
+        // With a date of its own, terms count from it alone.
+        let dated = InvoiceDates.dates(isInvoice: true, invoiceDate: chosen, sentAt: sent, createdAt: created)
+        #expect(dated.termsSent == nil)
         // Its own date wins.
         let own = InvoiceDates.date(isInvoice: true, invoiceDate: chosen, sentAt: sent, createdAt: created)
         #expect(own == chosen)
@@ -73,12 +78,18 @@ struct InvoiceDateTests {
         #expect(revision.invoiceDate == revised)
         #expect(revision.invoiceDateSetByHand == false)
         #expect(original.invoiceDate == made)       // the original keeps its own
-        // The builder's (and any other) new invoice: dateNew.
-        let built = draftInvoice(h, number: "INV-0010")
-        built.invoiceDateSetByHand = true
-        InvoiceDates.dateNew(built, now: now)
+        // The builder's new invoice (ProposalBuilderView's Save).
+        let built = ProposalBuilderView.newDocument(operatorID: "op", client: h.client, isInvoice: true,
+                                                    number: { "INV-0010" }, dueDate: now.addingTimeInterval(30 * day),
+                                                    validUntil: nil, now: now)
+        #expect(built.invoiceNumber == "INV-0010")
         #expect(built.invoiceDate == now)
         #expect(built.invoiceDateSetByHand == false)
+        // The builder's proposal has no invoice date.
+        let quote = ProposalBuilderView.newDocument(operatorID: "op", client: h.client, isInvoice: false,
+                                                    number: { "unused" }, dueDate: now, validUntil: nil, now: now)
+        #expect(quote.invoiceDate == nil)
+        #expect(quote.invoiceNumber.isEmpty)
     }
 
     // MARK: Sending
@@ -110,11 +121,89 @@ struct InvoiceDateTests {
         DocumentSent.markSent(invoice, in: h.context, now: made)
         DocumentSent.markSent(invoice, in: h.context, now: made.addingTimeInterval(9 * day))
         #expect(invoice.invoiceDate == made)
-        let old = draftInvoice(h, number: "INV-0002")
-        old.invoiceSentAt = made
-        DocumentSent.markSent(old, in: h.context, now: made.addingTimeInterval(9 * day))
-        // An old sent invoice (no date of its own) keeps the date it showed.
-        #expect(InvoiceDates.date(of: old) == made)
+    }
+
+    // MARK: Invoices from before
+
+    /// Noon on a day of 2026, in the test's own calendar.
+    private func noon(_ month: Int, _ dayOfMonth: Int) throws -> Date {
+        try #require(Calendar.current.date(from: DateComponents(year: 2026, month: month, day: dayOfMonth, hour: 12)))
+    }
+
+    /// Made Nov 3, sent Nov 6 before this update, due Dec 3 (Net 30 from
+    /// the day made): it printed "Date: Nov 3" and "December 3 · Net 30",
+    /// exported Nov 3, and still does.
+    @Test func anOldSentInvoiceShowsWhatItShowedBefore() throws {
+        let h = try Harness(stopCount: 0)
+        let nov3 = try noon(11, 3)
+        let nov6 = try noon(11, 6)
+        let invoice = Proposal(operatorID: "op", client: h.client)
+        invoice.invoiceNumber = "INV-0031"
+        invoice.createdAt = nov3
+        invoice.invoiceSentAt = nov6
+        invoice.invoiceDueDate = InvoiceTerms.dueDate(from: nov3, days: 30)
+        h.context.insert(invoice)
+        let due = try #require(invoice.invoiceDueDate)
+        #expect(invoice.invoiceDate == nil)
+        // The header's "Date:" and the screen: the day it was made.
+        #expect(InvoiceDates.date(of: invoice) == nov3)
+        #expect(PDFGenerator.headerDate(of: invoice, isInvoice: true) == nov3)
+        // The due line, exactly as origin/main's PDF drew it.
+        let line = PDFGenerator.dueLine(of: invoice, isInvoice: true, due: due)
+        #expect(line == PDFGenerator.dueLine(issued: nov3, sent: nov6, due: due))
+        #expect(line.hasSuffix("Net 30"))
+        let text = try pdfText(invoice, isInvoice: true)
+        #expect(text.contains(short(nov3)))
+        #expect(!text.contains(short(nov6)))
+        #expect(text.contains("Net 30"))
+        // The export's Invoice Date.
+        let csv = CSVExport.invoices([invoice], operatorID: "op")
+        let row = try #require(csv.components(separatedBy: "\r\n").first { $0.hasPrefix("INV-0031,") })
+        // Status, then Invoice Date, Created, Sent.
+        #expect(row.contains(",\(self.day(nov3)),\(self.day(nov3)),\(self.day(nov6)),"))
+        // Paid or void, the same.
+        invoice.invoicePaidAt = try noon(11, 20)
+        #expect(InvoiceDates.date(of: invoice) == nov3)
+        #expect(PDFGenerator.dueLine(of: invoice, isInvoice: true, due: due) == line)
+        invoice.invoicePaidAt = nil
+        invoice.voidedAt = try noon(11, 20)
+        #expect(InvoiceDates.date(of: invoice) == nov3)
+    }
+
+    /// Sent again after the update: nothing is written to it, and its date,
+    /// due date and overdue status are what they were.
+    @Test func anOldSentInvoiceKeepsItsDueDateAndStatus() throws {
+        let h = try Harness(stopCount: 0)
+        let nov3 = try noon(11, 3)
+        let invoice = Proposal(operatorID: "op", client: h.client)
+        invoice.invoiceNumber = "INV-0032"
+        invoice.createdAt = nov3
+        invoice.invoiceSentAt = try noon(11, 6)
+        let due = InvoiceTerms.dueDate(from: nov3, days: 30)
+        invoice.invoiceDueDate = due
+        h.context.insert(invoice)
+        let dec10 = try noon(12, 10)
+        #expect(invoice.invoiceStatus(now: dec10) == .overdue)
+        DocumentSent.markSent(invoice, in: h.context, now: dec10)
+        #expect(invoice.invoiceDate == nil)
+        #expect(invoice.invoiceDateSetByHand == false)
+        #expect(invoice.invoiceDueDate == due)
+        #expect(invoice.invoiceStatus(now: dec10) == .overdue)
+        let dec2 = try noon(12, 2)
+        #expect(invoice.invoiceStatus(now: dec2) == .sent)
+        #expect(InvoiceDates.date(of: invoice) == nov3)
+        #expect(!InvoiceDates.prepareToShare(invoice, now: dec10))
+    }
+
+    /// A draft from before is dated when it's sent, as a new one is.
+    @Test func anOldDraftIsDatedWhenSent() throws {
+        let h = try Harness(stopCount: 0)
+        let invoice = draftInvoice(h)
+        #expect(InvoiceDates.date(of: invoice) == made)
+        let sent = made.addingTimeInterval(4 * day)
+        DocumentSent.markSent(invoice, in: h.context, now: sent)
+        #expect(invoice.invoiceDate == sent)
+        #expect(InvoiceDates.date(of: invoice) == sent)
     }
 
     @Test func sharingToTheClientDatesADraftTheSendDay() throws {
@@ -369,10 +458,10 @@ struct InvoiceDateTests {
         let expected = "INV-0007,Client 0,Void,\(day(dated)),\(day(made)),\(day(made.addingTimeInterval(3 * day))),,,"
             + "\(day(made.addingTimeInterval(9 * day))),\"'=HYPERLINK(\"\"x\"\")\",0.00,"
         #expect(row.hasPrefix(expected))
-        // An invoice from before reads as its send day.
+        // An invoice from before reads as the day it was made, as it always did.
         let oldRow = try #require(lines.first { $0.hasPrefix("INV-0008,") })
         let sentDay = day(made.addingTimeInterval(4 * day))
-        #expect(oldRow.contains(",\(sentDay),\(day(made)),\(sentDay),"))
+        #expect(oldRow.contains(",\(day(made)),\(day(made)),\(sentDay),"))
     }
 
     private func day(_ date: Date) -> String {
@@ -451,13 +540,59 @@ struct ContractServiceNamesTests {
         // A service gone before the upgrade can't be recovered: the rest are kept.
         h.context.delete(trim)
         try h.context.save()
-        Contracts.keepServiceNames(in: h.context)
+        // Signed long enough ago that the missing one isn't still on its way.
+        let later = h.clock.addingTimeInterval(Contracts.namesWait + 60)
+        Contracts.keepServiceNames(in: h.context, importSettled: true, now: later)
         #expect(old.serviceNames == ["Mow"])
         #expect(kept.serviceNames == ["Mowing (old name)"])
         #expect(draft.serviceNames.isEmpty)
         #expect(!h.context.hasChanges)                    // saved
-        // Nothing left to fill: nothing changes.
-        Contracts.keepServiceNames(in: h.context)
-        #expect(!h.context.hasChanges)
+        // A filled copy is never rewritten: renamed in the catalog since,
+        // the names stay as they were kept.
+        mow.name = "Mowing"
+        try h.context.save()
+        Contracts.keepServiceNames(in: h.context, importSettled: true)
+        #expect(old.serviceNames == ["Mow"])
+        #expect(kept.serviceNames == ["Mowing (old name)"])
+        #expect(draft.serviceNames.isEmpty)
+    }
+
+    /// A signed contract from before, two services, as the upkeep finds it.
+    private func oldSigned(_ h: Harness) -> (contract: Contract, mow: ServiceItem, trim: ServiceItem) {
+        let (contract, mow, trim) = setUp(h)
+        contract.signedAt = h.clock
+        return (contract, mow, trim)
+    }
+
+    @Test func theUpkeepWaitsForTheFirstImport() async throws {
+        let h = try Harness(stopCount: 0)
+        let (contract, _, trim) = oldSigned(h)
+        // One of its two services hasn't arrived yet (a new phone).
+        h.context.delete(trim)
+        try h.context.save()
+        await Contracts.keepServiceNamesOnceSettled(in: h.context) { false }
+        #expect(contract.serviceNames.isEmpty)
+        // Not settled, even with every service there: nothing yet.
+        Contracts.keepServiceNames(in: h.context, importSettled: false)
+        #expect(contract.serviceNames.isEmpty)
+        // Settled, but signed just now: the missing service may be on its
+        // way from another device, so the copy stays empty.
+        await Contracts.keepServiceNamesOnceSettled(in: h.context, now: h.clock.addingTimeInterval(60)) { true }
+        #expect(contract.serviceNames.isEmpty)
+        // Still missing after the wait (deleted before the update): the one found.
+        let later = h.clock.addingTimeInterval(Contracts.namesWait + 60)
+        await Contracts.keepServiceNamesOnceSettled(in: h.context, now: later) { true }
+        #expect(contract.serviceNames == ["Mow"])
+    }
+
+    @Test func theUpkeepFillsEveryNameOnceSettled() async throws {
+        let h = try Harness(stopCount: 0)
+        let (contract, _, _) = oldSigned(h)
+        try h.context.save()
+        await Contracts.keepServiceNamesOnceSettled(in: h.context) { false }
+        #expect(contract.serviceNames.isEmpty)
+        // Every service found: filled at once, however lately signed.
+        await Contracts.keepServiceNamesOnceSettled(in: h.context, now: h.clock) { true }
+        #expect(contract.serviceNames == ["Mow", "Trim"])
     }
 }

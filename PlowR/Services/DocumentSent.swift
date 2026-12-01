@@ -32,10 +32,6 @@ enum DocumentSent {
         // business set by hand is kept, and a sent invoice's never moves.
         if wasDraft, InvoiceDates.followsSendDay(proposal) {
             proposal.invoiceDate = now
-        } else if !wasDraft, proposal.isInvoice, proposal.invoiceDate == nil {
-            // One from before invoices had a date reads as its send day:
-            // kept as the date it already shows, not the new send day.
-            proposal.invoiceDate = InvoiceDates.date(of: proposal)
         }
         proposal.invoiceSentAt = now
         if let due = proposal.invoiceDueDate {

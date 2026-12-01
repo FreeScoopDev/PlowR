@@ -314,13 +314,28 @@ enum Contracts {
         return catalogNames(contract.serviceIDs, catalog: catalog)
     }
 
+    /// How long a signed contract waits for a missing service before its
+    /// copy of the names is filled short.
+    static let namesWait: TimeInterval = 14 * 24 * 60 * 60
+
     /// Signed contracts from before they kept their services' names (or
     /// signed on a device with an older PlowR): their copy is filled once
-    /// from the catalog, with the names still found. Only an empty copy is
-    /// filled; it saves only when it changed something. A name deleted
-    /// before this ran can't be recovered. Runs at launch, on coming back to
-    /// the front and when iCloud brings changes, beside Payments.settleAll.
-    static func keepServiceNames(in context: ModelContext) {
+    /// from the catalog. Only an empty copy is filled; it saves only when it
+    /// changed something. Runs at launch, on coming back to the front and
+    /// when iCloud brings changes, beside Payments.settleAll, through
+    /// `keepServiceNamesOnceSettled`.
+    ///
+    /// Nothing is filled until this device's first iCloud import has settled
+    /// (`importSettled`): on a new phone a contract can arrive before some of
+    /// its services, and a short copy, once saved, is never filled again.
+    /// After that a copy is filled when every service is found. A short
+    /// copy is kept only for a contract signed more than `namesWait` ago: a
+    /// contract can still sync ahead of a service made on another device,
+    /// and an empty copy costs nothing (the page reads the catalog), while
+    /// a service deleted before this ran can't be recovered, so in the end
+    /// the rest is the best there is.
+    static func keepServiceNames(in context: ModelContext, importSettled: Bool, now: Date = .now) {
+        guard importSettled else { return }
         let contracts = (try? context.fetch(FetchDescriptor<Contract>(
             predicate: #Predicate { $0.signedAt != nil }))) ?? []
         let missing = contracts.filter { $0.serviceNames.isEmpty && !$0.serviceIDs.isEmpty }
@@ -330,10 +345,25 @@ enum Contracts {
         for contract in missing {
             let names = catalogNames(contract.serviceIDs, catalog: catalog)
             guard !names.isEmpty else { continue }
+            let complete = names.count == Set(contract.serviceIDs).count
+            let waitedOut = contract.signedAt.map { now.timeIntervalSince($0) > namesWait } ?? false
+            guard complete || waitedOut else { continue }
             contract.serviceNames = names
             changed = true
         }
         if changed { try? context.save() }
+    }
+
+    /// `keepServiceNames`, asking first whether the first iCloud import has
+    /// settled (the photo shrink pass's rule, PhotoShrinking.importSettled);
+    /// tests pass their own answer.
+    static func keepServiceNamesOnceSettled(
+        in context: ModelContext,
+        now: Date = .now,
+        importSettled: () async -> Bool = { await PhotoShrinking.importSettled() }
+    ) async {
+        let settled = await importSettled()
+        keepServiceNames(in: context, importSettled: settled, now: now)
     }
 
     /// Ended early. What's already been done or billed stays; the visits it
