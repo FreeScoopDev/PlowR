@@ -1079,6 +1079,12 @@ struct EditClientView: View {
                         Spacer()
                     }
                 }
+                // The scanner's slope lookup, after its Save, couldn't finish.
+                if let note = SlopeLookup.note(notChecked: SlopeLookup.shared.notChecked[client.id.uuidString] ?? 0) {
+                    Label(note, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(PlowRColor.inkSecondary)
+                }
                 Button("Edit Zones") { showingPropertyScanner = true }
             }
         }

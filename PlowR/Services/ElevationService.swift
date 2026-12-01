@@ -18,6 +18,9 @@ actor ElevationService {
     nonisolated static let samplesPerZone = 3
     /// A little over the API's one request per second.
     nonisolated static let defaultPause: Duration = .seconds(1.1)
+    /// How long one request may take before it counts as failed: a slow or
+    /// stuck lookup used to hold the property scanner's Save.
+    nonisolated static let requestTimeout: Duration = .seconds(10)
 
     typealias Fetch = @Sendable (URL) async throws -> (Data, URLResponse)
     typealias Sleep = @Sendable (ContinuousClock.Instant) async throws -> Void
@@ -25,16 +28,43 @@ actor ElevationService {
     private let sleep: Sleep
     /// The gap between requests. Readable so a test can check the app's own instance.
     nonisolated let pause: Duration
+    /// How long a request may take (`requestTimeout`; shorter in tests).
+    nonisolated let timeout: Duration
     /// When the latest request actually went.
     private var lastRequest: ContinuousClock.Instant?
 
     /// `fetch`, `pause` and `sleep` exist for tests; the app uses the defaults.
-    init(fetch: @escaping Fetch = { try await URLSession.shared.data(from: $0) },
+    init(fetch: @escaping Fetch = {
+             try await URLSession.shared.data(for: URLRequest(
+                url: $0, timeoutInterval: ElevationService.requestTimeout.timeInterval))
+         },
          pause: Duration = ElevationService.defaultPause,
+         timeout: Duration = ElevationService.requestTimeout,
          sleep: @escaping Sleep = { try await ContinuousClock().sleep(until: $0) }) {
         self.fetch = fetch
         self.pause = pause
+        self.timeout = timeout
         self.sleep = sleep
+    }
+
+    private nonisolated struct TimedOut: Error {}
+
+    /// `fetch`, given up after `timeout` even if the fetch itself never
+    /// returns (a task group would wait for it).
+    private func fetchWithTimeout(_ url: URL) async throws -> (Data, URLResponse) {
+        let fetch = fetch, timeout = timeout
+        let answer = FirstAnswer<(Data, URLResponse)>()
+        return try await withCheckedThrowingContinuation { continuation in
+            answer.continuation = continuation
+            let work = Task {
+                do { answer.resume(with: .success(try await fetch(url))) } catch { answer.resume(with: .failure(error)) }
+            }
+            Task {
+                try? await Task.sleep(for: timeout)
+                work.cancel()
+                answer.resume(with: .failure(TimedOut()))
+            }
+        }
     }
 
     private nonisolated struct Response: Decodable {
@@ -78,7 +108,7 @@ actor ElevationService {
         guard !points.isEmpty else { return [] }
         guard let url = Self.requestURL(for: points) else { return nil }
         guard await waitForTurn() else { return nil }
-        guard let (data, response) = try? await fetch(url),
+        guard let (data, response) = try? await fetchWithTimeout(url),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let decoded = try? JSONDecoder().decode(Response.self, from: data),
               decoded.results.count == points.count else { return nil }
@@ -132,5 +162,26 @@ actor ElevationService {
             .distance(from: CLLocation(latitude: last.latitude, longitude: last.longitude))
         guard distance > 0 else { return 0 }
         return (maxE - minE) / distance * 100
+    }
+}
+
+private extension Duration {
+    nonisolated var timeInterval: TimeInterval {
+        let parts = components
+        return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1e18
+    }
+}
+
+/// Resumes a continuation with whichever answer comes first.
+private nonisolated final class FirstAnswer<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    var continuation: CheckedContinuation<T, Error>?
+
+    func resume(with result: Result<T, Error>) {
+        lock.lock()
+        let waiting = continuation
+        continuation = nil
+        lock.unlock()
+        waiting?.resume(with: result)
     }
 }

@@ -20,7 +20,6 @@ struct ScheduleView: View {
     @Query private var allClients: [Client]
 
     @State private var selectedDate = Date()
-    @State private var weatherFetcher = WeatherFetcher()
     @State private var showingAddVisit = false
     /// A tapped visit: its sheet (VisitSheet), with Record Services, Complete
     /// and Complete & Invoice. Edit Visit is there.
@@ -206,14 +205,18 @@ struct ScheduleView: View {
 
     @ViewBuilder
     private var weatherSection: some View {
-        if weatherFetcher.isLoading || weatherFetcher.condition != nil {
+        // The service area's weather (WeatherStore), as on Home: the
+        // Schedule no longer fetches its own, or asks for location.
+        let store = WeatherStore.shared
+        if let status = store.status(for: store.serviceArea) {
             Section {
-                WeatherBannerRow(fetcher: weatherFetcher)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                WeatherBannerRow(status: status, freshness: store.freshnessText(for: store.serviceArea)) {
+                    Task { await WeatherRefresh.shared.refreshServiceArea(force: true) }
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
                 // WeatherKit's attribution goes wherever its weather shows.
-                if WeatherAttribution.isNeeded(current: weatherFetcher.condition != nil,
-                                               forecast: !weatherFetcher.forecast.isEmpty) {
+                if case .shown = status {
                     WeatherAttribution()
                         .frame(maxWidth: .infinity, alignment: .trailing)
                         .listRowBackground(Color.clear)
@@ -696,18 +699,25 @@ private struct CalendarDotView: UIViewRepresentable {
 // MARK: - Weather Banner
 
 private struct WeatherBannerRow: View {
-    let fetcher: WeatherFetcher
+    let status: WeatherStatus
+    let freshness: String?
+    let retry: () -> Void
+
+    private var report: WeatherReport? {
+        if case let .shown(report, _, _) = status { return report }
+        return nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Current conditions
             HStack(spacing: 12) {
-                if fetcher.isLoading {
+                if status == .loading {
                     ProgressView().controlSize(.small)
                     Text("Checking weather…")
                         .font(.caption)
                         .foregroundStyle(PlowRColor.inkSecondary)
-                } else if let w = fetcher.condition {
+                } else if let w = report?.current {
                     Image(systemName: w.symbolName)
                         .font(.title2)
                         .foregroundStyle(WeatherKind(w.description).iconColor)
@@ -732,7 +742,7 @@ private struct WeatherBannerRow: View {
 
                     Spacer()
 
-                    Button { fetcher.refresh() } label: {
+                    Button(action: retry) {
                         Image(systemName: "arrow.clockwise")
                             .font(.caption)
                             .foregroundStyle(PlowRColor.inkSecondary)
@@ -745,20 +755,21 @@ private struct WeatherBannerRow: View {
             }
 
             // 7-day forecast strip
-            if !fetcher.forecast.isEmpty {
+            if let days = report?.days, !days.isEmpty {
                 Divider()
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
-                        ForEach(fetcher.forecast, id: \.date) { day in
+                        ForEach(days, id: \.date) { day in
                             forecastCell(day)
                         }
                     }
                     .padding(.horizontal, 2)
                 }
             }
+            // When it's from, or that it couldn't update (a tap tries again).
+            WeatherFreshnessLine(status: status, text: freshness, retry: retry)
         }
         .padding(.vertical, 6)
-        .onAppear { fetcher.load() }
     }
 
     private func forecastCell(_ day: DayForecast) -> some View {
@@ -794,78 +805,6 @@ private struct WeatherBannerRow: View {
         }
     }
 
-}
-
-@Observable
-private final class WeatherFetcher {
-    var condition: WeatherCondition?
-    var forecast: [DayForecast] = []
-    var isLoading = false
-
-    private let locMgr = CLLocationManager()
-    private let locDelegate = _LocDelegate()
-
-    init() {
-        locMgr.delegate = locDelegate
-        locMgr.desiredAccuracy = kCLLocationAccuracyKilometer
-        locDelegate.onGotLocation = { [weak self] loc in
-            guard let self else { return }
-            let lat = loc.coordinate.latitude
-            let lon = loc.coordinate.longitude
-            Task { @MainActor in
-                async let conditionTask = WeatherService.shared.fetch(latitude: lat, longitude: lon)
-                async let forecastTask = WeatherService.shared.fetchForecast(latitude: lat, longitude: lon)
-                self.condition = try? await conditionTask
-                self.forecast = (try? await forecastTask) ?? []
-                self.isLoading = false
-            }
-        }
-        locDelegate.onFailed = { [weak self] in
-            Task { @MainActor in self?.isLoading = false }
-        }
-    }
-
-    func load() {
-        guard condition == nil && !isLoading else { return }
-        isLoading = true
-        switch locMgr.authorizationStatus {
-        case .notDetermined:
-            locMgr.requestWhenInUseAuthorization()
-        case .authorizedWhenInUse, .authorizedAlways:
-            locMgr.requestLocation()
-        default:
-            isLoading = false
-        }
-    }
-
-    func refresh() {
-        condition = nil
-        load()
-    }
-}
-
-private final class _LocDelegate: NSObject, CLLocationManagerDelegate {
-    var onGotLocation: ((CLLocation) -> Void)?
-    var onFailed: (() -> Void)?
-
-    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        if let loc = locations.first { onGotLocation?(loc) }
-    }
-
-    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        switch manager.authorizationStatus {
-        case .authorizedWhenInUse, .authorizedAlways:
-            manager.requestLocation()
-        case .denied, .restricted:
-            onFailed?()
-        default:
-            break
-        }
-    }
-
-    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        onFailed?()
-    }
 }
 
 /// Schedule's Past Due section: the first few, and the rest on Show All.

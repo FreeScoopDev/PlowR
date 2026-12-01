@@ -5,7 +5,7 @@ import Foundation
 /// contract trigger it reaches. The Dashboard's storm card and the evening
 /// alert both use it.
 ///
-/// It's a forecast for the phone's area (the weather model's estimate for
+/// It's a forecast for the service area (ServiceArea; the weather model's estimate for
 /// the whole day), not a measurement at each property: every screen says so,
 /// and it only offers the route and the texts. Nothing is started or sent
 /// by itself.
