@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 
 /// What a document's Edit screen saves: the line amounts, the discount, the
-/// tax rate and, for an invoice, the due date.
+/// tax rate and, for an invoice, its date and due date.
 ///
 /// The screen saves on swipe-down as well as on Done, and its fields show the
 /// stored values rounded: the discount to the cent, the tax rate to three
@@ -15,6 +15,9 @@ nonisolated struct DocumentEdits {
     var discountText: String
     var taxRateText: String
     var dueDate: Date
+    /// The invoice's date (InvoiceDates), shown for a draft. Saved only when
+    /// changed, and then it's set by hand: sending keeps it.
+    var invoiceDate: Date
     /// Each line's amount field, by the line's ID: typed as text and read
     /// as the other money fields are (InvoiceLines.price), so what can't be
     /// read is said, not quietly put back, and an amount typed and followed
@@ -27,6 +30,7 @@ nonisolated struct DocumentEdits {
     private let openedDiscountText: String
     private let openedTaxRateText: String
     private let openedDueDate: Date
+    private let openedInvoiceDate: Date
     private let openedLineTexts: [String: String]
     /// The client's Default Discount percent, when the stored discount is
     /// exactly that percent of the subtotal the screen opened with: then
@@ -38,8 +42,11 @@ nonisolated struct DocumentEdits {
     /// `lines`: the document's lines (ID and amount); `clientPercent`: its
     /// client's Default Discount (ServiceLog.clientDiscount's percent), 0
     /// for none.
+    /// `invoiceDate`: the date the invoice shows (InvoiceDates.date(of:)).
     init(discount: Double, taxRate: Double, dueDate: Date?, termsDays: Int = InvoiceTerms.days, now: Date = Date(),
-         lines: [(id: String, amount: Double)] = [], clientPercent: Double = 0) {
+         lines: [(id: String, amount: Double)] = [], clientPercent: Double = 0, invoiceDate: Date? = nil) {
+        openedInvoiceDate = invoiceDate ?? now
+        self.invoiceDate = openedInvoiceDate
         openedDiscountText = discount > 0 ? String(format: "%.2f", discount) : ""
         openedTaxRateText = taxRate > 0 ? Proposal.percentText(taxRate) : ""
         // An invoice without a due date shows one on the business's terms,
@@ -107,6 +114,15 @@ nonisolated struct DocumentEdits {
         taxRateText == openedTaxRateText ? nil : Proposal.readTaxRate(taxRateText)
     }
 
+    /// The invoice date was changed on the screen.
+    var invoiceDateChanged: Bool { invoiceDate != openedInvoiceDate }
+
+    /// The due date shown falls on a day before the invoice date: the
+    /// screen says so, and doesn't stop it.
+    func dueBeforeInvoiceDate(calendar: Calendar = .current) -> Bool {
+        calendar.startOfDay(for: dueDate) < calendar.startOfDay(for: invoiceDate)
+    }
+
     /// The fields typed that can't be read, as the screen names them. They aren't saved.
     var unreadableFields: [String] {
         (lineTexts.keys.contains { lineUnreadable($0) } ? ["Amount"] : [])
@@ -136,7 +152,7 @@ extension DocumentEdits {
         self.init(discount: proposal.discountAmount, taxRate: proposal.taxRate, dueDate: proposal.invoiceDueDate,
                   termsDays: termsDays, now: now,
                   lines: proposal.sortedLineItems.map { ($0.id.uuidString, $0.lineTotal) },
-                  clientPercent: Self.clientPercent(of: client))
+                  clientPercent: Self.clientPercent(of: client), invoiceDate: InvoiceDates.date(of: proposal))
     }
 
     /// The client's Default Discount percent as a new document takes it
@@ -194,6 +210,13 @@ extension DocumentEdits {
         if proposal.isInvoice, proposal.invoiceDueDate != dueDate,
            dueDate != openedDueDate || proposal.invoiceDueDate == nil {
             proposal.invoiceDueDate = dueDate
+        }
+        // Only a date the user changed, and only on an invoice still edited
+        // in place: a sent invoice's date changes by Revise alone.
+        if proposal.isInvoice, InvoiceRecords.canEditInPlace(proposal), invoiceDateChanged,
+           proposal.invoiceDate != invoiceDate {
+            proposal.invoiceDate = invoiceDate
+            proposal.invoiceDateSetByHand = true
         }
     }
 

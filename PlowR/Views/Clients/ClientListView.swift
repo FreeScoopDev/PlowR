@@ -1,18 +1,8 @@
 import SwiftUI
 import SwiftData
+import CoreData
+import Combine
 import TipKit
-
-private enum ClientSortOption: String, CaseIterable {
-    case name       = "Name"
-    case lastService = "Last Service"
-    case mostVisits = "Most Visits"
-}
-
-private enum ClientFilterOption: String, CaseIterable {
-    case all       = "All"
-    case hasVisits = "Has Visits"
-    case noHistory = "No History"
-}
 
 struct ClientListView: View {
     @Environment(\.modelContext) private var modelContext
@@ -42,10 +32,20 @@ struct ClientListView: View {
     /// prompt opens.
     @State private var removalFootprint = ClientRemoval.Footprint()
     @State private var statsClient: Client?
-    @State private var sortOption: ClientSortOption = .name
-    @State private var filterOption: ClientFilterOption = .all
-    @State private var activeTagFilter: String? = nil
+    /// Kept between launches (ClientListPrefs).
+    @AppStorage(ClientListPrefs.sortKey) private var sortOption: ClientSortOption = .name
+    @AppStorage(ClientListPrefs.filterKey) private var filterOption: ClientFilterOption = .all
+    @AppStorage(ClientListPrefs.tagKey) private var storedTag = ""
+    /// What's typed in the search field.
     @State private var searchText = ""
+    /// The search the list is filtered by: `searchText` once typing has
+    /// stopped (ClientListSearch).
+    @State private var appliedSearch = ""
+    /// Each client's balance and overdue flag, worked out again only when the
+    /// documents may have changed (ClientMoneyMemo).
+    @State private var moneyMemo = ClientMoneyMemo()
+    /// Counts the database's saves and synced changes, for `moneyMemo`.
+    @State private var dataVersion = 0
     /// A client a tapped follow-up reminder opens (IncomingDestinations).
     @Binding var clientToOpen: Client?
 
@@ -58,22 +58,25 @@ struct ClientListView: View {
         return Array(Set(mine.flatMap { $0.tags })).sorted()
     }
 
+    /// The tag filter in force: none once no client has the kept tag.
+    private var activeTagFilter: String? { ClientListPrefs.tag(storedTag, among: availableTags) }
+
     private var isFiltered: Bool { sortOption != .name || filterOption != .all || activeTagFilter != nil || !searchText.isEmpty }
 
-    private func outstandingBalance(for client: Client) -> Double {
-        Payments.owed(allProposals.filter { $0.clientID == client.id.uuidString })
-    }
-
-    private func hasOverdue(for client: Client) -> Bool {
-        allProposals.contains {
-            $0.clientID == client.id.uuidString && $0.invoiceStatus == .overdue
+    /// Client ID to what they owe and whether it's late: one pass over the
+    /// documents, not one per row (ClientMoney).
+    private var money: [String: ClientMoney.Figures] {
+        let key = ClientMoneyMemo.Key(operatorID: authManager.userID, documentCount: allProposals.count,
+                                      day: Calendar.current.startOfDay(for: .now), dataVersion: dataVersion)
+        return moneyMemo.figures(for: key) {
+            ClientMoney.byClient(allProposals, operatorID: authManager.userID)
         }
     }
 
     private func sortedClients(from base: [Client]) -> [Client] {
         base.sorted { a, b in
             switch sortOption {
-            case .name:        return a.name < b.name
+            case .name:        return ClientSearch.byName(a, b)
             case .lastService:
                 guard let aDate = a.lastServiceDate else { return false }
                 guard let bDate = b.lastServiceDate else { return true }
@@ -91,11 +94,14 @@ struct ClientListView: View {
         case .all:       filtered = base
         case .hasVisits: filtered = base.filter { $0.totalVisits > 0 }
         case .noHistory: filtered = base.filter { $0.totalVisits == 0 }
+        case .owesMoney:
+            let money = money
+            filtered = base.filter { ClientMoney.figures(for: $0.id.uuidString, in: money).owed > 0 }
         }
 
         let tagFiltered = activeTagFilter.map { tag in filtered.filter { $0.tags.contains(tag) } } ?? filtered
 
-        return ClientSearch.filter(tagFiltered, query: searchText)
+        return ClientSearch.filter(tagFiltered, query: appliedSearch)
     }
 
     var activeClients: [Client] {
@@ -154,7 +160,7 @@ struct ClientListView: View {
     /// Nothing to list, and why: the one decision behind the empty screen and
     /// the no-matches row.
     private var listState: FirstRunOffers.ClientListState {
-        FirstRunOffers.clientListState(clientCount: myClients.count, shownCount: clients.count, search: searchText)
+        FirstRunOffers.clientListState(clientCount: myClients.count, shownCount: clients.count, search: appliedSearch)
     }
 
     /// What to say when clients exist but the search or filter shows none:
@@ -236,6 +242,20 @@ struct ClientListView: View {
         .onAppear { PlowRTips.update { PlowRTips.hasPipeline = !entries.isEmpty } }   // back from a client
         .onDisappear { PlowRTips.update { PlowRTips.hasPipeline = false } }
         .searchable(text: $searchText, prompt: "Search Clients")
+        // Filters once typing stops; cleared, at once (ClientListSearch).
+        .task(id: searchText) {
+            if let settled = await ClientListSearch.settled(searchText, sleep: { try await Task.sleep(for: $0) }) {
+                appliedSearch = settled
+            }
+        }
+        // The money figures are worked out again after the database changes
+        // (here or synced), not on every redraw. Queued on the main queue, as
+        // the route screen's, so whoever saved never waits for this screen.
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)
+            .merge(with: NotificationCenter.default.publisher(for: .NSPersistentStoreRemoteChange))
+            .receive(on: DispatchQueue.main)) { _ in dataVersion &+= 1 }
+        // Back from a client's page: anything changed there is counted.
+        .onAppear { dataVersion &+= 1 }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -295,7 +315,7 @@ struct ClientListView: View {
                     if !availableTags.isEmpty {
                         Section("Tag") {
                             Button {
-                                activeTagFilter = nil
+                                storedTag = ""
                             } label: {
                                 if activeTagFilter == nil {
                                     Label("All Tags", systemImage: "checkmark")
@@ -305,7 +325,7 @@ struct ClientListView: View {
                             }
                             ForEach(availableTags, id: \.self) { tag in
                                 Button {
-                                    activeTagFilter = activeTagFilter == tag ? nil : tag
+                                    storedTag = activeTagFilter == tag ? "" : tag
                                 } label: {
                                     if activeTagFilter == tag {
                                         Label(tag, systemImage: "checkmark")
@@ -395,13 +415,14 @@ struct ClientListView: View {
 
     @ViewBuilder
     private func clientRow(_ client: Client) -> some View {
+        let figures = ClientMoney.figures(for: client.id.uuidString, in: money)
         NavigationLink {
             ClientPageView(client: client)
         } label: {
             ClientRowView(
                 client: client,
-                outstandingBalance: outstandingBalance(for: client),
-                isOverdue: hasOverdue(for: client),
+                outstandingBalance: figures.owed,
+                isOverdue: figures.isOverdue,
                 onVisitTap: { statsClient = client }
             )
         }

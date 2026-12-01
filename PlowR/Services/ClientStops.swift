@@ -164,6 +164,9 @@ enum ClientStops {
                 ServiceLog.linkEarlierVisits(in: container.mainContext)
                 // Payments recorded on another device may now cover an invoice.
                 Payments.settleAll(in: container.mainContext)
+                // A contract signed on a device with an older PlowR.
+                let mainContext = container.mainContext
+                Task { await Contracts.keepServiceNamesOnceSettled(in: mainContext) }
                 // An invoice number two devices both gave out (InvoiceRecords).
                 InvoiceRecords.resolveDuplicateNumbers(in: container.mainContext)
             }

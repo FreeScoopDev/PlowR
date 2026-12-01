@@ -133,7 +133,7 @@ struct ProposalListView: View {
     private var draftCount: Int { base.filter { $0.isInvoice && $0.invoiceStatus == .draft }.count }
 
     private var myClients: [Client] {
-        allClients.filter { $0.operatorID == authManager.userID }.sorted { $0.name < $1.name }
+        allClients.filter { $0.operatorID == authManager.userID }.sorted { ClientSearch.byName($0, $1) }
     }
 
     // MARK: - Body
@@ -494,7 +494,7 @@ struct ClientPickerForProposalView: View {
     let onSelect: (Client) -> Void
     @Environment(AuthManager.self) private var authManager
     @Environment(\.dismiss) private var dismiss
-    @Query(sort: \Client.name) private var allClients: [Client]
+    @Query private var allClients: [Client]
     @Environment(\.access) private var access
     @State private var showingAddClient = false
     /// Saved from New Client: picked once its form has closed.
@@ -502,7 +502,7 @@ struct ClientPickerForProposalView: View {
     @State private var gate: ProGate?
 
     private var myClients: [Client] {
-        allClients.filter { $0.operatorID == authManager.userID }
+        allClients.filter { $0.operatorID == authManager.userID }.sorted { ClientSearch.byName($0, $1) }
     }
 
     var body: some View {

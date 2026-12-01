@@ -287,10 +287,83 @@ enum Contracts {
         return target
     }
 
-    /// The client signed it: it stands from now.
+    /// The client signed it: it stands from now. It keeps a written copy of
+    /// its services' names (Joe, 2026-11-30), so a service later deleted
+    /// from the catalog still reads on its page, PDF and export.
     static func sign(_ contract: Contract, in context: ModelContext, now: Date = .now) {
         contract.signedAt = now
+        let catalog = (try? context.fetch(FetchDescriptor<ServiceItem>())) ?? []
+        contract.serviceNames = catalogNames(contract.serviceIDs, catalog: catalog)
         try? context.save()
+    }
+
+    /// The names of the catalog services among `ids`, in catalog order
+    /// (ServiceLog.catalogOrder). A service no longer in the catalog has none.
+    static func catalogNames(_ ids: [String], catalog: [ServiceItem]) -> [String] {
+        let wanted = Set(ids)
+        return catalog.filter { wanted.contains($0.id.uuidString) }
+            .sorted { ServiceLog.catalogOrder($0, $1) }.map(\.name)
+    }
+
+    /// The services `contract` covers, by name, as its page, PDF and the
+    /// Contracts export show them: a signed contract's own copy, a draft's
+    /// (or a signed one with no copy yet) from the catalog now. Coverage
+    /// still goes by `serviceIDs`.
+    static func serviceNames(of contract: Contract, catalog: [ServiceItem]) -> [String] {
+        if contract.signedAt != nil, !contract.serviceNames.isEmpty { return contract.serviceNames }
+        return catalogNames(contract.serviceIDs, catalog: catalog)
+    }
+
+    /// How long a signed contract waits for a missing service before its
+    /// copy of the names is filled short.
+    static let namesWait: TimeInterval = 14 * 24 * 60 * 60
+
+    /// Signed contracts from before they kept their services' names (or
+    /// signed on a device with an older PlowR): their copy is filled once
+    /// from the catalog. Only an empty copy is filled; it saves only when it
+    /// changed something. Runs at launch, on coming back to the front and
+    /// when iCloud brings changes, beside Payments.settleAll, through
+    /// `keepServiceNamesOnceSettled`.
+    ///
+    /// Nothing is filled until this device's first iCloud import has settled
+    /// (`importSettled`): on a new phone a contract can arrive before some of
+    /// its services, and a short copy, once saved, is never filled again.
+    /// After that a copy is filled when every service is found. A short
+    /// copy is kept only for a contract signed more than `namesWait` ago: a
+    /// contract can still sync ahead of a service made on another device,
+    /// and an empty copy costs nothing (the page reads the catalog), while
+    /// a service deleted before this ran can't be recovered, so in the end
+    /// the rest is the best there is.
+    static func keepServiceNames(in context: ModelContext, importSettled: Bool, now: Date = .now) {
+        guard importSettled else { return }
+        let contracts = (try? context.fetch(FetchDescriptor<Contract>(
+            predicate: #Predicate { $0.signedAt != nil }))) ?? []
+        let missing = contracts.filter { $0.serviceNames.isEmpty && !$0.serviceIDs.isEmpty }
+        guard !missing.isEmpty else { return }
+        let catalog = (try? context.fetch(FetchDescriptor<ServiceItem>())) ?? []
+        var changed = false
+        for contract in missing {
+            let names = catalogNames(contract.serviceIDs, catalog: catalog)
+            guard !names.isEmpty else { continue }
+            let complete = names.count == Set(contract.serviceIDs).count
+            let waitedOut = contract.signedAt.map { now.timeIntervalSince($0) > namesWait } ?? false
+            guard complete || waitedOut else { continue }
+            contract.serviceNames = names
+            changed = true
+        }
+        if changed { try? context.save() }
+    }
+
+    /// `keepServiceNames`, asking first whether the first iCloud import has
+    /// settled (the photo shrink pass's rule, PhotoShrinking.importSettled);
+    /// tests pass their own answer.
+    static func keepServiceNamesOnceSettled(
+        in context: ModelContext,
+        now: Date = .now,
+        importSettled: () async -> Bool = { await PhotoShrinking.importSettled() }
+    ) async {
+        let settled = await importSettled()
+        keepServiceNames(in: context, importSettled: settled, now: now)
     }
 
     /// Ended early. What's already been done or billed stays; the visits it

@@ -23,7 +23,7 @@ struct ClientStatsView: View {
     }
 
     private var inactiveClients: [Client] {
-        myClients.filter { $0.totalVisits == 0 }.sorted { $0.name < $1.name }
+        myClients.filter { $0.totalVisits == 0 }.sorted { ClientSearch.byName($0, $1) }
     }
 
     private var totalVisits: Int { myClients.reduce(0) { $0 + $1.totalVisits } }
@@ -39,7 +39,7 @@ struct ClientStatsView: View {
     }
 
     private func outstanding(for client: Client) -> Double {
-        Payments.owed(allProposals.filter { $0.clientID == client.id.uuidString })
+        ClientMoney.owed(by: client.id.uuidString, operatorID: authManager.userID, in: allProposals)
     }
 
     // MARK: - Monthly Revenue

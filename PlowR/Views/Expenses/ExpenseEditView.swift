@@ -81,7 +81,7 @@ struct ExpenseEditView: View {
 
     private var myClients: [Client] {
         allClients.filter { $0.operatorID == operatorID }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            .sorted { ClientSearch.byName($0, $1) }
     }
 
     private var myRoutes: [PlowRoute] {
