@@ -540,7 +540,9 @@ struct ContractServiceNamesTests {
         // A service gone before the upgrade can't be recovered: the rest are kept.
         h.context.delete(trim)
         try h.context.save()
-        Contracts.keepServiceNames(in: h.context, importSettled: true)
+        // Signed long enough ago that the missing one isn't still on its way.
+        let later = h.clock.addingTimeInterval(Contracts.namesWait + 60)
+        Contracts.keepServiceNames(in: h.context, importSettled: true, now: later)
         #expect(old.serviceNames == ["Mow"])
         #expect(kept.serviceNames == ["Mowing (old name)"])
         #expect(draft.serviceNames.isEmpty)
@@ -573,8 +575,13 @@ struct ContractServiceNamesTests {
         // Not settled, even with every service there: nothing yet.
         Contracts.keepServiceNames(in: h.context, importSettled: false)
         #expect(contract.serviceNames.isEmpty)
-        // Settled, and still missing (deleted before the update): the one found.
-        await Contracts.keepServiceNamesOnceSettled(in: h.context) { true }
+        // Settled, but signed just now: the missing service may be on its
+        // way from another device, so the copy stays empty.
+        await Contracts.keepServiceNamesOnceSettled(in: h.context, now: h.clock.addingTimeInterval(60)) { true }
+        #expect(contract.serviceNames.isEmpty)
+        // Still missing after the wait (deleted before the update): the one found.
+        let later = h.clock.addingTimeInterval(Contracts.namesWait + 60)
+        await Contracts.keepServiceNamesOnceSettled(in: h.context, now: later) { true }
         #expect(contract.serviceNames == ["Mow"])
     }
 
@@ -584,7 +591,8 @@ struct ContractServiceNamesTests {
         try h.context.save()
         await Contracts.keepServiceNamesOnceSettled(in: h.context) { false }
         #expect(contract.serviceNames.isEmpty)
-        await Contracts.keepServiceNamesOnceSettled(in: h.context) { true }
+        // Every service found: filled at once, however lately signed.
+        await Contracts.keepServiceNamesOnceSettled(in: h.context, now: h.clock) { true }
         #expect(contract.serviceNames == ["Mow", "Trim"])
     }
 }
