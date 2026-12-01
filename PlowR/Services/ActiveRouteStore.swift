@@ -84,6 +84,10 @@ final class ActiveRouteStore {
         /// route moved on since (another stop completed, a change from
         /// another device). Nothing was changed.
         case stopChanged
+        /// Asked with `guardingRepeat` inside `CompletionLockout.undoHold`
+        /// of the completion: a bounce of the tap that completed, landing
+        /// on the Undo bar. Nothing was changed.
+        case tooSoon
         /// More than `undoWindow` since it was completed. Nothing was changed.
         case expired
         /// Work was saved on the stop's record since it was completed (Record
@@ -527,7 +531,9 @@ final class ActiveRouteStore {
     /// since (`.recordChanged`). A text already sent stays sent. The
     /// client's totals lose only what this completion added.
     @discardableResult
-    func undoLastCompletion(expecting stopID: UUID) -> UndoResult {
+    func undoLastCompletion(expecting stopID: UUID, guardingRepeat: Bool = false) -> UndoResult {
+        // The route screen's bar and sheet: not a bounce of the completing tap.
+        if guardingRepeat, !completionLockout.allowsUndo(at: now()) { return .tooSoon }
         validate()
         guard let undo = lastCompletion, isActive else { return .nothingToUndo }
         guard undo.stopID == stopID else { return .stopChanged }
@@ -592,8 +598,9 @@ final class ActiveRouteStore {
         stopStartedAt = undo.stopStartedAt
         site = undo.site
         stopChangedUnseen = undo.stopChangedUnseen
-        // The stop is current again: completing it is a fresh choice.
-        completionLockout.reset()
+        // The route moved back: Done straight after is a bounce of this tap,
+        // which would take the Undo back.
+        completionLockout.movedOn(at: now())
         saveCheckpoint()
         lastProgress = progress
         surfaces.update(progress)

@@ -386,12 +386,19 @@ struct ActiveRouteView: View {
                         .padding(.bottom, PlowRLayout.space6)
                     }
                 }
-                // The main action, pinned above the Undo bar: always on
-                // screen, whatever the map, notes or text size.
+                // The Undo bar over the bottom of the scrolling content, in its
+                // inset (content can still scroll clear of it): the scroll
+                // area keeps its size, so the pinned buttons below never move
+                // when the bar shows or goes. They used to sit above it, and
+                // Done and Undo swapped places under a gloved finger.
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if let offer = shownUndo { undoBar(offer) }
+                }
+                .animation(.easeInOut(duration: 0.2), value: shownUndo)
+                // The main action, pinned to the bottom: always on screen,
+                // whatever the map, notes or text size.
                 if let stop = currentStop { pinnedActions(stop) }
-                if let offer = shownUndo { undoBar(offer) }
             }
-            .animation(.easeInOut(duration: 0.2), value: shownUndo)
             // Shown for as long as the store allows an undo (its window, the
             // same with VoiceOver), from this screen's Complete, the notify
             // sheet, Siri or Control Center. The task ends with the offer or
@@ -985,21 +992,18 @@ struct ActiveRouteView: View {
     }
 
     /// The one main action, in copper, glove-sized, and Complete Without
-    /// Services when "Done:" names services: pinned to the bottom, above
-    /// the Undo bar, so it's always on screen whatever the map, the notes
-    /// or the text size (2.0). The card keeps who and where.
+    /// Services when "Done:" names services: pinned to the bottom, under
+    /// the Undo bar (which sits over the scrolling content and never moves
+    /// them), so it's always on screen whatever the map, the notes or the
+    /// text size (2.0). The card keeps who and where.
     private func pinnedActions(_ stop: RouteStop) -> some View {
         let main = mainButton(for: stop)
         return VStack(spacing: PlowRLayout.space2) {
-            Button { complete(stop, recording: main.recordedServiceIDs) } label: {
-                mainButtonLabel(main)
-            }
-            .buttonStyle(.plowRAction)
-            .disabled(completionLockedOut)
-
             // "Done:" records the services it names; this completes as the
             // ordinary button would, with nothing recorded (the work wasn't
-            // the usual, or Record Services will say what it was).
+            // the usual, or Record Services will say what it was). Above the
+            // main button, so that one is at the bottom, in the same place on
+            // every stop, with this shown or not.
             if main.offersCompletingWithout {
                 Button { complete(stop, recording: []) } label: {
                     Label("Complete Without Services", systemImage: PlowRSymbol.complete.name)
@@ -1009,6 +1013,12 @@ struct ActiveRouteView: View {
                 .accessibilityHint(isLastStop ? "Completes the route without recording services."
                                    : "Completes the stop without recording services.")
             }
+
+            Button { complete(stop, recording: main.recordedServiceIDs) } label: {
+                mainButtonLabel(main)
+            }
+            .buttonStyle(.plowRAction)
+            .disabled(completionLockedOut)
         }
         .padding(.horizontal, PlowRLayout.space4)
         .padding(.vertical, PlowRLayout.space3)
@@ -1018,11 +1028,8 @@ struct ActiveRouteView: View {
         }
         // Disabled for the lockout after the route moves on, then back.
         .task(id: store.completionLockout) {
-            guard let ends = store.completionLockout.endsAt else {
-                completionLockedOut = false
-                return
-            }
-            let wait = ends.timeIntervalSince(store.currentTime)
+            // Never more than the lockout's length, whatever the clock did.
+            let wait = store.completionLockout.remaining(at: store.currentTime)
             guard wait > 0 else {
                 completionLockedOut = false
                 return
@@ -1135,10 +1142,15 @@ struct ActiveRouteView: View {
     /// The Undo bar's button (or the stop card's VoiceOver action): the stop
     /// it named goes back to being current. Refused, the bar just closes,
     /// with a word for VoiceOver.
+    /// A tap a moment after the completion (`CompletionLockout.undoHold`)
+    /// is a bounce of the completing tap: ignored, and the bar stays.
     private func undo(_ offer: ActiveRouteStore.UndoOffer) {
+        let result = store.undoLastCompletion(expecting: offer.stopID, guardingRepeat: true)
+        if result == .tooSoon { return }
         shownUndo = nil
         let refusal: String
-        switch store.undoLastCompletion(expecting: offer.stopID) {
+        switch result {
+        case .tooSoon: return
         case .undone:
             haptic()
             return

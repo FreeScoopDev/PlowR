@@ -11,9 +11,15 @@ import Foundation
 ///
 /// At least as long as the "Completed <client>" check shows over the card
 /// (`DoneTap.checkShownFor`), so the button is back only once the card
-/// shows the next stop. Undo isn't held back.
+/// shows the next stop. Undo moves the route back, and starts it too: Done
+/// straight after Undo is a bounce that would take the Undo back.
+///
+/// The Undo bar appears with a completion, so Undo has its own, shorter
+/// hold (`undoHold`): a bounce of the tap that completed doesn't undo it,
+/// and the bar is easy to hit after that.
 nonisolated struct CompletionLockout: Equatable {
     static let duration: TimeInterval = 1.2
+    static let undoHold: TimeInterval = 0.5
 
     /// When the route last moved on; nil: not yet, or Undo since.
     private(set) var lastMovedOnAt: Date?
@@ -24,17 +30,31 @@ nonisolated struct CompletionLockout: Equatable {
     /// Whether a tap at `now` may complete a stop. A clock set back since
     /// (`now` before the last move on) doesn't hold the button for that long.
     func allows(at now: Date) -> Bool {
-        guard let lastMovedOnAt else { return true }
-        let since = now.timeIntervalSince(lastMovedOnAt)
-        return since < 0 || since >= Self.duration
+        remaining(at: now) == 0
     }
 
-    /// The route moved on at `now`.
+    /// Whether Undo may be tapped at `now`: `undoHold` after the route moved on.
+    func allowsUndo(at now: Date) -> Bool {
+        guard let lastMovedOnAt else { return true }
+        let since = now.timeIntervalSince(lastMovedOnAt)
+        return since < 0 || since >= Self.undoHold
+    }
+
+    /// How long taps are still held from `now`: never more than `duration`,
+    /// and none if the clock went back past the last move on.
+    func remaining(at now: Date) -> TimeInterval {
+        guard let lastMovedOnAt else { return 0 }
+        let since = now.timeIntervalSince(lastMovedOnAt)
+        guard since >= 0 else { return 0 }
+        return max(0, Self.duration - since)
+    }
+
+    /// The route moved on (a completion, a pass) or back (Undo) at `now`.
     mutating func movedOn(at now: Date) {
         lastMovedOnAt = now
     }
 
-    /// Undo: the stop is current again, and completing it is a fresh choice.
+    /// The route ended.
     mutating func reset() {
         lastMovedOnAt = nil
     }

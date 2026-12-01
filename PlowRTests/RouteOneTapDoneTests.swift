@@ -160,9 +160,18 @@ struct RouteOneTapDoneTests {
         #expect(lockout.endsAt == t0 + CompletionLockout.duration)
         // A clock set back doesn't hold the button for that long.
         #expect(lockout.allows(at: t0 - 60))
+        #expect(lockout.remaining(at: t0 - 60) == 0)
+        #expect(lockout.remaining(at: t0) == CompletionLockout.duration)
+        #expect(lockout.remaining(at: t0 + 3600) == 0)
+        // Undo's own, shorter hold.
+        #expect(!lockout.allowsUndo(at: t0 + 0.3))
+        #expect(lockout.allowsUndo(at: t0 + CompletionLockout.undoHold))
+        #expect(lockout.allowsUndo(at: t0 - 60))
         lockout.reset()
         #expect(lockout.allows(at: t0 + 0.1))
+        #expect(lockout.allowsUndo(at: t0 + 0.1))
         #expect((1.0...1.5).contains(CompletionLockout.duration))
+        #expect((0.3...0.7).contains(CompletionLockout.undoHold))
     }
 
     // A glove double tap: the second tap lands on the button now drawn for
@@ -202,21 +211,48 @@ struct RouteOneTapDoneTests {
         #expect(h.clients[1].totalVisits == 1)
     }
 
-    // Undo isn't held back, and the stop it brings back can be completed again.
+    // Undo works inside the completion's lockout once its own short hold
+    // has passed; Done straight after Undo is a bounce and is ignored, so
+    // the Undo stands; after the lockout the stop completes again.
     @Test func undoWorksInsideTheLockout() throws {
         let h = try Harness(stopCount: 3)
         let store = h.makeStore()
         store.start(h.route)
         let first = h.route.sortedStops[0]
         _ = DoneTap.run(first.id, recording: [], in: store) { _ in true }
-        h.clock += 0.3
+        h.clock += CompletionLockout.undoHold + 0.1
         #expect(!store.completionLockout.allows(at: store.currentTime))
-        #expect(store.undoLastCompletion(expecting: first.id) == .undone)
+        #expect(store.undoLastCompletion(expecting: first.id, guardingRepeat: true) == .undone)
         #expect(store.currentStopID == first.id)
         #expect(h.clients[0].totalVisits == 0)
+
         h.clock += 0.2
+        #expect(DoneTap.run(first.id, recording: [], in: store) { _ in true } == .nothing)
+        #expect(store.currentStopID == first.id)
+        #expect(h.clients[0].totalVisits == 0)
+
+        h.clock += CompletionLockout.duration
         #expect(DoneTap.run(first.id, recording: [], in: store) { _ in true }.showsCompletedCheck)
         #expect(h.clients[0].totalVisits == 1)
+    }
+
+    // The tap that completed, bouncing onto the Undo bar that just
+    // appeared: ignored, the bar stays. A moment later Undo works.
+    @Test func undoInsideItsBounceHoldIsIgnored() throws {
+        let h = try Harness(stopCount: 3)
+        let store = h.makeStore()
+        store.start(h.route)
+        let first = h.route.sortedStops[0]
+        _ = DoneTap.run(first.id, recording: [], in: store) { _ in true }
+        h.clock += 0.2
+        #expect(store.undoLastCompletion(expecting: first.id, guardingRepeat: true) == .tooSoon)
+        #expect(store.isBehindCurrentStop(first.id))
+        #expect(h.clients[0].totalVisits == 1)
+        #expect(store.undoOffer?.stopID == first.id)
+
+        h.clock += CompletionLockout.undoHold
+        #expect(store.undoLastCompletion(expecting: first.id, guardingRepeat: true) == .undone)
+        #expect(store.currentStopID == first.id)
     }
 
     // Can't Service and Below Trigger move on too: the button under the
@@ -315,6 +351,12 @@ struct RouteOneTapDoneTests {
         typed.typedPrices[clear.id.uuidString] = "55.00"
         let record = ServiceLog.saveRecording(typed, notes: "Icy steps", for: stop, of: h.client, run: run,
                                               operatorID: "op", startedAt: h.clock, in: h.context)
+        // The same lines stored in an encoding PlowR never writes (sorted,
+        // pretty): written again at all, they'd come back compact, so the
+        // bytes below can only match if the lines weren't reassigned.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        record.servicesData = try encoder.encode(record.lines)
         try h.context.save()
         let before = ServiceRecord.Fields(of: record)
         let linesBefore = record.lines
