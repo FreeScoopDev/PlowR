@@ -120,12 +120,17 @@ final class Subscription {
     ///   the grace period or billing retry;
     /// - not, but in the grace period or billing retry: Pro, payment needs
     ///   fixing (Joe, 2026-11-30);
-    /// - not, the App Store couldn't be asked, the last plan was Pro, and
-    ///   StoreKit confirmed Pro less than `offlineHold` ago: Pro (the hold);
+    /// - not, the App Store couldn't be asked (or says subscribed while the
+    ///   device's own entitlements don't show it yet, as a cached answer
+    ///   offline might), the last plan was Pro, and StoreKit confirmed Pro
+    ///   less than `offlineHold` ago: Pro (the hold), keeping the last
+    ///   payment issue (`lastPaymentIssue`) so a failing charge keeps its
+    ///   banner offline;
     /// - otherwise subscribed before: lapsed; never: free.
-    /// A refund is never held: it isn't `unknown`, and a refunded purchase
-    /// isn't a subscription (`everSubscribed`).
+    /// A refund is never held: it is neither `unknown` nor `subscribed`, and
+    /// a refunded purchase isn't a subscription (`everSubscribed`).
     nonisolated static func plan(for entitlements: Entitlements, last: Access.Plan,
+                                 lastPaymentIssue: Bool = false,
                                  confirmedAt: Date?, now: Date) -> Reading {
         let failingCharge = entitlements.renewal == .inGracePeriod || entitlements.renewal == .inBillingRetry
         // A failing charge is on a real subscription; `everSubscribed` makes
@@ -133,9 +138,10 @@ final class Subscription {
         if entitlements.active || (failingCharge && entitlements.everSubscribed) {
             return Reading(plan: .pro, paymentIssue: failingCharge, confirmsPro: true)
         }
-        if entitlements.renewal == .unknown, entitlements.everSubscribed, last == .pro,
+        let holdable = entitlements.renewal == .unknown || entitlements.renewal == .subscribed
+        if holdable, entitlements.everSubscribed, last == .pro,
            let confirmedAt, isHeld(since: confirmedAt, now: now) {
-            return Reading(plan: .pro, paymentIssue: false, confirmsPro: false)
+            return Reading(plan: .pro, paymentIssue: lastPaymentIssue, confirmsPro: false)
         }
         return Reading(plan: entitlements.everSubscribed ? .lapsed : .free, paymentIssue: false, confirmsPro: false)
     }
@@ -159,7 +165,8 @@ final class Subscription {
         if let heldUntil, now < heldUntil {
             set(Reading(plan: .pro, paymentIssue: false, confirmsPro: false), now: now)
         } else {
-            set(Self.plan(for: entitlements, last: plan, confirmedAt: proConfirmedAt, now: now), now: now)
+            set(Self.plan(for: entitlements, last: plan, lastPaymentIssue: paymentIssue,
+                          confirmedAt: proConfirmedAt, now: now), now: now)
         }
     }
 

@@ -448,13 +448,59 @@ struct AccessTests {
         #expect(Subscription.plan(for: refundedOffline, last: .pro, confirmedAt: confirmed, now: now).plan == .free)
     }
 
-    @Test func onlyUnknownIsHeld() {
+    @Test func expiredRevokedAndNoneAreNotHeld() {
         let confirmed = Self.start
         let now = confirmed.addingTimeInterval(60)
         for renewal in [Subscription.Renewal.expired, .revoked, .none] {
             let answer = Entitlements(active: false, everSubscribed: true, renewal: renewal)
             #expect(Subscription.plan(for: answer, last: .pro, confirmedAt: confirmed, now: now).plan == .lapsed)
         }
+    }
+
+    @Test func subscribedStatusWithoutTheEntitlementIsHeld() {
+        // The App Store's status (maybe cached offline) says subscribed, but
+        // the device's entitlements don't show it yet: the same 3-day hold.
+        let confirmed = Self.start
+        let lagging = Entitlements(active: false, everSubscribed: true, renewal: .subscribed)
+        let inside = Subscription.plan(for: lagging, last: .pro, confirmedAt: confirmed,
+                                       now: confirmed.addingTimeInterval(Subscription.offlineHold - 1))
+        #expect(inside == Self.reading(.pro, issue: false, confirms: false))
+        let past = Subscription.plan(for: lagging, last: .pro, confirmedAt: confirmed,
+                                     now: confirmed.addingTimeInterval(Subscription.offlineHold + 1))
+        #expect(past.plan == .lapsed)
+        let noDate = Subscription.plan(for: lagging, last: .pro, confirmedAt: nil, now: confirmed)
+        #expect(noDate.plan == .lapsed)
+        let fromLapsed = Subscription.plan(for: lagging, last: .lapsed, confirmedAt: confirmed,
+                                           now: confirmed.addingTimeInterval(60))
+        #expect(fromLapsed.plan == .lapsed)
+    }
+
+    @Test func theHoldKeepsThePaymentIssue() {
+        let confirmed = Self.start
+        let now = confirmed.addingTimeInterval(60)
+        let kept = Subscription.plan(for: Self.offline, last: .pro, lastPaymentIssue: true,
+                                     confirmedAt: confirmed, now: now)
+        #expect(kept == Self.reading(.pro, issue: true, confirms: false))
+        let none = Subscription.plan(for: Self.offline, last: .pro, lastPaymentIssue: false,
+                                     confirmedAt: confirmed, now: now)
+        #expect(none == Self.reading(.pro, issue: false, confirms: false))
+        // Past the hold the issue goes with Pro.
+        let past = Subscription.plan(for: Self.offline, last: .pro, lastPaymentIssue: true,
+                                     confirmedAt: confirmed, now: confirmed.addingTimeInterval(Subscription.offlineHold))
+        #expect(past == Self.reading(.lapsed, issue: false, confirms: false))
+    }
+
+    @Test func billingRetryThenOfflineKeepsTheBanner() async throws {
+        let store = try Store()
+        store.answer = Entitlements(active: false, everSubscribed: true, renewal: .inBillingRetry)
+        let subscription = store.make()
+        await subscription.refresh()
+        store.now += 3_600
+        store.answer = Self.offline
+        await subscription.refresh()
+        #expect(subscription.plan == .pro)
+        #expect(subscription.paymentIssue)
+        #expect(store.defaults.bool(forKey: Subscription.paymentIssueKey))
     }
 
     @Test func aLastPlanNotProIsNotHeld() {
