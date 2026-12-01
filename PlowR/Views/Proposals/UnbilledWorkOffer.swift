@@ -11,9 +11,9 @@ import Combine
 
 /// When the unbilled figure is worked out again. Pure, so it's tested.
 struct UnbilledWorkRefresh: Equatable {
-    /// Home follows every save (coalesced) and the app coming back to the
-    /// front; the route recap works it out when it appears and after Bill
-    /// Unbilled Work closes, never on a save (End Route saves a lot).
+    /// Home and the route recap follow every save (coalesced) and the app
+    /// coming back to the front; false works it out only when the screen
+    /// appears and after Bill Unbilled Work closes.
     var followsSaves: Bool
     /// The screen is on show: a hidden Home doesn't fetch every job.
     var visible = false
