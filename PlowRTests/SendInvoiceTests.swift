@@ -296,6 +296,12 @@ struct SendInvoiceTests {
         sent.invoiceSentAt = Calendar.current.date(byAdding: .day, value: -10, to: now)
         _ = DocumentSends.prepare(sent, in: context, now: now)
         #expect(sent.invoiceDueDate == past)
+        // A sent invoice with no due date keeps none: only a draft is settled.
+        let sentNoDue = document()
+        sentNoDue.invoiceDueDate = nil
+        sentNoDue.invoiceSentAt = Calendar.current.date(byAdding: .day, value: -10, to: now)
+        _ = DocumentSends.prepare(sentNoDue, in: context, now: now)
+        #expect(sentNoDue.invoiceDueDate == nil)
         let proposal = document(invoice: false)
         _ = DocumentSends.prepare(proposal, in: context, now: now)
         #expect(proposal.invoiceDueDate == nil)
