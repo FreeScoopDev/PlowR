@@ -32,6 +32,17 @@ enum BusinessProfiles {
         return removed
     }
 
+    /// Business Profile's Save: a logo picked (already shrunk) replaces the
+    /// profile's; Remove Logo clears it. Otherwise it's left as it is: a
+    /// logo the form couldn't show (`data` nil without a removal) isn't erased.
+    static func setLogo(_ data: Data?, removed: Bool, on profile: BusinessProfile) {
+        if removed {
+            profile.logoData = nil
+        } else if let data {
+            profile.logoData = data
+        }
+    }
+
     /// Fills `keep`'s empty fields from `other`; nothing `keep` has is lost.
     static func fill(_ keep: BusinessProfile, from other: BusinessProfile) {
         func text(_ path: ReferenceWritableKeyPath<BusinessProfile, String>) {

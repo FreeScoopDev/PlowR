@@ -247,7 +247,7 @@ struct PDFGenerator {
         // Left — company block
         var leftY = y
         var logoOffset: CGFloat = 0
-        if let logoData = profile?.logoData, let logo = UIImage(data: logoData) {
+        if let logoData = profile?.logoData, let logo = PhotoSize.pdfLogo(logoData, fitting: CGSize(width: 72, height: 48)) {
             let logoH: CGFloat = 48
             let scale = min(logoH / logo.size.height, 72 / logo.size.width)
             let lW = logo.size.width * scale, lH = logo.size.height * scale
@@ -925,7 +925,7 @@ struct PDFGenerator {
 
         var leftY: CGFloat = y
         var logoOffset: CGFloat = 0
-        if let logoData = profile?.logoData, let logo = UIImage(data: logoData) {
+        if let logoData = profile?.logoData, let logo = PhotoSize.pdfLogo(logoData, fitting: CGSize(width: 68, height: 44)) {
             let logoH: CGFloat = 44
             let scale  = min(logoH / logo.size.height, 68.0 / logo.size.width)
             let lW = logo.size.width * scale, lH = logo.size.height * scale

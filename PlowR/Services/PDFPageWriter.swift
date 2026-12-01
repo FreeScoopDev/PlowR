@@ -85,7 +85,7 @@ final class PDFPageWriter {
     /// The document's title, and the business: its name, contact, licence,
     /// and logo at the right.
     func header(title: String, subtitle: String, profile: BusinessProfile?) {
-        if let data = profile?.logoData, let logo = UIImage(data: data) {
+        if let data = profile?.logoData, let logo = PhotoSize.pdfLogo(data, fitting: CGSize(width: 96, height: 48)) {
             let scale = min(48 / logo.size.height, 96 / logo.size.width)
             let size = CGSize(width: logo.size.width * scale, height: logo.size.height * scale)
             logo.draw(in: CGRect(x: Self.pageSize.width - margin - size.width, y: margin, width: size.width, height: size.height))

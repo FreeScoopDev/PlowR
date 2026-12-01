@@ -57,7 +57,8 @@ struct SetupFlowView: View {
         .onChange(of: logoItem) { _, item in
             Task {
                 if let original = try? await item?.loadTransferable(type: Data.self),
-                   let data = await Task.detached(operation: { PhotoCapture.removingLocation(from: original) }).value {
+                   // Without its location, at most PhotoSize's logo size.
+                   let data = await Task.detached(operation: { PhotoSize.shrunk(original, .logo) }).value {
                     answers.logoData = data
                     if let uiImage = UIImage(data: data) { logoImage = Image(uiImage: uiImage) }
                 }
