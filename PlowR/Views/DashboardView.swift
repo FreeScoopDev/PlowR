@@ -10,12 +10,15 @@ struct DashboardView: View {
     @Environment(\.access) private var access
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    // The signed-in business's rows only (HomeQueries): `all…` is all of
+    // theirs. MainTabView makes this view again with the new ID when the
+    // signed-in user changes, so the predicates follow.
     @Query private var allProfiles: [BusinessProfile]
     @Query private var allClients: [Client]
-    @Query(sort: \ScheduledVisit.scheduledDate) private var allVisits: [ScheduledVisit]
+    @Query private var allVisits: [ScheduledVisit]
     /// A visit a delete is holding back for its Undo isn't shown (UndoCenter).
     @Environment(UndoCenter.self) private var undoCenter
-    @Query(sort: \PlowRoute.createdAt, order: .reverse) private var allRoutes: [PlowRoute]
+    @Query private var allRoutes: [PlowRoute]
     @Query private var allProposals: [Proposal]
     @Query private var allRecords: [ServiceRecord]
     @Query private var allContracts: [Contract]
@@ -23,6 +26,19 @@ struct DashboardView: View {
     @Query private var allChecks: [TriggerCheck]
     /// Today's "+ N more": the Schedule tab, on today (MainTabView).
     var openTodayInSchedule: () -> Void = {}
+
+    init(operatorID: String, openTodayInSchedule: @escaping () -> Void = {}) {
+        self.openTodayInSchedule = openTodayInSchedule
+        _allProfiles = Query(filter: HomeQueries.profiles(operatorID))
+        _allClients = Query(filter: HomeQueries.clients(operatorID))
+        _allVisits = Query(filter: HomeQueries.visits(operatorID), sort: \ScheduledVisit.scheduledDate)
+        _allRoutes = Query(filter: HomeQueries.routes(operatorID), sort: \PlowRoute.createdAt, order: .reverse)
+        _allProposals = Query(filter: HomeQueries.documents(operatorID))
+        _allRecords = Query(filter: HomeQueries.records(operatorID))
+        _allContracts = Query(filter: HomeQueries.contracts(operatorID))
+        _allServices = Query(filter: HomeQueries.services(operatorID))
+        _allChecks = Query(filter: HomeQueries.checks(operatorID))
+    }
 
     /// An invoice paid more than its total, its payments open (needsALookRows).
     @State private var overpaidInvoice: Proposal?

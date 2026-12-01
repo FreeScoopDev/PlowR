@@ -279,7 +279,8 @@
             "Open **Documents**, tap **+**, and choose **Bill Unbilled Work**. Or tap the row on Home's **Needs You** that says how much isn't billed yet and for how many clients; the route recap offers the same, above **End Route**.",
             "Choose **This Month**, **Last Month** or **All Unbilled**. Untick any client you're not billing yet.",
             "Tap **Create Draft Invoices** (it shows how many and the total). Each client gets one draft, a line per service done, with its day.",
-            "Check each draft in **Documents**, then send it. **Search Documents** finds one by client, invoice number or notes, and the filter button sorts the list by **Newest**, **Due Date**, **Amount** or **Client**."
+            "Check each draft in **Documents**, then send it. **Search Documents** finds one by client, invoice number or notes, and the filter button sorts the list by **Newest**, **Due Date**, **Amount** or **Client**.",
+            "A draft invoice is dated the day you send it, or share it to the client. To give it another date, open it, tap **Edit** and change **Invoice Date**: sending it then keeps that date. A sent invoice's date changes only with a revision."
           ],
           "note": "Home's figure is all work not billed yet, after each client's discount and before tax (it says so when any invoice will charge tax), the same as **Bill Unbilled Work** shows for **All Unbilled**. Work a contract covers isn't in it, and jobs with no services recorded are counted apart until you record them.",
           "tips": [
@@ -310,7 +311,8 @@
             "Add how you take payment: a Venmo, PayPal, Square or Cash App link, a Zelle handle, check or cash.",
             "Your invoices list them. A payment link also prints as a code your client can scan to pay.",
             "In **Settings → Business Profile**, add your **Mailing Address**: it prints on your documents and under a check payment, so clients know where to mail it.",
-            "There too, choose your **Payment Terms**: **Due on receipt**, or **Net 7** to **Net 60** days. New invoices are due that many days after they're made, and their PDFs say so. You can still change the due date on any invoice; invoices already made keep theirs."
+            "There too, choose your **Payment Terms**: **Due on receipt**, or **Net 7** to **Net 60** days. New invoices are due that many days after they're made, and their PDFs say so. You can still change the due date on any invoice; invoices already made keep theirs.",
+            "Add your **Tax ID** there too if you want it printed on your invoices. Left empty, nothing is shown, and proposals never show it."
           ],
           "tips": [
             { "id": "tip-payment-methods", "title": "Get paid faster", "message": "Add a payment link in **Settings → Payment Methods**; invoices print a code to scan and pay." }
