@@ -287,10 +287,53 @@ enum Contracts {
         return target
     }
 
-    /// The client signed it: it stands from now.
+    /// The client signed it: it stands from now. It keeps a written copy of
+    /// its services' names (Joe, 2026-11-30), so a service later deleted
+    /// from the catalog still reads on its page, PDF and export.
     static func sign(_ contract: Contract, in context: ModelContext, now: Date = .now) {
         contract.signedAt = now
+        let catalog = (try? context.fetch(FetchDescriptor<ServiceItem>())) ?? []
+        contract.serviceNames = catalogNames(contract.serviceIDs, catalog: catalog)
         try? context.save()
+    }
+
+    /// The names of the catalog services among `ids`, in catalog order
+    /// (ServiceLog.catalogOrder). A service no longer in the catalog has none.
+    static func catalogNames(_ ids: [String], catalog: [ServiceItem]) -> [String] {
+        let wanted = Set(ids)
+        return catalog.filter { wanted.contains($0.id.uuidString) }
+            .sorted { ServiceLog.catalogOrder($0, $1) }.map(\.name)
+    }
+
+    /// The services `contract` covers, by name, as its page, PDF and the
+    /// Contracts export show them: a signed contract's own copy, a draft's
+    /// (or a signed one with no copy yet) from the catalog now. Coverage
+    /// still goes by `serviceIDs`.
+    static func serviceNames(of contract: Contract, catalog: [ServiceItem]) -> [String] {
+        if contract.signedAt != nil, !contract.serviceNames.isEmpty { return contract.serviceNames }
+        return catalogNames(contract.serviceIDs, catalog: catalog)
+    }
+
+    /// Signed contracts from before they kept their services' names (or
+    /// signed on a device with an older PlowR): their copy is filled once
+    /// from the catalog, with the names still found. Only an empty copy is
+    /// filled; it saves only when it changed something. A name deleted
+    /// before this ran can't be recovered. Runs at launch, on coming back to
+    /// the front and when iCloud brings changes, beside Payments.settleAll.
+    static func keepServiceNames(in context: ModelContext) {
+        let contracts = (try? context.fetch(FetchDescriptor<Contract>(
+            predicate: #Predicate { $0.signedAt != nil }))) ?? []
+        let missing = contracts.filter { $0.serviceNames.isEmpty && !$0.serviceIDs.isEmpty }
+        guard !missing.isEmpty else { return }
+        let catalog = (try? context.fetch(FetchDescriptor<ServiceItem>())) ?? []
+        var changed = false
+        for contract in missing {
+            let names = catalogNames(contract.serviceIDs, catalog: catalog)
+            guard !names.isEmpty else { continue }
+            contract.serviceNames = names
+            changed = true
+        }
+        if changed { try? context.save() }
     }
 
     /// Ended early. What's already been done or billed stays; the visits it

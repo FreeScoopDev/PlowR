@@ -1,0 +1,64 @@
+import Foundation
+import SwiftData
+
+/// An invoice's own date: the one rule for it (2.0). The PDF's "Date:", the
+/// terms its due line states, and the export's Invoice Date all read it here.
+///
+/// An invoice used to have no date of its own: its PDF printed the day the
+/// record was made, so a proposal converted weeks later, or a draft sent days
+/// after it was made, went out with an old date. Now every new invoice gets
+/// `invoiceDate` (the day it's made, or converted), and sending a draft moves
+/// it to the send day unless the business set it by hand (Joe, 2026-11-30).
+///
+/// An invoice from before has none, and reads as the day it was sent, or the
+/// day it was made if never sent. Nothing rewrites those records. A proposal's
+/// date is the day it was made, as before.
+///
+/// `nonisolated`: plain date choices, used from tests and the PDF.
+nonisolated enum InvoiceDates {
+    /// The date of a document: an invoice's `invoiceDate`, else its sent
+    /// day, else the day it was made; a proposal's, the day it was made.
+    static func date(isInvoice: Bool, invoiceDate: Date?, sentAt: Date?, createdAt: Date) -> Date {
+        guard isInvoice else { return createdAt }
+        return invoiceDate ?? sentAt ?? createdAt
+    }
+
+    /// `document`'s date (above).
+    @MainActor
+    static func date(of document: Proposal) -> Date {
+        date(isInvoice: document.isInvoice, invoiceDate: document.invoiceDate,
+             sentAt: document.invoiceSentAt, createdAt: document.createdAt)
+    }
+
+    /// A new invoice is dated `now`, a default that sending moves. Every way
+    /// an invoice is made (the builder, Record Services, Bill Unbilled Work, a
+    /// contract payment, Convert to Invoice, Revise) dates it here.
+    @MainActor
+    static func dateNew(_ invoice: Proposal, now: Date) {
+        invoice.invoiceDate = now
+        invoice.invoiceDateSetByHand = false
+    }
+
+    /// Whether a draft's date still follows the send day: a draft (not sent,
+    /// paid or void) whose date wasn't set by hand. A sent invoice's date
+    /// changes only by Revise.
+    @MainActor
+    static func followsSendDay(_ invoice: Proposal) -> Bool {
+        invoice.isInvoice && !invoice.invoiceDateSetByHand && invoice.invoiceSentAt == nil
+            && invoice.invoicePaidAt == nil && invoice.voidedAt == nil
+    }
+
+    /// Before a draft invoice's PDF is shared: one whose date still follows
+    /// the send day is dated `now`, so the PDF that goes out carries the day
+    /// it's sent. True when it changed the date (the caller makes the PDF
+    /// again). Anything else is left as it is. Every share entry point
+    /// (the document's page, the documents list, the client's page) calls it.
+    @MainActor
+    @discardableResult
+    static func prepareToShare(_ document: Proposal, now: Date = .now, calendar: Calendar = .current) -> Bool {
+        guard followsSendDay(document) else { return false }
+        if let current = document.invoiceDate, calendar.isDate(current, inSameDayAs: now) { return false }
+        document.invoiceDate = now
+        return true
+    }
+}

@@ -487,6 +487,7 @@ struct ProposalBuilderView: View {
         proposal.disclaimer = disclaimer
         if isInvoiceMode {
             proposal.invoiceNumber = InvoiceNumbering.next(operatorID: authManager.userID, in: modelContext)
+            InvoiceDates.dateNew(proposal, now: .now)
             proposal.invoiceDueDate = invoiceDueDate
         } else if validUntilEnabled {
             proposal.validUntil = validUntil

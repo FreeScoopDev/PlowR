@@ -1267,6 +1267,8 @@ struct EditClientView: View {
     // MARK: - Document Actions
 
     private func shareDocument(_ proposal: Proposal) {
+        // A draft going out is dated today before its PDF is made (InvoiceDates).
+        InvoiceDates.prepareToShare(proposal)
         let data = PDFGenerator.generate(
             proposal: proposal,
             zones: client.sortedZones,

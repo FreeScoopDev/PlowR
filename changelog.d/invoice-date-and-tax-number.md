@@ -1,0 +1,8 @@
+### Added
+- An invoice has a date of its own. It used to print the day the record was made, so a proposal converted weeks later, or a draft sent days after it was made, went out with an old date. A new invoice is dated the day it's made (or converted), and sending it, or sharing it to the client, moves the date to that day, in the PDF that goes out too. The Edit screen of a draft has an **Invoice Date** to choose another; a date chosen there is kept when it's sent, and the screen says when the due date falls before it. A sent invoice's date changes only by a revision. The due line's terms count from it. Invoices made before keep reading as the day they were sent, or made if never sent. Every device should update: an older PlowR ignores the new date and prints the day the invoice was made.
+- An optional **Tax ID** in Business Profile, printed under the license line on invoices (paid and void ones too), never on proposals. Bookkeepers asked for the business's tax number on invoices.
+- The Invoices export has an **Invoice Date** column after Status, and **Voided** and **Void Reason** after Paid, so a voided invoice and why can be read from the file.
+
+### Fixed
+- A signed contract keeps the names of the services it covers. Deleting a service from the catalog used to take its name off the contract's page, its PDF (which then said "As agreed") and the Contracts export. Contracts signed before this get their copy once, from the services still in the catalog.
+- A note whose first word is longer than a line, near the bottom of a page, no longer leaves the "NOTES" heading alone at the bottom: the heading moves to the next page with the note.

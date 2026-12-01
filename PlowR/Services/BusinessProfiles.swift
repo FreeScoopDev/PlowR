@@ -49,7 +49,7 @@ enum BusinessProfiles {
             if keep[keyPath: path].isEmpty { keep[keyPath: path] = other[keyPath: path] }
         }
         text(\.companyName); text(\.phone); text(\.email); text(\.tagline)
-        text(\.licenseNumber); text(\.defaultDisclaimer); text(\.requestWelcome)
+        text(\.licenseNumber); text(\.taxNumber); text(\.defaultDisclaimer); text(\.requestWelcome)
         text(\.address)
         // nil is "never chosen": a choice made on the other device counts.
         if keep.paymentTermsDays == nil { keep.paymentTermsDays = other.paymentTermsDays }

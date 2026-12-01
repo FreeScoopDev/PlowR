@@ -67,6 +67,8 @@ enum InvoiceRecords {
             predicate: #Predicate { $0.sourceProposalID == source }))) ?? []
         guard canConvert(proposal, among: contracts) else { return false }
         proposal.invoiceNumber = InvoiceNumbering.next(operatorID: proposal.operatorID, in: context)
+        // Dated the day it's converted, until it's sent (Joe).
+        InvoiceDates.dateNew(proposal, now: now)
         proposal.invoiceDueDate = InvoiceTerms.dueDate(from: now, operatorID: proposal.operatorID, in: context)
         if !proposal.visitID.isEmpty {
             ServiceLog.markVisitInvoiced(visitID: proposal.visitID, invoice: proposal, in: context)

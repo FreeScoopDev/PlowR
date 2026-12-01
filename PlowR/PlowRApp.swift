@@ -49,6 +49,8 @@ struct PlowRApp: App {
             ClientStops.followRemoteChanges(of: container)
             // Parts of a payment recorded on two devices, now together.
             Payments.settleAll(in: container.mainContext)
+            // Signed contracts keep their services' names (Contracts).
+            Contracts.keepServiceNames(in: container.mainContext)
             // An invoice number two devices both gave out (InvoiceRecords).
             InvoiceRecords.resolveDuplicateNumbers(in: container.mainContext)
             DocumentSent.clearTextStamps(in: container.mainContext)
@@ -226,6 +228,7 @@ struct PlowRApp: App {
                 if !Self.isRunningUnderTests {
                     ClientStops.updateAll(in: container.mainContext)
                     Payments.settleAll(in: container.mainContext)
+                    Contracts.keepServiceNames(in: container.mainContext)
                     // An invoice number two devices both gave out (InvoiceRecords).
                     InvoiceRecords.resolveDuplicateNumbers(in: container.mainContext)
                     lookUpImportPins()

@@ -22,9 +22,21 @@ enum DocumentSent {
     /// earlier day (due on receipt, made Monday and sent Thursday) is due the
     /// day it's sent, or it would be overdue the moment it went out. A due
     /// date on or after that day is left as it is.
+    ///
+    /// A draft's date (InvoiceDates) moves to the moment it's sent, unless the
+    /// business set it by hand; re-sending a sent invoice never moves it.
     static func markSent(_ proposal: Proposal, in context: ModelContext, now: Date = .now,
                          calendar: Calendar = .current) {
         let wasDraft = proposal.invoiceSentAt == nil && proposal.invoicePaidAt == nil && proposal.voidedAt == nil
+        // A draft's default date moves to the day it's sent (Joe); one the
+        // business set by hand is kept, and a sent invoice's never moves.
+        if wasDraft, InvoiceDates.followsSendDay(proposal) {
+            proposal.invoiceDate = now
+        } else if !wasDraft, proposal.isInvoice, proposal.invoiceDate == nil {
+            // One from before invoices had a date reads as its send day:
+            // kept as the date it already shows, not the new send day.
+            proposal.invoiceDate = InvoiceDates.date(of: proposal)
+        }
         proposal.invoiceSentAt = now
         if let due = proposal.invoiceDueDate {
             if wasDraft, calendar.startOfDay(for: due) < calendar.startOfDay(for: now) {

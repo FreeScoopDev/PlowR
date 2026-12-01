@@ -116,6 +116,9 @@ struct ProposalEditView: View {
 
     private var invoiceDetailsSection: some View {
         Section {
+            if proposal.isInvoice, InvoiceRecords.canEditInPlace(proposal) {
+                DatePicker("Invoice Date", selection: $edits.invoiceDate, displayedComponents: .date)
+            }
             if proposal.isInvoice {
                 DatePicker("Due Date", selection: $edits.dueDate, displayedComponents: .date)
             }
@@ -151,6 +154,8 @@ struct ProposalEditView: View {
                 Text(DocumentDraft.unreadableMessage(edits.unreadableFields, taxUnreadable: edits.taxUnreadable)
                      + " Until then, what was saved stays.")
                     .foregroundStyle(PlowRColor.Status.overdue.text)
+            } else if proposal.isInvoice, edits.dueBeforeInvoiceDate() {
+                SectionNote("The due date is before the invoice date.")
             }
         }
         .listRowBackground(PlowRColor.surface)
@@ -177,6 +182,8 @@ struct ProposalEditView: View {
                 if let context = proposal.modelContext {
                     DocumentSent.markSent(proposal, in: context)
                 } else {
+                    // Not in a database: the same rule as markSent's.
+                    if InvoiceDates.followsSendDay(proposal) { proposal.invoiceDate = Date() }
                     proposal.invoiceSentAt = Date()
                 }
                 Haptics.success()

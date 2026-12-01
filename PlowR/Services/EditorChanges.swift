@@ -94,6 +94,7 @@ nonisolated struct BusinessProfileFields: Equatable {
     var email = ""
     var tagline = ""
     var licenseNumber = ""
+    var taxNumber = ""
     var address = ""
     var paymentTerms: Int?
     var seasonStartMonth = 0

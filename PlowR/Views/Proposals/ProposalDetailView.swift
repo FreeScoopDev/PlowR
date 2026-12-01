@@ -81,7 +81,10 @@ struct ProposalDetailView: View {
                 if shareURL != nil {
                     Button {
                         $gate.unless(ProGate.shareDocument(access, proposal)) {
-                            showingShare = true
+                            // A draft going out is dated today, in the PDF
+                            // the sheet shares too (InvoiceDates).
+                            if InvoiceDates.prepareToShare(proposal) { writePDF() }
+                            showingShare = shareURL != nil
                         }
                     } label: {
                         Image(systemName: "square.and.arrow.up")
@@ -162,6 +165,7 @@ struct ProposalDetailView: View {
         .onChange(of: proposal.invoicePaidAt) { _, _ in generatePDF() }
         .onChange(of: proposal.amountPaid) { _, _ in generatePDF() }
         .onChange(of: proposal.invoiceSentAt) { _, _ in generatePDF() }
+        .onChange(of: proposal.invoiceDate) { _, _ in generatePDF() }
         .onChange(of: proposal.voidedAt) { _, _ in generatePDF() }
         .onChange(of: allProfiles) { _, _ in generatePDF() }
         // Sent to the client from the share sheet (Mark Sent on): they're
@@ -355,22 +359,27 @@ struct ProposalDetailView: View {
     private func generatePDF() {
         Task { @MainActor in
             await Task.yield()
-            let data = PDFGenerator.generate(
-                proposal: proposal,
-                profile: profile,
-                paymentMethods: activePaymentMethods,
-                forceIsInvoice: proposal.isInvoice,
-                madeWithPlowR: access.showsMadeWithPlowR
-            )
-            pdfData = data
-            let url = DocumentFile.url(for: proposal)
-            switch ShareFile.write(data, to: url) {
-            case .success(let url): shareURL = url
-            case .failure(let failure):
-                // Not the copy written before (a draft before Mark Sent).
-                shareURL = nil
-                shareFailure = failure
-            }
+            writePDF()
+        }
+    }
+
+    /// Makes the PDF now and writes the copy the share sheet sends.
+    private func writePDF() {
+        let data = PDFGenerator.generate(
+            proposal: proposal,
+            profile: profile,
+            paymentMethods: activePaymentMethods,
+            forceIsInvoice: proposal.isInvoice,
+            madeWithPlowR: access.showsMadeWithPlowR
+        )
+        pdfData = data
+        let url = DocumentFile.url(for: proposal)
+        switch ShareFile.write(data, to: url) {
+        case .success(let url): shareURL = url
+        case .failure(let failure):
+            // Not the copy written before (a draft before Mark Sent).
+            shareURL = nil
+            shareFailure = failure
         }
     }
 
