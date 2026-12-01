@@ -25,6 +25,9 @@ struct ProposalDetailView: View {
     @State private var showingReviseDialog = false
     @State private var showingReminder = false
     @State private var showingPayments = false
+    @Environment(UndoCenter.self) private var undoCenter
+    /// Asked before sharing an invoice whose client has credit (ClientCredits.offerBeforeSending).
+    @State private var creditOffer: ClientCredits.SendOffer?
     /// A contract being made from this proposal (Contracts.draft(from:)).
     @State private var contractDraft: Contracts.Draft?
 
@@ -51,6 +54,21 @@ struct ProposalDetailView: View {
     }
 
     private var reminderMessage: String { proposal.reminderMessage() }
+
+    /// The top banner about the client's credit: "Dana has $20.00 credit ·
+    /// Apply" on an invoice it can pay, or how much more was used than
+    /// given. Nil with nothing to say.
+    private var creditBanner: (text: String, amount: Double, overUsed: Bool)? {
+        guard proposal.isInvoice, proposal.voidedAt == nil, proposalClient != nil else { return nil }
+        let available = ClientCredits.available(clientID: proposal.clientID, in: modelContext)
+        let name = proposal.clientName.isEmpty ? "The client" : proposal.clientName
+        if let overUsed = ClientCredits.overUsedText(available), proposal.creditApplied > 0 || proposal.balanceDue > 0 {
+            return ("\(name)'s credit: \(overUsed). Remove it from one invoice in Payments.", 0, true)
+        }
+        let most = ClientCredits.mostToApply(to: proposal, in: modelContext)
+        guard most > 0 else { return nil }
+        return ("\(name) has \(Money.text(available)) credit", most, false)
+    }
 
 
     // MARK: - Body
@@ -84,7 +102,12 @@ struct ProposalDetailView: View {
                             // A draft going out is dated today, in the PDF
                             // the sheet shares too (InvoiceDates).
                             if InvoiceDates.prepareToShare(proposal) { writePDF() }
-                            showingShare = shareURL != nil
+                            // Credit the client has is offered first, never applied unasked.
+                            if let offer = ClientCredits.offerBeforeSending(proposal, in: modelContext) {
+                                creditOffer = offer
+                            } else {
+                                showingShare = shareURL != nil
+                            }
                         }
                     } label: {
                         Image(systemName: "square.and.arrow.up")
@@ -141,6 +164,25 @@ struct ProposalDetailView: View {
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.ultraThinMaterial)
+            } else if let banner = creditBanner {
+                // The client's credit, offered (never applied by itself), or
+                // said when more was used than given.
+                HStack(spacing: PlowRLayout.space2) {
+                    Label(banner.text, systemImage: banner.overUsed ? PlowRSymbol.warning.name : "creditcard")
+                        .foregroundStyle(banner.overUsed ? PlowRColor.Status.overdue.text : PlowRColor.ink)
+                    Spacer()
+                    if banner.amount > 0 {
+                        Button("Apply") {
+                            if undoCenter.applyCredit(banner.amount, to: proposal) { Haptics.success() }
+                            generatePDF()
+                        }
+                        .buttonStyle(.plowRRowAction())
+                    }
+                }
+                .font(.footnote)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.ultraThinMaterial)
             } else if InvoiceRecords.hasDuplicateNumber(proposal, among: allProposals) {
                 // Two sent invoices with one number (made on two devices before
                 // they synced): never renumbered, since the client has it; said here.
@@ -167,6 +209,19 @@ struct ProposalDetailView: View {
         .onChange(of: proposal.invoiceSentAt) { _, _ in generatePDF() }
         .onChange(of: proposal.invoiceDate) { _, _ in generatePDF() }
         .onChange(of: proposal.voidedAt) { _, _ in generatePDF() }
+        .onChange(of: proposal.creditApplied) { _, _ in generatePDF() }
+        .alert(creditOffer?.question ?? "", isPresented: Binding(get: { creditOffer != nil },
+                                                                 set: { if !$0 { creditOffer = nil } }),
+               presenting: creditOffer) { offer in
+            Button("Apply") {
+                undoCenter.applyCredit(offer.amount, to: proposal)
+                writePDF()
+                showingShare = shareURL != nil
+            }
+            Button("Not Now", role: .cancel) { showingShare = shareURL != nil }
+        } message: { offer in
+            Text("It comes off the balance before it's sent: \(Money.text(offer.amount)), after tax, like a payment.")
+        }
         .onChange(of: allProfiles) { _, _ in generatePDF() }
         // Sent to the client from the share sheet (Mark Sent on): they're
         // awaiting a response.

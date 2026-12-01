@@ -69,6 +69,8 @@ struct EditClientView: View {
     @State private var propertySheet: PropertySheet?
     @State private var showingNewContract = false
     @State private var showingMessageComposer = false
+    /// Asked before sharing an invoice while the client has credit (ClientCredits.offerBeforeSending).
+    @State private var creditOffer: ClientCredits.SendOffer?
     /// A document's PDF being shared from this page (DocumentShareView).
     @State private var documentShare: DocumentShare?
     /// Paid was tapped on a document row: asked first (markPaidConfirmation).
@@ -242,6 +244,17 @@ struct EditClientView: View {
         }
         // Sent to the client from the share sheet (Mark Sent on): they're
         // awaiting a response.
+        .alert(creditOffer?.question ?? "", isPresented: Binding(get: { creditOffer != nil },
+                                                                 set: { if !$0 { creditOffer = nil } }),
+               presenting: creditOffer) { offer in
+            Button("Apply") {
+                undoCenter.applyCredit(offer.amount, to: offer.invoice)
+                writeShare(offer.invoice)
+            }
+            Button("Not Now", role: .cancel) { writeShare(offer.invoice) }
+        } message: { offer in
+            Text("It comes off the balance before it's sent: \(Money.text(offer.amount)), after tax, like a payment.")
+        }
         .sheet(item: $documentShare) { share in
             DocumentShareView(url: share.url, document: share.proposal, in: modelContext)
                 .presentationDetents([.medium, .large])
@@ -880,6 +893,19 @@ struct EditClientView: View {
                     Text("Paid in full").foregroundStyle(PlowRColor.Status.done.text)
                 }
             }
+            // Client credit (ClientCredits): the figure when there's any, or
+            // when more was used than given (two devices, before syncing).
+            // Always a row, as it's where credit is first given.
+            let credit = ClientCredits.available(clientID: client.id.uuidString, in: modelContext)
+            Group {
+                NavigationLink { ClientCreditView(client: client) } label: {
+                    LabeledContent("Credit") {
+                        Text(ClientCredits.overUsedText(credit) ?? (abs(credit) > Payments.tolerance ? Money.text(credit) : "None"))
+                            .foregroundStyle(credit < 0 ? PlowRColor.Status.overdue.text
+                                             : (abs(credit) > Payments.tolerance ? PlowRColor.ink : PlowRColor.inkSecondary))
+                    }
+                }
+            }
 
             pipelineStageRow
 
@@ -1269,6 +1295,16 @@ struct EditClientView: View {
     private func shareDocument(_ proposal: Proposal) {
         // A draft going out is dated today before its PDF is made (InvoiceDates).
         InvoiceDates.prepareToShare(proposal)
+        // Credit the client has is offered first, never applied unasked.
+        if let offer = ClientCredits.offerBeforeSending(proposal, in: modelContext) {
+            creditOffer = offer
+        } else {
+            writeShare(proposal)
+        }
+    }
+
+    /// The document's PDF written and the share sheet opened.
+    private func writeShare(_ proposal: Proposal) {
         let data = PDFGenerator.generate(
             proposal: proposal,
             zones: client.sortedZones,

@@ -49,7 +49,7 @@ struct ExportDataView: View {
                 }
             } footer: {
                 SectionNote(Text(failed ? "The files couldn't be made. Try again."
-                     : "Spreadsheet (CSV) files that open in Numbers, Excel or Google Sheets, and import into most accounting software. Money has two decimals; dates are year-month-day. Invoice Lines has the services on invoices billed (not drafts, or void ones with no money on them), before discount and tax, which are in Invoices. Expenses and Mileage list what you logged on Home's Expenses; receipt photos aren't in the files. They're a copy to keep: routes, photos and settings aren't in them. Import from Spreadsheet can bring back the Clients file's names, phones, emails, addresses, tags and notes (not whether a client is inactive or comped, their discount, or their other properties); the other files can't be loaded into PlowR."))
+                     : "Spreadsheet (CSV) files that open in Numbers, Excel or Google Sheets, and import into most accounting software. Money has two decimals; dates are year-month-day. Client Credit lists credit given, kept from payments and applied; its amounts add up to each client's credit. Invoice Lines has the services on invoices billed (not drafts, or void ones with no money on them), before discount and tax, which are in Invoices. Expenses and Mileage list what you logged on Home's Expenses; receipt photos aren't in the files. They're a copy to keep: routes, photos and settings aren't in them. Import from Spreadsheet can bring back the Clients file's names, phones, emails, addresses, tags and notes (not whether a client is inactive or comped, their discount, or their other properties); the other files can't be loaded into PlowR."))
             }
             .listRowBackground(PlowRColor.surface)
         }
@@ -69,6 +69,8 @@ struct ExportDataView: View {
         let catalog = (try? modelContext.fetch(FetchDescriptor<ServiceItem>())) ?? []
         let expenses = ((try? modelContext.fetch(FetchDescriptor<Expense>())) ?? []).filter { $0.operatorID == operatorID }
         let trips = ((try? modelContext.fetch(FetchDescriptor<MileageEntry>())) ?? []).filter { $0.operatorID == operatorID }
+        let credits = ((try? modelContext.fetch(FetchDescriptor<ClientCredit>())) ?? []).filter { $0.operatorID == operatorID }
+        let payments = ((try? modelContext.fetch(FetchDescriptor<Payment>())) ?? []).filter { $0.operatorID == operatorID }
         let distanceUnit = DistanceUnit.default(for: .current)
         do {
             files = [
@@ -95,6 +97,12 @@ struct ExportDataView: View {
                        systemImage: "banknote",
                        url: try CSVExport.file("Payments",
                                                contents: CSVExport.payments(documents, operatorID: operatorID))),
+                Export(title: "Client Credit",
+                       detail: "\(Set(credits.map(\.clientID)).union(payments.filter { $0.keptAsCredit > 0 }.map(\.clientID)).count) clients with credit",
+                       systemImage: "creditcard",
+                       url: try CSVExport.file("Client Credit",
+                                               contents: CSVExport.clientCredit(credits: credits, payments: payments,
+                                                                                operatorID: operatorID))),
                 Export(title: "Contracts",
                        detail: "\(contracts.filter { $0.operatorID == operatorID }.count) contracts",
                        systemImage: "signature",
