@@ -325,7 +325,7 @@ struct ClientListView: View {
                 .accessibilityValue(isFiltered ? "On" : "Off")
             }
         }
-        .navigationDestination(item: $clientToOpen) { EditClientView(client: $0) }
+        .navigationDestination(item: $clientToOpen) { ClientPageView(client: $0) }
         .sheet(isPresented: $showingAddClient) {
             AddClientView()
         }
