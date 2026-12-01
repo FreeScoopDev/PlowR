@@ -34,6 +34,28 @@ enum ClientSearch {
         a.compare(b, options: [.caseInsensitive, .diacriticInsensitive, .numeric], locale: .current)
     }
 
+    /// Whether `a` comes before `b` in a list of clients A to Z
+    /// (`nameOrder`); equal names by ID, so the order never shuffles. The
+    /// one order for every list of clients by name.
+    static func byName(_ a: Client, _ b: Client) -> Bool {
+        byName(a.name, a.id.uuidString, b.name, b.id.uuidString)
+    }
+
+    /// `byName` for lists that carry a client's name and ID rather than the
+    /// client (a storm's triggers).
+    static func byName(_ aName: String, _ aID: String, _ bName: String, _ bID: String) -> Bool {
+        switch nameOrder(aName, bName) {
+        case .orderedAscending: return true
+        case .orderedDescending: return false
+        case .orderedSame: return aID < bID
+        }
+    }
+
+    /// `clients` A to Z (`byName`).
+    static func sortedByName(_ clients: [Client]) -> [Client] {
+        clients.sorted { byName($0, $1) }
+    }
+
     /// Whether every word of `typed` is in one of `fields`. No search finds
     /// everything. The rule shared with the Documents search.
     static func matches(_ typed: String, in fields: [String], phone: String = "") -> Bool {

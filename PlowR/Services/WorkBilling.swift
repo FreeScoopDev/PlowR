@@ -103,7 +103,7 @@ enum WorkBilling {
                                charges: charges.filter { id, _ in records.contains { $0.id == id } })
                 }
             }
-            .sorted { $0.client.name.localizedCaseInsensitiveCompare($1.client.name) == .orderedAscending }
+            .sorted { ClientSearch.byName($0.client, $1.client) }
     }
 
     /// Jobs done in `range` with no services recorded, oldest first: nothing
