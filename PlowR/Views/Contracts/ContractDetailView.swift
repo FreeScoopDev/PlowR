@@ -357,9 +357,9 @@ struct ContractDetailView: View {
         return contract.placeIDs.compactMap { Place.of(client, propertyID: $0) }
     }
 
+    /// A signed contract's own copy; a draft's from the catalog (Contracts.serviceNames).
     private var serviceNames: [String] {
-        allServiceItems.filter { contract.serviceIDs.contains($0.id.uuidString) }
-            .sorted { ServiceLog.catalogOrder($0, $1) }.map(\.name)
+        Contracts.serviceNames(of: contract, catalog: allServiceItems)
     }
 }
 

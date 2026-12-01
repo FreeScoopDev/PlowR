@@ -77,8 +77,13 @@ enum ContractInstallments {
     /// the payment back (InvoiceRecords.givePaymentBack) while the other
     /// still bills it.
     static func due(_ contract: Contract, now: Date, calendar: Calendar = .current) -> [Installment] {
-        let live = liveBilled(contract)
-        return dueByDate(contract, now: now, calendar: calendar).filter { installment in
+        due(contract, liveBilled: liveBilled(contract), now: now, calendar: calendar)
+    }
+
+    /// `due`, with the payment numbers live invoices bill already read.
+    private static func due(_ contract: Contract, liveBilled live: Set<Int>, now: Date,
+                            calendar: Calendar) -> [Installment] {
+        dueByDate(contract, now: now, calendar: calendar).filter { installment in
             !contract.installmentsMade.contains(installment.index) && !live.contains(installment.index)
         }
     }
@@ -126,11 +131,31 @@ enum ContractInstallments {
         })
     }
 
-    /// Every payment due across this business's contracts.
+    /// Every payment due across this business's contracts: `due` for each,
+    /// with the contracts' invoices read in one fetch rather than one per
+    /// contract (Home asks on every draw).
     static func allDue(_ contracts: [Contract], operatorID: String, now: Date = .now, calendar: Calendar = .current)
         -> [(contract: Contract, installment: Installment)] {
-        contracts.filter { $0.operatorID == operatorID }
-            .flatMap { contract in due(contract, now: now, calendar: calendar).map { (contract, $0) } }
+        let theirs = contracts.filter { $0.operatorID == operatorID }
+        let context = theirs.lazy.compactMap(\.modelContext).first
+        let billed = context.map { liveBilledByContract(in: $0) } ?? [:]
+        return theirs.flatMap { contract in
+            // A contract from another context (none in the app) reads its own.
+            let live = contract.modelContext === context
+                ? billed[contract.id.uuidString] ?? [] : liveBilled(contract)
+            return due(contract, liveBilled: live, now: now, calendar: calendar).map { (contract, $0) }
+        }
+    }
+
+    /// `liveBilled` for every contract at once: contract ID to the payment
+    /// numbers its live invoices bill, from one fetch.
+    private static func liveBilledByContract(in context: ModelContext) -> [String: Set<Int>] {
+        let invoices = (try? context.fetch(FetchDescriptor<Proposal>(predicate: #Predicate { $0.contractID != "" }))) ?? []
+        var billed: [String: Set<Int>] = [:]
+        for invoice in invoices where isLiveBilling(invoice) {
+            billed[invoice.contractID, default: []].insert(invoice.installmentIndex)
+        }
+        return billed
     }
 
     /// Makes the draft invoice for `installment` (Make Invoice). Its due date

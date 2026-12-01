@@ -45,6 +45,7 @@ struct BusinessProfileView: View {
     @State private var email = ""
     @State private var tagline = ""
     @State private var licenseNumber = ""
+    @State private var taxNumber = ""
     @State private var address = ""
     /// The terms picked; nil while the profile never chose and the picker
     /// wasn't touched, so saving doesn't turn "never chosen" into a choice.
@@ -66,7 +67,7 @@ struct BusinessProfileView: View {
 
     private var fields: BusinessProfileFields {
         BusinessProfileFields(companyName: companyName, phone: phone, email: email, tagline: tagline,
-                              licenseNumber: licenseNumber, address: address, paymentTerms: paymentTerms,
+                              licenseNumber: licenseNumber, taxNumber: taxNumber, address: address, paymentTerms: paymentTerms,
                               seasonStartMonth: seasonStartMonth, defaultDisclaimer: defaultDisclaimer,
                               defaultTaxRate: defaultTaxRate, colorPDFs: colorPDFs, accentHex: accentColor.hexString,
                               compactHeader: compactHeader, logoData: logoData)
@@ -186,8 +187,14 @@ struct BusinessProfileView: View {
             }
             .listRowBackground(PlowRColor.surface)
 
-            Section(title: "Optional") {
+            Section {
                 GrowingTextField("License / Certification Number", text: $licenseNumber)
+                TextField("Tax ID", text: $taxNumber)
+                    .autocorrectionDisabled()
+            } header: {
+                SectionTitle("Optional")
+            } footer: {
+                SectionNote("Tax ID is printed on your invoices. Leave it empty if you don't want it shown.")
             }
             .listRowBackground(PlowRColor.surface)
 
@@ -274,6 +281,7 @@ struct BusinessProfileView: View {
         email = p.email
         tagline = p.tagline
         licenseNumber = p.licenseNumber
+        taxNumber = p.taxNumber
         address = p.address
         paymentTerms = p.paymentTermsDays
         seasonStartMonth = BusinessProfiles.seasonStartMonth(p)
@@ -299,6 +307,7 @@ struct BusinessProfileView: View {
         p.email = email
         p.tagline = tagline
         p.licenseNumber = licenseNumber
+        p.taxNumber = taxNumber.trimmingCharacters(in: .whitespacesAndNewlines)
         p.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
         if let paymentTerms { p.paymentTermsDays = paymentTerms }
         if p.seasonStartMonth != seasonStartMonth { p.seasonStartMonth = seasonStartMonth }

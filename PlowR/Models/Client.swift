@@ -106,7 +106,7 @@ extension Client {
     static func routable(from clients: [Client], operatorID: String) -> [Client] {
         clients
             .filter { $0.operatorID == operatorID && $0.isActive }
-            .sorted { $0.name < $1.name }
+            .sorted { ClientSearch.byName($0, $1) }
     }
 
     /// The clients to stop at for these visits, in the visits' order: each
