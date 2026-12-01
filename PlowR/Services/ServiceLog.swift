@@ -623,6 +623,8 @@ enum ServiceLog {
         let payments = (original.payments ?? []).filter { !$0.isDeleted }
         InvoiceRecords.recordImpliedPayment(of: original, onto: revision, in: context)
         for payment in payments { payment.invoice = revision }
+        // Client credit used on it pays the revision too.
+        ClientCredits.move(from: original, to: revision)
         Payments.settle(revision, in: context)
     }
 
@@ -667,7 +669,12 @@ enum ServiceLog {
         for record in billed(on: document, in: context) { record.invoiceID = replacement }
         for visit in linkedVisits(to: document, in: context) { visit.proposalID = replacement }
         // A revision taken back before it went out: its original is owed again.
-        if otherRevision == nil { InvoiceRecords.restoreOriginal(of: document, in: context) }
+        // It hands back the client credit it took over, which would
+        // otherwise go with it (deleted with it: the client's again).
+        if otherRevision == nil, let original = InvoiceRecords.restoreOriginal(of: document, in: context) {
+            ClientCredits.move(from: document, to: original)
+            Payments.settle(original, in: context)
+        }
         // A contract payment's draft: the payment is due again, unless an
         // invoice that isn't void (the restored original, another copy)
         // still bills it.

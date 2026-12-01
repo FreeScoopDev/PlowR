@@ -764,38 +764,56 @@ struct PDFGenerator {
             return curY + 12
         }
 
-        // Paid in full: the total, what was paid, and nothing due (a receipt).
-        if isInvoice, proposal.invoicePaidAt != nil {
-            subtotalRow("Total", value: proposal.total, lX: lX, lW: lW, vX: vX, vW: vW, y: curY)
+        // Paid, part paid, owed: the rows from the total down (`closingRows`).
+        let rows = closingRows(for: proposal, isInvoice: isInvoice) ?? []
+        for row in rows.dropLast() {
+            subtotalRow(row.label, value: row.value, lX: lX, lW: lW, vX: vX, vW: vW, y: curY, negate: row.negate)
             curY += 17
-            subtotalRow("Paid", value: proposal.amountPaid, lX: lX, lW: lW, vX: vX, vW: vW, y: curY, negate: true)
-            curY += 20
-            drawText("PAID · BALANCE DUE", x: lX, y: curY, width: lW,
-                     font: labelFont(10), color: accent, kern: 1.5, alignment: .right)
-            drawText(Money.text(proposal.balanceDue), x: vX, y: curY, width: vW,
-                     font: bodyBoldFont(14), color: ink, alignment: .right)
-            return curY + 24
         }
-
-        // Paid in part: the total, what's been paid, and the balance still due.
-        if isInvoice, proposal.isPartlyPaid {
-            subtotalRow("Total", value: proposal.total, lX: lX, lW: lW, vX: vX, vW: vW, y: curY)
-            curY += 17
-            subtotalRow("Paid", value: proposal.amountPaid, lX: lX, lW: lW, vX: vX, vW: vW, y: curY, negate: true)
-            curY += 20
-            drawText("BALANCE DUE", x: lX, y: curY, width: lW,
+        if rows.count > 1 { curY += 3 }
+        if let final = rows.last {
+            drawText(final.label, x: lX, y: curY, width: lW,
                      font: labelFont(10), color: accent, kern: 1.5, alignment: .right)
-            drawText(Money.text(proposal.balanceDue), x: vX, y: curY, width: vW,
+            drawText(Money.text(final.value), x: vX, y: curY, width: vW,
                      font: bodyBoldFont(14), color: ink, alignment: .right)
-            return curY + 24
         }
-
-        let totalLabel = isInvoice ? "TOTAL DUE" : "TOTAL"
-        drawText(totalLabel, x: lX, y: curY, width: lW,
-                 font: labelFont(10), color: accent, kern: 1.5, alignment: .right)
-        drawText(Money.text(proposal.total), x: vX, y: curY, width: vW,
-                 font: bodyBoldFont(14), color: ink, alignment: .right)
         return curY + 24
+    }
+
+    /// One printed row of the totals below the rule.
+    struct TotalsRow: Equatable {
+        let label: String
+        let value: Double
+        /// Printed as taken off ("−$20.00").
+        var negate = false
+    }
+
+    /// The totals block's rows below the rule, the last one the bold figure;
+    /// nil for a void invoice (printed as void). Each row less the next
+    /// adds up, to the cent:
+    /// - owed, nothing in: TOTAL DUE (TOTAL on a proposal);
+    /// - with client credit used: Total, Client credit, BALANCE DUE;
+    /// - part paid: Total, (Client credit), Paid, BALANCE DUE;
+    /// - paid: Total, (Client credit), Paid, PAID · BALANCE DUE (Paid left
+    ///   out when credit paid it all).
+    /// Tips and credit kept from a payment aren't printed: they aren't the
+    /// invoice's money.
+    static func closingRows(for proposal: Proposal, isInvoice: Bool) -> [TotalsRow]? {
+        guard isInvoice else { return [TotalsRow(label: "TOTAL", value: proposal.total)] }
+        if proposal.voidedAt != nil { return nil }
+        let credit = proposal.creditApplied
+        let paid = proposal.amountPaid
+        var rows = [TotalsRow(label: "Total", value: proposal.total)]
+        if credit > 0 { rows.append(TotalsRow(label: "Client credit", value: credit, negate: true)) }
+        if proposal.invoicePaidAt != nil {
+            if paid > 0 || credit <= 0 { rows.append(TotalsRow(label: "Paid", value: paid, negate: true)) }
+            rows.append(TotalsRow(label: "PAID · BALANCE DUE", value: proposal.balanceDue))
+            return rows
+        }
+        if paid > 0 { rows.append(TotalsRow(label: "Paid", value: paid, negate: true)) }
+        guard rows.count > 1 else { return [TotalsRow(label: "TOTAL DUE", value: proposal.total)] }
+        rows.append(TotalsRow(label: "BALANCE DUE", value: proposal.balanceDue))
+        return rows
     }
 
     private static func subtotalRow(
@@ -1114,6 +1132,12 @@ struct PDFGenerator {
                      font: bodyBoldFont(16), color: color, singleLine: true)
         }
         var bottom = y + 14 + 26
+        // Tips came in with payments and are in Collected; said apart.
+        if figures.tips > 0 {
+            drawText("Tips: \(Money.text(figures.tips)) of what was collected",
+                     x: margin, y: bottom + 4, width: contentW, font: bodyFont(10), color: inkMid)
+            bottom += 18
+        }
         if figures.minutes > 0 {
             let t = ServiceLog.totalTimeText(minutes: figures.minutes)
             drawText(t, x: margin, y: bottom + 4, width: contentW, font: bodyFont(10), color: inkMid)

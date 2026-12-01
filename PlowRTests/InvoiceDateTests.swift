@@ -452,7 +452,7 @@ struct InvoiceDateTests {
         #expect(csv.hasPrefix("\u{FEFF}"))
         let lines = csv.dropFirst().components(separatedBy: "\r\n").filter { !$0.isEmpty }
         let header = "Invoice,Client,Status,Invoice Date,Created,Sent,Due,Paid,Voided,Void Reason,Subtotal,Discount,"
-            + "Tax Rate %,Tax,Total,Amount Paid,Balance Due,Revision Of"
+            + "Tax Rate %,Tax,Total,Credit Applied,Amount Paid,Balance Due,Revision Of"
         #expect(lines.first == header)
         let row = try #require(lines.first { $0.hasPrefix("INV-0007,") })
         let expected = "INV-0007,Client 0,Void,\(day(dated)),\(day(made)),\(day(made.addingTimeInterval(3 * day))),,,"

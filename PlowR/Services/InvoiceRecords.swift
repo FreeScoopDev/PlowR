@@ -94,6 +94,9 @@ enum InvoiceRecords {
         if releasesWork { recordImpliedPayment(of: invoice, onto: invoice, in: context) }
         // Revised on two devices: the other revision still bills this work.
         let otherRevision = releasesWork ? InvoiceRevisions.otherRevision(of: invoice, in: context) : nil
+        // Credit used on it is the client's again: a void invoice owes
+        // nothing (a revision's original already handed its credit over).
+        ClientCredits.release(invoice, in: context)
         invoice.voidedAt = now
         invoice.voidNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
         // Money came in on it: its work stays billed to it, or billing it
@@ -134,14 +137,16 @@ enum InvoiceRecords {
 
     /// Undoes a revision's void when the revision is deleted before it went
     /// out: the original is owed again, as if never revised.
-    static func restoreOriginal(of revision: Proposal, in context: ModelContext) {
+    @discardableResult
+    static func restoreOriginal(of revision: Proposal, in context: ModelContext) -> Proposal? {
         guard !revision.revisionOf.isEmpty,
               let original = (try? context.fetch(FetchDescriptor<Proposal>()))?.first(where: {
                   $0.invoiceNumber == revision.revisionOf && $0.operatorID == revision.operatorID
                       && $0.id != revision.id && $0.voidNote == revisedNote(revision.invoiceNumber)
-              }) else { return }
+              }) else { return nil }
         original.voidedAt = nil
         original.voidNote = ""
+        return original
     }
 
     /// An invoice marked paid with less recorded than its total (marked paid
@@ -152,7 +157,8 @@ enum InvoiceRecords {
         guard let paidAt = invoice.invoicePaidAt else { return }
         let recorded = InvoiceLines.roundedToCent((invoice.payments ?? []).filter { !$0.isDeleted }
             .reduce(0) { $0 + $1.amount })
-        let rest = InvoiceLines.roundedToCent(invoice.total - recorded)
+        // Credit used on it paid that part: not money, and it moves as itself.
+        let rest = InvoiceLines.roundedToCent(invoice.total - invoice.creditApplied - recorded)
         guard rest > Payments.tolerance else { return }
         let implied = Payment(amount: rest, method: "", receivedAt: paidAt, operatorID: invoice.operatorID)
         implied.clientID = invoice.clientID

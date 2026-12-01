@@ -225,4 +225,76 @@ struct SalesTaxCollectedTests {
         let sum = InvoiceLines.roundedToCent(column.reduce(0, +))
         #expect(sum == figures.salesTax)
     }
+
+    // MARK: - Carried in (the running rule's edge cases)
+
+    /// $10.00 in October, $12.08 in November, $85.92 in December on
+    /// $108/$8: November carries 0.90, the running rule's share (each period
+    /// starting again at zero would give 0.89).
+    @Test func aPeriodsShareRunsOnFromEarlierPeriods() {
+        let bill = invoice([100], rate: 8)
+        pay(10, bill, on: date(2026, 10, 15))
+        pay(12.08, bill, on: date(2026, 11, 15))
+        pay(85.92, bill, on: date(2026, 12, 15))
+        let november = DateInterval(start: date(2026, 11, 1, 0), end: date(2026, 12, 1, 0))
+        #expect(Payments.salesTax([bill], in: november) == 0.90)
+    }
+
+    /// A zero-total invoice with a payment synced from another device: the
+    /// receipt is there, and carries no tax.
+    @Test func aZeroTotalInvoicesSyncedPaymentCarriesNoTax() {
+        let free = invoice([40], discount: 40, rate: 8)
+        #expect(free.total == 0)
+        let synced = Payment(amount: 5, method: "Cash", receivedAt: date(2026, 11, 2), operatorID: "op")
+        context.insert(synced)
+        synced.invoice = free
+        let entries = Payments.taxedReceipts([free])
+        #expect(entries.count == 1)
+        #expect(entries.first?.tax == 0)
+    }
+
+    /// A payment moved to a revision by `ServiceLog.movePayments` is taxed
+    /// at the revision's rate: $54 of a $105 (5%) revision carries $2.57.
+    @Test func aPaymentMovedToARevisionUsesTheRevisionsRate() {
+        let original = invoice([100], rate: 8, number: "INV-0006")
+        pay(54, original, on: date(2026, 11, 2))
+        let revision = invoice([100], rate: 5, number: "INV-0006-R1")
+        revision.invoiceSentAt = nil
+        ServiceLog.movePayments(from: original, to: revision, in: context)
+        #expect(original.payments?.isEmpty ?? true)
+        let result = taxes([original, revision])
+        // 54 × 5 / 105 = 2.5714 → 2.57.
+        #expect(result == [2.57])
+    }
+
+    /// A tip and credit kept carry no tax: only what went toward the invoice.
+    @Test func aTipAndKeptCreditCarryNoTax() {
+        let tipped = invoice([100], rate: 8, number: "INV-0007")
+        Payments.record(130, method: "Cash", receivedAt: date(2026, 11, 2), extra: .tip, on: tipped, in: context,
+                        now: later)
+        let kept = invoice([100], rate: 8, number: "INV-0008")
+        Payments.record(120, method: "Cash", receivedAt: date(2026, 11, 2), extra: .credit, on: kept, in: context,
+                        now: later)
+        let result = taxes([tipped, kept])
+        #expect(result == [8, 8])
+    }
+
+    /// Two payments with the same dates keep one order, by ID, so the tax
+    /// each carries is the same on every device.
+    @Test func paymentsWithTheSameDatesSortByID() {
+        let bill = invoice([100], rate: 8)
+        let stamp = date(2026, 11, 2)
+        let a = Payment(amount: 10, method: "", receivedAt: stamp, operatorID: "op")
+        let b = Payment(amount: 98, method: "", receivedAt: stamp, operatorID: "op")
+        a.createdAt = stamp
+        b.createdAt = stamp
+        for payment in [a, b] {
+            context.insert(payment)
+            payment.invoice = bill
+        }
+        let expected = [a, b].sorted { $0.id.uuidString < $1.id.uuidString }.map(\.id)
+        #expect(bill.sortedPayments.map(\.id) == expected)
+        bill.payments = [b, a]
+        #expect(bill.sortedPayments.map(\.id) == expected)
+    }
 }

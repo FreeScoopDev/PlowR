@@ -60,6 +60,8 @@ enum SeasonReport {
         let visits: Int
         let minutes: Double
         let collected: Double
+        /// The part of `collected` that came as tips (Payments.tips).
+        let tips: Double
         /// What's owed today, whatever the period (Payments.owed).
         let owedNow: Double
         /// Money received in each month of the period with any, newest first.
@@ -96,7 +98,8 @@ enum SeasonReport {
 
         return Figures(period: period, clientCount: rows.count, visits: visits.count,
                        minutes: visits.reduce(0) { $0 + $1.minutes },
-                       collected: Payments.received(invoices, in: period), owedNow: Payments.owed(invoices),
+                       collected: Payments.received(invoices, in: period),
+                       tips: Payments.tips(invoices, in: period), owedNow: Payments.owed(invoices),
                        months: Payments.receivedByMonth(invoices, in: period, calendar: calendar)
                            .map { Month(start: $0.start, received: $0.amount) },
                        clients: rows)

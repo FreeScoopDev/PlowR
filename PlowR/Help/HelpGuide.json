@@ -301,6 +301,19 @@
           ]
         },
         {
+          "id": "client-credit",
+          "title": "Tips and client credit",
+          "summary": "Record more than is owed as a tip or credit, give credit by hand, and use it on the next invoice.",
+          "screens": ["documents", "clients"],
+          "steps": [
+            "On an invoice's **Payments**, type the whole amount received. When it's more than the balance, choose whether **The extra** is a **Tip** or **Credit for** the client. A tip counts as money received and shows as **Tips** in your reports; it is never put toward the invoice or taxed.",
+            "To give credit by hand (a refund owed, goodwill or a referral reward), open the client, tap **Credit**, then **Give Credit**.",
+            "On the client's next invoice, tap **Apply** in the banner at the top, or **Apply Credit** in **Payments**. PlowR also asks before you share an invoice while the client has credit. Credit comes off after tax, like a payment, and is never applied by itself.",
+            "Tap **Remove** beside the credit in **Payments** to give it back to the client. Voiding the invoice gives it back too."
+          ],
+          "note": "Credit isn't money received, so it doesn't count in Money In or your reports. Every device should run the newest PlowR: an older one doesn't know about credit and would ask for the full balance."
+        },
+        {
           "id": "payment-methods",
           "title": "Make paying you easy",
           "summary": "Payment links, your mailing address and your payment terms, printed on every invoice.",

@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// "$X due" under a partly paid invoice's total, in a list of documents.
+/// "$X due" under a partly paid invoice's total, in a list of documents:
+/// what's owed after payments and credit used (`Proposal.balanceDue`).
 struct BalanceDueCaption: View {
     let document: Proposal
 

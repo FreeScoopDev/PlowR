@@ -597,6 +597,17 @@ private struct ClientPage: View {
                     Text("Paid in full").foregroundStyle(PlowRColor.Status.done.text)
                 }
             }
+            // Client credit (ClientCredits): the figure when there's any, or
+            // when more was used than given (two devices, before syncing).
+            // Always a row, as it's where credit is first given.
+            let credit = ClientCredits.available(clientID: client.id.uuidString, in: modelContext)
+            NavigationLink { ClientCreditView(client: client) } label: {
+                LabeledContent("Credit") {
+                    Text(ClientCredits.overUsedText(credit) ?? (abs(credit) > Payments.tolerance ? Money.text(credit) : "None"))
+                        .foregroundStyle(credit < 0 ? PlowRColor.Status.overdue.text
+                                         : (abs(credit) > Payments.tolerance ? PlowRColor.ink : PlowRColor.inkSecondary))
+                }
+            }
             if totalRevenuePaid > 0 {
                 LabeledContent("Revenue Collected") {
                     Text(Money.text(totalRevenuePaid))

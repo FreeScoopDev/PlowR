@@ -61,10 +61,14 @@ enum ClientTimeline {
                 }
                 // Each payment on the day it came; paid in full, the invoice
                 // is marked paid, with the amount only when no payments show it.
+                // Its tip and credit kept show in its detail; the amount is
+                // what went toward the invoice.
                 for payment in document.sortedPayments {
+                    let extra = [payment.tipAmount > 0 ? "+ \(Money.text(payment.tipAmount)) tip" : "",
+                                 payment.keptAsCredit > 0 ? "+ \(Money.text(payment.keptAsCredit)) kept as credit" : ""]
                     events.append(Event(id: "payment-\(payment.id)", date: payment.receivedAt,
                                         kind: .payment(documentID: document.id), title: "Payment on \(number)",
-                                        detail: [payment.method, payment.note].filter { !$0.isEmpty }
+                                        detail: ([payment.method, payment.note] + extra).filter { !$0.isEmpty }
                                             .joined(separator: " · "),
                                         amount: payment.amount))
                 }
@@ -78,6 +82,20 @@ enum ClientTimeline {
             } else {
                 events.append(Event(id: "quote-\(document.id)", date: document.createdAt,
                                     kind: .quote(documentID: document.id), title: "Proposal", amount: document.total))
+            }
+        }
+
+        // Client credit given by hand, and used on invoices (ClientCredits).
+        for entry in ClientCredits.entries(clientID: id, in: context) {
+            switch entry.source {
+            case .given(let kind):
+                events.append(Event(id: entry.id, date: entry.date, kind: .creditGiven,
+                                    title: "Credit given: \(kind.title)", detail: entry.note, amount: entry.amount))
+            case .applied:
+                events.append(Event(id: entry.id, date: entry.date, kind: .creditApplied(documentID: entry.invoiceID),
+                                    title: "Credit applied to \(entry.invoiceNumber)", amount: -entry.amount))
+            case .kept:
+                continue   // in its payment's detail
             }
         }
 
@@ -110,6 +128,9 @@ enum ClientTimelineKind: Equatable {
     case quote(documentID: UUID)
     case invoiceMade(documentID: UUID), invoiceSent(documentID: UUID), invoicePaid(documentID: UUID)
     case payment(documentID: UUID)
+    /// Client credit given by hand, and used on an invoice.
+    case creditGiven
+    case creditApplied(documentID: UUID?)
     case text
     case photos(count: Int)
 }

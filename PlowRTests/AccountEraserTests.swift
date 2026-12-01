@@ -127,6 +127,10 @@ struct AccountEraserTests {
             let payment = Payment(amount: 10, method: "Cash", receivedAt: Date(), operatorID: "op")
             context.insert(payment)
             payment.invoice = proposal
+            let credit = ClientCredit(kind: .applied, amount: 5, clientID: client.id.uuidString, clientName: client.name,
+                                      operatorID: "op", date: Date())
+            context.insert(credit)
+            credit.invoice = proposal
             try context.save()
             routeStore.configure(context: context)
             routeStore.start(route)
