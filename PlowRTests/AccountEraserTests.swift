@@ -39,7 +39,7 @@ struct AccountEraserTests {
                            "notifyIncludeLocation", "operatorName", ActiveRouteStore.checkpointKey,
                            CalendarSync.enabledKey, CalendarSync.seenKey, CalendarSync.removalOwedKey,
                            EventKitVisitCalendarStore.calendarIDKey, SiteEvents.placedKey,
-                           SiteEvents.accessKey, SiteDepartures.key]
+                           SiteEvents.accessKey, SiteDepartures.key, MapLinks.rememberedAppKey]
 
         let container: ModelContainer
         let context: ModelContext

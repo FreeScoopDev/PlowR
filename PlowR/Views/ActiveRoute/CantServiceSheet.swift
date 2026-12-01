@@ -47,18 +47,26 @@ struct CantServiceSheet: View {
                 .listRowBackground(PlowRColor.surface)
             }
             .plowRGrouped()
+            // Full width at the bottom, as Record Services' Save: a glove
+            // finds it there. Cancel stays in the nav bar.
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    save(preset, note)
+                    dismiss()
+                } label: {
+                    Text("Save & Move On")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.plowRAction)
+                .padding(.horizontal)
+                .padding(.vertical, PlowRLayout.space2)
+                .background(.ultraThinMaterial)
+            }
             .navigationTitle("Can't Service")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save & Move On") {
-                        save(preset, note)
-                        dismiss()
-                    }
-                    .fontWeight(.semibold)
                 }
             }
             .interactiveDismissDisabled(!note.isEmpty)

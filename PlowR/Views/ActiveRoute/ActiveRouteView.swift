@@ -23,6 +23,7 @@ struct ActiveRouteView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Query private var allClients: [Client]
     @Query private var allServices: [ServiceItem]
@@ -48,6 +49,21 @@ struct ActiveRouteView: View {
     @State private var etaAskedFrom: CLLocation?
     @State private var showingNavPicker = false
     @State private var navStop: RouteStop? = nil
+    /// The map app picked in "Open in Maps", used from then on (MapLinks.navigationChoice).
+    @AppStorage(MapLinks.rememberedAppKey) private var rememberedMapApp = ""
+    /// The stop the card's Camera opened for, pinned like the recorder's.
+    @State private var cameraStop: RouteStop?
+    /// A photo from the card's Camera that wasn't saved: said once the camera has closed.
+    @State private var cameraNotSaved: SaveOrAlert.Failure?
+    @State private var shownCameraNotSaved: SaveOrAlert.Failure?
+    /// "Completed <client>" over the stop card, briefly, after this screen completed a stop.
+    @State private var completedFlash: CompletedFlash?
+    /// The pinned buttons look disabled while `store.completionLockout`
+    /// holds them (a tap then is ignored anyway, DoneTap).
+    @State private var completionLockedOut = false
+    /// The completion the heads-up sheet offers to undo (after Done), while
+    /// its window is open: the Undo bar is under the sheet.
+    @State private var promptUndo: ActiveRouteStore.UndoOffer?
     /// The stop the service recorder opened for, pinned like the notify
     /// prompt's. Siri or Control Center can complete the stop while the sheet
     /// is up, and a sheet reading the current stop would then have saved this
@@ -130,7 +146,7 @@ struct ActiveRouteView: View {
         showingFirstStopPrompt || showingNotifyPrompt || textOnlyStop != nil || recorderStop != nil || showingMassMessage
             || belowTriggerStop != nil || showingBelowTriggerChangedAlert || cantServiceStop != nil
             || showingRouteRecap || showingNavPicker || showingRouteChangedAlert || showingLocationDeniedAlert
-            || showingNotRecordedAlert
+            || showingNotRecordedAlert || cameraStop != nil || shownCameraNotSaved != nil
             || gate != nil
     }
 
@@ -146,14 +162,14 @@ struct ActiveRouteView: View {
 
     /// The current stop's copper button: "Done:" with the services it
     /// records, when the stop expects some and nothing is recorded yet
-    /// (OneTapServices); otherwise the ordinary Complete. The card's and the
-    /// exit offer's both come from here. `memoized`: the card, drawn on every
+    /// (OneTapServices); otherwise the ordinary Complete. The pinned
+    /// button's and the exit offer's both come from here. `memoized`: the screen, drawn on every
     /// GPS fix, keeps the last answer until something it depends on changes;
     /// the exit offer asks afresh, as the memo may not have seen a save made
     /// a moment ago.
     private func mainButton(for stop: RouteStop, memoized: Bool = true) -> OneTapServices.MainButton {
         OneTapServices.mainButton(for: stop, client: client(for: stop), catalog: allServices,
-                                  operatorID: route.operatorID, store: store, skipsText: shouldSkipNextNotify,
+                                  operatorID: route.operatorID, store: store,
                                   in: modelContext, memo: memoized ? buttonMemo : nil, dataVersion: dataVersion)
     }
 
@@ -163,8 +179,8 @@ struct ActiveRouteView: View {
     }
 
     /// No offer to text the next client: they'd rather not be texted, or this
-    /// device can't text (an iPad without Messages, a Mac). The button then
-    /// says Complete Stop and moves on.
+    /// device can't text (an iPad without Messages, a Mac). Completing then
+    /// just moves on.
     private var shouldSkipNextNotify: Bool {
         nextStopClient?.skipNotificationPrompt == true || !MFMessageComposeViewController.canSendText()
             || (nextStop?.clientPhone.isEmpty ?? false)    // no number to text
@@ -271,7 +287,11 @@ struct ActiveRouteView: View {
         .confirmationDialog("Open in Maps", isPresented: $showingNavPicker, titleVisibility: .visible) {
             if let stop = navStop {
                 ForEach(MapLinks.installedApps(for: stop.mapDestination), id: \.self) { app in
-                    Button(app.title) { MapLinks.open(app, to: stop.mapDestination) }
+                    Button(app.title) {
+                        // Used from then on; Navigate's long press asks again.
+                        rememberedMapApp = app.rawValue
+                        MapLinks.open(app, to: stop.mapDestination)
+                    }
                 }
                 Button("Cancel", role: .cancel) {}
             }
@@ -350,11 +370,22 @@ struct ActiveRouteView: View {
                         VStack(spacing: PlowRLayout.space3) {
                             routeMap
                             weatherStrip
-                            if let stop = currentStop {
-                                currentStopCard(stop)
-                            } else {
-                                routeCompleteCard
+                            Group {
+                                if let stop = currentStop {
+                                    currentStopCard(stop)
+                                } else {
+                                    routeCompleteCard
+                                }
                             }
+                            .overlay {
+                                if let flash = completedFlash {
+                                    completedCheck(flash.clientName)
+                                        .transition(reduceMotion ? .opacity
+                                                    : .scale(scale: 0.85).combined(with: .opacity))
+                                }
+                            }
+                            .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(duration: 0.3),
+                                       value: completedFlash)
                             if !upcomingStops.isEmpty {
                                 upcomingStopsSection
                             }
@@ -363,9 +394,19 @@ struct ActiveRouteView: View {
                         .padding(.bottom, PlowRLayout.space6)
                     }
                 }
-                if let offer = shownUndo { undoBar(offer) }
+                // The Undo bar over the bottom of the scrolling content, in its
+                // inset (content can still scroll clear of it): the scroll
+                // area keeps its size, so the pinned buttons below never move
+                // when the bar shows or goes. They used to sit above it, and
+                // Done and Undo swapped places under a gloved finger.
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if let offer = shownUndo { undoBar(offer) }
+                }
+                .animation(.easeInOut(duration: 0.2), value: shownUndo)
+                // The main action, pinned to the bottom: always on screen,
+                // whatever the map, notes or text size.
+                if let stop = currentStop { pinnedActions(stop) }
             }
-            .animation(.easeInOut(duration: 0.2), value: shownUndo)
             // Shown for as long as the store allows an undo (its window, the
             // same with VoiceOver), from this screen's Complete, the notify
             // sheet, Siri or Control Center. The task ends with the offer or
@@ -386,6 +427,8 @@ struct ActiveRouteView: View {
                 shownUndo = offer
                 do { try await Task.sleep(for: .seconds(wait)) } catch { return }
                 if shownUndo == offer { shownUndo = nil }
+                // A Below Trigger check the completion contradicted goes now.
+                store.undoWindowEnded()
             }
             // On this screen's content only: a tint here reached the sheets
             // it opens, which aren't in the new design yet.
@@ -496,6 +539,7 @@ struct ActiveRouteView: View {
         .sheet(isPresented: $showingNotifyPrompt, onDismiss: {
             // Sent, skipped or cancelled: nothing is left for a later sheet.
             promptCompletion = promptCompletion.cancelled()
+            promptUndo = nil
             if routeChangedAfterSheet {
                 routeChangedAfterSheet = false
                 showingRouteChangedAlert = true
@@ -508,7 +552,13 @@ struct ActiveRouteView: View {
                 // (promptCompletion.notice); from a button, nothing more.
                 NotifyPromptView(stop: next, locationManager: locationManager, onAdvance: {
                     advance(promptCompletion)
-                }, skipLabel: promptCompletion.skipLabel, completionNotice: promptCompletion.notice)
+                }, skipLabel: promptCompletion.skipLabel, completionNotice: promptCompletion.notice,
+                completedUndo: promptUndo.map { offer in
+                    // The same Undo as the bar's; the sheet closes without texting.
+                    NotifyPromptView.CompletedUndo(clientName: offer.clientName, expiresAt: offer.expiresAt) {
+                        undo(offer)
+                    }
+                })
             }
         }
         .background(
@@ -524,6 +574,14 @@ struct ActiveRouteView: View {
                     )
                 }
         )
+        // The card's Camera: CameraPicker only (the camera guard). The photo
+        // is saved at once on the stop's record (StopRecordingSave.savePhoto).
+        .sheet(item: $cameraStop, onDismiss: cameraClosed) { stop in
+            CameraPicker { image, metadata in
+                savePhoto(PhotoCapture.fromCamera(image, metadata: metadata), at: stop)
+            }
+        }
+        .saveFailureAlert($shownCameraNotSaved)
         .sheet(isPresented: $showingMassMessage) {
             // Everyone still ahead: the current stop and those after it, not
             // the clients already done (ActiveRouteStore.stopsAhead).
@@ -556,7 +614,8 @@ struct ActiveRouteView: View {
                 allClients: allClients,
                 onEndRoute: { store.end() },
                 runID: store.runID,
-                runStartedAt: store.runStartedAt
+                runStartedAt: store.runStartedAt,
+                notDone: store.stopsAhead.map(\.clientName)
             )
         }
     }
@@ -881,6 +940,21 @@ struct ActiveRouteView: View {
                 }
             }
 
+            // Getting there, the record of the work and a photo: right under
+            // who and where, before the notes. Side by side, in equal parts,
+            // while the widest label fits on one line in its share; stacked,
+            // full width, when it doesn't (a narrow phone, large text), so a
+            // label never wraps inside its button.
+            ViewThatFits(in: .horizontal) {
+                EqualWidthRow(spacing: PlowRLayout.space2) { stopActionButtons(stop) }
+                VStack(spacing: PlowRLayout.space2) { stopActionButtons(stop) }
+            }
+
+            // The first route only, inline under the button it's about.
+            if !stop.isCustomStop {
+                TipView(recordServicesTip)
+            }
+
             // The place's Route Notes (they follow the client's page) and, when
             // it says something else, this stop's own note: each labelled.
             let ownNotes = stop.shownOwnNotes.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -902,26 +976,6 @@ struct ActiveRouteView: View {
                 .padding(PlowRLayout.space3)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(PlowRColor.raised, in: RoundedRectangle(cornerRadius: PlowRLayout.cornerMedium, style: .continuous))
-            }
-
-            // The one main action, in copper, glove-sized, first: it stays near the
-            // top when the buttons below stack or a location note shows (Joe, 2026-11-07).
-            let main = mainButton(for: stop)
-            Button { complete(stop, recording: main.recordedServiceIDs) } label: {
-                mainButtonLabel(main)
-            }
-            .buttonStyle(.plowRAction)
-
-            // "Done:" records the services it names; this completes as the
-            // ordinary button would, with nothing recorded (the work wasn't
-            // the usual, or Record Services will say what it was).
-            if main.offersCompletingWithout {
-                Button { complete(stop, recording: []) } label: {
-                    Label("Complete Without Services", systemImage: PlowRSymbol.complete.name)
-                }
-                .buttonStyle(.plowRSecondary)
-                .accessibilityHint(isLastStop ? "Completes the route without recording services."
-                                   : "Completes the stop without recording services.")
             }
 
             // Instead of completing it: a contract with a snow trigger in force today, where less may have
@@ -955,26 +1009,66 @@ struct ActiveRouteView: View {
                 .buttonStyle(.plowRSecondary)
                 .accessibilityLabel("Call \(stop.clientName)")
             }
-
-            // Getting there, and the record of the work: the quieter choices.
-            // Side by side, in equal halves, while the wider label fits on one
-            // line in half the row; stacked, full width, when it doesn't (a
-            // narrow phone, large text), so a label never wraps inside its button.
-            ViewThatFits(in: .horizontal) {
-                EqualWidthRow(spacing: PlowRLayout.space2) { stopActionButtons(stop) }
-                VStack(spacing: PlowRLayout.space2) { stopActionButtons(stop) }
-            }
-
-            // The first route only, inline under the button it's about:
-            // never over Complete Stop (RouteTips).
-            if !stop.isCustomStop {
-                TipView(recordServicesTip)
-            }
         }
         .padding(PlowRLayout.space4)
         .background(PlowRColor.surface, in: RoundedRectangle(cornerRadius: PlowRLayout.cornerLarge, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: PlowRLayout.cornerLarge, style: .continuous)
             .stroke(PlowRColor.line, lineWidth: 1))
+    }
+
+    /// The one main action, in copper, glove-sized, and Complete Without
+    /// Services when "Done:" names services: pinned to the bottom, under
+    /// the Undo bar (which sits over the scrolling content and never moves
+    /// them), so it's always on screen whatever the map, the notes or the
+    /// text size (2.0). The card keeps who and where.
+    private func pinnedActions(_ stop: RouteStop) -> some View {
+        let main = mainButton(for: stop)
+        return VStack(spacing: PlowRLayout.space2) {
+            // "Done:" records the services it names; this completes as the
+            // ordinary button would, with nothing recorded (the work wasn't
+            // the usual, or Record Services will say what it was). Above the
+            // main button, so that one is at the bottom, in the same place on
+            // every stop, with this shown or not.
+            if main.offersCompletingWithout {
+                Button { complete(stop, recording: []) } label: {
+                    Label("Complete Without Services", systemImage: PlowRSymbol.complete.name)
+                }
+                .buttonStyle(.plowRSecondary)
+                .disabled(completionLockedOut)
+                .accessibilityHint(isLastStop ? "Completes the route without recording services."
+                                   : "Completes the stop without recording services.")
+            }
+
+            Button { complete(stop, recording: main.recordedServiceIDs) } label: {
+                mainButtonLabel(main)
+            }
+            .buttonStyle(.plowRAction)
+            .disabled(completionLockedOut)
+        }
+        .padding(.horizontal, PlowRLayout.space4)
+        .padding(.vertical, PlowRLayout.space3)
+        .background(PlowRColor.ground)
+        .overlay(alignment: .top) {
+            Rectangle().fill(PlowRColor.line).frame(height: 1)
+        }
+        // Disabled for the lockout after the route moves on, then back.
+        .task(id: store.completionLockout) {
+            // Never more than the lockout's length, whatever the clock did.
+            let wait = store.completionLockout.remaining(at: store.currentTime)
+            guard wait > 0 else {
+                completionLockedOut = false
+                return
+            }
+            completionLockedOut = true
+            do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+            completionLockedOut = false
+        }
+    }
+
+    /// What VoiceOver adds to the main button: the text offered after
+    /// completing, only when one will be (not the last stop, someone to text).
+    private var textOfferHint: String {
+        isLastStop || shouldSkipNextNotify ? "" : "Then offers a text to the next client."
     }
 
     /// The copper button's label. "Done:" shows every name that fits on one
@@ -995,35 +1089,68 @@ struct ActiveRouteView: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(OneTapServices.doneAccessibilityLabel(names))
-            .accessibilityHint(isLastStop || shouldSkipNextNotify ? "" : "Then offers to text the next client.")
+            .accessibilityHint(textOfferHint)
         case .completeRoute, .completeStop:
-            Label(OneTapServices.ordinaryTitle(isLastStop: isLastStop, skipsText: shouldSkipNextNotify),
-                  systemImage: PlowRSymbol.complete.name)
-        case .completeAndText:
-            Label(OneTapServices.ordinaryTitle(isLastStop: false, skipsText: false),
-                  systemImage: "arrow.right.circle.fill")
+            Label(OneTapServices.ordinaryTitle(isLastStop: isLastStop), systemImage: PlowRSymbol.complete.name)
+                .accessibilityHint(textOfferHint)
         }
     }
 
-    /// The copper button and Complete Without Services: the last stop
-    /// completes the route; any other offers the text to the next client
-    /// first, when there's one to text. `services`: what "Done:" named.
+    /// The copper button and Complete Without Services complete the stop at
+    /// once, with the services the button named (Joe, 2.0); the text to the
+    /// next client is offered afterwards, completing nothing. `services`:
+    /// what "Done:" named.
+    /// What to do is DoneTap's (tested there): a second tap of a stop
+    /// already done, or a tap inside the lockout, does nothing.
     private func complete(_ stop: RouteStop, recording services: [String]) {
-        guard isLastStop else {
-            triggerNotifyPrompt(.button(drawnStop: stop.id, recording: services))
-            return
+        let then = DoneTap.run(stop.id, recording: services, in: store) { canText($0) }
+        if then.successHaptic { hapticSuccess() }
+        if then.opensRecap { showingRouteRecap = true }
+        if then.showsRouteChanged { showingRouteChangedAlert = true }
+        if then.showsCompletedCheck { completedHere(stop, headsUp: then.headsUp) }
+    }
+
+    /// Whether `stop`'s client can be sent the heads-up text: they haven't
+    /// said no, have a number, and the device texts.
+    private func canText(_ stop: RouteStop) -> Bool {
+        MFMessageComposeViewController.canSendText() && client(for: stop)?.skipNotificationPrompt != true
+            && !stop.clientPhone.isEmpty
+    }
+
+    /// After this screen completed `stop` and moved on: a brief "Completed
+    /// <client>" over the card, then the heads-up text to the client now
+    /// current, if `headsUp` offers one. It completes nothing
+    /// (`offerHeadsUp`), and carries the Undo when `headsUp` says so.
+    private func completedHere(_ stop: RouteStop, headsUp: DoneTap.HeadsUp) {
+        let flash = CompletedFlash(clientName: stop.clientName)
+        completedFlash = flash
+        let passedID = stop.id
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(DoneTap.checkShownFor))
+            if completedFlash == flash { completedFlash = nil }
+            guard case .offer(let withUndo) = headsUp else { return }
+            // Not over something opened meanwhile, or the long-run question.
+            guard !isPresentingSomething, !store.isLongRunQuestionOpen else { return }
+            _ = offerHeadsUp(after: passedID, playsHaptic: false, withUndo: withUndo)
         }
-        switch store.completeCurrentStop(expecting: stop.id, recordingServices: services) {
-        case .finishedLastStop, .allStopsAlreadyDone:
-            hapticSuccess()
-            showingRouteRecap = true
-        case .stopChanged:
-            showingRouteChangedAlert = true
-        case .advanced:
-            didAdvance()   // a stop was added after this one elsewhere; it's next
-        case .noActiveRoute, .longRunQuestionOpen:
-            break          // the long-run question shows: nothing was completed
+    }
+
+    /// The check shown over the stop card for a moment after completing.
+    private func completedCheck(_ clientName: String) -> some View {
+        VStack(spacing: PlowRLayout.space2) {
+            Image(systemName: PlowRSymbol.complete.name)
+                .font(.system(size: 48))
+                .foregroundStyle(PlowRColor.Status.done.fill)
+            Text("Completed \(clientName)")
+                .font(PlowRFont.title)
+                .foregroundStyle(PlowRColor.ink)
+                .multilineTextAlignment(.center)
         }
+        .padding(PlowRLayout.space4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(PlowRColor.surface, in: RoundedRectangle(cornerRadius: PlowRLayout.cornerLarge, style: .continuous))
+        // VoiceOver hears the Undo bar's announcement instead.
+        .accessibilityHidden(true)
     }
 
     /// "Completed <client> · Undo", for `ActiveRouteStore.undoWindow` after a
@@ -1040,10 +1167,15 @@ struct ActiveRouteView: View {
     /// The Undo bar's button (or the stop card's VoiceOver action): the stop
     /// it named goes back to being current. Refused, the bar just closes,
     /// with a word for VoiceOver.
+    /// A tap a moment after the completion (`CompletionLockout.undoHold`)
+    /// is a bounce of the completing tap: ignored, and the bar stays.
     private func undo(_ offer: ActiveRouteStore.UndoOffer) {
+        let result = store.undoLastCompletion(expecting: offer.stopID, guardingRepeat: true)
+        if result == .tooSoon { return }
         shownUndo = nil
         let refusal: String
-        switch store.undoLastCompletion(expecting: offer.stopID) {
+        switch result {
+        case .tooSoon: return
         case .undone:
             haptic()
             return
@@ -1055,7 +1187,7 @@ struct ActiveRouteView: View {
         AccessibilityNotification.Announcement(refusal).post()
     }
 
-    /// Navigate and Record Services, for the current stop card's row.
+    /// Navigate, Record Services and Camera, for the current stop card's row.
     @ViewBuilder
     private func stopActionButtons(_ stop: RouteStop) -> some View {
         Button { openNavigation(for: stop) } label: {
@@ -1063,6 +1195,12 @@ struct ActiveRouteView: View {
         }
         .buttonStyle(.plowRSecondary)
         .disabled(!stop.mapDestination.isReachable)
+        // A long press asks for the map app again.
+        .contextMenu {
+            Button { openNavigation(for: stop, choosing: true) } label: {
+                Label("Choose Map App…", systemImage: "map")
+            }
+        }
         if !stop.isCustomStop {
             // Keeps its name once work is recorded: it's still the
             // way back in to add a service or a photo.
@@ -1088,6 +1226,66 @@ struct ActiveRouteView: View {
             .buttonStyle(.plowRSecondary)
             .accessibilityLabel("Record Services")
             .accessibilityValue(recorded == 0 ? "" : "\(recorded) recorded")
+        }
+        // One tap to an "after" photo on the stop's record, with a client
+        // and a camera (CameraPicker.isAvailable) only.
+        if client(for: stop) != nil, CameraPicker.isAvailable {
+            let photos = photoCount(at: stop)
+            Button { cameraStop = stop } label: {
+                Label {
+                    Text("Camera")
+                } icon: {
+                    if photos == 0 {
+                        Image(systemName: "camera")
+                    } else {
+                        Text("\(photos)")
+                            .font(PlowRFont.label)
+                            .monospacedDigit()
+                            .foregroundStyle(PlowRColor.onBrand)
+                            .frame(minWidth: 20, minHeight: 20)
+                            .background(PlowRColor.brand, in: Circle())
+                    }
+                }
+            }
+            .buttonStyle(.plowRSecondary)
+            .accessibilityLabel("Camera")
+            .accessibilityHint("Takes an after photo and saves it on this stop.")
+            .accessibilityValue(photos == 0 ? "" : "\(photos) \(photos == 1 ? "photo" : "photos")")
+        }
+    }
+
+    /// Once the camera has closed: an alert can't show over a sheet.
+    private func cameraClosed() {
+        shownCameraNotSaved = cameraNotSaved
+        cameraNotSaved = nil
+    }
+
+    /// The photos on `stop`'s record this run.
+    private func photoCount(at stop: RouteStop) -> Int {
+        guard let client = client(for: stop), let run = store.runID else { return 0 }
+        return StopRecordingSave.photoCount(for: stop, of: client, run: run, startedAt: recordingStart(of: stop),
+                                            runStartedAt: store.runStartedAt, in: modelContext)
+    }
+
+    /// When `stop`'s work started, as Record Services is given it.
+    private func recordingStart(of stop: RouteStop) -> Date {
+        (stop.id == store.currentStopID ? store.stopStartedAt : store.runStartedAt) ?? .now
+    }
+
+    /// The card's Camera took a photo: saved at once, as Record Services'
+    /// Save would save it with nothing else changed. A failure takes the
+    /// photo back and says so once the camera has closed.
+    private func savePhoto(_ photo: CapturedPhoto, at stop: RouteStop) {
+        guard let client = client(for: stop), let run = store.runID else { return }
+        let outcome = StopRecordingSave.savePhoto(photo, catalog: allServices, for: stop, of: client, run: run,
+                                                  operatorID: route.operatorID, startedAt: recordingStart(of: stop),
+                                                  runStartedAt: store.runStartedAt, in: modelContext)
+        if let failure = outcome.failure {
+            cameraNotSaved = failure
+        } else if outcome.photosNotAdded > 0 {
+            cameraNotSaved = SaveOrAlert.Failure(message: PhotoNotice.message(notAdded: outcome.photosNotAdded) + ".")
+        } else {
+            Haptics.success()
         }
     }
 
@@ -1215,11 +1413,15 @@ struct ActiveRouteView: View {
         weatherFromStops = true
     }
 
-    private func openNavigation(for stop: RouteStop) {
-        let apps = MapLinks.installedApps(for: stop.mapDestination)
-        if apps.count <= 1 {
-            MapLinks.open(.appleMaps, to: stop.mapDestination)
-        } else {
+    /// Navigate (the card's and Next Up's): the remembered map app, or
+    /// "Open in Maps" to pick one, which is then remembered
+    /// (MapLinks.navigationChoice). `choosing`: the long press, asking again.
+    private func openNavigation(for stop: RouteStop, choosing: Bool = false) {
+        switch MapLinks.navigationChoice(offered: MapLinks.installedApps(for: stop.mapDestination),
+                                         remembered: rememberedMapApp, choosing: choosing) {
+        case .open(let app):
+            MapLinks.open(app, to: stop.mapDestination)
+        case .ask:
             navStop = stop
             showingNavPicker = true
         }
@@ -1299,20 +1501,6 @@ struct ActiveRouteView: View {
                                     main: mainButton(for: left, memoized: false)))
     }
 
-    /// The Complete button only: a tap. Leaving the stop's area goes to
-    /// `openNotifyPrompt` instead, and never completes a stop.
-    /// `completion` names the stop drawn on the card that was tapped.
-    private func triggerNotifyPrompt(_ completion: NotifyAdvance.Completion) {
-        // Nothing to notify on the last stop or once every stop is done (it
-        // used to open an empty sheet then).
-        guard nextStop != nil, !showingNotifyPrompt else { return }
-        if shouldSkipNextNotify {
-            advance(completion)
-            return
-        }
-        openNotifyPrompt(completion)
-    }
-
     /// "min away" again while the screen is in front, as the truck moves
     /// (ETARefresh: every 90 s at most, after 300 m). A failed estimate keeps
     /// the last number; one that arrives after the stop changed is dropped.
@@ -1344,28 +1532,30 @@ struct ActiveRouteView: View {
         textOnlyStop = NotifyNextAction.stopToOpen(request, in: store)
     }
 
-    /// After Below Trigger moved on: the client now current is offered the
-    /// "on my way" text, as after Done (unless they'd rather not be texted).
-    /// It names no stop to complete (`Completion.headsUp`), so its Send or
-    /// Skip completes nothing, even if iCloud brings the passed stop back.
-    /// Returns whether it was offered.
-    private func offerHeadsUp(after passedID: UUID) -> Bool {
-        guard MFMessageComposeViewController.canSendText(),
-              let next = currentStop, !showingNotifyPrompt, store.isBehindCurrentStop(passedID),
-              client(for: next)?.skipNotificationPrompt != true,
-              !next.clientPhone.isEmpty else { return false }
+    /// After Done, Below Trigger or Can't Service moved on: the client now
+    /// current is offered the "on my way" text (unless they'd rather not be
+    /// texted, have no number, or the device can't text). It names no stop
+    /// to complete (`Completion.headsUp`), so its Send or No Text completes
+    /// nothing, even if iCloud brings the passed stop back. After Done it
+    /// carries that completion's Undo while its window is open. Returns
+    /// whether it was offered.
+    private func offerHeadsUp(after passedID: UUID, playsHaptic: Bool = true, withUndo: Bool = true) -> Bool {
+        guard let next = currentStop, !showingNotifyPrompt, store.isBehindCurrentStop(passedID),
+              canText(next) else { return false }
         promptCompletion = .headsUp
         promptNextStop = next
-        haptic(.light)
+        promptUndo = withUndo ? store.undoOffer.flatMap { $0.stopID == passedID ? $0 : nil } : nil
+        if playsHaptic { haptic(.light) }
         showingNotifyPrompt = true
         return true
     }
 
-    /// The Complete button and leaving a stop's geofence land here.
+    /// Leaving a stop's geofence lands here (ExitPrompt).
     private func openNotifyPrompt(_ completion: NotifyAdvance.Completion) {
         guard let next = nextStop, !showingNotifyPrompt else { return }
         promptCompletion = completion
         promptNextStop = next
+        promptUndo = nil
         haptic(.light)
         showingNotifyPrompt = true
     }
@@ -1438,7 +1628,7 @@ struct ActiveRouteView: View {
         case .stopChanged: showingRouteChangedAlert = true
         // Nothing was skipped: the long-run question shows now the sheet has
         // closed. The reason is kept (cantServiceDraft) for the sheet reopened.
-        case .noActiveRoute, .allStopsAlreadyDone, .longRunQuestionOpen, nil: break
+        case .noActiveRoute, .allStopsAlreadyDone, .longRunQuestionOpen, .tooSoon, nil: break
         }
     }
 
@@ -1483,6 +1673,13 @@ struct ActiveRouteView: View {
     private func didAdvance() {
         haptic()
     }
+}
+
+/// The "Completed <client>" check shown over the stop card for a moment:
+/// each completion its own, so an earlier one's timer can't hide a later's.
+private struct CompletedFlash: Equatable {
+    let id = UUID()
+    let clientName: String
 }
 
 /// One of the stop card's labelled notes (Route Notes, This Stop Only): its

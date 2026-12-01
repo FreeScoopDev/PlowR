@@ -26,9 +26,9 @@ nonisolated enum OneTapServices {
     enum MainButton: Equatable {
         /// The last stop, nothing to record by it.
         case completeRoute
-        /// No one to text next.
+        /// Any other stop, nothing to record by it. The text to the next
+        /// client is offered after completing, never promised by the button.
         case completeStop
-        case completeAndText
         /// "Done: " and the names. Completing with it records `serviceIDs`
         /// (and only those: they are the ones named).
         case done(serviceIDs: [String], names: [String])
@@ -115,11 +115,9 @@ nonisolated enum OneTapServices {
 
     /// The button for the current stop. With services to name it's "Done:",
     /// on any stop; otherwise exactly as before.
-    static func mainButton(naming services: [StopRecording.Service], isLastStop: Bool,
-                           skipsText: Bool) -> MainButton {
+    static func mainButton(naming services: [StopRecording.Service], isLastStop: Bool) -> MainButton {
         if !services.isEmpty { return .done(serviceIDs: services.map(\.id), names: services.map(\.name)) }
-        if isLastStop { return .completeRoute }
-        return skipsText ? .completeStop : .completeAndText
+        return isLastStop ? .completeRoute : .completeStop
     }
 
     /// The route screen's button for `stop`, the store's current stop, as
@@ -131,7 +129,7 @@ nonisolated enum OneTapServices {
     /// fix, and `dataVersion` counts the database's saves and synced changes.
     @MainActor
     static func mainButton(for stop: RouteStop, client: Client?, catalog: [ServiceItem], operatorID: String,
-                           store: ActiveRouteStore, skipsText: Bool, in context: ModelContext,
+                           store: ActiveRouteStore, in context: ModelContext,
                            memo: MainButtonMemo? = nil, dataVersion: Int = 0) -> MainButton {
         let active = ServiceLog.activeServices(catalog, operatorID: operatorID)
         let expected = StopServices.expected(for: stop, client: client)
@@ -146,21 +144,22 @@ nonisolated enum OneTapServices {
             }
             let services = servicesToName(expected: expected, active: active, zones: zones,
                                           hasClient: client != nil, nothingRecorded: nothingRecorded)
-            return mainButton(naming: services, isLastStop: isLastStop, skipsText: skipsText)
+            return mainButton(naming: services, isLastStop: isLastStop)
         }
         guard let memo else { return compute() }
         let key = MainButtonMemo.Key(stopID: stop.id, clientID: client?.id, runID: store.runID,
                                      stopStartedAt: store.stopStartedAt, recorded: stop.completedServiceIDs,
                                      expected: expected, zones: zones,
                                      catalog: active.map { "\($0.id)|\($0.name)|\($0.unitType)" },
-                                     isLastStop: isLastStop, skipsText: skipsText, dataVersion: dataVersion)
+                                     isLastStop: isLastStop, dataVersion: dataVersion)
         return memo.button(for: key, compute: compute)
     }
 
-    /// The ordinary button's words (never "Done:").
-    static func ordinaryTitle(isLastStop: Bool, skipsText: Bool) -> String {
-        if isLastStop { return "Complete Route" }
-        return skipsText ? "Complete Stop" : "Complete · Text Next Client"
+    /// The ordinary button's words (never "Done:"). They promise no text:
+    /// completing comes first, and the text to the next client is offered
+    /// afterwards, if there's one to text (Joe, 2.0).
+    static func ordinaryTitle(isLastStop: Bool) -> String {
+        isLastStop ? "Complete Route" : "Complete Stop"
     }
 
     /// The "Done:" label's forms, longest first: every name, then fewer
@@ -246,7 +245,6 @@ final class MainButtonMemo {
         /// Each active service's ID, name and unit type.
         var catalog: [String]
         var isLastStop: Bool
-        var skipsText: Bool
         var dataVersion: Int
     }
 

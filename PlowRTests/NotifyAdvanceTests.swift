@@ -32,7 +32,7 @@ struct NotifyAdvanceTests {
     @Test func theOtherButtonSaysWhetherItCompletes() {
         let stop = UUID()
         #expect(NotifyAdvance.Completion.button(drawnStop: stop, recording: []).skipLabel == "Complete Without Text")
-        #expect(NotifyAdvance.Completion.exitOffer(leftStop: stop, clientName: "Pat", main: .completeAndText).skipLabel
+        #expect(NotifyAdvance.Completion.exitOffer(leftStop: stop, clientName: "Pat", main: .completeStop).skipLabel
                 == "Complete Without Text")
         #expect(NotifyAdvance.Completion.headsUp.skipLabel == "No Text")
         #expect(NotifyAdvance.Completion.nothing.skipLabel == "No Text")
