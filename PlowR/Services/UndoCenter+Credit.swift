@@ -48,13 +48,14 @@ extension UndoCenter {
     }
 
     /// Takes the credit off `invoice` (Remove): the client's again. Undo
-    /// applies the same amount again, while the client still has it and
-    /// the invoice still owes it.
+    /// applies the same amount again, dated as it was (so the invoice's paid
+    /// date comes back too), while the client still has it and the invoice
+    /// still owes it.
     func removeCredit(from invoice: Proposal, now: Date = .now) {
         end()
         guard let context, !invoice.isGone else { return }
         let amount = invoice.creditApplied
-        guard amount > 0 else { return }
+        guard amount > 0, let dated = ClientCredits.counting(invoice.liveCreditUses)?.date else { return }
         ClientCredits.remove(from: invoice, in: context)
         try? context.save()
         let name = invoice.invoiceNumber.isEmpty ? "the invoice" : invoice.invoiceNumber
@@ -62,7 +63,7 @@ extension UndoCenter {
               accessibilityLabel: "Undo removing credit",
               undo: { [weak self] in
                   guard let context = self?.context, !invoice.isGone, invoice.liveCreditUses.isEmpty,
-                        ClientCredits.apply(amount, to: invoice, in: context, now: now) != nil else { return .changed }
+                        ClientCredits.apply(amount, to: invoice, in: context, now: dated) != nil else { return .changed }
                   try? context.save()
                   return .undone
               })

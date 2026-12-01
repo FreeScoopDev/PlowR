@@ -113,8 +113,8 @@ struct ClientCreditTests {
 
     /// $108 invoice ($8 tax) paid $130 with a $22 tip; a second $108 paid
     /// $90 cash after $18 of credit. Received is cash: 130 + 90, the credit
-    /// never; tax is 8 on the first (the tip carries none) and the cash's
-    /// share on the second.
+    /// never; tax is 8 on the first (the tip carries none) and 8 on the
+    /// second, the credit's share on its own entry with no cash.
     @Test func receivedCountsTipsAndKeptCreditOnceAndNeverAppliedCredit() throws {
         let first = invoice(100, rate: 8, number: "INV-0001")
         try #require(pay(130, first, extra: .tip))
@@ -128,10 +128,56 @@ struct ClientCreditTests {
         #expect(Payments.tips([first, second], in: period) == 22)
         let receipts = Payments.receiptEntries([first, second])
         #expect(receipts.map(\.amount) == [130, 90])
+        // The credit's entry first: R(18) = 1.33, no cash; then the cash,
         // 90 of 108 after 18 of credit: R(108) − R(18) = 8 − 1.33 = 6.67.
-        let taxes = Payments.taxedReceipts([first, second]).map(\.tax)
-        #expect(taxes == [8, 6.67])
-        #expect(Payments.salesTax([first, second], in: period) == 14.67)
+        let taxed = Payments.taxedReceipts([first, second])
+        let taxes: [Double] = taxed.map(\.tax)
+        let cash: [Double] = taxed.map(\.receipt.amount)
+        #expect(taxes == [1.33, 8, 6.67])
+        #expect(cash == [0, 130, 90])
+        #expect(Payments.salesTax([first, second], in: period) == 16)
+    }
+
+    /// Credit from an overpayment: a $106 invoice ($6 tax) paid $120,
+    /// keeping $14; a second $106 paid with that $14 and $92 cash. Each
+    /// paid in full carries its whole $6: 12.00 in all. Money In is the
+    /// cash, 120 + 92; Net before tax takes off the same 12.00, and the
+    /// Payments file's Sales Tax adds up to it with a credit row of no cash.
+    @Test func taxOnCreditFromAnOverpaymentIsCollectedInFull() throws {
+        let first = invoice(100, rate: 6, number: "INV-0001")
+        try #require(pay(120, first, extra: .credit))
+        let second = invoice(100, rate: 6, number: "INV-0002")
+        #expect(available() == 14)
+        #expect(ClientCredits.apply(14, to: second, in: context, now: date(2026, 11, 4)) != nil)
+        try #require(pay(92, second, on: date(2026, 11, 5)))
+        #expect(second.invoicePaidAt != nil)
+        let period = DateInterval(start: date(2026, 11, 1), end: date(2026, 12, 1))
+        #expect(Payments.received([first, second], in: period) == 212)
+        #expect(Payments.salesTax([first, second], in: period) == 12)
+        let taxed = Payments.taxedReceipts([second])
+        let taxes: [Double] = taxed.map(\.tax)
+        #expect(taxes == [0.79, 5.21])
+        let creditDay = try #require(taxed.first?.receipt.date)
+        #expect(creditDay == date(2026, 11, 4))              // the applied row's date
+
+        let figures = ExpenseSummary.figures(expenses: [], mileage: [], documents: [first, second], operatorID: "op",
+                                             period: period, unit: .miles)
+        #expect(figures.income == 212)
+        #expect(figures.salesTax == 12)
+        #expect(figures.net == 200)
+
+        let table = rows(CSVExport.payments([first, second], operatorID: "op"))
+        let body = Array(table.dropFirst())
+        #expect(body.count == 3)
+        let amounts: Double = body.compactMap { Double($0[3]) }.reduce(0, +)
+        let tax: Double = body.compactMap { Double($0[8]) }.reduce(0, +)
+        #expect(InvoiceLines.roundedToCent(amounts) == 212)
+        #expect(InvoiceLines.roundedToCent(tax) == 12)
+        let creditRow = try #require(body.first { $0[4] == "Client Credit" })
+        #expect(creditRow[1] == "INV-0002")
+        #expect(creditRow[3] == "0.00")
+        #expect(creditRow[5] == "Credit applied: 14.00 (no money received)")
+        #expect(creditRow[8] == "0.79")
     }
 
     /// Kept credit is cash received once, and stays received when it's used.
@@ -250,6 +296,54 @@ struct ClientCreditTests {
         #expect(available() == 10)
     }
 
+    /// Two devices' rows of the same amount: each device keeps the same one
+    /// (the lowest id), so neither deletes the row the other kept.
+    @Test func equalDuplicateRowsFoldIntoTheSameRowEverywhere() throws {
+        let bill = invoice(100)
+        give(50)
+        var made: [ClientCredit] = []
+        for _ in 0..<2 {
+            let row = ClientCredit(kind: .applied, amount: 20, clientID: id, clientName: "Dana", operatorID: "op",
+                                   date: now)
+            context.insert(row)
+            row.invoice = bill
+            made.append(row)
+        }
+        let lowest = try #require(made.min { $0.id.uuidString < $1.id.uuidString })
+        #expect(ClientCredits.counting(made) === lowest)
+        #expect(ClientCredits.counting(made.reversed()) === lowest)
+        #expect(ClientCredits.apply(10, to: bill, in: context, now: now) != nil)
+        let left = bill.liveCreditUses
+        #expect(left.count == 1)
+        #expect(left.first === lowest)
+        #expect(bill.creditApplied == 30)
+    }
+
+    /// Paid wholly by credit is the business's doing: the client isn't
+    /// marked as having responded. A payment still is their response.
+    @Test func creditAloneIsntTheClientsResponse() throws {
+        client.lastMessageSentAt = date(2026, 11, 1)
+        let bill = invoice(40)
+        give(40)
+        #expect(ClientCredits.apply(40, to: bill, in: context, now: now) != nil)
+        #expect(bill.invoicePaidAt == now)
+        #expect(client.clientRespondedAt == nil)
+
+        let other = invoice(40, number: "INV-0002")
+        try #require(pay(40, other))
+        #expect(client.clientRespondedAt != nil)
+    }
+
+    /// A list row's "$76.00 due": what's owed after credit, with no money in yet.
+    @Test func aRowShowsWhatsDueAfterCreditAlone() {
+        let bill = invoice(100, rate: 6)
+        give(30)
+        #expect(ClientCredits.apply(30, to: bill, in: context, now: now) != nil)
+        #expect(bill.amountPaid == 0)
+        #expect(bill.isPartlyPaid)
+        #expect(bill.balanceDue == 76)
+    }
+
     /// Used on two invoices on two devices: more than given, said, never
     /// removed by itself.
     @Test func overUsedCreditIsSaid() {
@@ -333,7 +427,65 @@ struct ClientCreditTests {
         #expect(available() == 5)
     }
 
+    /// Void or revise an invoice marked paid with credit used: the money
+    /// recorded for its "paid" is the rest after the credit, never the
+    /// credit (InvoiceRecords.recordImpliedPayment).
+    @Test func voidingAPaidInvoiceRecordsNoPaymentForItsCredit() {
+        let bill = invoice(106)
+        give(30)
+        #expect(ClientCredits.apply(30, to: bill, in: context, now: now) != nil)
+        bill.invoicePaidAt = date(2026, 11, 6)                // marked paid on an older PlowR
+        InvoiceRecords.void(bill, note: "Voided", now: now, in: context)
+        let implied: [Double] = Payments.live(bill).map(\.amount)
+        #expect(implied == [76])
+        #expect(available() == 30)
+
+        let byCredit = invoice(50, number: "INV-0002")
+        give(50)
+        #expect(ClientCredits.apply(50, to: byCredit, in: context, now: now) != nil)
+        #expect(byCredit.invoicePaidAt != nil)
+        InvoiceRecords.void(byCredit, note: "Voided", now: now, in: context)
+        #expect(Payments.live(byCredit).isEmpty)
+    }
+
+    @Test func revisingAPaidInvoiceRecordsNoPaymentForItsCredit() {
+        let original = invoice(106)
+        give(30)
+        #expect(ClientCredits.apply(30, to: original, in: context, now: now) != nil)
+        original.invoicePaidAt = date(2026, 11, 6)            // marked paid on an older PlowR
+        let revision = ServiceLog.revise(original, client: client, now: now, in: context)
+        let implied: [Double] = Payments.live(revision).map(\.amount)
+        #expect(implied == [76])
+        #expect(revision.creditApplied == 30)
+        #expect(revision.balanceDue == 0)
+
+        let byCredit = invoice(50, number: "INV-0002")
+        give(50)
+        #expect(ClientCredits.apply(50, to: byCredit, in: context, now: now) != nil)
+        let second = ServiceLog.revise(byCredit, client: client, now: now, in: context)
+        #expect(Payments.live(second).isEmpty)
+        #expect(second.creditApplied == 50)
+    }
+
     // MARK: - Undo
+
+    /// Undo of Remove puts the credit back as it was, dated as it was, so
+    /// the invoice's paid date comes back too.
+    @Test func undoOfRemoveKeepsTheCreditsDate() {
+        let center = UndoCenter(now: { self.now }, sleep: nil, announce: { _ in })
+        center.configure(context: context)
+        let bill = invoice(50)
+        give(50)
+        let applied = date(2026, 11, 5)
+        #expect(ClientCredits.apply(50, to: bill, in: context, now: applied) != nil)
+        #expect(bill.invoicePaidAt == applied)
+        center.removeCredit(from: bill, now: now)
+        #expect(bill.invoicePaidAt == nil)
+        #expect(center.undo() == .undone)
+        #expect(bill.creditApplied == 50)
+        #expect(bill.liveCreditUses.first?.date == applied)
+        #expect(bill.invoicePaidAt == applied)
+    }
 
     @Test func undoPutsEachActionBack() throws {
         let center = UndoCenter(now: { self.now }, sleep: nil, announce: { _ in })

@@ -152,9 +152,12 @@ enum CSVExport {
     /// Those used to be left out, so this file added up to less than Money In.
     /// Amount is the cash received; Tip and Kept as Credit are the parts of
     /// it above the invoice's balance (client credit applied isn't money
-    /// received, so it isn't here: see Client Credit). Sales Tax is the tax
-    /// in each amount (`Payments.taxedReceipts`), the same rule as Expenses'
-    /// Sales Tax Collected.
+    /// received: see Client Credit). Sales Tax is the tax in each amount
+    /// (`Payments.taxedReceipts`), the same rule as Expenses' Sales Tax
+    /// Collected. Credit used on an invoice carries its share of the tax,
+    /// so it has a row of its own: Amount 0.00 (no money came in), Method
+    /// "Client Credit", the credit in its Note and that share in Sales Tax.
+    /// Amount still adds up to Money In and Sales Tax to Sales Tax Collected.
     static func payments(_ documents: [Proposal], operatorID: String) -> String {
         let rows = Payments.taxedReceipts(documents.filter { $0.operatorID == operatorID })
             .sorted { $0.receipt.date < $1.receipt.date }
@@ -163,7 +166,7 @@ enum CSVExport {
                 return [day(receipt.date), .text(receipt.invoice.invoiceNumber), .text(receipt.invoice.clientName),
                         money(receipt.amount),
                         .text(method(of: receipt)),
-                        .text(receipt.payment?.note ?? "Marked paid with no payment recorded"),
+                        .text(note(of: receipt)),
                         money(receipt.tip), money(receipt.keptAsCredit), money(entry.tax)]
             }
         return document(header: ["Received", "Invoice", "Client", "Amount", "Method", "Note", "Tip", "Kept as Credit",
@@ -199,9 +202,18 @@ enum CSVExport {
     /// still on that invoice or a revision took it as a payment
     /// (InvoiceRecords.recordImpliedPayment: no method, "Marked paid on …").
     static func method(of receipt: Payments.Receipt) -> String {
+        if receipt.credit != nil { return "Client Credit" }
         guard let payment = receipt.payment else { return "Marked Paid" }
         if payment.method.isEmpty, payment.note.hasPrefix(InvoiceRecords.impliedPaymentNotePrefix) { return "Marked Paid" }
         return payment.method
+    }
+
+    /// A Payments row's Note: the payment's own, or what the row is.
+    static func note(of receipt: Payments.Receipt) -> String {
+        if let credit = receipt.credit {
+            return "Credit applied: \(String(format: "%.2f", credit)) (no money received)"
+        }
+        return receipt.payment?.note ?? "Marked paid with no payment recorded"
     }
 
     /// Every job in the Service Log, oldest first, one row per job.

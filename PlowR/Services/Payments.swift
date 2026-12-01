@@ -135,8 +135,9 @@ enum Payments {
               let last = (payments.map(\.receivedAt) + credits.map(\.date)).max() else { return }
         let paid = InvoiceLines.roundedToCent(payments.reduce(0) { $0 + $1.amount } + invoice.creditApplied)
         if paid + tolerance >= invoice.total {
-            if invoice.invoicePaidAt == nil {
-                // A payment is the client's response (DocumentSent.markPaid).
+            if invoice.invoicePaidAt == nil, !payments.isEmpty {
+                // A payment is the client's response (DocumentSent.markPaid);
+                // credit used alone is the business's doing, not theirs.
                 DocumentSent.markPaid(invoice, in: context, now: last)
             } else {
                 invoice.invoicePaidAt = last
@@ -280,14 +281,22 @@ enum Payments {
     /// One amount received, with where it came from: a payment, or (with no
     /// `payment`) the rest of an invoice marked paid without one. `amount`
     /// is the cash that came in: what went toward the invoice, its tip and
-    /// what was kept as credit. Credit applied is never a receipt.
+    /// what was kept as credit. Credit applied is never a receipt; only the
+    /// sales tax rule lists it, as an entry with no cash (`credit`).
     struct Receipt {
         let date: Date
         let amount: Double
         let invoice: Proposal
         let payment: Payment?
-        /// What went toward the invoice's balance (the payment's `amount`).
-        var towardInvoice: Double { payment.map { InvoiceLines.roundedToCent($0.amount) } ?? amount }
+        /// The client credit used on the invoice, for the tax entry
+        /// `taxedReceipts` adds for it (`amount` is 0: no cash came in).
+        /// Nil for money received.
+        var credit: Double?
+        /// What went toward the invoice's balance (the payment's `amount`,
+        /// or the credit used).
+        var towardInvoice: Double {
+            credit ?? payment.map { InvoiceLines.roundedToCent($0.amount) } ?? amount
+        }
         var tip: Double { payment.map { InvoiceLines.roundedToCent($0.tipAmount) } ?? 0 }
         var keptAsCredit: Double { payment.map { InvoiceLines.roundedToCent($0.keptAsCredit) } ?? 0 }
     }
@@ -313,6 +322,18 @@ enum Payments {
         }
     }
 
+    /// Each invoice's client credit used, as an entry with no cash
+    /// (`Receipt.credit`), dated by the applied row that counts
+    /// (`ClientCredits.counting`): only for the tax it carries
+    /// (`taxedReceipts`). Never in `receiptEntries`: credit isn't money in.
+    static func creditEntries(_ documents: [Proposal]) -> [Receipt] {
+        documents.filter(\.isInvoice).compactMap { invoice -> Receipt? in
+            let credit = invoice.creditApplied
+            guard credit > tolerance, let row = ClientCredits.counting(invoice.liveCreditUses) else { return nil }
+            return Receipt(date: row.date, amount: 0, invoice: invoice, payment: nil, credit: credit)
+        }
+    }
+
     /// The tips received during `period` (start included, end not): the
     /// Season Report's Tips, from the same receipts as `received`.
     static func tips(_ documents: [Proposal], in period: DateInterval) -> Double {
@@ -321,29 +342,29 @@ enum Payments {
             .reduce(0) { $0 + $1.tip })
     }
 
-    /// `receiptEntries`, each with the sales tax in it: the one rule for
-    /// the tax in money received (Expenses' Sales Tax Collected, the
-    /// Payments file's Sales Tax). An invoice's receipts, in the order
-    /// listed, take it in turn: with `S` what has gone toward the invoice so
-    /// far (never above its total), a receipt's tax is `R(S after) −
-    /// R(S before)`, `R(x)` being `x × taxAmount / total` to the cent. So
-    /// the parts always add up to the tax on what's been paid, and an
-    /// invoice paid in full carries exactly its `taxAmount`, however it was
-    /// split. An overpayment's extra carries none; so does a zero total.
+    /// `receiptEntries` and `creditEntries`, each with the sales tax in it:
+    /// the one rule for the tax collected (Expenses' Sales Tax Collected and
+    /// Net before tax, the Payments file's Sales Tax). An invoice's entries,
+    /// its credit first, then its receipts in the order listed, take it in
+    /// turn: with `S` what has gone toward the invoice so far (never above
+    /// its total), an entry's tax is `R(S after) − R(S before)`, `R(x)`
+    /// being `x × taxAmount / total` to the cent. So the parts always add up
+    /// to the tax on what's been paid, and an invoice paid in full carries
+    /// exactly its `taxAmount`, however it was split between cash and
+    /// credit. An overpayment's extra carries none; so does a zero total.
     /// Only what went toward the invoice counts: a tip and credit kept carry
-    /// none. Client credit used on it is not money received: it takes its
-    /// share first (`S` starts at the credit applied), so the cash carries
-    /// the tax on the rest, and cash and credit together carry the invoice's
-    /// tax once.
+    /// none. Client credit used on it is not money received, but its share
+    /// of the tax was charged: that share is collected on the applied row's
+    /// date, in an entry with no cash (`Receipt.credit`).
     static func taxedReceipts(_ documents: [Proposal]) -> [(receipt: Receipt, tax: Double)] {
         var paidSoFar: [UUID: Double] = [:]
-        return receiptEntries(documents).map { receipt in
+        return (creditEntries(documents) + receiptEntries(documents)).map { receipt in
             let invoice = receipt.invoice
             let total = invoice.total
             let taxAmount = invoice.taxAmount
             guard total > 0, taxAmount > 0 else { return (receipt, 0) }
             func taxOn(_ paid: Double) -> Double { InvoiceLines.roundedToCent(paid * taxAmount / total) }
-            let before = paidSoFar[invoice.id] ?? min(total, invoice.creditApplied)
+            let before = paidSoFar[invoice.id] ?? 0
             let after = min(total, before + receipt.towardInvoice)
             paidSoFar[invoice.id] = after
             return (receipt, InvoiceLines.roundedToCent(taxOn(after) - taxOn(before)))

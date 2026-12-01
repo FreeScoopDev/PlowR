@@ -32,6 +32,15 @@ enum ClientCredits {
         InvoiceLines.roundedToCent(rows.map(\.amount).max() ?? 0)
     }
 
+    /// The applied row that counts (`applied`): the largest, and of equal
+    /// amounts the one with the lowest `id`, so every device picks the same.
+    static func counting(_ rows: [ClientCredit]) -> ClientCredit? {
+        rows.min { a, b in
+            let x = InvoiceLines.roundedToCent(a.amount), y = InvoiceLines.roundedToCent(b.amount)
+            return x != y ? x > y : a.id.uuidString < b.id.uuidString
+        }
+    }
+
     // MARK: - What a client has
 
     /// Every credit row for `clientID`, given and applied.
@@ -265,8 +274,9 @@ enum ClientCredits {
         let row: ClientCredit
         let before: Double?
         let dateBefore: Date?
-        if let kept = rows.max(by: { $0.amount < $1.amount }) {
-            // One row per invoice: two devices' rows fold into the one that counted.
+        if let kept = counting(rows) {
+            // One row per invoice: two devices' rows fold into the one that
+            // counted, the same one on each device (`counting`).
             before = kept.amount
             dateBefore = kept.date
             kept.amount = InvoiceLines.roundedToCent(kept.amount + amount)

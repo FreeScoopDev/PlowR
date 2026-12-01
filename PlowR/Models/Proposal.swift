@@ -129,8 +129,9 @@ final class Proposal {
         return max(0, InvoiceLines.roundedToCent(total - amountPaid - creditApplied))
     }
 
-    /// Paid in part: some money received, some still owed.
-    var isPartlyPaid: Bool { balanceDue > 0 && amountPaid > 0 }
+    /// Paid in part: some money received or credit used, some still owed
+    /// (a list row shows what's due after both: BalanceDueCaption).
+    var isPartlyPaid: Bool { balanceDue > 0 && (amountPaid > 0 || creditApplied > 0) }
 
     var sortedLineItems: [ProposalLineItem] {
         (lineItems ?? []).sorted { $0.sortOrder < $1.sortOrder }
