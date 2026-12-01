@@ -110,7 +110,8 @@ struct DashboardView: View {
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    private var overdueCount: Int { myProposals.filter { $0.invoiceStatus == .overdue }.count }
+    /// For the overdue reminder: sample clients' invoices never count (SampleData).
+    private var overdueCount: Int { NotificationService.overdueReminderCount(myProposals, clients: myClients) }
 
     // MARK: - Today, first (Joe, 2026-10-11)
 
@@ -155,6 +156,7 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: PlowRLayout.space4) {
                     header
                     getStarted
+                    SampleDataCard()
                     iCloudBanner
                     ProStatusBanner()
                     if let storm {
@@ -324,7 +326,7 @@ struct DashboardView: View {
     // MARK: - Get Started
 
     private var checklist: FirstRun.Checklist {
-        FirstRun.checklist(profile: profile, clients: myClients.count, routes: myRoutes.count,
+        FirstRun.checklist(profile: profile, clients: myClients, routes: myRoutes,
                            documents: myProposals, alertsUndecided: alertsUndecided)
     }
 
@@ -353,6 +355,11 @@ struct DashboardView: View {
                                $gate.unless(ProGate.createRoute(access, routes: allRoutes, operatorID: authManager.userID)) {
                                    showingCreateRoute = true
                                }
+                           },
+                           newInvoice: { pickingClientFor = .newInvoice },
+                           offersSampleData: SampleData.isOffered(clientCount: myClients.count, routeCount: myRoutes.count, iCloud: iCloud.state, watch: .shared),
+                           exploreSampleData: {
+                               SampleData.add(operatorID: authManager.userID, in: modelContext)
                            },
                            hide: {
                                FirstRun.hideChecklist(operatorID: authManager.userID)

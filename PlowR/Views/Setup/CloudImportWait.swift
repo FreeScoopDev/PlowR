@@ -12,6 +12,11 @@ final class CloudImportWatch {
 
     /// An import from iCloud has finished since launch.
     private(set) var importEnded = false
+    /// An import from iCloud has finished without an error since launch:
+    /// what the sample-data offer waits for. A failed first import (a new
+    /// phone on a poor connection) ends setup's wait but proves nothing
+    /// about whether the business is empty.
+    private(set) var importSucceeded = false
     let launchedAt = Date()
     private var observer: NSObjectProtocol?
 
@@ -24,7 +29,9 @@ final class CloudImportWatch {
             let event = note.userInfo?[NSPersistentCloudKitContainer.eventNotificationUserInfoKey]
                 as? NSPersistentCloudKitContainer.Event
             let ended = Self.endsImport(isImport: event?.type == .import, endDate: event?.endDate)
-            MainActorNotice.run { self.record(importEnded: ended) }
+            let succeeded = Self.endsImportSuccessfully(isImport: event?.type == .import, endDate: event?.endDate,
+                                                        succeeded: event?.succeeded ?? false)
+            MainActorNotice.run { self.record(importEnded: ended, succeeded: succeeded) }
         }
     }
 
@@ -34,8 +41,15 @@ final class CloudImportWatch {
         isImport && endDate != nil
     }
 
-    func record(importEnded ended: Bool) {
+    /// An event that finishes an import without an error.
+    nonisolated static func endsImportSuccessfully(isImport: Bool, endDate: Date?, succeeded: Bool) -> Bool {
+        endsImport(isImport: isImport, endDate: endDate) && succeeded
+    }
+
+    /// Once true, each stays true: a later failed import takes nothing back.
+    func record(importEnded ended: Bool, succeeded: Bool = false) {
         if ended { importEnded = true }
+        if ended && succeeded { importSucceeded = true }
     }
 }
 
