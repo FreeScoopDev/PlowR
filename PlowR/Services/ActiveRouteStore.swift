@@ -438,6 +438,14 @@ final class ActiveRouteStore {
             recordVisit(for: stop, services: services, undo: &completion)
             undo = completion
         }
+        // A Below Trigger check kept at this stop on this run without moving
+        // on (saved under the long-run question, or as the route changed) is
+        // contradicted by the visit: deleted with its photos, so no report,
+        // restart or storm card reads the stop as below trigger. Undo doesn't
+        // bring it back.
+        if recording, let context, let kept = TriggerChecks.existingCheckAtStop(stop.id, run: runID, in: context) {
+            TriggerChecks.delete(kept, in: context)
+        }
         currentStopIndex += 1
         currentStopID = currentStop?.id
         stopStartedAt = now()

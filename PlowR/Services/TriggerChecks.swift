@@ -83,16 +83,17 @@ enum TriggerChecks {
     /// (the run's: a storm route past midnight is the storm day's work, as
     /// in the Service Log), with the run and the GPS arrival if one was caught.
     /// Saved again at the same stop on the same run, the check already made
-    /// there is updated instead of a second one made: the time, a note typed
-    /// (an empty one keeps the note already there) and an arrival caught
-    /// (none keeps the one already there).
+    /// there is updated instead of a second one made: the time, the note (the
+    /// sheet opens with the kept one, so an empty note was cleared) and an
+    /// arrival caught (none keeps the one already there). Completing the stop
+    /// on the run deletes it (ActiveRouteStore.moveOn).
     static func checkAtStop(_ stop: RouteStop, of client: Client, run: UUID?, routeName: String, arrivedAt: Date?,
                             day: Date, note: String, operatorID: String, in context: ModelContext, now: Date = .now,
                             calendar: Calendar = .current) -> TriggerCheck {
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         if let existing = existingCheckAtStop(stop.id, run: run, in: context) {
             existing.checkedAt = now
-            if !trimmed.isEmpty { existing.note = trimmed }
+            existing.note = trimmed
             if let arrivedAt { existing.arrivedAt = arrivedAt }
             if !routeName.isEmpty { existing.routeName = routeName }
             return existing

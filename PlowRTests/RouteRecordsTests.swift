@@ -259,6 +259,68 @@ struct RouteRecordsTests {
         #expect(h.clients[0].totalVisits == 0)
     }
 
+    // Re-saved with the note cleared (the sheet opens with the kept note):
+    // the note is cleared. It kept "Dusting".
+    @Test func belowTriggerSavedAgainWithTheNoteClearedClearsIt() throws {
+        let h = try Harness()
+        let store = relaunched(after: 13, h)
+        let stop = h.route.sortedStops[0]
+        _ = TriggerChecks.passBelowTrigger(stop, of: h.clients[0], store: store, routeName: "", operatorID: "op",
+                                           note: "Dusting", photos: [], in: h.context, now: h.clock)
+        store.continueLongRun()
+        let again = TriggerChecks.passBelowTrigger(stop, of: h.clients[0], store: store, routeName: "",
+                                                   operatorID: "op", note: "  ", photos: [], in: h.context,
+                                                   now: h.clock)
+        #expect(again == .movedOn)
+        let checks = try h.context.fetch(FetchDescriptor<TriggerCheck>())
+        #expect(checks.count == 1)
+        let note = checks.first?.note
+        #expect(note == "")
+    }
+
+    // Below Trigger kept under the question, then Continue and the stop is
+    // completed after all: the kept check and its photo go, so the report,
+    // a restart of the route and the storm card don't read the serviced stop
+    // as below trigger. A check from another run or at another stop stays.
+    @Test func completingTheStopDeletesTheCheckKeptThere() throws {
+        let h = try Harness()
+        let store = relaunched(after: 13, h)
+        let run = try #require(store.runID)
+        let day = try #require(store.runStartedAt)
+        let stop = h.route.sortedStops[0]
+        let below = TriggerChecks.passBelowTrigger(stop, of: h.clients[0], store: store, routeName: "",
+                                                   operatorID: "op", note: "Dusting", photos: [photo(h)],
+                                                   in: h.context, now: h.clock)
+        #expect(below == .longRunQuestionOpen)
+        // The same stop on an earlier run, and the next stop on this run.
+        let earlierDay = day.addingTimeInterval(-3 * 86_400)
+        let otherRun = TriggerChecks.checkAtStop(stop, of: h.clients[0], run: UUID(), routeName: "",
+                                                 arrivedAt: nil, day: earlierDay, note: "Earlier",
+                                                 operatorID: "op", in: h.context, now: h.clock)
+        let otherStop = TriggerChecks.checkAtStop(h.route.sortedStops[1], of: h.clients[1], run: run,
+                                                  routeName: "", arrivedAt: nil, day: day, note: "Next",
+                                                  operatorID: "op", in: h.context, now: h.clock)
+        try h.context.save()
+        #expect(TriggerChecks.existingCheckAtStop(stop.id, run: run, in: h.context) != nil)
+        store.continueLongRun()
+        h.clock += 10 * 60
+        let done = NotifyAdvance.Completion.button(drawnStop: stop.id, recording: []).run(store: store)
+        #expect(done == .movedOn)
+        #expect(h.clients[0].totalVisits == 1)
+        #expect(TriggerChecks.existingCheckAtStop(stop.id, run: run, in: h.context) == nil)
+        let checks = try h.context.fetch(FetchDescriptor<TriggerCheck>())
+        let left = Set(checks.map(\.id))
+        #expect(left == [otherRun.id, otherStop.id])
+        #expect(try h.context.fetch(FetchDescriptor<StopPhoto>()).isEmpty)
+        // What the route page's restart and the Service Report read.
+        let opening = TodaysRun.opening(h.route, on: day, checks: checks)
+        #expect(!opening.belowTrigger.contains(stop.id))
+        #expect(opening.belowTrigger.contains(h.route.sortedStops[1].id))
+        let place = Place.id(of: h.clients[0], propertyID: stop.propertyID)
+        let reported = ProofOfService.checks(of: h.clients[0], placeID: place, from: day, to: day, in: h.context)
+        #expect(reported.isEmpty)
+    }
+
     // After Continue the same sheet completes the stop, timed from Continue.
     @Test func afterContinueTheStopCompletesTimedFromContinue() throws {
         let h = try Harness()
