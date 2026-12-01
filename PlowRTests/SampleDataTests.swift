@@ -185,6 +185,43 @@ struct SampleDataTests {
         #expect(SampleData.offerDetail.contains("before you add your own clients"))
     }
 
+    /// Home's check reads the live iCloud state and the watch's SUCCEEDED
+    /// import: a failed first import doesn't open the offer, a later
+    /// successful one does, and with iCloud not in use nothing is waited for.
+    @Test func theDashboardsOfferCheckUsesICloudStateAndASucceededImport() {
+        let watch = CloudImportWatch()
+        #expect(!SampleData.isOffered(clientCount: 0, routeCount: 0, iCloud: .available, watch: watch))
+        #expect(SampleData.isOffered(clientCount: 0, routeCount: 0, iCloud: .noAccount, watch: watch))
+        #expect(SampleData.isOffered(clientCount: 0, routeCount: 0, iCloud: .turnedOff, watch: watch))
+        watch.record(importEnded: true, succeeded: false)          // failed
+        #expect(watch.importEnded)
+        #expect(!SampleData.isOffered(clientCount: 0, routeCount: 0, iCloud: .available, watch: watch))
+        #expect(!SampleData.isOffered(clientCount: 0, routeCount: 0, iCloud: .checking, watch: watch))
+        watch.record(importEnded: true, succeeded: true)
+        #expect(SampleData.isOffered(clientCount: 0, routeCount: 0, iCloud: .available, watch: watch))
+        #expect(!SampleData.isOffered(clientCount: 1, routeCount: 0, iCloud: .available, watch: watch))
+        #expect(!SampleData.isOffered(clientCount: 0, routeCount: 1, iCloud: .available, watch: watch))
+    }
+
+    /// A sample route with no stops (not synced yet, or emptied) isn't the
+    /// business's own; an empty route of its own still is.
+    @Test func aStoplessSampleRouteTicksOffNoStep() throws {
+        let prefs = try defaults()
+        let sample = Client(name: "Dana Whitfield", phone: "", address: "", operatorID: op)
+        sample.tags = [SampleData.tag]
+        let named = PlowRoute(name: SampleData.routeName, operatorID: op)
+        let recorded = PlowRoute(name: "Renamed", operatorID: op)
+        prefs.set(recorded.id.uuidString, forKey: SampleData.routeKey(op))
+        let own = PlowRoute(name: "Tuesday", operatorID: op)
+        let real = SampleData.realRecords(clients: [sample], routes: [named, recorded, own], documents: [],
+                                          defaults: prefs)
+        #expect(real.routes.map(\.id) == [own.id])
+        // With no sample clients, an empty route of the sample name is the
+        // business's own (as Clear treats it).
+        let none = SampleData.realRecords(clients: [], routes: [named], documents: [], defaults: try defaults())
+        #expect(none.routes.map(\.id) == [named.id])
+    }
+
     /// Sample records never tick off a Get Started step.
     @Test func sampleDataTicksOffNoGetStartedStep() throws {
         let (container, context) = try store()

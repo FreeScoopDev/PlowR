@@ -357,9 +357,7 @@ struct DashboardView: View {
                                }
                            },
                            newInvoice: { pickingClientFor = .newInvoice },
-                           offersSampleData: SampleData.isOffered(clientCount: myClients.count, routeCount: myRoutes.count,
-                                                                  iCloudInUse: SampleData.iCloudInUse(iCloud.state),
-                                                                  importEnded: CloudImportWatch.shared.importEnded),
+                           offersSampleData: SampleData.isOffered(clientCount: myClients.count, routeCount: myRoutes.count, iCloud: iCloud.state, watch: .shared),
                            exploreSampleData: {
                                SampleData.add(operatorID: authManager.userID, in: modelContext)
                            },

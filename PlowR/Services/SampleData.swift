@@ -72,6 +72,17 @@ enum SampleData {
         clientCount == 0 && routeCount == 0 && (importEnded || !iCloudInUse)
     }
 
+    /// Home's offer check from the live state: `iCloud`'s status and an
+    /// import that SUCCEEDED this install (`watch.importSucceeded`), not
+    /// just one that ended: a failed first import leaves an existing
+    /// business looking empty.
+    @MainActor
+    static func isOffered(clientCount: Int, routeCount: Int, iCloud: ICloudStatus.State,
+                          watch: CloudImportWatch) -> Bool {
+        isOffered(clientCount: clientCount, routeCount: routeCount, iCloudInUse: iCloudInUse(iCloud),
+                  importEnded: watch.importSucceeded)
+    }
+
     /// Whether this device syncs with iCloud, as far as `ICloudStatus`
     /// knows: anything but a clear "no" counts as in use (not asked yet,
     /// couldn't tell, an account needing attention), so the offer waits.
@@ -92,16 +103,22 @@ enum SampleData {
         + "A sample client you took the Sample tag off is yours and stays."
 
     /// Get Started counts only the business's own records: sample clients,
-    /// their documents and a route of only sample stops are left out, so
-    /// sample data never ticks off a step.
-    static func realRecords(clients: [Client], routes: [PlowRoute], documents: [Proposal])
+    /// their documents, a route of only sample stops, and a route Clear
+    /// would take (`isSampleRoute`: the recorded one, or the sample name
+    /// with its stops not synced yet or emptied) are left out, so sample
+    /// data never ticks off a step.
+    static func realRecords(clients: [Client], routes: [PlowRoute], documents: [Proposal],
+                            defaults: UserDefaults = .standard)
         -> (clients: [Client], routes: [PlowRoute], documents: [Proposal]) {
         let sampleIDs = Set(clients.filter { isSample($0) }.map(\.id))
         let sampleKeys = Set(sampleIDs.map(\.uuidString))
         return (clients.filter { !sampleIDs.contains($0.id) },
                 routes.filter { route in
-                    let stops = route.stops ?? []
-                    return stops.isEmpty || !stops.allSatisfy { sampleIDs.contains($0.clientID) }
+                    let stopIDs = (route.stops ?? []).map(\.clientID)
+                    if !stopIDs.isEmpty && stopIDs.allSatisfy({ sampleIDs.contains($0) }) { return false }
+                    return !isSampleRoute(id: route.id.uuidString, name: route.name, stopClientIDs: stopIDs,
+                                          sampleIDs: sampleIDs,
+                                          recordedID: defaults.string(forKey: routeKey(route.operatorID)))
                 },
                 documents.filter { !sampleKeys.contains($0.clientID) })
     }
