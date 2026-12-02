@@ -49,7 +49,7 @@ struct ProposalRowView: View {
                     .foregroundStyle(.primary)
                     .wholeValue()
 
-                StatusChip(status.title, systemImage: status.systemImage, status: status.chipStatus)
+                StatusChip(status)
 
                 // Paid in part: what's still owed.
                 BalanceDueCaption(document: proposal)

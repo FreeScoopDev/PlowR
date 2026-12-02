@@ -16,6 +16,13 @@ struct StatusChip: View {
         self.status = status
     }
 
+    /// A document's status, in its words (`InvoiceStatus.title`, never the
+    /// raw value), colour and, unless `showsIcon` is false, its symbol.
+    init(_ invoiceStatus: InvoiceStatus, showsIcon: Bool = true) {
+        self.init(invoiceStatus.title, systemImage: showsIcon ? invoiceStatus.systemImage : nil,
+                  status: invoiceStatus.chipStatus)
+    }
+
     var body: some View {
         HStack(spacing: 3) {
             if let systemImage {

@@ -36,7 +36,7 @@ struct ClientPickerView: View {
                             .foregroundStyle(.primary)
                     }
                 } footer: {
-                    SectionNote("For one-time clients or stops that aren't set up as clients.")
+                    SectionNote("For a one-off stop that isn't one of your clients.")
                 }
                 .listRowBackground(PlowRColor.surface)
 
@@ -148,7 +148,7 @@ struct CustomStopFormView: View {
                 }
                 .listRowBackground(PlowRColor.surface)
                 Section {
-                    Text("Use this for gas stations, supply pickups, one-time clients, or any stop that isn't saved as a client.")
+                    Text("Use this for gas stations, supply pickups, or any stop that isn't one of your clients.")
                         .font(.caption)
                         .foregroundStyle(PlowRColor.inkSecondary)
                 }

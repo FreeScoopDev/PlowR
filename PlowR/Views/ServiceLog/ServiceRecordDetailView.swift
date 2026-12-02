@@ -178,7 +178,7 @@ struct ServiceRecordDetailView: View {
             }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("It's removed from Jobs. Its photos stay in the client's gallery.")
+            Text("It's taken off the client's jobs. Its photos stay in the client's gallery.")
         }
         .onAppear(perform: load)
         // A photo deleted (held back for its Undo) leaves; undone, it's back.

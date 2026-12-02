@@ -282,7 +282,7 @@ struct ContractDetailView: View {
             // (the footer says the tax each invoice adds).
             Text(Money.text(invoice?.total ?? installment.amount))
             if let invoice {
-                StatusChip(invoice.invoiceStatus.title, status: invoice.invoiceStatus.chipStatus)
+                StatusChip(invoice.invoiceStatus, showsIcon: false)
             }
         }
     }

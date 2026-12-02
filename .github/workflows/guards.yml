@@ -70,7 +70,12 @@ jobs:
           # Work. Only the text of a string literal counts: the line is read
           # from its start through whole literals and code, stopping at a
           # comment (//), and an interpolation \( ) is stepped over, so code
-          # such as proposal.total and type names don't trip it.
+          # such as proposal.total and type names don't trip it. Like the
+          # checks above it reads only the shared paths (SHARED). Blind
+          # spots, where it misses rather than misfires: a word inside an
+          # interpolation that holds its own string literal, after an
+          # interpolation nested two parentheses deep, and on the inner
+          # lines of a multi-line """ string.
           LIT='([^"\\]|\\[^(]|\\\(([^"()]|\([^"()]*\))*\))'
           RETIRED='^([^"/]|/[^/"]|"'"$LIT"'*")*"'"$LIT"'*\b([Cc]ustomers?|[Pp]roposals?|Service History|Work Log|All Work)\b'
           check "$RETIRED" "Retired wording: say client, quote or job (feat/wording-quote-job)."

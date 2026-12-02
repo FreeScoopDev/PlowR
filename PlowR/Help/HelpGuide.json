@@ -177,7 +177,7 @@
             "Open the **Schedule** tab and tap **+**.",
             "In **Schedule Visit**, choose the **Client** (**Search Clients** finds one by name, address or phone number) and the **Date**.",
             "Under **Recurrence**, turn on **Repeat** and pick a **Frequency**: Daily, Weekly, Every 2 Weeks or Monthly. For Weekly, choose the days.",
-            "Turn on **End Date** if the work stops at the end of a season, then tap **Add**.",
+            "Turn on **End Date** if the work stops at the end of a season, then tap **Save**.",
             "On the day, tap the visit to open it: wherever a visit shows (Home's **Today** and **Coming Up**, the **Schedule**'s day, **Past Due** and **Upcoming**, and a client's **Upcoming Visits**), tapping it opens the same visit. **Record Services** adds photos, services and notes (its expected services start ticked), **Complete** ticks it off, and **Complete & Invoice** does both and opens the draft invoice to check and send. Swipe a visit for the quick **Complete**, **Skip**, **Invoice** and **Delete**."
           ],
           "note": "Swipe a visit to **Complete**, **Skip** or **Delete** it. **Undo** appears for a few seconds after Delete, Skip or Complete. A visit three or more days late asks **Did this happen?** in the Schedule's **Past Due**: **Done** completes it (if a route already recorded that day's job, that job counts, not a second one), and **Didn't Happen** skips it. Want visits on your iPhone calendar too? Turn on **Settings → Calendar → Add Visits to Calendar**.",

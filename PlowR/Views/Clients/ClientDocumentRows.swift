@@ -157,8 +157,7 @@ struct ClientDocumentRow: View {
                      : AnyLayout(HStackLayout(spacing: PlowRLayout.space2))) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 5) {
-                        StatusChip(document.invoiceStatus.title, systemImage: document.invoiceStatus.systemImage,
-                                   status: document.invoiceStatus.chipStatus)
+                        StatusChip(document.invoiceStatus)
                         if !document.revisionOf.isEmpty {
                             StatusChip("Revision", status: .scheduled)
                         }

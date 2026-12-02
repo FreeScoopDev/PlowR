@@ -264,7 +264,7 @@ private struct SearchDocumentRow: View {
                 Text(Money.text(document.total))
                     .font(.subheadline.weight(.bold))
                     .wholeValue()
-                StatusChip(status.title, systemImage: status.systemImage, status: status.chipStatus)
+                StatusChip(status)
             }
         }
         .padding(.vertical, 2)

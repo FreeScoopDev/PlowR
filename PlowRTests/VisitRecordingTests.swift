@@ -312,7 +312,7 @@ struct VisitRecordingTests {
         #expect(!recorderOffersInvoice(visit, v))
         let plan = VisitActions(VisitActions.facts(for: visit, client: v.client, canEdit: true, in: v.context))
         #expect(!plan.actions.contains(.invoiceWork))
-        #expect(plan.reasons == ["This work is marked no charge."])
+        #expect(plan.reasons == ["This job is marked no charge."])
     }
 
     // Billable work whose client is comped since: still billable, and the

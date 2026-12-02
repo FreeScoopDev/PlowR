@@ -244,7 +244,7 @@ struct AddVisitView: View {
             .asksBeforeDiscarding(hasChanges: hasChanges) { dismiss() }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(editing == nil ? "Add" : "Save") {
+                    Button("Save") {
                         if editing?.isRecurring == true && !(editing?.seriesID.isEmpty ?? true) {
                             showingRecurringEditDialog = true
                         } else {
