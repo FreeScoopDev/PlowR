@@ -115,6 +115,17 @@ struct SettingsView: View {
                     Label("Export Data", systemImage: "square.and.arrow.up.on.square")
                         .labelStyle(.settingsLink)
                 }
+                // A file PlowR can load back (BackupExport, BackupRestore).
+                // Neither is gated: backing up is like exporting, and
+                // restoring is free (Access applies to what comes back).
+                NavigationLink(destination: BackupView()) {
+                    Label("Back Up to a File", systemImage: "externaldrive.badge.plus")
+                        .labelStyle(.settingsLink)
+                }
+                NavigationLink(destination: RestoreBackupView()) {
+                    Label("Restore from a File", systemImage: "clock.arrow.circlepath")
+                        .labelStyle(.settingsLink)
+                }
             }
             .listRowBackground(PlowRColor.surface)
 
@@ -188,7 +199,7 @@ struct SettingsView: View {
                 Text("Data & Backup")
                     .foregroundStyle(PlowRColor.inkSecondary)
             } footer: {
-                SectionNote("Your data syncs through your private iCloud to every device signed in to your Apple ID. To take PlowR's data off one device and leave the others alone, use Delete Account & Data → Remove from This Device: that also turns sync off on that device until you turn it back on here. Export Data (under Tools) keeps a copy as spreadsheets.")
+                SectionNote("Your data syncs through your private iCloud to every device signed in to your Apple ID. To take PlowR's data off one device and leave the others alone, use Delete Account & Data → Remove from This Device: that also turns sync off on that device until you turn it back on here. Export Data (under Tools) keeps a copy as spreadsheets; Back Up to a File keeps one PlowR can load back.")
                     .font(.caption)
             }
             .listRowBackground(PlowRColor.surface)
