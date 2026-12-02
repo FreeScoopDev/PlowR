@@ -17,6 +17,9 @@ struct MainTabView: View {
     }
 
     var body: some View {
+        // Every tab root has Search and Settings (`tabToolbar()`): here for
+        // the tabs whose NavigationStack is made here, in their own view for
+        // Home and Schedule.
         // Each tab hosts the Undo toast (UndoCenter) under its content, above
         // the tab bar: an offer made on one tab still shows on another (Home
         // hides a pending delete too). Never over the route screen, which
@@ -32,17 +35,17 @@ struct MainTabView: View {
                 .tabItem { Label("Home", systemImage: PlowRSymbol.home.name) }
                 .tag(0)
 
-            NavigationStack { ClientListView(clientToOpen: $destinations.clientToOpen) }
+            NavigationStack { ClientListView(clientToOpen: $destinations.clientToOpen).tabToolbar() }
                 .undoToast()
                 .tabItem { Label("Clients", systemImage: PlowRSymbol.client.name) }
                 .tag(1)
 
-            NavigationStack { RouteListView() }
+            NavigationStack { RouteListView().tabToolbar() }
                 .undoToast()
                 .tabItem { Label("Routes", systemImage: PlowRSymbol.route.name) }
                 .tag(2)
 
-            NavigationStack { ProposalListView(showOverdue: $destinations.showOverdue) }
+            NavigationStack { ProposalListView(showOverdue: $destinations.showOverdue).tabToolbar() }
                 .undoToast()
                 .tabItem { Label("Documents", systemImage: PlowRSymbol.document.name) }
                 .badge(documentsBadge > 0 ? documentsBadge : 0)

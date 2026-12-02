@@ -147,6 +147,73 @@ enum RouteOptimizer {
         return DrivingOrder(order: ordered + withoutGPS, legs: ordered.count - 1, estimatedLegs: estimatedLegs)
     }
 
+    /// How long one leg's drive-time request may take: past it, the leg
+    /// counts as `.unavailable` and is scored by `estimatedSeconds`, so one
+    /// slow answer (a weak signal in the truck) can't hold Optimize up.
+    static let legTimeout: Duration = .seconds(5)
+
+    /// `provider`, giving up on a leg after `timeout` (`legTimeout` in the
+    /// app; a test passes a short one): the leg is `.unavailable` and its
+    /// request is cancelled. Cancelling the run answers at once, also
+    /// `.unavailable`, so `drivingOrder` stops at its next check without
+    /// waiting for the map. A provider that never answers, or ignores
+    /// cancellation, can't hold either up.
+    nonisolated static func answering(
+        within timeout: Duration,
+        _ provider: @escaping @Sendable (Waypoint, Waypoint) async -> TravelTime
+    ) -> @Sendable (Waypoint, Waypoint) async -> TravelTime {
+        { from, to in
+            let answer = FirstAnswer()
+            let ask = Task { answer.give(await provider(from, to)) }
+            let timer = Task {
+                try? await Task.sleep(for: timeout)
+                answer.give(.unavailable)
+            }
+            let result = await withTaskCancellationHandler {
+                await answer.value()
+            } onCancel: {
+                answer.give(.unavailable)
+            }
+            ask.cancel()
+            timer.cancel()
+            return result
+        }
+    }
+
+    /// The first answer given for one leg, by the request, its timer or a
+    /// cancel, whichever comes first; later ones are dropped.
+    private nonisolated final class FirstAnswer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var answer: TravelTime?
+        private var waiting: CheckedContinuation<TravelTime, Never>?
+
+        func give(_ value: TravelTime) {
+            lock.lock()
+            guard case .none = answer else {
+                lock.unlock()
+                return
+            }
+            answer = value
+            let continuation = waiting
+            waiting = nil
+            lock.unlock()
+            continuation?.resume(returning: value)
+        }
+
+        func value() async -> TravelTime {
+            await withCheckedContinuation { continuation in
+                lock.lock()
+                if let answer {
+                    lock.unlock()
+                    continuation.resume(returning: answer)
+                } else {
+                    waiting = continuation
+                    lock.unlock()
+                }
+            }
+        }
+    }
+
     /// The note to show after a driving-time run, or nil when every leg
     /// had a real drive time.
     static func estimateNote(estimatedLegs: Int, legs: Int) -> String? {

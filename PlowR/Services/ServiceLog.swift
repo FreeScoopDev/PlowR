@@ -240,24 +240,81 @@ enum ServiceLog {
     /// visit gets completed.
     static func visitForStop(_ stop: RouteStop, of client: Client, run: UUID, on day: Date,
                              in context: ModelContext, calendar: Calendar = .current) -> ScheduledVisit? {
-        let clientID = client.id.uuidString
-        let start = calendar.startOfDay(for: day)
-        guard let end = calendar.date(byAdding: .day, value: 1, to: start) else { return nil }
-        let descriptor = FetchDescriptor<ScheduledVisit>(predicate: #Predicate {
-            $0.clientID == clientID && $0.scheduledDate >= start && $0.scheduledDate < end
-        })
-        // At the same place: the rental's visit isn't the main house's stop.
-        // Compared by ID, found or not: a removed property's visit is never the main house's.
-        let place = Place.id(of: client, propertyID: stop.propertyID)
-        let sameDay = ((try? context.fetch(descriptor)) ?? [])
-            .filter { $0.status == .scheduled || $0.status == .completed }
-            .filter { Place.id(of: client, propertyID: $0.propertyID) == place }
+        let sameDay = visits(of: client, at: Place.id(of: client, propertyID: stop.propertyID), on: day,
+                             in: context, calendar: calendar)
         guard sameDay.count == 1, let visit = sameDay.first else { return nil }
         guard let claimed = record(forKey: visitKey(visit.id), in: context) else { return visit }
         // Done from the Schedule (no run yet).
         if claimed.runID.isEmpty { return visit }
         if claimed.runID == run.uuidString { return claimed.stopID == stop.id.uuidString ? visit : nil }
         return visit.status == .scheduled ? visit : nil
+    }
+
+    /// The client's visits on `day` (midnight to midnight) at `place`
+    /// (`Place.id`) that are scheduled or done: what a stop's work can be
+    /// matched to, both ways (`visitForStop`, `routeJob(for:)`).
+    private static func visits(of client: Client, at place: String, on day: Date, in context: ModelContext,
+                               calendar: Calendar) -> [ScheduledVisit] {
+        let clientID = client.id.uuidString
+        let start = calendar.startOfDay(for: day)
+        guard let end = calendar.date(byAdding: .day, value: 1, to: start) else { return [] }
+        let descriptor = FetchDescriptor<ScheduledVisit>(predicate: #Predicate {
+            $0.clientID == clientID && $0.scheduledDate >= start && $0.scheduledDate < end
+        })
+        // At the same place: the rental's visit isn't the main house's stop.
+        // Compared by ID, found or not: a removed property's visit is never the main house's.
+        return ((try? context.fetch(descriptor)) ?? [])
+            .filter { $0.status == .scheduled || $0.status == .completed }
+            .filter { Place.id(of: client, propertyID: $0.propertyID) == place }
+    }
+
+    /// The route job already on file for `visit`'s work: `visitForStop` the
+    /// other way round, for a visit a route ran but didn't take (the client
+    /// had two visits that day, or the visit reached this device after the
+    /// run), so the visit stayed due. The client's one job from a route run
+    /// (`runID`), at the visit's place (`Place.id`, as `visitForStop`
+    /// compares), that no visit has yet, whose run's match day
+    /// (`runMatchDay`, the day `visitForStop` would have been asked about) is
+    /// the visit's day. A night job past midnight whose own day also has a
+    /// visit there with no record of its own is left alone: which of the two
+    /// was it? (A visit that day with its own record has its work.) None when there
+    /// are two or more jobs, or when the visit has its own record already:
+    /// completing fills that one. Leaving one out only means Done records the
+    /// work as Complete does.
+    static func routeJob(for visit: ScheduledVisit, in context: ModelContext,
+                         calendar: Calendar = .current) -> ServiceRecord? {
+        guard record(forKey: visitKey(visit.id), in: context) == nil,
+              let client = Self.client(visit.clientID, in: context) else { return nil }
+        let place = Place.id(of: client, propertyID: visit.propertyID)
+        let jobs = records(ofClient: visit.clientID, in: context).filter { job in
+            guard !job.runID.isEmpty, job.visitID.isEmpty, job.propertyID == place,
+                  case let runDay = runMatchDay(of: job, in: context),
+                  calendar.isDate(runDay, inSameDayAs: visit.scheduledDate) else { return false }
+            let ownDay = job.startedAt ?? job.performedAt
+            return calendar.isDate(ownDay, inSameDayAs: runDay)
+                || visits(of: client, at: place, on: ownDay, in: context, calendar: calendar)
+                    .allSatisfy { record(forKey: visitKey($0.id), in: context) != nil }
+        }
+        guard jobs.count == 1 else { return nil }
+        return jobs.first
+    }
+
+    /// The day the route matched `job`'s work to a visit by (`matchDay`):
+    /// the day its run started. A record doesn't keep its run's start, so
+    /// it's taken as the earliest start of any record that run made, for any
+    /// client (the run's first stop): never earlier than the real start, so
+    /// a run begun before midnight whose first stop came after it reads as
+    /// the later day. For a job from a run (`runID` set).
+    private static func runMatchDay(of job: ServiceRecord, in context: ModelContext) -> Date {
+        let runID = job.runID
+        let runRecords = (try? context.fetch(FetchDescriptor<ServiceRecord>(
+            predicate: #Predicate { $0.runID == runID }))) ?? []
+        let runStart = runRecords.map { $0.startedAt ?? $0.performedAt }.min()
+        return matchDay(job.startedAt ?? job.performedAt, runStart)
+    }
+
+    private static func client(_ id: String, in context: ModelContext) -> Client? {
+        try? context.fetch(FetchDescriptor<Client>()).first { $0.id.uuidString == id }
     }
 
     // MARK: - Invoices
@@ -1068,14 +1125,25 @@ enum ServiceLog {
     /// one, and records the work. The record is dated when the visit was due,
     /// or now if that's still ahead: a visit ticked off the next morning was
     /// done the day before. No record for a visit without a client on file.
+    ///
+    /// `job`: a route's job for this visit's work (`routeJob(for:)`, for
+    /// Past Due's Done) becomes the visit's record instead of a second one,
+    /// as if the route had taken the visit: put under the visit's key, its
+    /// route, times and services kept, the visit completed when the job was.
     @discardableResult
     static func complete(_ visit: ScheduledVisit, among visits: [ScheduledVisit], in context: ModelContext,
-                         now: Date = .now) -> ServiceRecord? {
-        markCompleted(visit, at: now, among: visits, in: context)
+                         now: Date = .now, linking job: ServiceRecord? = nil) -> ServiceRecord? {
+        let job = job.flatMap { $0.visitID.isEmpty && $0.clientID == visit.clientID ? $0 : nil }
+        markCompleted(visit, at: job?.performedAt ?? now, among: visits, in: context)
 
-        let clientID = visit.clientID
-        guard let client = try? context.fetch(FetchDescriptor<Client>()).first(where: { $0.id.uuidString == clientID })
-        else { return nil }
+        guard let client = Self.client(visit.clientID, in: context) else { return nil }
+        if let job {
+            job.sourceKey = visitKey(visit.id)
+            job.visitID = visit.id.uuidString
+            visit.serviceLogged = true
+            billFromVisit(job, visit, in: context)
+            return job
+        }
         let record = record(forKey: visitKey(visit.id), source: .visit,
                             operatorID: visit.operatorID, client: client, in: context).record
         fill(record, from: visit, client: client, performedAt: min(visit.scheduledDate, now), in: context)

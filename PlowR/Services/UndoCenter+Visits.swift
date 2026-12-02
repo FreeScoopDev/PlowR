@@ -46,11 +46,14 @@ extension UndoCenter {
     }
 
     /// Complete (ServiceLog.complete through VisitCompletionUndo).
-    func complete(_ visit: ScheduledVisit, among visits: [ScheduledVisit], now: Date = .now) {
+    /// `linkingRouteJob`: Past Due's Done, which takes a route's job already
+    /// on file for the visit's day rather than recording a second one.
+    func complete(_ visit: ScheduledVisit, among visits: [ScheduledVisit], now: Date = .now,
+                  linkingRouteJob: Bool = false) {
         end()
         guard let context, !visit.isGone else { return }
         let completion = VisitCompletionUndo.complete(visit, among: visits.filter { !$0.isGoneHere },
-                                                      in: context, now: now)
+                                                      in: context, now: now, linkingRouteJob: linkingRouteJob)
         let name = Self.name(of: visit)
         offer(title: "Completed \(name)", systemImage: PlowRSymbol.complete.name,
               accessibilityLabel: "Undo completing \(name)",

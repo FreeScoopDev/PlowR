@@ -55,15 +55,19 @@ struct VisitCompletionUndo {
     var addedVisits: [(visit: ScheduledVisit, scheduledDate: Date)] = []
 
     /// Completes `visit` (`ServiceLog.complete`) and returns what Undo needs.
+    /// `linkingRouteJob` (Past Due's Done): a route's job already on file for
+    /// the visit's day (`ServiceLog.routeJob(for:)`) becomes its record, and
+    /// Undo puts that job back as it was, never deletes it.
     static func complete(_ visit: ScheduledVisit, among visits: [ScheduledVisit], in context: ModelContext,
-                         now: Date = .now) -> VisitCompletionUndo {
+                         now: Date = .now, linkingRouteJob: Bool = false) -> VisitCompletionUndo {
         let before = UndoVisitState(of: visit)
-        let recordBefore = ServiceLog.record(forKey: ServiceLog.visitKey(visit.id), in: context)
+        let job = linkingRouteJob ? ServiceLog.routeJob(for: visit, in: context) : nil
+        let recordBefore = (job ?? ServiceLog.record(forKey: ServiceLog.visitKey(visit.id), in: context))
             .map { ServiceRecord.Fields(of: $0) }
         let inSeries = visit.isRecurring && !visit.seriesID.isEmpty
         let seriesBefore = inSeries ? Set(ServiceLog.series(of: visit, in: context).map(\.id)) : []
 
-        let record = ServiceLog.complete(visit, among: visits, in: context, now: now)
+        let record = ServiceLog.complete(visit, among: visits, in: context, now: now, linking: job)
 
         var undo = VisitCompletionUndo(before: before, statusAfter: visit.status, completedAtAfter: visit.completedAt,
                                        record: record, recordBefore: recordBefore)

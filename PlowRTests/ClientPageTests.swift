@@ -55,12 +55,13 @@ struct ClientPageTests {
         #expect(proposalTile == .builder)
     }
 
-    /// The newer comes first in the input, so taking the last would fail.
+    /// Both input orders: the newer first, so taking the last would fail,
+    /// and the older first, so taking the first would fail.
     @Test func aDraftInvoiceIsOfferedTheNewestFirst() {
         let older = invoice("INV-1001", daysAgo: 3)
         let newer = invoice("INV-1002", daysAgo: 1)
-        let outcome = ClientPageRules.newDocument(invoice: true, among: [newer, older])
-        #expect(outcome == .askAbout(newer))
+        #expect(ClientPageRules.newDocument(invoice: true, among: [newer, older]) == .askAbout(newer))
+        #expect(ClientPageRules.newDocument(invoice: true, among: [older, newer]) == .askAbout(newer))
         #expect(ClientPageRules.openDraftTitle(newer) == "Open Draft INV-1002")
     }
 
@@ -126,6 +127,51 @@ struct ClientPageTests {
                           [openProposal, oldProposal, voidProposal, contracted, draftInvoice]] {
             #expect(ClientPageRules.newDocument(invoice: false, among: documents) == .builder)
         }
+    }
+
+    // MARK: - Held for Undo
+
+    private func undoCenter() -> UndoCenter {
+        let center = UndoCenter(now: { Date() }, sleep: nil, announce: { _ in })
+        center.configure(context: context)
+        return center
+    }
+
+    /// The page's photo count and the gallery leave out a photo whose delete
+    /// is waiting on Undo, and count it again once Undo takes it back.
+    @Test func thePhotoCountLeavesOutAPhotoHeldForUndo() throws {
+        let photos = (0..<3).map { _ in
+            StopPhoto(operatorID: "op", clientID: pat.id.uuidString, routeID: "", isBefore: true, imageData: Data())
+        }
+        photos.forEach { context.insert($0) }
+        try context.save()
+        let center = undoCenter()
+        #expect(ClientPageRules.shown(photos, undo: center).count == 3)
+        center.delete(photos[1])
+        #expect(ClientPageRules.shown(photos, undo: center).map(\.id) == [photos[0].id, photos[2].id])
+        #expect(center.undo() == .undone)
+        #expect(ClientPageRules.shown(photos, undo: center).count == 3)
+    }
+
+    /// Upcoming Visits and its See All leave out a visit whose delete is
+    /// waiting on Undo, and one already past or no longer scheduled.
+    @Test func upcomingVisitsLeaveOutAVisitHeldForUndo() throws {
+        let now = Date()
+        let visits = (1...4).map { day in
+            ScheduledVisit(operatorID: "op", clientID: pat.id.uuidString, clientName: pat.name,
+                           clientAddress: pat.address, scheduledDate: now.addingTimeInterval(Double(day) * 86_400))
+        }
+        visits.forEach { context.insert($0) }
+        let past = ScheduledVisit(operatorID: "op", clientID: pat.id.uuidString, clientName: pat.name,
+                                  clientAddress: pat.address, scheduledDate: now.addingTimeInterval(-86_400))
+        context.insert(past)
+        visits[3].status = .skipped
+        try context.save()
+        let center = undoCenter()
+        let all = visits + [past]
+        #expect(ClientPageRules.upcomingVisits(all, now: now, undo: center).map(\.id) == visits.prefix(3).map(\.id))
+        center.delete(visits[0], scope: .thisVisit, among: all)
+        #expect(ClientPageRules.upcomingVisits(all, now: now, undo: center).map(\.id) == [visits[1].id, visits[2].id])
     }
 
     // MARK: - Preferred Payment

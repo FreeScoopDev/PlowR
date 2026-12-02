@@ -504,11 +504,11 @@ struct AccountEraserTests {
         func delete() { userID = nil }
     }
 
-    // The sign-out Delete Everything is handed (SettingsView passes
+    // The sign-out Delete Everything is handed (DeleteDataView passes
     // `authManager.signOut`) must remove the saved Apple ID, not just sign the
     // screen out (App Review 5.1.1(v)). The test above only proves a closure
     // ran. This proves AuthManager.signOut clears what signIn saved; it does
-    // not prove SettingsView passes it, and the real Keychain calls stay
+    // not prove DeleteDataView passes it, and the real Keychain calls stay
     // untested (an unsigned test build has no Keychain).
     @Test func deleteEverythingRemovesTheSavedSignIn() throws {
         let account = try Account()

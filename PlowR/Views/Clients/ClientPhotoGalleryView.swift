@@ -36,9 +36,8 @@ struct ClientPhotoGalleryView: View {
     }
 
     private var clientPhotos: [StopPhoto] {
-        photos
-            // A delete held back for its Undo (UndoCenter) is already gone here.
-            .filter { !undoCenter.isPendingDeletion($0) }
+        // A delete held back for its Undo (UndoCenter) is already gone here.
+        ClientPageRules.shown(photos, undo: undoCenter)
             // Before and After are work photos; a below-trigger check's is neither.
             .filter { filterBefore == nil || (!$0.isCheckPhoto && $0.isBefore == filterBefore) }
             .sorted { $0.displayTime > $1.displayTime }

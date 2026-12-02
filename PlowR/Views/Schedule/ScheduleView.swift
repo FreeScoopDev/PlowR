@@ -74,7 +74,8 @@ struct ScheduleView: View {
     }
 
     private var overduePending: [ScheduledVisit] {
-        myVisits.filter { $0.isPast }
+        let now = Date.now
+        return myVisits.filter { PastDueList.isPastDue($0, now: now) }
     }
 
     // Next 5 scheduled visits after the selected day
@@ -146,6 +147,8 @@ struct ScheduleView: View {
                         .font(.subheadline)
                 }
             }
+            // Search and Settings, as on every tab.
+            .tabToolbar()
             .onChange(of: todayRequests) { selectedDate = Date() }
             .proGateSheet($gate)
             .sheet(isPresented: $showingAddVisit) {
@@ -268,6 +271,7 @@ struct ScheduleView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .visitRowAccessibility(visit, status: statusText(visit))
                         .swipeActions(edge: .leading) {
                             if visit.status == .scheduled {
                                 Button { $gate.unless(ProGate.edit(access)) { markComplete(visit) } } label: {
@@ -343,20 +347,9 @@ struct ScheduleView: View {
         }
         if !overdue.isEmpty {
             Section {
+                let now = Date.now
                 ForEach(PastDueList.shown(overdue, showingAll: showingAllPastDue)) { visit in
-                    HStack(spacing: 10) {
-                        Circle().fill(PlowRColor.Status.owed.fill).frame(width: 8, height: 8)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(visit.clientName).font(.subheadline.weight(.medium))
-                            Text(visit.scheduledDate, style: .date)
-                                .font(.caption).foregroundStyle(PlowRColor.inkSecondary)
-                        }
-                        Spacer()
-                        // Small to look at, a 44 pt square to tap (gloves).
-                        Button("Complete") { $gate.unless(ProGate.edit(access)) { markComplete(visit) } }
-                            .buttonStyle(.plowRRowAction(.done))
-                            .accessibilityLabel("Complete \(visit.clientName)")
-                    }
+                    pastDueRow(visit, asking: PastDueList.asksIfItHappened(visit, now: now))
                 }
                 let hidden = PastDueList.hiddenCount(overdue, showingAll: showingAllPastDue)
                 if hidden > 0 {
@@ -372,6 +365,61 @@ struct ScheduleView: View {
                     .textCase(nil)
             }
             .listRowBackground(PlowRColor.surface)
+        }
+    }
+
+    /// A past-due visit: the row opens its sheet; beside it, Complete. A
+    /// visit `PastDueList.askAfterDays` or more days late asks "Did this
+    /// happen?" under its name instead: Done completes it, taking a route's
+    /// job already on file for that day rather than recording a second one;
+    /// Didn't Happen skips it. Both offer Undo, as Complete and Skip do.
+    private func pastDueRow(_ visit: ScheduledVisit, asking: Bool) -> some View {
+        VStack(alignment: .leading, spacing: PlowRLayout.space1) {
+            HStack(spacing: 10) {
+                // Siblings, not nested: each button takes its own taps.
+                Button { visitToOpen = visit } label: {
+                    HStack(spacing: 10) {
+                        Circle().fill(PlowRColor.Status.owed.fill).frame(width: 8, height: 8)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(visit.clientName).font(.subheadline.weight(.medium))
+                            Text(visit.scheduledDate, style: .date)
+                                .font(.caption).foregroundStyle(PlowRColor.inkSecondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: PlowRLayout.minTapTarget)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .visitRowAccessibility(visit)
+                if !asking {
+                    // Small to look at, a 44 pt square to tap (gloves).
+                    Button("Complete") { $gate.unless(ProGate.edit(access)) { markComplete(visit) } }
+                        .buttonStyle(.plowRRowAction(.done))
+                        .accessibilityLabel("Complete \(visit.clientName)")
+                }
+            }
+            if asking {
+                Text("Did this happen?")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(PlowRColor.inkSecondary)
+                    .padding(.leading, 18)
+                // At accessibility sizes the two stack: side by side they squeezed.
+                (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                                              : AnyLayout(HStackLayout(spacing: PlowRLayout.space2))) {
+                    Button("Done") { $gate.unless(ProGate.edit(access)) { markDone(visit) } }
+                        .buttonStyle(.plowRRowAction(.done))
+                        .accessibilityLabel("Done: \(visit.clientName)'s visit happened")
+                    Button("Didn't Happen") {
+                        $gate.unless(ProGate.edit(access)) {
+                            undoCenter.skip(visit)
+                            Haptics.selection()
+                        }
+                    }
+                    .buttonStyle(.plowRRowAction(.owed))
+                    .accessibilityLabel("\(visit.clientName)'s visit didn't happen")
+                }
+            }
         }
     }
 
@@ -440,9 +488,10 @@ struct ScheduleView: View {
         .padding(.vertical, 4)
     }
 
+    /// Opens the visit's sheet, as every visit row does.
     private func upcomingVisitRow(_ visit: ScheduledVisit) -> some View {
         Button {
-            selectedDate = visit.scheduledDate
+            visitToOpen = visit
         } label: {
             (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: PlowRLayout.space2))
                                           : AnyLayout(HStackLayout(spacing: 12))) {
@@ -489,8 +538,18 @@ struct ScheduleView: View {
                 }
             }
             .foregroundStyle(.primary)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .visitRowAccessibility(visit)
+    }
+
+    /// The day list row's chips, as VoiceOver's value for the row.
+    private func statusText(_ visit: ScheduledVisit) -> String {
+        var parts = [visit.status.rawValue]
+        if !visit.proposalID.isEmpty { parts.append("Invoiced") }
+        if visit.isAfterHours { parts.append("After Hours") }
+        return parts.joined(separator: ", ")
     }
 
     // MARK: - Actions
@@ -567,6 +626,13 @@ struct ScheduleView: View {
         // Also continues the series if it needs a next visit, and records the
         // work in the Service Log (ServiceLog.complete), with Undo.
         undoCenter.complete(visit, among: liveVisits)
+        Haptics.success()
+    }
+
+    /// Did this happen? → Done: Complete's path, but a route's job already
+    /// on file for the visit's day becomes its record (ServiceLog.routeJob).
+    private func markDone(_ visit: ScheduledVisit) {
+        undoCenter.complete(visit, among: liveVisits, linkingRouteJob: true)
         Haptics.success()
     }
 
@@ -808,10 +874,32 @@ private struct WeatherBannerRow: View {
 
 }
 
-/// Schedule's Past Due section: the first few, and the rest on Show All.
+/// Schedule's Past Due section: which visits are in it, the first few and
+/// the rest on Show All, and which ask "Did this happen?".
 enum PastDueList {
     /// How many show before Show All.
     static let limit = 3
+
+    /// A visit this many calendar days or more before today asks "Did this
+    /// happen?" (Done, Didn't Happen) instead of showing Complete. Counted
+    /// in days from the visit's day, not hours: Monday's visit asks on
+    /// Thursday, whatever its time.
+    static let askAfterDays = 3
+
+    /// Still scheduled and its time gone (ScheduledVisit.isPast, at `now`):
+    /// a visit later today isn't past due.
+    static func isPastDue(_ visit: ScheduledVisit, now: Date) -> Bool {
+        visit.status == .scheduled && visit.scheduledDate < now
+    }
+
+    /// Whether a past-due visit asks "Did this happen?": `askAfterDays` or
+    /// more days late. One a day or two late keeps the plain Complete.
+    static func asksIfItHappened(_ visit: ScheduledVisit, now: Date, calendar: Calendar = .current) -> Bool {
+        guard isPastDue(visit, now: now) else { return false }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: visit.scheduledDate),
+                                           to: calendar.startOfDay(for: now)).day ?? 0
+        return days >= askAfterDays
+    }
 
     static func shown<T>(_ overdue: [T], showingAll: Bool) -> [T] {
         showingAll ? overdue : Array(overdue.prefix(limit))

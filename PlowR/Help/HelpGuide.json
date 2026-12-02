@@ -9,7 +9,7 @@
       "title": "Getting started",
       "nav": "Getting started",
       "style": "cards",
-      "intro": "PlowR has five tabs: Home, Clients, Routes, Documents and Schedule. Settings is the gear at the top of Home, and Home's **Quick Actions** start the everyday jobs: **New Client**, **Schedule Visit**, **Log Work**, **New Invoice**, **New Route**, **Season Report**, **Work Log** and **Expenses**. Log Work and New Invoice ask which client first.",
+      "intro": "PlowR has five tabs: Home, Clients, Routes, Documents and Schedule. **Search** (the magnifying glass) and **Settings** (the gear) are at the top of every tab, and Home's **Quick Actions** start the everyday jobs: **New Client**, **Schedule Visit**, **Log Work**, **New Invoice**, **New Route**, **Season Report**, **Work Log** and **Expenses**. Log Work and New Invoice ask which client first.",
       "topics": [
         {
           "id": "set-up-business",
@@ -104,7 +104,7 @@
             { "file": "clients-new-lead-from-a-request.jpg", "alt": "New Lead from a request" }
           ],
           "steps": [
-            "Go to **Settings → Business → Request Link**.",
+            "Go to **Settings → Your Business → Request Link**.",
             "Share it however suits you: **Copy Link**, **Share Link**, a QR code for a flyer or truck, or **Text to a Client**.",
             "When someone sends a request, you get a text. Tap **Add to PlowR**, check the details, and tap **Save Lead**."
           ],
@@ -128,7 +128,7 @@
           "summary": "Name it, add stops, and put them in order.",
           "screens": ["routes", "routeDetail"],
           "tips": [
-            { "id": "tip-optimize-order", "title": "Let PlowR order your stops", "message": "Tap **⋯** and **Optimize Order** for the shortest drive between stops." }
+            { "id": "tip-optimize-order", "title": "Let PlowR order your stops", "message": "Tap **Optimize Order** above your stops for the shortest drive." }
           ],
           "shots": [
             { "file": "routes-new-route-sheet.jpg", "alt": "New Route sheet" },
@@ -140,7 +140,7 @@
             "Give it a **Route Name**, like \"Monday North Side\".",
             "Tap **Add Stop**, choose clients from **Your Clients** (or **Enter Manually** for a one-time stop), then tap **Done**. A long list? Type a name, address or phone number in **Search Clients**.",
             "Drag stops into the order you want, and tap **Save**.",
-            "Or let PlowR order them: on the route page, tap **⋯** → **Optimize Order**."
+            "Or let PlowR order them: on the route page, tap **Optimize Order** above the stops. It goes by driving distance; a drive time the map can't give within a few seconds is estimated in a straight line, and PlowR says so after. **Cancel**, beside **Calculating driving distances…**, stops it and leaves the order as it was. **Edit Route** is beside it."
           ]
         },
         {
@@ -178,9 +178,9 @@
             "In **Schedule Visit**, choose the **Client** (**Search Clients** finds one by name, address or phone number) and the **Date**.",
             "Under **Recurrence**, turn on **Repeat** and pick a **Frequency**: Daily, Weekly, Every 2 Weeks or Monthly. For Weekly, choose the days.",
             "Turn on **End Date** if the work stops at the end of a season, then tap **Add**.",
-            "On the day, tap the visit (on **Schedule** or Home's **Today**) to open it. **Record Services** adds photos, services and notes (its expected services start ticked), **Complete** ticks it off, and **Complete & Invoice** does both and opens the draft invoice to check and send. Swipe a visit for the quick **Complete**, **Skip**, **Invoice** and **Delete**."
+            "On the day, tap the visit to open it: wherever a visit shows (Home's **Today** and **Coming Up**, the **Schedule**'s day, **Past Due** and **Upcoming**, and a client's **Upcoming Visits**), tapping it opens the same visit. **Record Services** adds photos, services and notes (its expected services start ticked), **Complete** ticks it off, and **Complete & Invoice** does both and opens the draft invoice to check and send. Swipe a visit for the quick **Complete**, **Skip**, **Invoice** and **Delete**."
           ],
-          "note": "Swipe a visit to **Complete**, **Skip** or **Delete** it. **Undo** appears for a few seconds after Delete, Skip or Complete. Want visits on your iPhone calendar too? Turn on **Settings → Calendar → Add Visits to Calendar**.",
+          "note": "Swipe a visit to **Complete**, **Skip** or **Delete** it. **Undo** appears for a few seconds after Delete, Skip or Complete. A visit three or more days late asks **Did this happen?** in the Schedule's **Past Due**: **Done** completes it (if a route already recorded that day's job, that job counts, not a second one), and **Didn't Happen** skips it. Want visits on your iPhone calendar too? Turn on **Settings → Calendar → Add Visits to Calendar**.",
           "tips": [
             { "id": "tip-repeat-visit", "title": "Same work every week?", "message": "Turn on **Repeat** for weekly or monthly visits." },
             { "id": "tip-route-from-day", "title": "Route a busy day", "message": "Tap **Create Route** to turn this day's visits into a route." }
@@ -370,9 +370,9 @@
       "topics": [
         {
           "id": "search",
-          "title": "Search everything from Home",
+          "title": "Search everything from any tab",
           "emoji": "🔍",
-          "summary": "Tap the magnifying glass on **Home** to search your clients, documents, routes and jobs at once: a name, an invoice number, a route or a word from a job's notes. Tap a result to open it.",
+          "summary": "Tap the magnifying glass at the top of any tab to search your clients, documents, routes and jobs at once: a name, an invoice number, a route or a word from a job's notes. Tap a result to open it.",
           "screens": ["home"]
         },
         {
@@ -443,7 +443,7 @@
           "id": "export-data",
           "title": "Export your data",
           "emoji": "💾",
-          "summary": "Settings → Business → Export Data makes spreadsheets of everything. Share All sends them together.",
+          "summary": "Settings → Tools → Export Data makes spreadsheets of everything. Share All sends them together.",
           "screens": ["settings"]
         }
       ]
@@ -483,6 +483,18 @@
           "id": "sync",
           "title": "My data isn't on my other device",
           "summary": "Check both devices are signed in to the same Apple ID with iCloud on for PlowR. Settings → Data & Backup shows whether iCloud is working.",
+          "screens": ["settings"]
+        },
+        {
+          "id": "find-in-settings",
+          "title": "Where is everything in Settings?",
+          "summary": "Tap the gear at the top of any tab. **Your Business** has your profile, service catalog, payment methods and Request Link; **Tools** has Import from Spreadsheet and Export Data, followed by **Calendar** and **Data & Backup** (iCloud) in their own sections; then **Help**, **Account** and **Legal**. **Delete Account & Data** is last, on its own.",
+          "screens": ["settings"]
+        },
+        {
+          "id": "delete-data",
+          "title": "How do I delete my data?",
+          "summary": "**Settings → Delete Account & Data**, at the bottom. Its screen says what each choice does: **Export My Data First** keeps spreadsheets; **Remove from This Device** takes PlowR's data off this device only and turns iCloud sync off here; **Delete Everything** removes it from this device, iCloud and your other devices. Remove and Delete Everything each ask once more before they run. Removing or deleting your data doesn't cancel PlowR Pro: do that in **Settings → PlowR Pro → Manage Subscription**.",
           "screens": ["settings"]
         }
       ]
