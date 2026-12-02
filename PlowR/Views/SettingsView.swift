@@ -7,7 +7,6 @@ import UserNotifications
 struct SettingsView: View {
     @AppStorage(UserRole.key) private var userRole = ""
     @Environment(AuthManager.self) private var authManager
-    @Environment(ActiveRouteStore.self) private var activeRoute
     @Environment(CalendarSync.self) private var calendarSync
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openURL) private var openURL
@@ -29,18 +28,9 @@ struct SettingsView: View {
     @State private var workOrderStore = ClientWorkOrderStore()
     @State private var sampleDataInserted = false
     @State private var schemaStatus: String?
-    @State private var showingDeleteConfirmation = false
-    /// Export My Data First, from the Delete Account & Data dialog.
-    @State private var showingExportFirst = false
     /// iCloud sync on this device (DeviceSync): off only by Remove from This
     /// Device; turned back on here, from the next launch.
     @AppStorage(DeviceSync.offKey) private var syncOffHere = false
-    /// What Delete Account & Data couldn't remove, shown under the button.
-    @State private var deleteFailures: [AccountEraser.Failure] = []
-    /// Delete Everything is waiting for iCloud to take the deletions.
-    @State private var removingFromICloud = false
-    @State private var unconfirmedErase: PendingErase?
-    @State private var iCloudDataNotArrived = false
     private let iCloud = ICloudStatus.shared
 
     private var iCloudSymbol: String {
@@ -79,7 +69,7 @@ struct SettingsView: View {
                 .listRowBackground(PlowRColor.surface)
             }
 
-            Section(title: "Business") {
+            Section(title: "Your Business") {
                 NavigationLink(destination: BusinessProfileView()) {
                     Label("Business Profile", systemImage: "building.2")
                         .labelStyle(.settingsLink)
@@ -103,6 +93,12 @@ struct SettingsView: View {
                             .labelStyle(.settingsLink)
                     }
                 }
+            }
+            .listRowBackground(PlowRColor.surface)
+
+            // Tools: bringing data in and out, the calendar, and iCloud. The
+            // calendar and iCloud keep their own sections, for their notes.
+            Section(title: "Tools") {
                 // A Pro tool: without Pro, the row says why instead of opening.
                 if let blocked = ProGate.proFeature("Import from Spreadsheet", access) {
                     Button { gate = blocked } label: {
@@ -149,18 +145,6 @@ struct SettingsView: View {
             }
             .listRowBackground(PlowRColor.surface)
 
-            // Client Mode is hidden (UserRole.offersClientMode); its code stays.
-            if UserRole.offersClientMode {
-                Section(title: "Discover") {
-                    Button {
-                        showingFindService = true
-                    } label: {
-                        Label("Find Services Near Me", systemImage: "location.magnifyingglass")
-                    }
-                }
-                .listRowBackground(PlowRColor.surface)
-            }
-
             Section {
                 // It said "Backed Up" whatever iCloud's state (ICloudStatus).
                 IconRow(alignment: .top, spacing: 12) {
@@ -204,7 +188,7 @@ struct SettingsView: View {
                 Text("Data & Backup")
                     .foregroundStyle(PlowRColor.inkSecondary)
             } footer: {
-                SectionNote("Your data syncs through your private iCloud to every device signed in to your Apple ID. To take PlowR's data off one device and leave the others alone, use Delete Account & Data → Remove from This Device: that also turns sync off on that device until you turn it back on here. Export Data (under Business) keeps a copy as spreadsheets.")
+                SectionNote("Your data syncs through your private iCloud to every device signed in to your Apple ID. To take PlowR's data off one device and leave the others alone, use Delete Account & Data → Remove from This Device: that also turns sync off on that device until you turn it back on here. Export Data (under Tools) keeps a copy as spreadsheets.")
                     .font(.caption)
             }
             .listRowBackground(PlowRColor.surface)
@@ -284,6 +268,15 @@ struct SettingsView: View {
                 } label: {
                     Text("Sign Out")
                 }
+                // Discover (client mode's Find Services), hidden with it
+                // (UserRole.offersClientMode); its code stays.
+                if UserRole.offersClientMode {
+                    Button {
+                        showingFindService = true
+                    } label: {
+                        Label("Find Services Near Me", systemImage: "location.magnifyingglass")
+                    }
+                }
             }
             .listRowBackground(PlowRColor.surface)
 
@@ -325,23 +318,14 @@ struct SettingsView: View {
             .listRowBackground(PlowRColor.surface)
             #endif
 
-            // Last in Settings, on its own: it was directly under Sign Out.
+            // Last in Settings, on its own: its own screen says what each
+            // choice does (DeleteDataView).
             Section {
-                Button(role: .destructive) {
-                    showingDeleteConfirmation = true
+                NavigationLink {
+                    DeleteDataView()
                 } label: {
-                    Text("Delete Account & Data")
-                }
-            } footer: {
-                if !deleteFailures.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Not everything was deleted. Left: \(deleteFailures.map(\.step).joined(separator: ", ")). You're still signed in, so you can try again.")
-                        // Only the user can fix this one, so say how.
-                        if let calendar = deleteFailures.first(where: { $0.step == AccountEraser.calendarStep }) {
-                            Text(calendar.reason)
-                        }
-                    }
-                    .foregroundStyle(PlowRColor.Status.overdue.text)
+                    Text("Delete Account & Data…")
+                        .foregroundStyle(PlowRColor.Status.overdue.text)
                 }
             }
             .listRowBackground(PlowRColor.surface)
@@ -372,39 +356,7 @@ struct SettingsView: View {
             FindServiceFlow()
                 .environment(workOrderStore)
         }
-        .navigationDestination(isPresented: $showingExportFirst) { ExportDataView() }
-        .fullScreenCover(isPresented: $removingFromICloud) { RemovingFromICloudView() }
-        .alert("iCloud Hasn't Confirmed Yet", isPresented: Binding(
-            get: { unconfirmedErase != nil }, set: { if !$0 { finishUnconfirmedErase() } }
-        )) {
-            Button("OK") { finishUnconfirmedErase() }
-        } message: {
-            Text(ICloudDeleteWait.unconfirmedMessage)
-        }
-        .alert("Your iCloud Data Isn't Here Yet", isPresented: $iCloudDataNotArrived) {
-            Button("OK") {}
-        } message: {
-            Text(ICloudDeleteWait.notArrivedMessage)
-        }
-        .confirmationDialog("Delete Account & Data", isPresented: $showingDeleteConfirmation, titleVisibility: .visible) {
-            Button("Export My Data First") { showingExportFirst = true }
-            Button("Remove from This Device", role: .destructive, action: removeFromThisDevice)
-            // With sync off it couldn't reach iCloud (DeviceSync).
-            if !PlowRApp.isSyncTurnedOff {
-                Button("Delete Everything", role: .destructive, action: deleteAccount)
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(PlowRApp.isSyncTurnedOff
-                 ? "Export My Data First saves your clients, proposals, invoices, payments, contracts, schedule, Service History, expenses and mileage as spreadsheets, a copy to keep: they can't be loaded back into PlowR, and routes, photos and settings aren't in them (share photos from each client's Photos page).\n\niCloud sync is off on this device, so Remove from This Device is the only way to delete here: it permanently removes what's on this device, which isn't in iCloud. To delete your iCloud data, turn sync back on above, reopen PlowR, then choose Delete Everything, or do it from another device." + Self.subscriptionNoteOne
-                 : "Export My Data First saves your clients, proposals, invoices, payments, contracts, schedule, Service History, expenses and mileage as spreadsheets, a copy to keep: they can't be loaded back into PlowR, and routes, photos and settings aren't in them (share photos from each client's Photos page).\n\nRemove from This Device takes PlowR's data off this device only and turns iCloud sync off here; your iCloud and your other devices keep it. Anything this device hasn't sent to iCloud yet is lost, so be online and give it a minute first.\n\nDelete Everything permanently removes all your PlowR data: clients, routes, jobs, documents, contracts, photos and settings, from this device and from your iCloud, so also from your other devices. Stay online with PlowR open for a minute afterwards so iCloud gets the deletion." + Self.subscriptionNote)
-        }
     }
-
-    /// Deleting data leaves an App Store subscription running (App Review
-    /// checks this is said).
-    static let subscriptionNote = "\n\nNeither cancels a PlowR Pro subscription: Apple keeps billing it until you cancel it in PlowR Pro → Manage Subscription, above."
-    static let subscriptionNoteOne = "\n\nRemoving your data doesn't cancel a PlowR Pro subscription: Apple keeps billing it until you cancel it in PlowR Pro → Manage Subscription, above."
 
     /// Whether to offer Show Get Started (FirstRun.offersShowAgain), with
     /// the card's steps as Home works them out.
@@ -420,55 +372,6 @@ struct SettingsView: View {
         offersGetStarted = FirstRun.offersShowAgain(
             completedSetup: defaults.bool(forKey: FirstRun.completedKey(id)), hidden: true,
             checklist: FirstRun.checklist(operatorID: id, in: modelContext, alertsUndecided: alertsUndecided))
-    }
-
-    /// Remove from This Device: nothing in iCloud is touched (AccountEraser,
-    /// DeviceSync). Finished at the next launch.
-    private func removeFromThisDevice() {
-        let eraser = AccountEraser(context: modelContext,
-                                   archiveFolders: AccountEraser.archiveFolders(for: modelContext.container),
-                                   routeStore: activeRoute)
-        deleteFailures = eraser.removeFromThisDevice(thenSignOut: authManager.signOut)
-    }
-
-    private func deleteAccount() {
-        // Everything on this device: records, preferences, files, notifications,
-        // geofences, the route in progress, the widget and the PlowR calendar
-        // (see AccountEraser).
-        let eraser = AccountEraser(context: modelContext,
-                                   archiveFolders: AccountEraser.archiveFolders(for: modelContext.container),
-                                   routeStore: activeRoute)
-        // With iCloud on, it waits for iCloud to take the deletions before
-        // the preferences go and it signs out (ICloudDeleteWait); signed
-        // out only once everything is gone, so what's left can be retried.
-        Task {
-            let (erased, iCloud) = await eraser.eraseAllWaitingForICloud(ICloudDeleteWait.forApp()) {
-                removingFromICloud = true
-            }
-            removingFromICloud = false
-            if iCloud == .notArrived {
-                // Nothing was deleted: no preferences step, no sign-out.
-                iCloudDataNotArrived = true
-            } else if iCloud.unconfirmed {
-                // Said first, then the preferences step and the sign-out.
-                unconfirmedErase = PendingErase(eraser: eraser, failures: erased.failures)
-            } else {
-                deleteFailures = eraser.finishErase(erased.failures, thenSignOut: authManager.signOut)
-            }
-        }
-    }
-
-    /// Delete Everything, waiting on the user to read that iCloud hasn't
-    /// confirmed, before its preferences step and the sign-out.
-    struct PendingErase {
-        var eraser: AccountEraser
-        var failures: [AccountEraser.Failure]
-    }
-
-    private func finishUnconfirmedErase() {
-        guard let pending = unconfirmedErase else { return }
-        unconfirmedErase = nil
-        deleteFailures = pending.eraser.finishErase(pending.failures, thenSignOut: authManager.signOut)
     }
 
     #if DEBUG
