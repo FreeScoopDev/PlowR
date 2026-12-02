@@ -65,10 +65,10 @@ final class Subscription {
         var everSubscribed: Bool
         /// The App Store's renewal state.
         var renewal: Renewal
-        /// The App Store answered a call that needs it during this read
-        /// (`readStoreKit`): the subscription's status, or for someone who
-        /// never subscribed, the product. The device's own transactions
-        /// don't count. Check PlowR only; the plan never reads it.
+        /// The App Store answered the subscription's status during this read
+        /// (`readStoreKit`). The device's own transactions don't count, and
+        /// for someone who never subscribed it stays false: `probe` asks
+        /// after the plan is set. Check PlowR only; the plan never reads it.
         var appStoreAnswered = false
     }
 
@@ -90,7 +90,7 @@ final class Subscription {
         if DemoLaunch.isPro { return Entitlements(active: true, everSubscribed: true, renewal: .subscribed) }
         #endif
         return await readStoreKit()
-    })
+    }, probe: PlowRApp.isRunningUnderTests ? nil : { await appStoreAnswers() })
 
     private(set) var plan: Access.Plan
     /// Pro, but a renewal charge is failing: `Access.needsPaymentFix`.
@@ -117,9 +117,18 @@ final class Subscription {
     /// How long a just-made purchase counts without StoreKit's lists.
     static let purchaseHold: TimeInterval = 5 * 60
 
+    /// For someone who never subscribed, whether the App Store answers
+    /// (`appStoreAnswers`): asked after the plan is set, never before it,
+    /// and only for Check PlowR's `lastChecked`. Nil under tests unless a
+    /// test passes one.
+    @ObservationIgnored private let probe: (() async -> Bool)?
+    /// The latest probe, so a test can wait for it.
+    @ObservationIgnored private(set) var probing: Task<Void, Never>?
+
     init(read: @escaping () async -> Entitlements, defaults: UserDefaults = .standard,
-         now: @escaping () -> Date = { .now }) {
+         now: @escaping () -> Date = { .now }, probe: (() async -> Bool)? = nil) {
         self.read = read
+        self.probe = probe
         self.defaults = defaults
         self.now = now
         plan = defaults.string(forKey: Self.planKey).flatMap(Access.Plan.init) ?? .free
@@ -181,16 +190,29 @@ final class Subscription {
         guard mine == generation else { return }
         if entitlements.active { heldUntil = nil }
         let now = now()
-        if entitlements.appStoreAnswered {
-            lastChecked = now
-            defaults.set(now, forKey: Self.lastCheckedKey)
-        }
         if let heldUntil, now < heldUntil {
             set(Reading(plan: .pro, paymentIssue: false, confirmsPro: false), now: now)
         } else {
             set(Self.plan(for: entitlements, last: plan, lastPaymentIssue: paymentIssue,
                           confirmedAt: proConfirmedAt, now: now), now: now)
         }
+        // Check PlowR's "App Store last answered", after the plan is set:
+        // a subscriber's read says itself; someone who never subscribed is
+        // asked separately, so the plan never waits on the App Store.
+        if entitlements.appStoreAnswered {
+            markAnswered(at: now)
+        } else if !entitlements.everSubscribed, let probe {
+            probing = Task { [weak self] in
+                let answered = await probe()
+                guard answered, let self, self.generation == mine else { return }
+                self.markAnswered(at: self.now())
+            }
+        }
+    }
+
+    private func markAnswered(at date: Date) {
+        lastChecked = date
+        defaults.set(date, forKey: Self.lastCheckedKey)
     }
 
     /// A purchase the App Store has just confirmed in the app: Pro now,
@@ -347,21 +369,19 @@ final class Subscription {
         for await result in Transaction.currentEntitlements { current.append(purchase(result)) }
         var history: [Purchase] = []
         for await result in Transaction.all { history.append(purchase(result)) }
-        var found = entitlements(current: current, history: history, renewal: .none)
+        let found = entitlements(current: current, history: history, renewal: .none)
         // Never subscribed (or only refunded): nothing to ask or to hold.
-        // The device's transactions answer that without the App Store, so
-        // whether it was reached is asked of the product (Check PlowR).
-        guard found.everSubscribed else {
-            found.appStoreAnswered = await appStoreAnswers()
-            return found
-        }
+        // Whether the App Store answers is asked after the plan is set
+        // (`probe`), never here.
+        guard found.everSubscribed else { return found }
         let answer = await readRenewalAnswer()
         var read = entitlements(current: current, history: history, renewal: answer.renewal)
         read.appStoreAnswered = answer.answered
         return read
     }
 
-    /// Whether the App Store lists PlowR Pro now. StoreKit may answer
+    /// Whether the App Store lists PlowR Pro now (`probe`, for someone who
+    /// never subscribed). StoreKit may answer
     /// `Product.products(for:)` (and a subscription's status) from a cache
     /// it keeps for a while, so this is "StoreKit answered from the App
     /// Store or its recent copy", not proof of a live connection.

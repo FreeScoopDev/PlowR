@@ -44,11 +44,12 @@ struct SubscriptionStoreKitTests {
         #expect(trial.period.value == 1 && trial.period.unit == .month)
     }
 
-    // Every read here reaches Apple's local test store, which stands in for
-    // the App Store: `appStoreAnswered` is true throughout (Check PlowR).
+    // A subscriber's read reaches Apple's local test store, which stands in
+    // for the App Store: `appStoreAnswered` is true (Check PlowR). Never
+    // subscribed, the read doesn't ask it (Subscription's probe does, later).
     @Test func buyingRunningOutAndARefund() async throws {
         // Cleared in init, but the app's copy of the transactions can lag that too.
-        let none = Subscription.Entitlements(active: false, everSubscribed: false, renewal: .none, appStoreAnswered: true)
+        let none = Subscription.Entitlements(active: false, everSubscribed: false, renewal: .none)
         let atStart = await read(until: none)
         #expect(atStart == none)
 

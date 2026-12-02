@@ -182,10 +182,13 @@ struct CheckPlowRLineRow: View {
 }
 
 /// Send Diagnostics: Mail to PlowR support with the diagnostics text
-/// (`CheckPlowR.diagnostics`), which the user sees before sending. Without
-/// Apple Mail, a filled-in `mailto:` link for whatever mail app they use;
-/// if nothing opens it (or it's too long), the share sheet with the same
-/// text, which starts with the address to send it to. Nothing is sent by
+/// (`CheckPlowR.diagnostics`), which the user sees before sending. When
+/// Mail can't send here, a choice: Open Mail App (a filled-in `mailto:`
+/// link for whatever mail app they use; the share sheet if nothing opens
+/// it) or Share… (the share sheet, the text starting with the address).
+/// The choice is offered because Apple Mail with no account opens the
+/// link to its setup screen, a dead end. With no link (too long), the
+/// share sheet at once. Nothing is sent by
 /// PlowR itself. On Check PlowR and under Contact Support.
 struct SendDiagnosticsButton: View {
     @Environment(AuthManager.self) private var authManager
@@ -195,6 +198,8 @@ struct SendDiagnosticsButton: View {
     @State private var gathering = false
     @State private var mail: DiagnosticsText?
     @State private var share: DiagnosticsText?
+    /// Mail can't send: Open Mail App or Share….
+    @State private var choice: (text: DiagnosticsText, link: URL)?
 
     private struct DiagnosticsText: Identifiable {
         let id = UUID()
@@ -213,6 +218,19 @@ struct SendDiagnosticsButton: View {
                          onFinish: { _ in })
                 .ignoresSafeArea()
         }
+        .confirmationDialog("Send Diagnostics", isPresented: Binding(get: { choice != nil },
+                                                                     set: { if !$0 { choice = nil } }),
+                            titleVisibility: .visible, presenting: choice) { pending in
+            Button("Open Mail App") {
+                openURL(pending.link) { opened in
+                    if !opened { share = pending.text }
+                }
+            }
+            Button("Share…") { share = pending.text }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Send it to \(CheckPlowR.supportAddress).")
+        }
         .sheet(item: $share) { text in
             WorkOrderShareSheet(message: text.body)
                 .presentationDetents([.medium, .large])
@@ -228,9 +246,7 @@ struct SendDiagnosticsButton: View {
             mail = DiagnosticsText(body: body)
         } else if let link = CheckPlowR.mailtoURL(to: CheckPlowR.supportAddress,
                                                   subject: CheckPlowR.diagnosticsSubject, body: body) {
-            openURL(link) { opened in
-                if !opened { share = DiagnosticsText(body: body) }
-            }
+            choice = (DiagnosticsText(body: body), link)
         } else {
             share = DiagnosticsText(body: body)
         }
