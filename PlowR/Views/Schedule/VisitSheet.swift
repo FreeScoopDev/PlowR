@@ -99,7 +99,7 @@ struct VisitSheet: View {
                     }
             }
         })
-        .alert("Work Saved", isPresented: Binding(get: { nothingToBill != nil },
+        .alert("Job Saved", isPresented: Binding(get: { nothingToBill != nil },
                                                  set: { if !$0 { nothingToBill = nil } })) {
             Button("OK", role: .cancel) { }
         } message: {

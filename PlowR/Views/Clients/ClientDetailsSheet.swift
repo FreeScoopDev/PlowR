@@ -315,7 +315,7 @@ private struct ClientDetailsForm: View {
             Toggle(isOn: $draft.taxExempt) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Tax Exempt")
-                    Text("New invoices and proposals start at 0% tax instead of your rate in Business Profile")
+                    Text("New invoices and quotes start at 0% tax instead of your rate in Business Profile")
                         .font(.caption)
                         .foregroundStyle(PlowRColor.inkSecondary)
                 }

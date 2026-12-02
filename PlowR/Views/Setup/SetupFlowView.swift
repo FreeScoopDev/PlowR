@@ -128,7 +128,7 @@ struct SetupFlowView: View {
                         Text(logoImage == nil ? "Add your logo" : "Change logo")
                             .font(.body.weight(.semibold))
                             .foregroundStyle(PlowRColor.ink)
-                        Text("It goes on your proposals and invoices.")
+                        Text("It goes on your quotes and invoices.")
                             .font(.caption)
                             .foregroundStyle(PlowRColor.inkSecondary)
                     }
@@ -174,7 +174,7 @@ struct SetupFlowView: View {
     private var taxStep: some View {
         VStack(alignment: .leading, spacing: PlowRLayout.space4) {
             heading("Sales tax",
-                    "The rate PlowR puts on new invoices and proposals. Leave it at 0 if you don't charge tax; you can change it on any document, and mark a client tax exempt.")
+                    "The rate PlowR puts on new invoices and quotes. Leave it at 0 if you don't charge tax; you can change it on any document, and mark a client tax exempt.")
             field("Default tax rate (%)") {
                 TextField("0", text: $answers.taxRate)
                     .keyboardType(.decimalPad)

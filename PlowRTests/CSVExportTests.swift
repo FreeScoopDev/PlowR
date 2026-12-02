@@ -211,7 +211,7 @@ struct CSVExportTests {
         [billed, earlier].forEach { h.context.insert($0) }
         let lines = rows(CSVExport.serviceHistory([billed, earlier], operatorID: "op", in: h.context))
         #expect(lines.count == 3)
-        #expect(lines[1].contains("Before the Service History"))
+        #expect(lines[1].contains("Before PlowR kept jobs"))
         #expect(lines[1].contains("Billing Not Tracked"))
         #expect(lines[2].contains("Clear; Salt,12,50.00,50.00,Invoiced,INV-0003"))    // Total, then Charged
     }

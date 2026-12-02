@@ -33,7 +33,7 @@ struct ClientServiceHistoryView: View {
         List {
             if records.isEmpty {
                 ContentUnavailableView {
-                    Label("No Work Recorded Yet", systemImage: "list.bullet.clipboard")
+                    Label("No Jobs Yet", systemImage: "list.bullet.clipboard")
                 } description: {
                     Text("Completed route stops and scheduled visits show up here. Work done any other way can be logged by hand.")
                 } actions: {
@@ -84,7 +84,7 @@ struct ClientServiceHistoryView: View {
             }
         }
         .plowRGrouped()
-        .navigationTitle("Service History")
+        .navigationTitle("Jobs")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

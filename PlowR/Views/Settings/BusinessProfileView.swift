@@ -142,7 +142,7 @@ struct BusinessProfileView: View {
             } footer: {
                 // Save is off without a name: say so once there's something to save.
                 if let opened = openedFields, fields.needsNameNote(comparedWith: opened) {
-                    SectionNote("Add a company name to save. It's on every proposal and invoice.")
+                    SectionNote("Add a company name to save. It's on every quote and invoice.")
                 }
             }
             .listRowBackground(PlowRColor.surface)
@@ -154,7 +154,7 @@ struct BusinessProfileView: View {
             } header: {
                 SectionTitle("Mailing Address")
             } footer: {
-                SectionNote("Printed on your proposals and invoices, and under Make check payable to, so clients know where to mail a check. Up to three lines are printed.")
+                SectionNote("Printed on your quotes and invoices, and under Make check payable to, so clients know where to mail a check. Up to three lines are printed.")
             }
             .listRowBackground(PlowRColor.surface)
 
@@ -199,7 +199,7 @@ struct BusinessProfileView: View {
             .listRowBackground(PlowRColor.surface)
 
             Section {
-                Toggle("Color proposals & invoices", isOn: $colorPDFs)
+                Toggle("Color quotes & invoices", isOn: $colorPDFs)
                 if colorPDFs {
                     ColorPicker("Accent color", selection: $accentColor, supportsOpacity: false)
                 }
@@ -230,11 +230,11 @@ struct BusinessProfileView: View {
                 Text("Tax")
                     .foregroundStyle(PlowRColor.inkSecondary)
             } footer: {
-                SectionNote("Put on every new invoice and proposal, and you can change it on any one. Leave it at 0 if you don't charge sales tax. Whether your services are taxed, and at what rate, depends on your state: check with your state or an accountant.")
+                SectionNote("Put on every new invoice and quote, and you can change it on any one. Leave it at 0 if you don't charge sales tax. Whether your services are taxed, and at what rate, depends on your state: check with your state or an accountant.")
             }
             .listRowBackground(PlowRColor.surface)
 
-            Section(title: "Default Proposal Disclaimer") {
+            Section(title: "Default Quote Disclaimer") {
                 TextEditor(text: $defaultDisclaimer)
                     .frame(minHeight: 80)
             }

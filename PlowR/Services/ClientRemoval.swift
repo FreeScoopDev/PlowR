@@ -152,7 +152,7 @@ enum ClientRemoval {
         }
         if footprint.hasRecords {
             let records = [
-                footprint.documents > 0 ? count(footprint.documents, "invoice or proposal", "invoices or proposals") : nil,
+                footprint.documents > 0 ? count(footprint.documents, "invoice or quote", "invoices or quotes") : nil,
                 footprint.pastVisits > 0 ? count(footprint.pastVisits, "past visit", "past visits") : nil,
                 footprint.contracts > 0 ? count(footprint.contracts, "signed contract", "signed contracts") : nil,
             ].compactMap { $0 }

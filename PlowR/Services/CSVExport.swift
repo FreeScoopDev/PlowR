@@ -238,7 +238,7 @@ enum CSVExport {
                 case .route: "Route"
                 case .visit: "Scheduled Visit"
                 case .manual: "Logged by Hand"
-                case .beforeLog: "Before the Service History"
+                case .beforeLog: "Before PlowR kept jobs"
                 }
                 return [day(record.performedAt), .text(record.clientName), .text(record.propertyAddress),
                         .plain(source), .text(record.routeName),

@@ -260,7 +260,7 @@ struct InvoicePDFLayoutTests {
         let invoice = DocumentFile.name(isInvoice: true, number: "INV-0042", clientName: "Dana Smith")
         #expect(invoice == "Invoice INV-0042 – Dana Smith.pdf")
         let proposal = DocumentFile.name(isInvoice: false, number: "", clientName: "Dana Smith")
-        #expect(proposal == "Proposal – Dana Smith.pdf")
+        #expect(proposal == "Quote – Dana Smith.pdf")
         let draft = DocumentFile.name(isInvoice: true, number: "", clientName: "Dana Smith")
         #expect(draft == "Invoice – Dana Smith.pdf")
         let unsafe = DocumentFile.name(isInvoice: true, number: "INV-0042", clientName: "Smith/Jones: Lawn Co")
@@ -276,6 +276,6 @@ struct InvoicePDFLayoutTests {
         let firstURL = DocumentFile.url(for: first)
         let secondURL = DocumentFile.url(for: second)
         #expect(firstURL != secondURL)
-        #expect(firstURL.lastPathComponent == "Proposal – Dana Smith.pdf")
+        #expect(firstURL.lastPathComponent == "Quote – Dana Smith.pdf")
     }
 }

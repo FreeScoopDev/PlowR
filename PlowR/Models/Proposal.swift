@@ -192,6 +192,15 @@ enum InvoiceStatus: String {
     case overdue  = "Overdue"
     case void     = "Void"
 
+    /// What its chip says. A quote's case keeps its old raw value; the
+    /// raw value is never stored, but the word on screen is Quote.
+    var title: String {
+        switch self {
+        case .proposal: return "Quote"
+        default:        return rawValue
+        }
+    }
+
     var systemImage: String {
         switch self {
         case .proposal: return "doc.text"

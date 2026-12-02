@@ -81,7 +81,7 @@ enum ClientTimeline {
                 }
             } else {
                 events.append(Event(id: "quote-\(document.id)", date: document.createdAt,
-                                    kind: .quote(documentID: document.id), title: "Proposal", amount: document.total))
+                                    kind: .quote(documentID: document.id), title: "Quote", amount: document.total))
             }
         }
 

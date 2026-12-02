@@ -130,7 +130,7 @@ struct ProposalBuilderView: View {
                 invoiceDueDate = InvoiceTerms.dueDate(from: Date(), profile: profile)
                 openedFields = fields
             }
-            .navigationTitle(isInvoiceMode ? "New Invoice" : "New Proposal")
+            .navigationTitle(isInvoiceMode ? "New Invoice" : "New Quote")
             .navigationBarTitleDisplayMode(.inline)
             .asksBeforeDiscarding(hasChanges: hasChanges) { dismiss() }
             .toolbar {

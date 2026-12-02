@@ -157,15 +157,14 @@ struct ClientDocumentRow: View {
                      : AnyLayout(HStackLayout(spacing: PlowRLayout.space2))) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 5) {
-                        StatusChip(document.invoiceStatus.rawValue, systemImage: document.invoiceStatus.systemImage,
-                                   status: document.invoiceStatus.chipStatus)
+                        StatusChip(document.invoiceStatus)
                         if !document.revisionOf.isEmpty {
                             StatusChip("Revision", status: .scheduled)
                         }
                     }
                     Text(document.isInvoice
                          ? document.invoiceNumber
-                         : "Proposal · \(document.createdAt.formatted(date: .abbreviated, time: .omitted))")
+                         : "Quote · \(document.createdAt.formatted(date: .abbreviated, time: .omitted))")
                         .font(.subheadline)
                         .fontWeight(.medium)
                     if document.isInvoice, let due = document.invoiceDueDate {
@@ -206,7 +205,7 @@ struct ClientDocumentRow: View {
             Image(systemName: "square.and.arrow.up")
         }
         .buttonStyle(.plowRRowAction())
-        .accessibilityLabel(document.isInvoice ? "Share Invoice" : "Share Proposal")
+        .accessibilityLabel(document.isInvoice ? "Share Invoice" : "Share Quote")
 
         if document.invoiceStatus == .sent || document.invoiceStatus == .overdue {
             Button("Paid") {

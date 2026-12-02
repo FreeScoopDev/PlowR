@@ -36,7 +36,7 @@ struct ClientPickerView: View {
                             .foregroundStyle(.primary)
                     }
                 } footer: {
-                    SectionNote("For one-time customers or stops that aren't set up as clients.")
+                    SectionNote("For a one-off stop that isn't one of your clients.")
                 }
                 .listRowBackground(PlowRColor.surface)
 
@@ -148,7 +148,7 @@ struct CustomStopFormView: View {
                 }
                 .listRowBackground(PlowRColor.surface)
                 Section {
-                    Text("Use this for gas stations, supply pickups, one-time customers, or any stop that isn't saved as a client.")
+                    Text("Use this for gas stations, supply pickups, or any stop that isn't one of your clients.")
                         .font(.caption)
                         .foregroundStyle(PlowRColor.inkSecondary)
                 }
@@ -162,7 +162,7 @@ struct CustomStopFormView: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") { onSave(name, address, phone) }
+                    Button("Save") { onSave(name, address, phone) }
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }

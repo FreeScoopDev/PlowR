@@ -200,7 +200,7 @@ struct ClientStatsView: View {
     private var activitySection: some View {
         if activeClients.isEmpty {
             Section(title: "Clients by Activity") {
-                Text("No service history recorded yet")
+                Text("No jobs recorded yet")
                     .foregroundStyle(PlowRColor.inkSecondary)
                     .font(.subheadline)
             }

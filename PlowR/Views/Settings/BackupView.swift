@@ -47,7 +47,7 @@ struct BackupView: View {
                 if let problem {
                     SectionNote(verbatim: problem)
                 } else {
-                    SectionNote("Your clients, routes, schedule, documents, payments, contracts, Service Log, expenses, mileage, services and business profile, in one file you keep where you like: Files, iCloud Drive, a computer or a USB drive. Restore from a File loads it back. Settings and switches, the route in progress, your sign-in and your subscription aren't in it.")
+                    SectionNote("Your clients, routes, schedule, documents, payments, contracts, jobs, expenses, mileage, services and business profile, in one file you keep where you like: Files, iCloud Drive, a computer or a USB drive. Restore from a File loads it back. Settings and switches, the route in progress, your sign-in and your subscription aren't in it.")
                 }
             }
             .listRowBackground(PlowRColor.surface)

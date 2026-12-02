@@ -50,7 +50,7 @@ struct ClientVisitSummaryView: View {
     // MARK: - Sections
 
     private var visitSection: some View {
-        Section(title: "Service History") {
+        Section(title: "Jobs") {
             LabeledContent("Total Visits", value: "\(client.totalVisits) visit\(client.totalVisits == 1 ? "" : "s")")
             if let last = client.lastServiceDate {
                 LabeledContent("Last Service") {

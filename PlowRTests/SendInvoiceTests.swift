@@ -126,9 +126,9 @@ struct SendInvoiceTests {
         proposal.taxRate = 8.875
         proposal.validUntil = day(2027, 1, 15)
         let made = message(proposal, payLink: try #require(URL(string: "https://venmo.com/u/x")))
-        #expect(made.subject == "Proposal from Green Acres")
+        #expect(made.subject == "Quote from Green Acres")
         #expect(made.body == """
-            Hi Dana, here's your proposal for $130.65, valid until Jan 15, 2027.
+            Hi Dana, here's your quote for $130.65, valid until Jan 15, 2027.
 
             Thank you, Green Acres
             """)
@@ -142,7 +142,7 @@ struct SendInvoiceTests {
         #expect(made.subject == "Invoice INV-0042")
         #expect(made.body == "Hi Dana, here's invoice INV-0042 for $120.00.\n\nThank you!")
         let proposal = document(invoice: false)
-        #expect(message(proposal).body.hasPrefix("Hi Dana, here's your proposal for $120.00.\n"))
+        #expect(message(proposal).body.hasPrefix("Hi Dana, here's your quote for $120.00.\n"))
     }
 
     @Test func theGreetingUsesTheFirstName() {

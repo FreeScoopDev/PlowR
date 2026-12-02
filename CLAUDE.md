@@ -359,6 +359,9 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   schedule, clients, documents, contracts except their snow trigger,
   settings except the service catalog, Live Activity, intents, widgets, tab
   bar), and fails if a path it lists is gone.
+  The same step also fails a retired word in a string on a shared screen:
+  say client, quote and job, never customer, proposal, Service History,
+  Work Log or All Work (comments, type names and stored values are fine).
   Run it locally with `bash -e`, as GitHub runs it (zsh doesn't split its
   path list, and without `-e` a grep that finds nothing hides a failure).
   Snow-only features go in their own files.

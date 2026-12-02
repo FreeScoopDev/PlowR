@@ -441,7 +441,7 @@ struct DeleteDataCopyTests {
     }
 
     @Test(arguments: [
-        "clients, proposals, invoices, payments, contracts, schedule, Service History, expenses and mileage",
+        "clients, quotes, invoices, payments, contracts, schedule, jobs, expenses and mileage",
         "can't be loaded back into PlowR",
         "Routes, photos and settings aren't in them",
         "share photos from each client's Photos page",

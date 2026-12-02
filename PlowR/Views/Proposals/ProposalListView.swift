@@ -36,7 +36,7 @@ struct ProposalListView: View {
 
     enum FilterStatus: String, CaseIterable {
         case all = "All"
-        case proposals = "Proposals"
+        case proposals = "Quotes"
         case invoices = "Invoices"
         case overdue = "Overdue"
         case draft = "Draft"
@@ -46,11 +46,11 @@ struct ProposalListView: View {
             switch self {
             case .all:
                 DocumentsEmptyState(title: "No Documents Yet",
-                                    message: "Proposals and invoices you make show here, each a PDF you can share with the client.",
+                                    message: "Quotes and invoices you make show here, each a PDF you can share with the client.",
                                     startsInvoice: false)
             case .proposals:
-                DocumentsEmptyState(title: "No Proposals Yet",
-                                    message: "Create a proposal for a client to send a priced quote as a PDF.",
+                DocumentsEmptyState(title: "No Quotes Yet",
+                                    message: "Create a quote to send a client your price as a PDF.",
                                     startsInvoice: false)
             case .invoices:
                 DocumentsEmptyState(title: "No Invoices Yet",
@@ -231,7 +231,7 @@ struct ProposalListView: View {
                     Button {
                         startDocument(isInvoice: false)
                     } label: {
-                        Label("New Proposal", systemImage: "doc.text")
+                        Label("New Quote", systemImage: "doc.text")
                     }
                     Button {
                         startDocument(isInvoice: true)
@@ -276,7 +276,7 @@ struct ProposalListView: View {
             }
         }
         .confirmationDialog(
-            "Delete this proposal?",
+            "Delete this quote?",
             isPresented: Binding(get: { proposalToDelete != nil }, set: { if !$0 { proposalToDelete = nil } }),
             titleVisibility: .visible
         ) {
@@ -332,7 +332,7 @@ struct ProposalListView: View {
             Text(state.message)
         } actions: {
             if let isInvoice = state.startsInvoice {
-                Button(isInvoice ? "New Invoice" : "New Proposal") {
+                Button(isInvoice ? "New Invoice" : "New Quote") {
                     startDocument(isInvoice: isInvoice)
                 }
                 .plowRProminent()
@@ -490,7 +490,7 @@ struct ClientPickerForProposalView: View {
     /// What New Client's form opens on.
     var newClientKind: NewClientDraft.Kind = .newLead
     /// What the empty list says, for what the client is being picked for.
-    var emptyMessage = "Add a client to create a proposal or invoice."
+    var emptyMessage = "Add a client to create a quote or invoice."
     let onSelect: (Client) -> Void
     @Environment(AuthManager.self) private var authManager
     @Environment(\.dismiss) private var dismiss

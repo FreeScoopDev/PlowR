@@ -74,11 +74,11 @@ struct GlobalSearchView: View {
                 .listRowBackground(PlowRColor.surface)
             }
             if !results.records.isEmpty {
-                Section(title: "Work") {
+                Section(title: "Jobs") {
                     ForEach(AppSearch.shown(results.records).filter { !$0.isGoneHere }) { recordLink($0) }
                     if AppSearch.hasMore(results.records) {
                         showAll(results.records.count) {
-                            SearchShowAllList(title: "Work", items: results.records) { recordLink($0) }
+                            SearchShowAllList(title: "Jobs", items: results.records) { recordLink($0) }
                         }
                     }
                 }
@@ -96,7 +96,7 @@ struct GlobalSearchView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, isPresented: $isSearching,
                     placement: .navigationBarDrawer(displayMode: .always),
-                    prompt: "Search Clients, Documents, Routes, Work")
+                    prompt: "Search Clients, Documents, Routes, Jobs")
         .searchFocused($isFieldFocused)
         .scrollDismissesKeyboard(.immediately)
         .task {
@@ -244,7 +244,7 @@ private struct SearchDocumentRow: View {
 
     /// The number alone, as the Documents rows show it; else its kind.
     private var title: String {
-        guard document.isInvoice else { return "Proposal" }
+        guard document.isInvoice else { return "Quote" }
         return document.invoiceNumber.isEmpty ? "Invoice" : document.invoiceNumber
     }
 
@@ -264,7 +264,7 @@ private struct SearchDocumentRow: View {
                 Text(Money.text(document.total))
                     .font(.subheadline.weight(.bold))
                     .wholeValue()
-                StatusChip(status.rawValue, systemImage: status.systemImage, status: status.chipStatus)
+                StatusChip(status)
             }
         }
         .padding(.vertical, 2)

@@ -83,6 +83,6 @@ enum PropertyEditing {
         if stops > 0 { parts.append(stops == 1 ? "1 route stop" : "\(stops) route stops") }
         if visits > 0 { parts.append(visits == 1 ? "1 visit not done yet" : "\(visits) visits not done yet") }
         let taken = parts.isEmpty ? "" : "This also removes \(parts.joined(separator: " and ")). "
-        return taken + "Work already done there stays in the client's Service History."
+        return taken + "Jobs already done there stay on the client's page."
     }
 }

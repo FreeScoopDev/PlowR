@@ -34,14 +34,14 @@ struct PipelineView: View {
         List {
             if entries.isEmpty {
                 ContentUnavailableView("No Leads", systemImage: "person.crop.circle.badge.plus",
-                                       description: Text("Clients with no work booked or done yet show here: new leads, and those you've sent a proposal."))
+                                       description: Text("Clients with no work booked or done yet show here: new leads, and those you've sent a quote."))
                 .listRowBackground(Color.clear)   // the empty state sits on the page
             }
             section("Follow Up", followUp,
-                    footer: "Sent a proposal \(Pipeline.followUpDays) or more days ago with no reply yet.")
-            section("Leads", entries.filter { $0.stage == .lead }, footer: "No proposal or work yet.")
+                    footer: "Sent a quote \(Pipeline.followUpDays) or more days ago with no reply yet.")
+            section("Leads", entries.filter { $0.stage == .lead }, footer: "No quote or work yet.")
             section("Quoted", entries.filter { $0.stage == .quoted && !$0.needsFollowUp },
-                    footer: "Sent a proposal. Booking them (a visit or a route stop), a job or an invoice makes them a customer.")
+                    footer: "Sent a quote. Booking them (a visit or a route stop), a job or an invoice makes them a client.")
             section("Lost", entries.filter { $0.stage == .lost }, footer: "Swipe to reopen one.")
         }
         .plowRGrouped()
@@ -115,7 +115,7 @@ struct PipelineView: View {
             } else if entry.client.lastMessageSentAt != nil {
                 "Replied"
             } else {
-                "Proposal not sent yet"
+                "Quote not sent yet"
             }
         default:
             "Added \(entry.client.createdAt.formatted(.dateTime.month(.abbreviated).day()))"

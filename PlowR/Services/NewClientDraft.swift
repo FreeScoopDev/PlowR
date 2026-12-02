@@ -14,6 +14,14 @@ nonisolated struct NewClientDraft: Equatable {
         case existingCustomer = "Existing Customer"
         case newLead = "New Lead"
         var id: String { rawValue }
+        /// The choice on New Client. The raw value is the list's id and
+        /// stays as it was; the word on screen is Client.
+        var title: String {
+            switch self {
+            case .existingCustomer: "Existing Client"
+            case .newLead: "New Lead"
+            }
+        }
     }
 
     var kind: Kind = .existingCustomer

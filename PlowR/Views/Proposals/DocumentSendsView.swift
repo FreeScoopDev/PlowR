@@ -34,7 +34,7 @@ struct DocumentSendsView: View {
                 .listRowBackground(PlowRColor.surface)
             }
             .plowRGrouped()
-            .navigationTitle(document.isInvoice ? "Sent \(document.invoiceNumber)" : "Sent Proposal")
+            .navigationTitle(document.isInvoice ? "Sent \(document.invoiceNumber)" : "Sent Quote")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

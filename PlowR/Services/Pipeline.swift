@@ -32,7 +32,7 @@ enum Pipeline {
             switch self {
             case .lead: "Lead"
             case .quoted: "Quoted"
-            case .customer: "Customer"
+            case .customer: "Client"
             case .lost: "Lost"
             }
         }

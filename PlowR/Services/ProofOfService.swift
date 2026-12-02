@@ -182,7 +182,7 @@ enum ProofOfService {
         case .route: "Tracked on a route"
         case .visit: "Completed from the Schedule"
         case .manual: "Logged by hand"
-        case .beforeLog: "Completed from the Schedule (before the Service History)"
+        case .beforeLog: "Completed from the Schedule (before PlowR kept jobs)"
         }
     }
 

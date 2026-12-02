@@ -125,9 +125,9 @@ struct VisitActions: Equatable {
         guard facts.hasRecord else { return facts.clientIsComped ? compedReason(facts.clientName) : nil }
         if !facts.recordHasLines { return "No services recorded yet, so there's nothing to bill." }
         switch facts.recordBilling {
-        case .noCharge: return facts.clientIsComped ? compedReason(facts.clientName) : "This work is marked no charge."
-        case .covered: return "A contract covers this work, so it isn't billed by the visit."
-        case .notTracked: return "This work is from before the Service Log, so its billing isn't tracked."
+        case .noCharge: return facts.clientIsComped ? compedReason(facts.clientName) : "This job is marked no charge."
+        case .covered: return "A contract covers this job, so it isn't billed by the visit."
+        case .notTracked: return "This job is from before PlowR kept jobs, so its billing isn't tracked."
         case .invoiced, .notBilled, nil: return nil
         }
     }

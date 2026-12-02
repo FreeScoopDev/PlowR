@@ -122,7 +122,7 @@ struct ImportClientsView: View {
             hint("Excel", "File > Save As, then CSV UTF-8.")
             hint("Google Sheets", "File > Download > Comma-separated values.")
             hint("Google Contacts", "Select contacts, then Export > Google CSV.")
-            hint("Another app", "Look for Export Clients or Export Customers in its settings.")
+            hint("Another app", "Look for an export of clients or contacts in its settings.")
         }
         .listRowBackground(PlowRColor.surface)
         if !recent.isEmpty {
@@ -226,7 +226,7 @@ struct ImportClientsView: View {
 
         Section {
             Picker("These Clients Are", selection: $kind) {
-                Text("Current Customers").tag(ClientImport.Kind.customers)
+                Text("Current Clients").tag(ClientImport.Kind.customers)
                 Text("Leads").tag(ClientImport.Kind.leads)
             }
             .pickerStyle(.segmented)
@@ -235,7 +235,7 @@ struct ImportClientsView: View {
                 .foregroundStyle(PlowRColor.inkSecondary)
         } footer: {
             SectionNote(Text(kind == .customers
-                 ? "Clients you work for now. They're counted as customers, not listed in the Pipeline."
+                 ? "Clients you work for now, not listed in the Pipeline."
                  : "People you hope to work for. They're listed in the Pipeline as leads."))
         }
         .listRowBackground(PlowRColor.surface)
