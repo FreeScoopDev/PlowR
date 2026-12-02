@@ -1,0 +1,2 @@
+### Internal
+- Website (getplowr.app): the public pages show Safari's Smart App Banner, so a visitor on iPhone or iPad gets a one-tap route to the App Store page, and the home page header has a Download link. A wrong address now lands on a "page not found" page that links back to Home, the help guide and Support instead of GitHub's default. The sitemap's dates match when each page last changed. The help page's banner tag comes from `scripts/help_guide.py`, so the page still matches its generator.
