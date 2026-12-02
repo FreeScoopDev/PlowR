@@ -78,7 +78,7 @@ final class BackupHarness {
                  save: (ModelContext) throws -> Void = { try $0.save() },
                  checkCancelled: () throws -> Void = {}) throws -> BackupRestore.Outcome {
         try BackupRestore.restore(opened, container: container, operatorID: operatorID, startFresh: startFresh,
-                                  ledger: ledger, now: now, save: save, checkCancelled: checkCancelled,
+                                  defaults: defaults, ledger: ledger, now: now, save: save, checkCancelled: checkCancelled,
                                   progress: { _ in })
     }
 
@@ -1814,13 +1814,17 @@ struct BackupRoundTwoTests {
     }
 }
 
-/// Start Fresh or Keep Both (Joe, 2026-12-02): an app that went through
-/// setup here but has no real records, restored from Settings.
+/// Start Fresh or Keep Both (Joe, 2026-12-02; critic round 4): an app that
+/// went through setup here but has no real records, restored from Settings.
+/// Start Fresh replaces only what setup made on this install (recorded by
+/// FirstRun.save), and only what the backup's records will take the place of.
 @MainActor
 struct BackupStartFreshTests {
     let source: BackupHarness
     let target: BackupHarness
     let file: URL
+    /// The standard services setup added here.
+    let setupServices: [String]
 
     init() throws {
         source = try BackupHarness()
@@ -1829,7 +1833,7 @@ struct BackupStartFreshTests {
         profile.phone = "555-0101"
         profile.defaultTaxRate = 6
         source.context.insert(profile)
-        for name in ["Mowing", "Plowing"] {
+        for name in ["Mowing (backup)", "Plowing (backup)"] {
             source.context.insert(ServiceItem(name: name, category: "lawn", unitType: "flat", pricePerUnit: 40,
                                               operatorID: "op"))
         }
@@ -1837,64 +1841,74 @@ struct BackupStartFreshTests {
         try source.context.save()
         file = try source.backUp().url
 
-        // What setup made here, and another business's service.
+        // Setup on this phone (recorded), a payment method added by hand,
+        // and another business's records.
         target = try BackupHarness()
-        let setup = BusinessProfile(operatorID: "op")
-        setup.companyName = "Setup Co"
-        setup.defaultTaxRate = 8
-        target.context.insert(setup)
-        for name in ["Mowing", "Edging"] {
-            target.context.insert(ServiceItem(name: name, category: "lawn", unitType: "flat", pricePerUnit: 30,
-                                              operatorID: "op"))
-        }
+        var answers = FirstRun.Answers()
+        answers.companyName = "Setup Co"
+        answers.taxRate = "8"
+        answers.categories = [ServiceCatalog.standardCategories[0].key]
+        FirstRun.save(answers, operatorID: "op", in: target.context, defaults: target.defaults)
         target.context.insert(PaymentMethod(operatorID: "op", label: "Zelle", value: "me", methodType: "zelle"))
         target.context.insert(ServiceItem(name: "Theirs", category: "lawn", unitType: "flat", pricePerUnit: 1,
                                           operatorID: "someone-else"))
+        target.context.insert(PaymentMethod(operatorID: "someone-else", label: "Theirs", value: "x", methodType: "cash"))
         try target.context.save()
+        setupServices = try target.all(ServiceItem.self).filter { $0.operatorID == "op" }.map(\.name).sorted()
     }
 
-    private func services(_ operatorID: String = "op") throws -> [String] {
-        try target.all(ServiceItem.self).filter { $0.operatorID == operatorID }.map(\.name).sorted()
+    private func services(_ operatorID: String = "op", in h: BackupHarness? = nil) throws -> [String] {
+        try (h ?? target).all(ServiceItem.self).filter { $0.operatorID == operatorID }.map(\.name).sorted()
     }
 
-    private func profiles() throws -> [BusinessProfile] {
-        try target.all(BusinessProfile.self).filter { $0.operatorID == "op" }
+    private func methods(in h: BackupHarness? = nil) throws -> [String] {
+        try (h ?? target).all(PaymentMethod.self).map(\.label).sorted()
     }
 
-    @Test func whichChoicesAreOffered() {
-        #expect(BackupRestore.choice(isEmpty: true, hasOwnCatalog: true, fromSetup: false) == .startFreshOrKeepBoth)
-        #expect(BackupRestore.choice(isEmpty: true, hasOwnCatalog: false, fromSetup: false) == .restore)
-        #expect(BackupRestore.choice(isEmpty: true, hasOwnCatalog: true, fromSetup: true) == .restore)
-        #expect(BackupRestore.choice(isEmpty: false, hasOwnCatalog: true, fromSetup: false) == .addWhatsMissing)
-        #expect(BackupRestore.choice(isEmpty: false, hasOwnCatalog: false, fromSetup: true) == .addWhatsMissing)
-        #expect(BackupRestore.hasOwnCatalog(target.context, operatorID: "op"))
-        #expect(!BackupRestore.hasOwnCatalog(target.context, operatorID: "nobody"))
+    private func profiles(in h: BackupHarness? = nil) throws -> [BusinessProfile] {
+        try (h ?? target).all(BusinessProfile.self).filter { $0.operatorID == "op" }
     }
 
-    /// Start Fresh: exactly the backup's services, payment methods and one
-    /// profile with the backup's values; another business's are untouched.
+    private func plan(in h: BackupHarness? = nil) throws -> BackupRestore.FreshPlan {
+        let h = h ?? target
+        return try BackupRestore.freshPlan(try h.open(file), in: h.context, operatorID: "op", defaults: h.defaults)
+    }
+
+    @Test func whichChoicesAreOffered() throws {
+        #expect(BackupRestore.choice(isEmpty: true, canStartFresh: true, fromSetup: false) == .startFreshOrKeepBoth)
+        #expect(BackupRestore.choice(isEmpty: true, canStartFresh: false, fromSetup: false) == .restore)
+        #expect(BackupRestore.choice(isEmpty: true, canStartFresh: true, fromSetup: true) == .restore)
+        #expect(BackupRestore.choice(isEmpty: false, canStartFresh: true, fromSetup: false) == .addWhatsMissing)
+        #expect(BackupRestore.choice(isEmpty: false, canStartFresh: false, fromSetup: true) == .addWhatsMissing)
+        #expect(!setupServices.isEmpty)
+        let plan = try plan()
+        #expect(plan.services.map(\.name).sorted() == setupServices)
+        #expect(plan.profile?.companyName == "Setup Co")
+    }
+
+    /// Start Fresh: exactly the backup's services and one profile with the
+    /// backup's values; payment methods (this business's and another's) and
+    /// another business's services stay; setup's record is cleared.
     @Test func startFreshEndsWithExactlyTheBackups() throws {
         let outcome = try target.restore(file, startFresh: true)
-        #expect(try services() == ["Mowing", "Plowing"])
-        #expect(Set(try target.all(ServiceItem.self).filter { $0.operatorID == "op" }.map(\.id))
-                == Set(try source.all(ServiceItem.self).map(\.id)))
-        #expect(try target.all(PaymentMethod.self).map(\.label) == ["Venmo"])
+        #expect(try services() == ["Mowing (backup)", "Plowing (backup)"])
+        #expect(try methods() == ["Theirs", "Venmo", "Zelle"])
         let profile = try profiles()
         #expect(profile.count == 1)
         #expect(profile.first?.companyName == "Backup Co")
         #expect(profile.first?.defaultTaxRate == 6)
         #expect(profile.first?.phone == "555-0101")
         #expect(try services("someone-else") == ["Theirs"])
-        #expect(outcome.servicesReplaced == 2)
-        #expect(outcome.paymentMethodsReplaced == 1)
+        #expect(outcome.servicesReplaced == setupServices.count)
         #expect(outcome.profileReplaced)
         #expect(outcome.servicesSameName == 0)
-        #expect(RestoreBackupView.resultNote(outcome)
-                .contains("2 services, 1 payment method and the business details from setup were replaced"))
+        #expect(FirstRun.SetupMade.read(operatorID: "op", defaults: target.defaults).isEmpty)
+        #expect(RestoreBackupView.resultNote(outcome).contains(
+            "\(setupServices.count) services set up on this phone and the business details setup made were replaced by the backup's."))
     }
 
-    /// A failed save keeps setup's services, payment methods and profile
-    /// (the deletes were in that save), even if the context is saved later.
+    /// A failed save keeps setup's services and profile (the deletes were
+    /// in that save), even if the context is saved later.
     @Test func aFailedSaveKeepsSetupsRecords() throws {
         struct Full: Error {}
         var failed: ModelContext?
@@ -1905,47 +1919,121 @@ struct BackupStartFreshTests {
             })
         }
         try failed?.save()
-        #expect(try services() == ["Edging", "Mowing"])
-        #expect(try target.all(PaymentMethod.self).map(\.label) == ["Zelle"])
+        #expect(try services() == setupServices)
         #expect(try profiles().map(\.companyName) == ["Setup Co"])
+        #expect(!FirstRun.SetupMade.read(operatorID: "op", defaults: target.defaults).isEmpty)
     }
 
-    /// Records arrived since the choice: nothing deleted, nothing restored.
+    /// Records arrived before the restore started: nothing changes.
     @Test func startFreshOnAnAppNoLongerEmptyChangesNothing() throws {
         target.context.insert(Client(name: "From iCloud", phone: "", address: "", operatorID: "op"))
         try target.context.save()
         #expect(throws: Backup.Problem.noLongerEmpty) { try target.restore(file, startFresh: true) }
-        #expect(try services() == ["Edging", "Mowing"])
-        #expect(try target.all(PaymentMethod.self).map(\.label) == ["Zelle"])
+        #expect(try services() == setupServices)
         #expect(try profiles().map(\.companyName) == ["Setup Co"])
         #expect(BackupMarkers.all(in: target.markers).isEmpty)
+    }
+
+    /// Records arrive after the restore started, before the deletes: the
+    /// check right before deleting catches them, and nothing changes.
+    @Test func recordsArrivingMidRestoreStopStartFresh() throws {
+        var arrived = false
+        #expect(throws: Backup.Problem.noLongerEmpty) {
+            try target.restore(file, startFresh: true, checkCancelled: {
+                guard !arrived else { return }
+                arrived = true
+                let other = ModelContext(target.container)
+                other.insert(Client(name: "From iCloud", phone: "", address: "", operatorID: "op"))
+                try other.save()
+            })
+        }
+        #expect(arrived)
+        #expect(try services() == setupServices)
+        #expect(try profiles().map(\.companyName) == ["Setup Co"])
+        #expect(try target.all(PaymentMethod.self).filter { $0.label == "Venmo" }.isEmpty)
+    }
+
+    /// A setup service with the same id as one of the backup's is replaced
+    /// by the backup's, not lost and not skipped.
+    @Test func aSetupServiceSharingTheBackupsIdIsRestored() throws {
+        let setup = try #require(try target.all(ServiceItem.self).first { $0.operatorID == "op" })
+        let shared = try BackupHarness()
+        let service = ServiceItem(name: "Backup's own", category: "lawn", unitType: "flat", pricePerUnit: 99,
+                                  operatorID: "op")
+        service.id = setup.id
+        shared.context.insert(service)
+        try shared.context.save()
+        let outcome = try target.restore(try shared.backUp().url, startFresh: true)
+        let same = try target.all(ServiceItem.self).filter { $0.id == setup.id }
+        #expect(same.map(\.name) == ["Backup's own"])
+        #expect(outcome.restored["ServiceItem"] == 1)
+        #expect(try services() == ["Backup's own"])
+    }
+
+    /// A profile, services and payment methods that are ordinary records
+    /// (not recorded as setup's, as for a business set up before this
+    /// version, or one that arrived from iCloud): no Start Fresh, and a
+    /// restore asked for it anyway deletes nothing.
+    @Test func ordinaryRecordsAreNeverStartedFresh() throws {
+        let plain = try BackupHarness()
+        let profile = BusinessProfile(operatorID: "op")
+        profile.companyName = "Real Co"
+        plain.context.insert(profile)
+        plain.context.insert(ServiceItem(name: "Real service", category: "lawn", unitType: "flat", pricePerUnit: 1,
+                                         operatorID: "op"))
+        plain.context.insert(PaymentMethod(operatorID: "op", label: "Real", value: "x", methodType: "cash"))
+        try plain.context.save()
+        #expect(try plan(in: plain).isEmpty)
+        #expect(throws: Backup.Problem.nothingToStartFresh) { try plain.restore(file, startFresh: true) }
+        #expect(try services(in: plain) == ["Real service"])
+        #expect(try methods(in: plain) == ["Real"])
+        #expect(try profiles(in: plain).map(\.companyName) == ["Real Co"])
+    }
+
+    /// The backup's ids are on the device under another sign-in: its
+    /// services and profile would be skipped, so Start Fresh isn't offered,
+    /// and asked anyway it deletes nothing: the business keeps one profile
+    /// and its services.
+    @Test func backupIdsUnderAnotherSignInStopStartFresh() throws {
+        for service in try source.all(ServiceItem.self) {
+            let copy = ServiceItem(name: service.name, category: "lawn", unitType: "flat", pricePerUnit: 1,
+                                   operatorID: "someone-else")
+            copy.id = service.id
+            target.context.insert(copy)
+        }
+        let theirs = BusinessProfile(operatorID: "someone-else")
+        theirs.id = try #require(try source.all(BusinessProfile.self).first?.id)
+        target.context.insert(theirs)
+        try target.context.save()
+        #expect(try plan().isEmpty)
+        #expect(throws: Backup.Problem.nothingToStartFresh) { try target.restore(file, startFresh: true) }
+        #expect(try profiles().map(\.companyName) == ["Setup Co"])
+        #expect(try services() == setupServices)
     }
 
     /// Keep Both: as before; setup's stay beside the backup's.
     @Test func keepBothKeepsBoth() throws {
         let outcome = try target.restore(file)
-        #expect(try services() == ["Edging", "Mowing", "Mowing", "Plowing"])
-        #expect(try target.all(PaymentMethod.self).map(\.label).sorted() == ["Venmo", "Zelle"])
+        #expect(try services() == (setupServices + ["Mowing (backup)", "Plowing (backup)"]).sorted())
+        #expect(try methods() == ["Theirs", "Venmo", "Zelle"])
         #expect(try profiles().map(\.companyName) == ["Setup Co"])
-        #expect(outcome.servicesSameName == 1)
         #expect(outcome.servicesReplaced == 0)
         #expect(RestoreBackupView.replacedLine(outcome) == nil)
+        #expect(!FirstRun.SetupMade.read(operatorID: "op", defaults: target.defaults).isEmpty)
     }
 
-    /// Another business's services and payment methods are never deleted,
-    /// and a backup with no profile leaves setup's.
-    @Test func anotherBusinesssRecordsAreNeverDeleted() throws {
-        target.context.insert(PaymentMethod(operatorID: "someone-else", label: "Theirs", value: "x", methodType: "cash"))
-        try target.context.save()
-        let bare = try BackupHarness()
-        bare.context.insert(ServiceItem(name: "Salting", category: "snow", unitType: "flat", pricePerUnit: 5,
-                                        operatorID: "op"))
-        try bare.context.save()
-        let outcome = try target.restore(try bare.backUp().url, startFresh: true)
-        #expect(try services() == ["Salting"])
-        #expect(try services("someone-else") == ["Theirs"])
-        #expect(try target.all(PaymentMethod.self).map(\.label) == ["Theirs"])
-        #expect(try profiles().map(\.companyName) == ["Setup Co"])
-        #expect(!outcome.profileReplaced)
+    /// Setup records only what it made: not a profile it found.
+    @Test func setupRecordsOnlyWhatItMade() throws {
+        let h = try BackupHarness()
+        h.context.insert(BusinessProfile(operatorID: "op"))
+        try h.context.save()
+        var answers = FirstRun.Answers()
+        answers.companyName = "Found"
+        answers.categories = [ServiceCatalog.standardCategories[0].key]
+        FirstRun.save(answers, operatorID: "op", in: h.context, defaults: h.defaults)
+        let made = FirstRun.SetupMade.read(operatorID: "op", defaults: h.defaults)
+        #expect(made.profile == nil)
+        #expect(made.services == Set(try h.all(ServiceItem.self).map(\.id)))
+        #expect(!made.services.isEmpty)
     }
 }

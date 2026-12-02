@@ -39,6 +39,8 @@ struct RestoreBackupView: View {
     @State private var appIsEmpty = true
     /// What Restore offers (BackupRestore.choice).
     @State private var choice = BackupRestore.Choice.restore
+    /// Start Fresh would also put the backup's profile in place of the one setup made.
+    @State private var freshReplacesProfile = false
     @State private var confirmingAdd = false
     @State private var confirmingRestore = false
     /// Another device's restore of this business, under a day old
@@ -86,7 +88,7 @@ struct RestoreBackupView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             if choice == .startFreshOrKeepBoth {
-                Text("Start Fresh removes the services and payment methods set up on this phone and puts the backup's business details in place of these. Keep Both keeps them, and some services may show twice. \(BackupRestoreGate.oneDeviceLine)")
+                Text("Start Fresh removes the services set up on this phone\(freshReplacesProfile ? " and uses the backup's business details" : ""). Keep Both keeps them, and some services may show twice. \(BackupRestoreGate.oneDeviceLine)")
             } else {
                 Text("Everything in the backup is added to this business. \(BackupRestoreGate.oneDeviceLine)")
             }
@@ -252,13 +254,13 @@ struct RestoreBackupView: View {
     /// Start Fresh's: what of setup's gave way to the backup's.
     static func replacedLine(_ outcome: BackupRestore.Outcome) -> String? {
         func count(_ n: Int, _ one: String, _ many: String) -> String? { n > 0 ? "\(n) \(n == 1 ? one : many)" : nil }
-        var parts = [count(outcome.servicesReplaced, "service", "services"),
-                     count(outcome.paymentMethodsReplaced, "payment method", "payment methods")].compactMap { $0 }
-        if outcome.profileReplaced { parts.append("the business details") }
+        let services = count(outcome.servicesReplaced, "service", "services").map { "\($0) set up on this phone" }
+        let profile = outcome.profileReplaced ? "the business details setup made" : nil
+        let parts = [services, profile].compactMap { $0 }
         guard !parts.isEmpty else { return nil }
-        let list = parts.count == 1 ? parts[0]
-            : parts.dropLast().joined(separator: ", ") + " and " + (parts.last ?? "")
-        return "\(list) from setup \(parts.count == 1 && !outcome.profileReplaced && (outcome.servicesReplaced + outcome.paymentMethodsReplaced) == 1 ? "was" : "were") replaced by the backup's."
+        let single = parts.count == 1 && outcome.servicesReplaced == 1
+        let list = parts.joined(separator: " and ")
+        return list.prefix(1).uppercased() + list.dropFirst() + " \(single ? "was" : "were") replaced by the backup's."
     }
 
     /// A model's count, by its name, in the backup's order; none for zero.
@@ -296,10 +298,11 @@ struct RestoreBackupView: View {
             do {
                 let result = try await BackupRestore.open(url)
                 appIsEmpty = BackupRestore.isEmpty(modelContext, operatorID: authManager.userID)
-                choice = BackupRestore.choice(
-                    isEmpty: appIsEmpty,
-                    hasOwnCatalog: BackupRestore.hasOwnCatalog(modelContext, operatorID: authManager.userID),
-                    fromSetup: setup != nil)
+                // Decided now, so the dialog says what Start Fresh would do.
+                let plan = (try? BackupRestore.freshPlan(result, in: modelContext, operatorID: authManager.userID,
+                                                         defaults: .standard)) ?? BackupRestore.FreshPlan()
+                freshReplacesProfile = plan.profile != nil
+                choice = BackupRestore.choice(isEmpty: appIsEmpty, canStartFresh: !plan.isEmpty, fromSetup: setup != nil)
                 readMarkers()
                 opened = result
             } catch {

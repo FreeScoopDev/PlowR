@@ -40,7 +40,7 @@ struct AccountEraserTests {
                            CalendarSync.enabledKey, CalendarSync.seenKey, CalendarSync.removalOwedKey,
                            EventKitVisitCalendarStore.calendarIDKey, SiteEvents.placedKey,
                            SiteEvents.accessKey, SiteDepartures.key, MapLinks.rememberedAppKey,
-                           RecentProblems.key, Subscription.lastCheckedKey] + SyncHealth.keys
+                           RecentProblems.key, Subscription.lastCheckedKey, FirstRun.SetupMade.key("op")] + SyncHealth.keys
 
         let container: ModelContainer
         let context: ModelContext

@@ -71,7 +71,7 @@ enum FirstRun {
     static func leave(_ exit: Exit, operatorID: String, in context: ModelContext, defaults: UserDefaults = .standard) {
         switch exit {
         case .finished(let answers):
-            save(answers, operatorID: operatorID, in: context)
+            save(answers, operatorID: operatorID, in: context, defaults: defaults)
             defaults.set(true, forKey: completedKey(operatorID))
         case .restoredFromBackup:
             finishByRestore(operatorID: operatorID, defaults: defaults)
@@ -86,6 +86,36 @@ enum FirstRun {
     static func finishByRestore(operatorID: String, defaults: UserDefaults = .standard) {
         defaults.set(true, forKey: completedKey(operatorID))
         hideChecklist(operatorID: operatorID, defaults: defaults)
+    }
+
+    /// What setup made on this install, by id: its standard services, and
+    /// the profile if setup made it (not one it found). Device-only, in
+    /// standard preferences (Delete Account & Data's wipe clears it).
+    /// Businesses set up before it was kept have none, and get no Start Fresh.
+    nonisolated struct SetupMade: Equatable, Sendable {
+        var services: Set<UUID> = []
+        var profile: UUID?
+
+        var isEmpty: Bool { services.isEmpty && profile == nil }
+
+        static func key(_ operatorID: String) -> String { "setupMade.\(operatorID)" }
+
+        static func read(operatorID: String, defaults: UserDefaults) -> SetupMade {
+            let stored = defaults.dictionary(forKey: key(operatorID)) ?? [:]
+            return SetupMade(services: Set(((stored["services"] as? [String]) ?? []).compactMap { UUID(uuidString: $0) }),
+                             profile: (stored["profile"] as? String).flatMap { UUID(uuidString: $0) })
+        }
+
+        func write(operatorID: String, defaults: UserDefaults) {
+            guard !isEmpty else { return defaults.removeObject(forKey: Self.key(operatorID)) }
+            var stored: [String: Any] = ["services": services.map(\.uuidString).sorted()]
+            if let profile { stored["profile"] = profile.uuidString }
+            defaults.set(stored, forKey: Self.key(operatorID))
+        }
+
+        static func clear(operatorID: String, defaults: UserDefaults) {
+            defaults.removeObject(forKey: key(operatorID))
+        }
     }
 
     /// Per business, in standard preferences (Delete Account & Data clears them).
@@ -124,9 +154,13 @@ enum FirstRun {
     }
 
     /// Saves the answers: the business profile (made if there's none),
-    /// the chosen standard services, the default tax rate.
+    /// the chosen standard services, the default tax rate. What it made on
+    /// this install (the services, the profile if it made it) is recorded
+    /// (`SetupMade`), so Start Fresh can replace exactly that.
     @MainActor
-    static func save(_ answers: Answers, operatorID: String, in context: ModelContext) {
+    static func save(_ answers: Answers, operatorID: String, in context: ModelContext,
+                     defaults: UserDefaults = .standard) {
+        var made = SetupMade.read(operatorID: operatorID, defaults: defaults)
         let profiles = (try? context.fetch(FetchDescriptor<BusinessProfile>())) ?? []
         let name = answers.companyName.trimmingCharacters(in: .whitespacesAndNewlines)
         let address = answers.address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -137,6 +171,7 @@ enum FirstRun {
             let profile = BusinessProfiles.current(profiles, operatorID: operatorID) ?? {
                 let new = BusinessProfile(operatorID: operatorID)
                 context.insert(new)
+                made.profile = new.id
                 return new
             }()
             // Only what's empty: a profile that arrived from iCloud while
@@ -149,9 +184,11 @@ enum FirstRun {
         let existing = (try? context.fetch(FetchDescriptor<ServiceItem>())) ?? []
         for category in ServiceCatalog.standardCategories where answers.categories.contains(category.key) {
             let current = (try? context.fetch(FetchDescriptor<ServiceItem>())) ?? existing
-            ServiceCatalog.addStandard(category, operatorID: operatorID, existing: current, to: context)
+            let added = ServiceCatalog.addStandard(category, operatorID: operatorID, existing: current, to: context)
+            made.services.formUnion(added.map(\.id))
         }
         try? context.save()
+        made.write(operatorID: operatorID, defaults: defaults)
     }
 
     /// The Get Started card's steps, each done or not.
