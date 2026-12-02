@@ -66,13 +66,12 @@ struct DashboardView: View {
     /// The Get Started card was hidden (FirstRun.checklistHiddenKey).
     @State private var checklistHidden = false
 
-    @State private var showingSettings = false
     @State private var gate: ProGate?
     @State private var showingAddClient = false
     @State private var showingContactScanner = false
     @State private var showingCreateRoute = false
     @State private var showingAddVisit = false
-    /// A tapped Today visit: its sheet (VisitSheet).
+    /// A tapped Today or Coming Up visit: its sheet (VisitSheet).
     @State private var visitToOpen: ScheduledVisit?
     /// Log Work or New Invoice was tapped: the client is picked first.
     @State private var pickingClientFor: ClientShortcut?
@@ -216,23 +215,13 @@ struct DashboardView: View {
             // you are: Barlow can't go in iOS 26's title (CLAUDE.md).
             .toolbar(removing: .title)
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { showingSettings = true } label: {
-                        Image(systemName: PlowRSymbol.settings.name)
-                    }
-                    .accessibilityLabel("Settings")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    // One search across clients, documents, routes and jobs.
-                    NavigationLink { GlobalSearchView() } label: {
-                        Image(systemName: PlowRSymbol.search.name)
-                    }
-                    .accessibilityLabel("Search")
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     HelpToolbarButton(screen: .home)
                 }
             }
+            // Search and Settings, as on every tab. Settings' Show Get
+            // Started clears the flag while Home sits under it.
+            .tabToolbar(onSettingsClosed: readChecklistHidden)
         }
         .onChange(of: access.plan, initial: true) { _, plan in ProStatusBanner.reopenOnSubscribe(plan) }
         .onChange(of: scenePhase) { _, phase in if phase == .active { now = .now } }
@@ -240,8 +229,6 @@ struct DashboardView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
             now = .now
         }
-        // Settings' Show Get Started clears the flag while Home sits under it.
-        .sheet(isPresented: $showingSettings, onDismiss: readChecklistHidden) { NavigationStack { SettingsView() } }
         .sheet(isPresented: $showingAddClient)  { AddClientView() }
         .proGateSheet($gate)
         .sheet(isPresented: $showingContactScanner) { ContactScannerView() }
@@ -272,7 +259,8 @@ struct DashboardView: View {
         // No tips while Get Started has steps left: it's the one thing to do.
         .onChange(of: showsGetStarted, initial: true) { _, shows in PlowRTips.update { PlowRTips.gettingStarted = shows } }
         // Settings' Show Get Started clears the flag while this page waits
-        // in its tab.
+        // in its tab, Settings opened from another tab included: read again
+        // each time Home's tab is shown.
         .onAppear(perform: readChecklistHidden)
         .task {
             iCloud.watch()
@@ -622,6 +610,7 @@ struct DashboardView: View {
             visitRowContent(visit)
         }
         .buttonStyle(.plain)
+        .visitRowAccessibility(visit)
     }
 
     /// Where a row's text starts (row padding, icon column, gap), so a
@@ -860,14 +849,10 @@ struct DashboardView: View {
             PlowRCard {
                 ForEach(Array(upcomingVisits.enumerated()), id: \.element.id) { i, visit in
                     if i > 0 { Divider().overlay(PlowRColor.line).padding(.leading, rowTextInset) }
-                    let client = allClients.first { $0.id.uuidString == visit.clientID }
-                    let rowContent = upcomingVisitRow(visit)
-                    if let client {
-                        NavigationLink { ClientPageView(client: client) } label: { rowContent }
-                            .buttonStyle(.plain)
-                    } else {
-                        rowContent
-                    }
+                    // Opens the visit's sheet, which links to the client.
+                    Button { visitToOpen = visit } label: { upcomingVisitRow(visit) }
+                        .buttonStyle(.plain)
+                        .visitRowAccessibility(visit)
                 }
             }
         }

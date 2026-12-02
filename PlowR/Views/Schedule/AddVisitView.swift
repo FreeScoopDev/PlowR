@@ -280,7 +280,8 @@ struct AddVisitView: View {
         .onChange(of: selectedPlaceID) { fillFromPlace() }
         .proGateSheet($gate)
         .sheet(isPresented: $showingAddClientSheet) {
-            AddClientView()
+            // The client just added is the one the visit is for.
+            AddClientView { selectedClient = $0 }
         }
         .confirmationDialog(
             "Edit Recurring Visit",

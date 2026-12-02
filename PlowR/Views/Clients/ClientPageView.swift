@@ -520,10 +520,7 @@ private struct ClientPage: View {
     // MARK: - Upcoming
 
     private var upcomingVisits: [ScheduledVisit] {
-        let now = Date()
-        return clientVisits.filter {
-            $0.status == .scheduled && $0.scheduledDate >= now && !undoCenter.isPendingDeletion($0)
-        }
+        ClientPageRules.upcomingVisits(clientVisits, now: .now, undo: undoCenter)
     }
 
     private var upcomingSection: some View {
@@ -536,6 +533,7 @@ private struct ClientPage: View {
             } else {
                 ForEach(visits.prefix(3)) { visit in
                     Button { visitToOpen = visit } label: { UpcomingVisitRow(visit: visit) }
+                        .visitRowAccessibility(visit, status: visit.status.rawValue)
                 }
                 if visits.count > 3 {
                     NavigationLink {
@@ -758,7 +756,7 @@ private struct ClientPage: View {
     /// The photos the gallery shows: any a delete is holding for its Undo
     /// left out, as the gallery leaves them out.
     private var photoCount: Int {
-        clientPhotos.count(where: { !undoCenter.isPendingDeletion($0) })
+        ClientPageRules.shown(clientPhotos, undo: undoCenter).count
     }
 
     private var photosSection: some View {
@@ -999,6 +997,7 @@ private struct ClientUpcomingVisitsView: View {
             Section(title: "Upcoming Visits") {
                 ForEach(visits) { visit in
                     Button { visitToOpen = visit } label: { UpcomingVisitRow(visit: visit) }
+                        .visitRowAccessibility(visit, status: visit.status.rawValue)
                 }
             }
             .listRowBackground(PlowRColor.surface)

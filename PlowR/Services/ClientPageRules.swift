@@ -7,6 +7,21 @@ import SwiftData
 /// sheet has changes to lose.
 enum ClientPageRules {
 
+    // MARK: - Held for Undo
+
+    /// `items` without those a delete is holding back for its Undo
+    /// (UndoCenter): the page's photo count and the gallery, so the two
+    /// agree while the toast is up.
+    static func shown<T: PersistentModel>(_ items: [T], undo: UndoCenter) -> [T] {
+        items.filter { !undo.isPendingDeletion($0) }
+    }
+
+    /// Upcoming Visits and its See All: the client's visits still scheduled
+    /// from `now` on, in the order given, without any held for Undo.
+    static func upcomingVisits(_ visits: [ScheduledVisit], now: Date, undo: UndoCenter) -> [ScheduledVisit] {
+        shown(visits, undo: undo).filter { $0.status == .scheduled && $0.scheduledDate >= now }
+    }
+
     // MARK: - Invoice and Proposal tiles
 
     /// What a "new document" button does: open the builder, or first ask
