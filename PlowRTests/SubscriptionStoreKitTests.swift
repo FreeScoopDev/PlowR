@@ -44,6 +44,9 @@ struct SubscriptionStoreKitTests {
         #expect(trial.period.value == 1 && trial.period.unit == .month)
     }
 
+    // A subscriber's read reaches Apple's local test store, which stands in
+    // for the App Store: `appStoreAnswered` is true (Check PlowR). Never
+    // subscribed, the read doesn't ask it (Subscription's probe does, later).
     @Test func buyingRunningOutAndARefund() async throws {
         // Cleared in init, but the app's copy of the transactions can lag that too.
         let none = Subscription.Entitlements(active: false, everSubscribed: false, renewal: .none)
@@ -53,14 +56,14 @@ struct SubscriptionStoreKitTests {
         let bought = try await session.buyProduct(identifier: Subscription.productID)
         // StoreKit's lists take a moment to show it (Subscription holds a
         // purchase made in the app meanwhile; AccessTests covers that).
-        let subscribed = Subscription.Entitlements(active: true, everSubscribed: true, renewal: .subscribed)
+        let subscribed = Subscription.Entitlements(active: true, everSubscribed: true, renewal: .subscribed, appStoreAnswered: true)
         let afterPurchase = await read(until: subscribed)
         #expect(afterPurchase == subscribed)
 
         // Cancelled, then its period ends.
         try session.disableAutoRenewForTransaction(identifier: UInt(bought.id))
         try session.expireSubscription(productIdentifier: Subscription.productID)
-        let lapsed = Subscription.Entitlements(active: false, everSubscribed: true, renewal: .expired)
+        let lapsed = Subscription.Entitlements(active: false, everSubscribed: true, renewal: .expired, appStoreAnswered: true)
         let afterExpiry = await read(until: lapsed)
         #expect(afterExpiry == lapsed)
 
@@ -75,7 +78,7 @@ struct SubscriptionStoreKitTests {
     @Test func aFailedRenewalIsProWithAPaymentIssue() async throws {
         session.shouldEnterBillingRetryOnRenewal = true
         _ = try await session.buyProduct(identifier: Subscription.productID)
-        let subscribed = Subscription.Entitlements(active: true, everSubscribed: true, renewal: .subscribed)
+        let subscribed = Subscription.Entitlements(active: true, everSubscribed: true, renewal: .subscribed, appStoreAnswered: true)
         let afterPurchase = await read(until: subscribed)
         #expect(afterPurchase == subscribed)
 
@@ -102,7 +105,7 @@ struct SubscriptionStoreKitTests {
         session.shouldEnterBillingRetryOnRenewal = true
         session.billingGracePeriodIsEnabled = true
         _ = try await session.buyProduct(identifier: Subscription.productID)
-        let subscribed = Subscription.Entitlements(active: true, everSubscribed: true, renewal: .subscribed)
+        let subscribed = Subscription.Entitlements(active: true, everSubscribed: true, renewal: .subscribed, appStoreAnswered: true)
         let afterPurchase = await read(until: subscribed)
         #expect(afterPurchase == subscribed)
 

@@ -301,13 +301,13 @@ struct ActiveRouteView: View {
     /// Location on While Using: GPS works on screen, but job-site arrivals
     /// and departures (and the offer to text the next client) need Always.
     private var alwaysLocationNote: some View {
-        locationNote("Arrival and departure times are recorded only while PlowR is on screen. Set Location to Always to record them with the app closed.",
+        locationNote(RouteGPS.alwaysNote,
                      settingsLabel: "Open Settings to set Location to Always")
     }
 
     /// Approximate location: iOS watches no job-site areas (RouteGPS.needsPrecise).
     private var preciseLocationNote: some View {
-        locationNote("Arrival and departure times aren't recorded: Precise Location is off for PlowR. Turn it on in Settings to record them.",
+        locationNote(RouteGPS.preciseNote,
                      settingsLabel: "Open Settings to turn on Precise Location")
     }
 
@@ -479,14 +479,17 @@ struct ActiveRouteView: View {
         .onChange(of: locationManager.currentLocation) { _, loc in
             guard let loc else { return }
             refreshETAIfDue(from: loc)
-            // GPS weather wins over the stops' (location switched back on).
-            if weatherPlace == nil || weatherFromStops,
+            // GPS weather wins over the stops' (location switched back on),
+            // and follows the phone once it's far from the place it's for.
+            if RouteWeatherSpot.gpsReplaces(weatherPlace, fromStops: weatherFromStops, fix: loc.coordinate),
                WeatherRules.mayAskAgain(lastAsked: gpsWeatherAskedAt, now: Date()) {
                 let place = WeatherPlace(loc.coordinate)
                 gpsWeatherAskedAt = Date()
                 Task {
                     let report = await WeatherStore.shared.weather(for: place)
-                    if weatherPlace == nil || (weatherFromStops && report != nil) {
+                    // A place already shown is replaced only by one with weather.
+                    if weatherPlace == nil || (report != nil
+                        && RouteWeatherSpot.gpsReplaces(weatherPlace, fromStops: weatherFromStops, fix: loc.coordinate)) {
                         weatherPlace = place
                         weatherFromStops = false
                     }

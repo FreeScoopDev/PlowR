@@ -315,6 +315,11 @@ struct AccessTests {
         var now = AccessTests.start
         var holds = false
         var held: [CheckedContinuation<Subscription.Entitlements, Never>] = []
+        /// The App Store probe for someone who never subscribed: none
+        /// unless set; held until answered when `probeHolds`.
+        var probe: Bool?
+        var probeHolds = false
+        var probesHeld: [CheckedContinuation<Bool, Never>] = []
 
         init() throws {
             defaults = try #require(UserDefaults(suiteName: suite))
@@ -324,7 +329,11 @@ struct AccessTests {
             Subscription(read: { [unowned self] in
                 if holds { return await withCheckedContinuation { held.append($0) } }
                 return answer
-            }, defaults: defaults, now: { [unowned self] in now })
+            }, defaults: defaults, now: { [unowned self] in now },
+            probe: probe == nil && !probeHolds ? nil : { [unowned self] in
+                if probeHolds { return await withCheckedContinuation { probesHeld.append($0) } }
+                return probe ?? false
+            })
         }
 
         deinit { UserDefaults.standard.removePersistentDomain(forName: suite) }
@@ -345,6 +354,107 @@ struct AccessTests {
         // Next launch, before StoreKit answers.
         store.holds = true
         #expect(store.make().plan == .pro)
+    }
+
+    /// Check PlowR's "App Store last answered": a subscriber's read that
+    /// reached the App Store sets it; the device's own transactions never
+    /// do; it's kept for the next launch.
+    @Test func theLastAppStoreAnswerIsKept() async throws {
+        let store = try Store()
+        store.answer = Self.never                      // the device's transactions, no probe
+        let subscription = store.make()
+        await subscription.refresh()
+        #expect(subscription.lastChecked == nil)
+        #expect(subscription.probing == nil)
+        var subscribed = Self.subscribed
+        subscribed.appStoreAnswered = true
+        store.answer = subscribed
+        await subscription.refresh()
+        #expect(subscription.lastChecked == Self.start)
+        #expect(store.defaults.object(forKey: Subscription.lastCheckedKey) as? Date == Self.start)
+        store.answer = Self.offline
+        store.now = Self.start.addingTimeInterval(3_600)
+        await subscription.refresh()
+        #expect(subscription.lastChecked == Self.start)
+        #expect(store.make().lastChecked == Self.start)
+        #expect(subscription.plan == .pro)
+    }
+
+    /// Never subscribed: the plan is set without waiting on the App Store;
+    /// the probe asked afterwards sets "last answered" only if it answered.
+    @Test func thePlanDoesNotWaitOnTheProbe() async throws {
+        let store = try Store()
+        store.defaults.set("pro", forKey: Subscription.planKey)     // a refunded purchase, saved as Pro
+        store.answer = Self.never
+        store.probeHolds = true
+        let subscription = store.make()
+        #expect(subscription.plan == .pro)
+        await subscription.refresh()
+        // Back already, with the plan set, while the probe is still out.
+        #expect(subscription.plan == .free)
+        #expect(subscription.lastChecked == nil)
+        while store.probesHeld.count < 1 { await Task.yield() }     // the probe starts after
+        store.now = Self.start.addingTimeInterval(60)
+        store.probesHeld[0].resume(returning: true)
+        await subscription.probing?.value
+        #expect(subscription.lastChecked == Self.start.addingTimeInterval(60))
+        #expect(subscription.plan == .free)
+    }
+
+    @Test func aProbeThatGetsNoAnswerSetsNothing() async throws {
+        let store = try Store()
+        store.answer = Self.never
+        store.probe = false
+        let subscription = store.make()
+        await subscription.refresh()
+        await subscription.probing?.value
+        #expect(subscription.lastChecked == nil)
+        #expect(store.defaults.object(forKey: Subscription.lastCheckedKey) == nil)
+    }
+
+    @Test func anOlderProbesAnswerIsIgnored() async throws {
+        let store = try Store()
+        store.answer = Self.never
+        store.probeHolds = true
+        let subscription = store.make()
+        await subscription.refresh()
+        let older = try #require(subscription.probing)
+        while store.probesHeld.count < 1 { await Task.yield() }
+        await subscription.refresh()
+        let newer = try #require(subscription.probing)
+        while store.probesHeld.count < 2 { await Task.yield() }
+        store.probesHeld[0].resume(returning: true)
+        await older.value
+        #expect(subscription.lastChecked == nil)
+        store.probesHeld[1].resume(returning: false)
+        await newer.value
+        #expect(subscription.lastChecked == nil)
+    }
+
+    /// A subscriber is never probed: the status call answers for them.
+    @Test func aSubscriberIsNotProbed() async throws {
+        let store = try Store()
+        store.answer = Self.offline
+        store.probeHolds = true
+        let subscription = store.make()
+        await subscription.refresh()
+        #expect(subscription.probing == nil)
+        await Task.yield()
+        #expect(store.probesHeld.isEmpty)
+    }
+
+    /// Whether the App Store answered never changes the plan.
+    @Test func theAppStoreAnswerDoesNotChangeThePlan() {
+        for base in [Self.never, Self.subscribed, Self.expired, Self.offline] {
+            var answered = base
+            answered.appStoreAnswered = true
+            for last in [Access.Plan.pro, .free, .lapsed] {
+                for confirmed in [nil, Self.start.addingTimeInterval(-3_600), Self.start.addingTimeInterval(-5 * 86_400)] {
+                    #expect(Subscription.plan(for: base, last: last, confirmedAt: confirmed, now: Self.start)
+                            == Subscription.plan(for: answered, last: last, confirmedAt: confirmed, now: Self.start))
+                }
+            }
+        }
     }
 
     @Test func runningOutIsReadOnTheNextRefresh() async throws {

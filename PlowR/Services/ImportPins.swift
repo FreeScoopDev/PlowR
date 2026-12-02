@@ -49,6 +49,9 @@ final class ImportPins {
     private let lookUp: (String) async -> AddressPin.Lookup
     private let pause: (Duration) async -> Void
     private let now: () -> Date
+    /// Where giving up on an address is listed for Check PlowR: fixed
+    /// words only, never the address or the name.
+    private let problems: RecentProblems
     /// This session's misses (marked in the store too).
     private var missedIDs = Set<UUID>()
     /// Counted in `total` already, and done: `done` is how many of those
@@ -67,10 +70,11 @@ final class ImportPins {
 
     init(lookUp: @escaping (String) async -> AddressPin.Lookup = { await AddressPin.lookUp($0) },
          pause: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
-         now: @escaping () -> Date = { .now }) {
+         now: @escaping () -> Date = { .now }, problems: RecentProblems = .shared) {
         self.lookUp = lookUp
         self.pause = pause
         self.now = now
+        self.problems = problems
     }
 
     /// A client or property awaiting its pin, by ID: fetched afresh each
@@ -203,6 +207,7 @@ final class ImportPins {
                     unsaved += 1
                     missedIDs.insert(target.id)
                     notFound.append(Missed(id: target.id, name: after.name, address: address))
+                    problems.record(.pins, "The map didn't know an address; it's marked to fix by hand")
                 }
                 refusals = 0
             case .failed(.unreachable):
@@ -212,6 +217,7 @@ final class ImportPins {
                     continue
                 }
                 isWaiting = true
+                problems.record(.pins, "The map kept refusing lookups; the rest wait until PlowR is back in front")
             }
             if isWaiting { break }
             index += 1

@@ -129,7 +129,7 @@ nonisolated struct HelpTip: Decodable, Hashable, Sendable {
 /// The screens with a Help item, named in the JSON's `screens`. A name the
 /// app doesn't know fails decoding, so HelpGuideTests catches a typo.
 nonisolated enum HelpScreen: String, Decodable, CaseIterable, Sendable {
-    case home, settings, clients, routes, routeDetail, activeRoute, schedule, documents
+    case home, settings, clients, routes, routeDetail, activeRoute, schedule, documents, checkPlowR
 }
 
 /// The guide's markup as text the app can show.

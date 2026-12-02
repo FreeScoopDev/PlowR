@@ -203,13 +203,19 @@ struct SettingsView: View {
                 Link(destination: HelpGuide.shared.web) {
                     Label("Help on the Web", systemImage: "safari")
                 }
+                // What PlowR needs, each with its fix (never gated).
+                NavigationLink(destination: CheckPlowRView()) {
+                    Label("Check PlowR", systemImage: "checkmark.shield")
+                        .labelStyle(.settingsLink)
+                }
                 Button {
-                    if let url = URL(string: "mailto:support@getplowr.app?subject=PlowR%20Support") {
+                    if let url = URL(string: "mailto:\(CheckPlowR.supportAddress)?subject=PlowR%20Support") {
                         openURL(url)
                     }
                 } label: {
                     Label("Contact Support", systemImage: "envelope")
                 }
+                SendDiagnosticsButton()
                 Button {
                     PlowRTips.scheduleReset()
                     tipsComeBack = true

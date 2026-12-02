@@ -69,7 +69,7 @@ struct ProSettingsSection: View {
                 .alert("Couldn't Restore", isPresented: $restoreFailed) {
                     Button("OK", role: .cancel) {}
                 } message: {
-                    Text("The App Store didn't answer. Check you're online and signed in to the App Store, then try again.")
+                    Text(ProSettingsSection.restoreFailedMessage)
                 }
         }
     }
@@ -77,14 +77,26 @@ struct ProSettingsSection: View {
     private func restore() async {
         restoring = true
         defer { restoring = false }
+        if await !Self.restorePurchases() { restoreFailed = true }
+    }
+
+    static let restoreFailedMessage = "The App Store didn't answer. Check you're online and signed in to the App Store, then try again."
+
+    /// Restore Purchases: asks the App Store for this Apple Account's
+    /// purchases, then reads the plan again. False when the App Store
+    /// didn't answer ("Couldn't Restore"); a cancel isn't a failure.
+    /// Check PlowR's Plan line uses it too.
+    static func restorePurchases() async -> Bool {
         do {
             try await AppStore.sync()
         } catch StoreKitError.userCancelled {
-            return
+            return true
         } catch {
-            restoreFailed = true
+            await Subscription.shared.refresh()
+            return false
         }
         await Subscription.shared.refresh()
+        return true
     }
 
     static func title(for access: Access) -> String {

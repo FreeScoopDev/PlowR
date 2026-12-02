@@ -486,6 +486,23 @@
           "screens": ["settings"]
         },
         {
+          "id": "check-plowr",
+          "title": "Is everything set up? Check PlowR",
+          "summary": "**Settings → Help → Check PlowR** shows what PlowR needs, whether each is fine, and a button to fix what isn't. **Send Diagnostics** emails support what it shows, with no client details.",
+          "screens": ["settings", "checkPlowR"],
+          "lead": "Each line says its state in plain words: green is fine, amber is worth fixing, red is broken. Nothing on the screen changes your data, and it works on every plan.",
+          "steps": [
+            "**iCloud**: whether your changes reach iCloud, when the last upload and download worked, and the last problem. **Open Settings** goes to the Settings app.",
+            "**Location**: Never, While Using or Always, and Precise or Approximate. Arrival times need Always and Precise. PlowR asks for Always on the route screen, never here.",
+            "**Notifications**: allowed, off or not asked. **Turn On** asks once; when they're off, **Open Settings** goes to PlowR's notification settings.",
+            "**Calendar**: off is fine, it's optional. On without access to your calendars, or with an update that failed, needs fixing.",
+            "**Plan**: Pro, free or read only, and when the App Store last answered. That time can be StoreKit's saved answer from shortly before. **Restore Purchases** asks it again.",
+            "**Weather**: when it last updated. **Refresh** gets it now. **Map Pins**: clients and properties still waiting for a pin; **Find Pins Now** looks them up, as an import does.",
+            "**Photo Storage**: the space your photos and receipts take on this device. **Recent Problems**: the last 20 things that went wrong on this device, in PlowR's own words."
+          ],
+          "note": "**Send Diagnostics** (at the bottom of Check PlowR, and under **Contact Support**) opens an email to support with what Check PlowR shows, the app and iOS versions, your device model, how many records of each kind are on this device, and the recent problems. It has no client details: no names, addresses, phone numbers, emails, amounts or notes. You see it before it goes, and nothing is sent until you tap Send. When Mail can't send, it offers to open your own mail app or the share sheet, with the address at the top."
+        },
+        {
           "id": "find-in-settings",
           "title": "Where is everything in Settings?",
           "summary": "Tap the gear at the top of any tab. **Your Business** has your profile, service catalog, payment methods and Request Link; **Tools** has Import from Spreadsheet and Export Data, followed by **Calendar** and **Data & Backup** (iCloud) in their own sections; then **Help**, **Account** and **Legal**. **Delete Account & Data** is last, on its own.",

@@ -135,6 +135,11 @@ enum RouteGPS {
         fix.horizontalAccuracy >= 0 && now.timeIntervalSince(fix.timestamp) <= 10
     }
 
+    /// What the route screen says on While Using, and Check PlowR beside it.
+    nonisolated static let alwaysNote = "Arrival and departure times are recorded only while PlowR is on screen. Set Location to Always to record them with the app closed."
+    /// What the route screen says with Approximate location, and Check PlowR beside it.
+    nonisolated static let preciseNote = "Arrival and departure times aren't recorded: Precise Location is off for PlowR. Turn it on in Settings to record them."
+
     /// Arrival and departure times need Always: on While Using, iOS hands
     /// PlowR a job-site crossing only while it's on screen. The route screen
     /// says so (not on a Mac, which follows no route).

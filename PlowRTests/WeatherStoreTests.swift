@@ -473,6 +473,70 @@ struct WeatherStoreTests {
         #expect(alerts.posted.isEmpty)
     }
 
+    /// A sign-out while the forecast is fetched, with a forecast already
+    /// kept for the place: the kept one is still there when the fetch
+    /// returns, so only the erase generation stops the run. Nothing is
+    /// written and no alert is posted.
+    @Test func aSignOutDuringTheFetchPostsNothing() async throws {
+        let w = try world()
+        defer { w.defaults.removePersistentDomain(forName: w.suite) }
+        let clock = Clock(), file = tempFile(), alerts = FakeAlerts(), box = StoreBox()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let report = stormReport(now: clock.now)
+        let signsOut = Flag()
+        let store = WeatherStore(fetcher: { _ in
+            if await MainActor.run(body: { signsOut.on }) {
+                await MainActor.run {
+                    if let store = box.store { WeatherRefresh.signedOut(defaults: w.defaults, store: store, cancelsTask: false) }
+                }
+            }
+            return report
+        }, now: { clock.now }, fileURL: file)
+        box.store = store
+        let refresh = setup(w, store: store, alerts: alerts, clock: clock)
+        // A first run keeps a forecast for the place.
+        #expect(await WeatherRefresh.run(owner: "op", force: false, setup: refresh))
+        let place = WeatherPlace(latitude: 43.1, longitude: -72.4)
+        #expect(store.report(for: place) != nil)
+        alerts.posted = []
+        // Stale, so the next run fetches again; the sign-out lands meanwhile.
+        clock.now += WeatherRules.freshFor
+        signsOut.on = true
+        #expect(await WeatherRefresh.run(owner: "op", force: false, setup: refresh) == false)
+        #expect(alerts.posted.isEmpty)
+        #expect(store.serviceArea(for: "op") == nil)
+        // The file holds no area for the business either.
+        #expect(WeatherStore(fileURL: file).serviceArea(for: "op") == nil)
+    }
+
+    /// Signing out reaches the weather (AuthManager.signOut → WeatherRefresh.signedOut).
+    @Test func signingOutOfTheAppForgetsTheWeathersBusiness() throws {
+        let owner = "WeatherStoreTests-\(UUID().uuidString)"
+        let place = WeatherPlace(latitude: 43.1, longitude: -72.4)
+        WeatherStore.shared.setServiceArea(place, owner: owner)
+        UserDefaults.standard.set(owner, forKey: WeatherRefresh.ownerKey)
+        defer {
+            WeatherStore.shared.setServiceArea(nil, owner: owner)
+            UserDefaults.standard.removeObject(forKey: WeatherRefresh.ownerKey)
+        }
+        #expect(WeatherStore.shared.serviceArea(for: owner) == place)
+        let auth = AuthManager(saved: WeatherSignInStub())
+        auth.signOut()
+        #expect(WeatherStore.shared.serviceArea(for: owner) == nil)
+        #expect(UserDefaults.standard.string(forKey: WeatherRefresh.ownerKey) == nil)
+    }
+
+    final class Flag: @unchecked Sendable {
+        var on = false
+    }
+
+    /// A sign-in kept nowhere.
+    struct WeatherSignInStub: SavedSignIn {
+        func save(_ userID: String) {}
+        func load() -> String? { nil }
+        func delete() {}
+    }
+
     /// Lets a fetcher reach the store it belongs to.
     final class StoreBox: @unchecked Sendable {
         var store: WeatherStore?

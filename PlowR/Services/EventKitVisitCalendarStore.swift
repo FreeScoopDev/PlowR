@@ -16,7 +16,11 @@ final class EventKitVisitCalendarStore: VisitCalendarStore {
         self.defaults = defaults
     }
 
-    var access: CalendarAccess {
+    var access: CalendarAccess { Self.currentAccess }
+
+    /// The app's calendar access, read from EventKit's settings without a
+    /// store (Check PlowR).
+    static var currentAccess: CalendarAccess {
         switch EKEventStore.authorizationStatus(for: .event) {
         case .fullAccess: return .full
         case .notDetermined, .writeOnly: return .canAsk

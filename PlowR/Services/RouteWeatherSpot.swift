@@ -24,4 +24,19 @@ nonisolated enum RouteWeatherSpot {
         }
         return nil
     }
+
+    /// The route screen's GPS weather is for the place of a fix; once the
+    /// phone is this far from it, a new fix's place replaces it. It kept
+    /// the first fix's place all route long, however far the route went.
+    static let movedFarMeters: CLLocationDistance = 10_000
+
+    /// Whether a GPS fix should ask for weather in place of `place`: none
+    /// yet, the stops' weather (GPS wins), or the phone is now
+    /// `movedFarMeters` or more from it.
+    static func gpsReplaces(_ place: WeatherPlace?, fromStops: Bool, fix: CLLocationCoordinate2D) -> Bool {
+        guard let place else { return true }
+        if fromStops { return true }
+        let kept = CLLocation(latitude: place.latitude, longitude: place.longitude)
+        return kept.distance(from: CLLocation(latitude: fix.latitude, longitude: fix.longitude)) >= movedFarMeters
+    }
 }
