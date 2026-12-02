@@ -165,10 +165,17 @@ nonisolated enum BackupRestore {
         var isEmpty: Bool { services.isEmpty && profile == nil }
     }
 
-    static func freshPlan(_ opened: Opened, in context: ModelContext, operatorID: String,
-                          defaults: UserDefaults) throws -> FreshPlan {
+    /// Only shortly after setup here, once iCloud's data has arrived
+    /// (`SetupMade.isFresh`). A business with records clears the record.
+    static func freshPlan(_ opened: Opened, in context: ModelContext, operatorID: String, defaults: UserDefaults,
+                          now: Date, iCloudInUse: Bool, lastImport: Date?) throws -> FreshPlan {
         let made = FirstRun.SetupMade.read(operatorID: operatorID, defaults: defaults)
         guard !made.isEmpty else { return FreshPlan() }
+        guard isEmpty(context, operatorID: operatorID) else {
+            FirstRun.SetupMade.clear(operatorID: operatorID, defaults: defaults)
+            return FreshPlan()
+        }
+        guard made.isFresh(now: now, iCloudInUse: iCloudInUse, lastImport: lastImport) else { return FreshPlan() }
         func ids(_ table: String) -> Set<UUID> {
             Set((opened.records[table] ?? []).compactMap { $0["id"].flatMap { try? UUID(backupValue: $0) } })
         }
@@ -213,11 +220,12 @@ nonisolated enum BackupRestore {
 
     @concurrent
     static func run(_ opened: Opened, container: ModelContainer, operatorID: String, startFresh: Bool = false,
-                    defaults: UserDefaults = .standard, ledger: BackupLedger = .app, now: Date = .now,
+                    iCloudInUse: Bool = false, lastImport: Date? = nil, defaults: UserDefaults = .standard, ledger: BackupLedger = .app, now: Date = .now,
                     save: @escaping @Sendable (ModelContext) throws -> Void = { try $0.save() },
                     checkCancelled: @escaping @Sendable () throws -> Void = { try Task.checkCancellation() },
                     progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Outcome {
-        try restore(opened, container: container, operatorID: operatorID, startFresh: startFresh, defaults: defaults,
+        try restore(opened, container: container, operatorID: operatorID, startFresh: startFresh,
+                    iCloudInUse: iCloudInUse, lastImport: lastImport, defaults: defaults,
                     ledger: ledger, now: now, save: save, checkCancelled: checkCancelled, progress: progress)
     }
 
@@ -238,18 +246,18 @@ nonisolated enum BackupRestore {
     /// `restoring`, with a cancel said as one. `startFresh`: Start Fresh
     /// (`Choice.startFreshOrKeepBoth`), for an empty app only.
     static func restore(_ opened: Opened, container: ModelContainer, operatorID: String, startFresh: Bool = false,
-                        defaults: UserDefaults = .standard, ledger: BackupLedger, now: Date, save: (ModelContext) throws -> Void,
+                        iCloudInUse: Bool = false, lastImport: Date? = nil, defaults: UserDefaults = .standard, ledger: BackupLedger, now: Date, save: (ModelContext) throws -> Void,
                         checkCancelled: () throws -> Void, progress: (Double) -> Void) throws -> Outcome {
         do {
             return try restoring(opened, container: container, operatorID: operatorID, startFresh: startFresh,
-                                 defaults: defaults, ledger: ledger, now: now, save: save, checkCancelled: checkCancelled, progress: progress)
+                                 iCloudInUse: iCloudInUse, lastImport: lastImport, defaults: defaults, ledger: ledger, now: now, save: save, checkCancelled: checkCancelled, progress: progress)
         } catch is CancellationError {
             throw Backup.Problem.cancelled
         }
     }
 
     private static func restoring(_ opened: Opened, container: ModelContainer, operatorID: String,
-                                  startFresh: Bool, defaults: UserDefaults, ledger: BackupLedger, now: Date, save: (ModelContext) throws -> Void,
+                                  startFresh: Bool, iCloudInUse: Bool, lastImport: Date?, defaults: UserDefaults, ledger: BackupLedger, now: Date, save: (ModelContext) throws -> Void,
                                   checkCancelled: () throws -> Void, progress: (Double) -> Void) throws -> Outcome {
         defer { try? FileManager.default.removeItem(at: opened.folder) }
         let context = ModelContext(container)
@@ -270,7 +278,8 @@ nonisolated enum BackupRestore {
         var outcome = Outcome()
         if startFresh {
             guard empty else { throw Backup.Problem.noLongerEmpty }
-            let plan = try freshPlan(opened, in: context, operatorID: operatorID, defaults: defaults)
+            let plan = try freshPlan(opened, in: context, operatorID: operatorID, defaults: defaults, now: now,
+                                     iCloudInUse: iCloudInUse, lastImport: lastImport)
             guard !plan.isEmpty else { throw Backup.Problem.nothingToStartFresh }
             replaced = plan.services.map { $0 as any PersistentModel } + [plan.profile].compactMap { $0 }
             // What's going isn't "here": the backup's copies go in, not

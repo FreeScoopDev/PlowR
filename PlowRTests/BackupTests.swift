@@ -1848,7 +1848,8 @@ struct BackupStartFreshTests {
         answers.companyName = "Setup Co"
         answers.taxRate = "8"
         answers.categories = [ServiceCatalog.standardCategories[0].key]
-        FirstRun.save(answers, operatorID: "op", in: target.context, defaults: target.defaults)
+        FirstRun.save(answers, operatorID: "op", in: target.context, defaults: target.defaults,
+                      now: BackupHarness.madeAt.addingTimeInterval(-3600))
         target.context.insert(PaymentMethod(operatorID: "op", label: "Zelle", value: "me", methodType: "zelle"))
         target.context.insert(ServiceItem(name: "Theirs", category: "lawn", unitType: "flat", pricePerUnit: 1,
                                           operatorID: "someone-else"))
@@ -1871,7 +1872,8 @@ struct BackupStartFreshTests {
 
     private func plan(in h: BackupHarness? = nil) throws -> BackupRestore.FreshPlan {
         let h = h ?? target
-        return try BackupRestore.freshPlan(try h.open(file), in: h.context, operatorID: "op", defaults: h.defaults)
+        return try BackupRestore.freshPlan(try h.open(file), in: h.context, operatorID: "op", defaults: h.defaults,
+                                           now: BackupHarness.madeAt, iCloudInUse: false, lastImport: nil)
     }
 
     @Test func whichChoicesAreOffered() throws {
@@ -2020,6 +2022,57 @@ struct BackupStartFreshTests {
         #expect(outcome.servicesReplaced == 0)
         #expect(RestoreBackupView.replacedLine(outcome) == nil)
         #expect(!FirstRun.SetupMade.read(operatorID: "op", defaults: target.defaults).isEmpty)
+    }
+
+    /// Critic round 5: Start Fresh only shortly after setup here, and with
+    /// iCloud in use only once an import has ended since.
+    @Test func setupsRecordIsFreshOnlyBriefly() throws {
+        let finished = BackupHarness.madeAt
+        let made = FirstRun.SetupMade(services: [UUID()], finishedAt: finished)
+        let day = FirstRun.SetupMade.freshFor
+        #expect(made.isFresh(now: finished.addingTimeInterval(day - 1), iCloudInUse: false, lastImport: nil))
+        #expect(!made.isFresh(now: finished.addingTimeInterval(day), iCloudInUse: false, lastImport: nil))
+        // With sync on: only after an import that ended after setup.
+        #expect(!made.isFresh(now: finished.addingTimeInterval(60), iCloudInUse: true, lastImport: nil))
+        #expect(!made.isFresh(now: finished.addingTimeInterval(60), iCloudInUse: true,
+                              lastImport: finished.addingTimeInterval(-1)))
+        #expect(made.isFresh(now: finished.addingTimeInterval(60), iCloudInUse: true,
+                             lastImport: finished.addingTimeInterval(1)))
+        // With sync off the import doesn't matter.
+        #expect(made.isFresh(now: finished.addingTimeInterval(60), iCloudInUse: false,
+                             lastImport: finished.addingTimeInterval(-1)))
+        // A record from before `finishedAt` was kept counts as expired.
+        #expect(!FirstRun.SetupMade(services: [UUID()]).isFresh(now: finished, iCloudInUse: false, lastImport: nil))
+    }
+
+    /// The plan: empty past the day, or before an import (sync on).
+    @Test func anOldOrUnsyncedSetupGivesNoPlan() throws {
+        let opened = try target.open(file)
+        func plan(now: Date, iCloud: Bool, lastImport: Date?) throws -> Bool {
+            try BackupRestore.freshPlan(opened, in: target.context, operatorID: "op", defaults: target.defaults,
+                                        now: now, iCloudInUse: iCloud, lastImport: lastImport).isEmpty
+        }
+        let setupAt = BackupHarness.madeAt.addingTimeInterval(-3600)
+        #expect(try !plan(now: BackupHarness.madeAt, iCloud: false, lastImport: nil))
+        #expect(try plan(now: setupAt.addingTimeInterval(FirstRun.SetupMade.freshFor + 1), iCloud: false, lastImport: nil))
+        #expect(try plan(now: BackupHarness.madeAt, iCloud: true, lastImport: setupAt.addingTimeInterval(-60)))
+        #expect(try !plan(now: BackupHarness.madeAt, iCloud: true, lastImport: setupAt.addingTimeInterval(60)))
+        // And restore(startFresh:) follows the same rule.
+        #expect(throws: Backup.Problem.nothingToStartFresh) {
+            try BackupRestore.restore(opened, container: target.container, operatorID: "op", startFresh: true,
+                                      iCloudInUse: true, lastImport: nil, defaults: target.defaults,
+                                      ledger: target.ledger, now: BackupHarness.madeAt, save: { try $0.save() },
+                                      checkCancelled: {}, progress: { _ in })
+        }
+        #expect(try services() == setupServices)
+    }
+
+    /// A business with records clears setup's record when a file is opened.
+    @Test func aBusinessWithRecordsClearsSetupsRecord() throws {
+        target.context.insert(Client(name: "Real", phone: "", address: "", operatorID: "op"))
+        try target.context.save()
+        #expect(try plan().isEmpty)
+        #expect(FirstRun.SetupMade.read(operatorID: "op", defaults: target.defaults).isEmpty)
     }
 
     /// Setup records only what it made: not a profile it found.

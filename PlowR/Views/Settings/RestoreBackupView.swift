@@ -276,12 +276,15 @@ struct RestoreBackupView: View {
     private var gate: BackupRestoreGate.State {
         BackupRestoreGate.state(
             routeRunning: activeRoute.isActive,
-            accountAvailable: iCloud.state == .available || iCloud.state == .checking,
-            syncOnHere: PlowRApp.isCloudKitAvailable && !PlowRApp.isSyncTurnedOff && !syncOffHere,
+            accountAvailable: accountAvailable,
+            syncOnHere: syncOnHere,
             importFinishedThisLaunch: BackupRestoreGate.importFinishedThisLaunch(importWatch,
                                                                                  lastImport: iCloud.health.lastImport),
             restoredElsewhereAt: restoredElsewhere)
     }
+
+    private var accountAvailable: Bool { iCloud.state == .available || iCloud.state == .checking }
+    private var syncOnHere: Bool { PlowRApp.isCloudKitAvailable && !PlowRApp.isSyncTurnedOff && !syncOffHere }
 
     /// Reads iCloud's markers afresh (BackupMarkers.restoredElsewhere).
     private func readMarkers() {
@@ -299,8 +302,10 @@ struct RestoreBackupView: View {
                 let result = try await BackupRestore.open(url)
                 appIsEmpty = BackupRestore.isEmpty(modelContext, operatorID: authManager.userID)
                 // Decided now, so the dialog says what Start Fresh would do.
-                let plan = (try? BackupRestore.freshPlan(result, in: modelContext, operatorID: authManager.userID,
-                                                         defaults: .standard)) ?? BackupRestore.FreshPlan()
+                let plan = (try? BackupRestore.freshPlan(
+                    result, in: modelContext, operatorID: authManager.userID, defaults: .standard, now: .now,
+                    iCloudInUse: accountAvailable && syncOnHere, lastImport: iCloud.health.lastImport))
+                    ?? BackupRestore.FreshPlan()
                 freshReplacesProfile = plan.profile != nil
                 choice = BackupRestore.choice(isEmpty: appIsEmpty, canStartFresh: !plan.isEmpty, fromSetup: setup != nil)
                 readMarkers()
@@ -326,12 +331,15 @@ struct RestoreBackupView: View {
         runningWhat = appIsEmpty ? "Restoring…" : "Adding what's missing…"
         let container = modelContext.container
         let operatorID = authManager.userID
+        let iCloudInUse = accountAvailable && syncOnHere
+        let lastImport = iCloud.health.lastImport
         let progress = progress
         progress.fraction = 0
         let task = Task {
             do {
                 outcome = try await BackupRestore.run(opened, container: container, operatorID: operatorID,
-                                                      startFresh: startFresh, progress: { value in
+                                                      startFresh: startFresh, iCloudInUse: iCloudInUse,
+                                                      lastImport: lastImport, progress: { value in
                     Task { @MainActor in progress.fraction = value }
                 })
                 self.opened = nil

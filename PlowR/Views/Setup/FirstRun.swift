@@ -95,6 +95,21 @@ enum FirstRun {
     nonisolated struct SetupMade: Equatable, Sendable {
         var services: Set<UUID> = []
         var profile: UUID?
+        /// When setup finished here. None (a record from before it was
+        /// kept) counts as long ago.
+        var finishedAt: Date?
+
+        /// How long after setup Start Fresh is offered: past that, what
+        /// setup made may be in use on another device.
+        static let freshFor: TimeInterval = 24 * 60 * 60
+
+        /// Setup finished here under `freshFor` ago, and, with iCloud in use
+        /// (an account and sync on here), the last successful import ended
+        /// after it: what iCloud had is here, so the app's emptiness is real.
+        func isFresh(now: Date, iCloudInUse: Bool, lastImport: Date?) -> Bool {
+            guard let finishedAt, now.timeIntervalSince(finishedAt) < Self.freshFor else { return false }
+            return !iCloudInUse || (lastImport.map { $0 > finishedAt } ?? false)
+        }
 
         var isEmpty: Bool { services.isEmpty && profile == nil }
 
@@ -103,13 +118,15 @@ enum FirstRun {
         static func read(operatorID: String, defaults: UserDefaults) -> SetupMade {
             let stored = defaults.dictionary(forKey: key(operatorID)) ?? [:]
             return SetupMade(services: Set(((stored["services"] as? [String]) ?? []).compactMap { UUID(uuidString: $0) }),
-                             profile: (stored["profile"] as? String).flatMap { UUID(uuidString: $0) })
+                             profile: (stored["profile"] as? String).flatMap { UUID(uuidString: $0) },
+                             finishedAt: stored["finishedAt"] as? Date)
         }
 
         func write(operatorID: String, defaults: UserDefaults) {
             guard !isEmpty else { return defaults.removeObject(forKey: Self.key(operatorID)) }
             var stored: [String: Any] = ["services": services.map(\.uuidString).sorted()]
             if let profile { stored["profile"] = profile.uuidString }
+            if let finishedAt { stored["finishedAt"] = finishedAt }
             defaults.set(stored, forKey: Self.key(operatorID))
         }
 
@@ -159,8 +176,9 @@ enum FirstRun {
     /// (`SetupMade`), so Start Fresh can replace exactly that.
     @MainActor
     static func save(_ answers: Answers, operatorID: String, in context: ModelContext,
-                     defaults: UserDefaults = .standard) {
+                     defaults: UserDefaults = .standard, now: Date = .now) {
         var made = SetupMade.read(operatorID: operatorID, defaults: defaults)
+        made.finishedAt = now
         let profiles = (try? context.fetch(FetchDescriptor<BusinessProfile>())) ?? []
         let name = answers.companyName.trimmingCharacters(in: .whitespacesAndNewlines)
         let address = answers.address.trimmingCharacters(in: .whitespacesAndNewlines)
