@@ -85,6 +85,8 @@ struct AccountEraser {
     /// iCloud's key-value storage, where each restore leaves a marker for
     /// the user's other devices (BackupMarkers). Memory only under tests.
     var restoreMarkers: any BackupMarkerStore = BackupMarkers.appStore
+    /// This install's token for those markers, in the Keychain.
+    var restoreTokens: any BackupTokenStore = BackupMarkers.appTokens
     var now: () -> Date = { Date() }
 
     /// Removes everything it can. Returns the steps that failed; empty means
@@ -146,9 +148,8 @@ struct AccountEraser {
         }
         failures += eraseFromDevice()
         // The restore markers in iCloud: every record is gone, so there's
-        // nothing left for them to guard (Remove from This Device leaves
-        // iCloud alone, these with it).
-        BackupMarkers.eraseAll(in: restoreMarkers)
+        // nothing left for them to guard; and this install's token.
+        BackupMarkers.eraseAll(in: restoreMarkers, tokens: restoreTokens)
         // Before preferences: they say which calendar is PlowR's.
         attempt(Self.calendarStep) { try eraseCalendar() }
         return Erased(failures: failures, savedAt: savedAt, hadRecords: hadRecords)
@@ -221,6 +222,10 @@ struct AccountEraser {
         undoCenter.discardAll()
         routeStore.eraseAll()
         stopImportPins()
+        // This install's own restore marker, before its token and list go:
+        // it won't sweep again, so its marker mustn't hold another device
+        // back. Other devices' markers, like everything in iCloud, stay.
+        BackupMarkers.eraseOwn(in: restoreMarkers, tokens: restoreTokens)
         failures += eraseFromDevice()
         // Only when everything else went: the database can't be got back, and
         // the failures stay on screen (Settings) to retry.

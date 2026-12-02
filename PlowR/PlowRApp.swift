@@ -77,6 +77,8 @@ struct PlowRApp: App {
             ServiceLog.mergeDuplicates(in: container.mainContext)
             // A restored record iCloud brought too (only after a restore).
             BackupDuplicates.sweep(in: container.mainContext)
+            // Other devices' restore markers as iCloud brings them (BackupMarkers).
+            BackupMarkerWatch.start(container: container)
             // One profile per business (two devices may each have made one).
             BusinessProfiles.mergeDuplicates(in: container.mainContext)
             // Invoices and spreadsheets shared last time, off the device.

@@ -19,7 +19,8 @@ struct SetupFlowView: View {
     let onFinish: () -> Void
     /// Restore from a Backup File, offered on the first step: leaves setup
     /// before it adds anything (RestoreBackupView's `setup`).
-    var onRestore: (() -> Void)?
+    /// It's handed what was typed so far, which a restore drops (FirstRun.leave).
+    var onRestore: ((FirstRun.Answers) -> Void)?
 
     private enum Step: Int, CaseIterable {
         case business, services, tax, alerts, pro
@@ -290,7 +291,7 @@ struct SetupFlowView: View {
                     .font(.body.weight(.semibold))
                     .frame(minHeight: PlowRLayout.minTapTarget)
                 if step == .business, let onRestore {
-                    Button { onRestore() } label: {
+                    Button { onRestore(answers) } label: {
                         Label("Restore from a Backup File", systemImage: "arrow.counterclockwise.circle")
                     }
                     .font(.body.weight(.semibold))
@@ -386,8 +387,8 @@ struct SetupFlowView: View {
     }
 
     private func finish() {
-        FirstRun.save(FirstRun.toSave(answers, skipped: skipped), operatorID: authManager.userID, in: modelContext)
-        UserDefaults.standard.set(true, forKey: FirstRun.completedKey(authManager.userID))
+        FirstRun.leave(.finished(FirstRun.toSave(answers, skipped: skipped)), operatorID: authManager.userID,
+                       in: modelContext)
         onFinish()
     }
 }

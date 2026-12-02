@@ -55,6 +55,29 @@ enum FirstRun {
         defaults.removeObject(forKey: checklistHiddenKey(operatorID))
     }
 
+    /// How setup ends.
+    enum Exit {
+        /// Finish (or Not Now): what was answered is saved.
+        case finished(Answers)
+        /// Restore from a Backup File, once a restore worked: whatever was
+        /// typed on screen is dropped, and nothing of setup's is saved (no
+        /// standard services, payment methods, profile or tax rate): the
+        /// backup brought the business's own.
+        case restoredFromBackup(discarding: Answers)
+    }
+
+    /// The one way out of setup, for both of its ends.
+    @MainActor
+    static func leave(_ exit: Exit, operatorID: String, in context: ModelContext, defaults: UserDefaults = .standard) {
+        switch exit {
+        case .finished(let answers):
+            save(answers, operatorID: operatorID, in: context)
+            defaults.set(true, forKey: completedKey(operatorID))
+        case .restoredFromBackup:
+            finishByRestore(operatorID: operatorID, defaults: defaults)
+        }
+    }
+
     /// Setup's Restore from a Backup File, once a restore worked: setup is
     /// done (so it doesn't come back, even for a backup with no clients or
     /// profile), and the Get Started card, which is for a new business,

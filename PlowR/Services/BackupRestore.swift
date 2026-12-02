@@ -38,6 +38,9 @@ nonisolated enum BackupRestore {
         var invoiceNumbersReused = 0
         /// Restored services named as one already here.
         var servicesSameName = 0
+        /// The list of what this restore added couldn't be written: PlowR
+        /// can't remove doubles of these records if iCloud brings them too.
+        var doublesNotTracked = false
         /// The business profile setup made took the backup's details.
         var profileFilled = false
 
@@ -269,22 +272,52 @@ nonisolated enum BackupRestore {
 
         // The marker goes up before the save, so another device hears of
         // this restore as early as it can; it's put back if the save fails.
-        var list = ledger.starting(operatorID: operatorID, now: now)
+        // A restore that adds nothing leaves no marker and no list: a marker
+        // would hold another device back for nothing.
+        guard var list = ledger.starting(operatorID: operatorID, now: now) else { throw Backup.Problem.couldNotSave }
         list.madeAt = opened.manifest.madeAt
-        let markerBefore = BackupMarkers.record(list, in: ledger.markers, now: now)
+        let listBefore = ledger.saved()
+        var markerBefore: Data?
+        var marked = false
+        func unmark() {
+            guard marked else { return }
+            BackupMarkers.undo(token: list.token, to: markerBefore, in: ledger.markers)
+            ledger.restore(listBefore)
+            marked = false
+        }
+        if !models.isEmpty || later.contains(where: { $0.onto == nil }) {
+            // The list goes down before the marker goes up, so a marker
+            // always has a list behind it here: if PlowR is ended after the
+            // save and before the list names its records, the sweep still
+            // tells the other devices it knows of them (`seen`) and none
+            // waits on this one; those records just aren't swept.
+            do { try ledger.write(list) } catch { throw Backup.Problem.couldNotSave }
+            // Up before the save, so another device hears of this restore
+            // as early as it can.
+            markerBefore = BackupMarkers.record(list, in: ledger.markers, now: now)
+            marked = true
+        }
         for (planned, model) in models { planned.table.insert(model, into: context) }
         for (planned, model) in models { planned.table.link(model, record: planned.record, to: made) }
         do {
             try save(context)
         } catch {
             context.rollback()
-            BackupMarkers.undo(token: list.token, to: markerBefore, in: ledger.markers)
+            unmark()
             throw Backup.Problem.couldNotSave
         }
-        // Written now and once more after the pictures: if PlowR is ended
-        // in between, the sweep still knows every record this save put in.
-        list.ids.append(contentsOf: models.compactMap { BackupDuplicates.key($0.model.persistentModelID) })
-        try? ledger.write(list)
+        // Once now and once more after the pictures (only if they added any).
+        if !models.isEmpty {
+            list.ids.append(contentsOf: models.compactMap { BackupDuplicates.key($0.model.persistentModelID) })
+            do {
+                try ledger.write(list)
+            } catch {
+                // Without the list nothing of this restore can be swept:
+                // no marker either, and the result says so.
+                unmark()
+                outcome.doublesNotTracked = true
+            }
+        }
         for (planned, model) in models {
             outcome.restored[planned.table.name, default: 0] += 1
             outcome.invoiceNumbersReused += here.reusesInvoiceNumber(model) ? 1 : 0
@@ -350,9 +383,17 @@ nonisolated enum BackupRestore {
             }
             progress(0.3 + 0.65 * Double(start + batch.count) / Double(later.count))
         }
-        if !inserted.isEmpty {
+        if marked, models.isEmpty, inserted.isEmpty {
+            // Nothing went in after all.
+            unmark()
+        } else if marked, !inserted.isEmpty {
             list.ids.append(contentsOf: inserted)
-            try? ledger.write(list)
+            do {
+                try ledger.write(list)
+            } catch {
+                outcome.doublesNotTracked = true
+                if models.isEmpty { unmark() }
+            }
         }
 
         // A record iCloud brought meanwhile, restored as well: the restored copy goes.

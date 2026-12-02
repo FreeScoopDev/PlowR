@@ -28,6 +28,8 @@ struct ContentView: View {
     /// Setup's Restore from a Backup File is open: kept up until its result
     /// is read, though the records it adds end setup's need for itself.
     @State private var restoringFromSetup = false
+    /// What setup had on screen when its restore was chosen (dropped).
+    @State private var setupAnswers = FirstRun.Answers()
 
     /// A new business, with nothing yet: first-run setup (FirstRun).
     private var needsSetup: Bool {
@@ -50,7 +52,8 @@ struct ContentView: View {
                     if restoringFromSetup {
                         NavigationStack {
                             RestoreBackupView(setup: .init(cancel: { restoringFromSetup = false }, done: {
-                                FirstRun.finishByRestore(operatorID: authManager.userID)
+                                FirstRun.leave(.restoredFromBackup(discarding: setupAnswers),
+                                               operatorID: authManager.userID, in: modelContext)
                                 setupFinished = true
                                 restoringFromSetup = false
                             }))
@@ -58,7 +61,10 @@ struct ContentView: View {
                     } else if needsSetup {
                         if importWait.isReady {
                             SetupFlowView(onFinish: { setupFinished = true },
-                                          onRestore: { restoringFromSetup = true })
+                                          onRestore: { answers in
+                                              setupAnswers = answers
+                                              restoringFromSetup = true
+                                          })
                         } else {
                             LookingForBusinessView { importWait.finish() }
                                 .task(id: authManager.userID) {

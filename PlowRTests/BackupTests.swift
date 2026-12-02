@@ -22,9 +22,12 @@ final class BackupHarness {
     /// iCloud's key-value storage, in memory: two harnesses given the same
     /// one are two devices on one iCloud account.
     let markers: MemoryMarkerStore
+    /// This install's Keychain, in memory: it outlives a wipe of `defaults`.
+    let tokens: MemoryTokenStore
 
-    init(markers: MemoryMarkerStore = MemoryMarkerStore()) throws {
+    init(markers: MemoryMarkerStore = MemoryMarkerStore(), tokens: MemoryTokenStore = MemoryTokenStore()) throws {
         self.markers = markers
+        self.tokens = tokens
         container = try ModelContainer(for: Schema(PlowRApp.models),
                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true,
                                                                           cloudKitDatabase: .none))
@@ -43,7 +46,7 @@ final class BackupHarness {
 
     /// The restore's list file, this harness's token (in its preferences) and the markers.
     var ledger: BackupLedger {
-        BackupLedger(file: folder.appending(path: "ledger").appending(path: BackupLedger.fileName), defaults: defaults,
+        BackupLedger(file: folder.appending(path: "ledger").appending(path: BackupLedger.fileName), tokens: tokens,
                      markers: markers)
     }
 
@@ -78,7 +81,7 @@ final class BackupHarness {
 
     /// Marks `models` as a restore here inserted them, at `now`.
     func markRestored(_ models: [any PersistentModel], at now: Date) throws {
-        var list = ledger.starting(operatorID: "op", now: now)
+        var list = try #require(ledger.starting(operatorID: "op", now: now))
         list.ids += models.compactMap { BackupDuplicates.key($0.persistentModelID) }
         try ledger.write(list)
     }
@@ -905,7 +908,7 @@ struct BackupRestoreTests {
         let list = target.ledger.list(now: BackupHarness.madeAt)
         #expect(list?.ids.count == 5)
         #expect(list?.operatorID == "op")
-        #expect(list?.token == BackupMarkers.token(defaults: target.defaults))
+        #expect(list?.token == BackupMarkers.token(in: target.tokens))
         // In the file, not in preferences.
         #expect(target.defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("backupRestored") }.isEmpty)
         // And the marker for the other devices.
@@ -926,7 +929,8 @@ struct BackupDuplicatesTests {
     init() throws { h = try BackupHarness() }
 
     private func mark(_ models: [any PersistentModel], at date: Date? = nil) {
-        try? h.markRestored(models, at: date ?? now)
+        // A day before, by default: a restore that old may be swept.
+        try? h.markRestored(models, at: date ?? now.addingTimeInterval(-BackupMarkers.settleTime))
     }
 
     @discardableResult
@@ -1042,7 +1046,7 @@ struct BackupDuplicatesTests {
         h.context.insert(fromICloud)
         try h.context.save()
         #expect(try h.all(Client.self).count == 2)
-        sweep(ModelContext(h.container), now: BackupHarness.madeAt)
+        sweep(ModelContext(h.container), now: BackupHarness.madeAt.addingTimeInterval(BackupMarkers.settleTime))
         let left = try h.all(Client.self)
         #expect(left.count == 1)
         #expect(left.first?.persistentModelID == fromICloud.persistentModelID)
@@ -1108,11 +1112,9 @@ struct BackupRestoreGateTests {
     /// The marker read: another install's restore of this business, under a day old.
     @Test func whatCountsAsAnotherDevicesRestore() throws {
         let now = Date(timeIntervalSinceReferenceDate: 900_000_000)
-        let store = MemoryMarkerStore()
-        let suite = "gate-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let mine = BackupMarkers.token(defaults: defaults)
+        let h = try BackupHarness()
+        let store = h.markers
+        let mine = try #require(BackupMarkers.token(in: h.tokens))
         func put(_ token: String, _ operatorID: String, hoursAgo: Double) {
             let at = now.addingTimeInterval(-hoursAgo * 3600)
             let marker = BackupRestoreMarker(operatorID: operatorID, token: token, firstRestoredAt: at, restoredAt: at,
@@ -1122,12 +1124,14 @@ struct BackupRestoreGateTests {
         put(mine, "op", hoursAgo: 1)
         put("other-business", "someone-else", hoursAgo: 1)
         put("old", "op", hoursAgo: 25)
-        #expect(BackupMarkers.restoredElsewhere(in: store, operatorID: "op", defaults: defaults, now: now) == nil)
+        #expect(BackupMarkers.restoredElsewhere(h.ledger, operatorID: "op", now: now) == nil)
         put("phone", "op", hoursAgo: 2)
-        #expect(BackupMarkers.restoredElsewhere(in: store, operatorID: "op", defaults: defaults, now: now)
-                == now.addingTimeInterval(-2 * 3600))
-        // The token is made once and kept.
-        #expect(BackupMarkers.token(defaults: defaults) == mine)
+        #expect(BackupMarkers.restoredElsewhere(h.ledger, operatorID: "op", now: now) == now.addingTimeInterval(-2 * 3600))
+        // The token is made once and kept, and survives a wipe of preferences.
+        h.defaults.removePersistentDomain(forName: h.suite)
+        #expect(BackupMarkers.token(in: h.tokens) == mine)
+        // A locked Keychain gives no token, rather than a new one.
+        #expect(BackupMarkers.token(in: LockedTokens()) == nil)
         #expect(BackupRestoreGate.State.endRouteFirst.message == "End the route first.")
     }
 }
@@ -1217,7 +1221,7 @@ struct BackupSweepChildrenTests {
     @Test func aPaymentRecordedAfterTheRestoreMovesToTheKeptInvoice() throws {
         let (kept, copy, copyLine) = try invoices()
         _ = try payment(on: copy, 25)
-        try h.markRestored([copy, copyLine], at: now)
+        try h.markRestored([copy, copyLine], at: now.addingTimeInterval(-BackupMarkers.settleTime))
         BackupDuplicates.sweep(in: h.context, ledger: h.ledger, now: now)
         let documents = try h.all(Proposal.self)
         #expect(documents.map(\.notes) == ["kept"])
@@ -1232,7 +1236,7 @@ struct BackupSweepChildrenTests {
     @Test func aRestoredPaymentWithNoTwinMovesToTheKeptInvoice() throws {
         let (kept, copy, copyLine) = try invoices()
         let restored = try payment(on: copy, 60)
-        try h.markRestored([copy, copyLine, restored], at: now)
+        try h.markRestored([copy, copyLine, restored], at: now.addingTimeInterval(-BackupMarkers.settleTime))
         BackupDuplicates.sweep(in: h.context, ledger: h.ledger, now: now)
         let payments = try h.all(Payment.self)
         #expect(payments.map(\.amount) == [60])
@@ -1248,7 +1252,7 @@ struct BackupSweepChildrenTests {
         for model in [client, copy, contract] as [any PersistentModel] { h.context.insert(model) }
         contract.client = copy
         try h.context.save()
-        try h.markRestored([copy, contract], at: now)
+        try h.markRestored([copy, contract], at: now.addingTimeInterval(-BackupMarkers.settleTime))
         BackupDuplicates.sweep(in: h.context, ledger: h.ledger, now: now)
         #expect(try h.all(Client.self).map(\.name) == ["iCloud"])
         let contracts = try h.all(Contract.self)
@@ -1265,7 +1269,8 @@ struct BackupTwoDevicesTests {
     let source: BackupHarness
     let t1 = Date(timeIntervalSinceReferenceDate: 815_000_000)
     var t2: Date { t1.addingTimeInterval(600) }
-    var later: Date { t1.addingTimeInterval(3600) }
+    /// A day and an hour after the first restore: past the minimum age.
+    var later: Date { t1.addingTimeInterval(BackupMarkers.settleTime + 3600) }
     /// What the backup holds, by model.
     var expected: [String: Set<UUID>] = [:]
 
@@ -1372,22 +1377,33 @@ struct BackupTwoDevicesTests {
     @Test func whoMayDelete() {
         let early = Date(timeIntervalSinceReferenceDate: 1000)
         let late = early.addingTimeInterval(60)
-        func marker(_ token: String, _ at: Date, seen: [String]? = nil, deleting: Bool? = nil) -> BackupRestoreMarker {
+        let now = early.addingTimeInterval(BackupMarkers.settleTime + 600)
+        func marker(_ token: String, _ at: Date, seen: [String]? = nil, deletingSince: Date? = nil) -> BackupRestoreMarker {
             BackupRestoreMarker(operatorID: "op", token: token, firstRestoredAt: at, restoredAt: at, madeAt: at,
-                                seen: seen, deleting: deleting)
+                                seen: seen, deletingSince: deletingSince)
         }
+        func may(_ at: Date, _ token: String, _ others: [BackupRestoreMarker], at moment: Date? = nil) -> Bool {
+            BackupMarkers.mayDelete(firstRestoredAt: at, token: token, others: others, now: moment ?? now)
+        }
+        // Alone: only once its first restore is a day old.
+        #expect(may(early, "a", []))
+        #expect(!may(early, "a", [], at: early.addingTimeInterval(BackupMarkers.settleTime - 1)))
+        // A blind delete holds the first restorer back for a day, then no longer.
+        let blind = marker("b", late, seen: ["a"], deletingSince: now.addingTimeInterval(-60))
+        #expect(!may(early, "a", [blind]))
+        #expect(may(early, "a", [blind], at: now.addingTimeInterval(BackupMarkers.settleTime)))
         // Alone: deletes.
-        #expect(BackupMarkers.mayDelete(firstRestoredAt: early, token: "a", others: []))
+        #expect(may(early, "a", []))
         // First, and the other knows of it: deletes. The later one never does.
-        #expect(BackupMarkers.mayDelete(firstRestoredAt: early, token: "a", others: [marker("b", late, seen: ["a"])]))
-        #expect(!BackupMarkers.mayDelete(firstRestoredAt: late, token: "b", others: [marker("a", early, seen: ["b"])]))
+        #expect(BackupMarkers.mayDelete(firstRestoredAt: early, token: "a", others: [marker("b", late, seen: ["a"])], now: now))
+        #expect(!BackupMarkers.mayDelete(firstRestoredAt: late, token: "b", others: [marker("a", early, seen: ["b"])], now: now))
         // First, but the other hasn't heard of it, or has deleted on its own: keeps.
-        #expect(!BackupMarkers.mayDelete(firstRestoredAt: early, token: "a", others: [marker("b", late)]))
+        #expect(!BackupMarkers.mayDelete(firstRestoredAt: early, token: "a", others: [marker("b", late)], now: now))
         #expect(!BackupMarkers.mayDelete(firstRestoredAt: early, token: "a",
-                                         others: [marker("b", late, seen: ["a"], deleting: true)]))
+                                         others: [marker("b", late, seen: ["a"], deletingSince: now)], now: now))
         // The same time: the smaller token is first.
-        #expect(BackupMarkers.mayDelete(firstRestoredAt: early, token: "a", others: [marker("b", early, seen: ["a"])]))
-        #expect(!BackupMarkers.mayDelete(firstRestoredAt: early, token: "b", others: [marker("a", early, seen: ["b"])]))
+        #expect(BackupMarkers.mayDelete(firstRestoredAt: early, token: "a", others: [marker("b", early, seen: ["a"])], now: now))
+        #expect(!BackupMarkers.mayDelete(firstRestoredAt: early, token: "b", others: [marker("a", early, seen: ["b"])], now: now))
     }
 
     /// A second restore within the 30 days keeps the first time, so the
@@ -1399,9 +1415,12 @@ struct BackupTwoDevicesTests {
                                         restoredAt: t1.addingTimeInterval(-BackupDuplicates.keptFor - 1),
                                         madeAt: .distantPast)
         h.markers.set(BackupMarkers.encoded(stale), forKey: BackupMarkers.key(token: "gone"))
-        let file = try source.backUp().url
-        try h.restore(file, now: t1)
-        try h.restore(file, now: t2)
+        try h.restore(try source.backUp().url, now: t1)
+        // Again, with one more record in the file (one that adds nothing
+        // leaves the marker alone).
+        source.context.insert(Client(name: "Lee", phone: "", address: "", operatorID: "op"))
+        try source.context.save()
+        try h.restore(try source.backUp().url, now: t2)
         let markers = BackupMarkers.all(in: h.markers)
         #expect(markers.count == 1)
         #expect(markers.first?.firstRestoredAt == t1)
@@ -1560,22 +1579,6 @@ struct BackupRestoreRoundOneTests {
         #expect(!defaults.bool(forKey: FirstRun.completedKey("other")))
     }
 
-    /// M3: restored from setup's start, the app has the backup's services
-    /// and profile only: setup added nothing first.
-    @Test func restoringAtSetupsStartAddsOnlyTheBackups() throws {
-        let profile = BusinessProfile(operatorID: "op")
-        profile.companyName = "Acme"
-        source.context.insert(profile)
-        source.context.insert(ServiceItem(name: "Mowing", category: "lawn", unitType: "flat", pricePerUnit: 40,
-                                          operatorID: "op"))
-        try source.context.save()
-        let outcome = try target.restore(try source.backUp().url)
-        #expect(try target.all(ServiceItem.self).map(\.name) == ["Mowing"])
-        #expect(try target.all(BusinessProfile.self).map(\.companyName) == ["Acme"])
-        #expect(outcome.servicesSameName == 0)
-        #expect(!RestoreBackupView.resultNote(outcome).contains("twice"))
-    }
-
     /// M3: restoring from Settings after setup added its standard services:
     /// the same names twice are said on the result screen.
     @Test func servicesNamedAsOnesHereAreSaid() throws {
@@ -1595,5 +1598,166 @@ struct BackupRestoreRoundOneTests {
         #expect(outcome.restored["ServiceItem"] == 2)
         #expect(outcome.servicesSameName == 1)
         #expect(RestoreBackupView.resultNote(outcome).contains("may show some services twice"))
+    }
+}
+
+/// A Keychain that can't be read (the phone locked since restart).
+nonisolated final class LockedTokens: BackupTokenStore {
+    func read() -> KeychainItem.Read { .unreadable }
+    func save(_ token: String) -> Bool { false }
+    func delete() {}
+}
+
+/// Critic round 2: a stale or empty marker, the minimum age, the blind
+/// delete's expiry, the list write, and setup's way out.
+@MainActor
+struct BackupRoundTwoTests {
+    let source: BackupHarness
+    let t1 = Date(timeIntervalSinceReferenceDate: 815_000_000)
+    var t2: Date { t1.addingTimeInterval(600) }
+    var dayLater: Date { t1.addingTimeInterval(BackupMarkers.settleTime + 3600) }
+
+    init() throws {
+        source = try BackupHarness()
+        let client = Client(name: "Dana", phone: "", address: "", operatorID: "op")
+        source.context.insert(client)
+        let invoice = Proposal(operatorID: "op", client: client)
+        invoice.invoiceNumber = "INV-1"
+        source.context.insert(invoice)
+        try source.context.save()
+    }
+
+    private func count<M: PersistentModel>(_ type: M.Type, in h: BackupHarness) throws -> Int { try h.all(M.self).count }
+
+    /// R2-1: restore, preferences wiped (the Keychain token stays), restore
+    /// again into the same iCloud: the install's own marker isn't taken for
+    /// another device's, the gate doesn't say so, and the doubles go.
+    @Test func aPreferencesWipeKeepsTheInstallsOwnMarker() throws {
+        let a = try BackupHarness()
+        try a.restore(try source.backUp().url, now: t1)
+        a.defaults.removePersistentDomain(forName: a.suite)
+        // A second backup with one more client, restored a little later.
+        source.context.insert(Client(name: "Lee", phone: "", address: "", operatorID: "op"))
+        try source.context.save()
+        let second = try source.backUp().url
+        let outcome = try a.restore(second, now: t2)
+        #expect(outcome.restored["Client"] == 1)
+        #expect(BackupMarkers.all(in: a.markers).count == 1)
+        #expect(BackupMarkers.restoredElsewhere(a.ledger, operatorID: "op", now: t2) == nil)
+        // iCloud's originals of every record arrive.
+        try a.arrive(try a.open(second))
+        #expect(try count(Client.self, in: a) == 4)
+        BackupDuplicates.sweep(in: ModelContext(a.container), ledger: a.ledger, now: dayLater)
+        #expect(try count(Client.self, in: a) == 2)
+        #expect(try count(Proposal.self, in: a) == 1)
+    }
+
+    /// R2-1: a restore that adds nothing writes no marker and no list, so
+    /// the device that did restore still deletes its doubles.
+    @Test func aRestoreThatAddsNothingLeavesNoMarker() throws {
+        let markers = MemoryMarkerStore()
+        let a = try BackupHarness(markers: markers)
+        let b = try BackupHarness(markers: markers)
+        let file = try source.backUp().url
+        try a.restore(file, now: t1)
+        // B already has everything (from iCloud), then restores the same file.
+        try b.arrive(try b.open(file))
+        let nothing = try b.restore(file, now: t2)
+        #expect(nothing.restoredTotal == 0)
+        #expect(b.ledger.list(now: t2) == nil)
+        #expect(BackupMarkers.all(in: markers).count == 1)
+        // A gets the originals and, a day on, removes its doubles.
+        try a.arrive(try a.open(file))
+        #expect(BackupDuplicates.sweep(in: ModelContext(a.container), ledger: a.ledger, now: dayLater) == 2)
+        #expect(try count(Client.self, in: a) == 1)
+    }
+
+    /// R2-2: two devices whose markers reach neither: neither deletes in
+    /// the first day, and every record is there on both.
+    @Test func neitherDeletesBeforeTheMinimumAge() throws {
+        let a = try BackupHarness()
+        let b = try BackupHarness()
+        let file = try source.backUp().url
+        try a.restore(file, now: t1)
+        try b.restore(file, now: t2)
+        let fromA = try a.open(try a.backUp().url)
+        let fromB = try b.open(try b.backUp().url)
+        try a.arrive(fromB)
+        try b.arrive(fromA)
+        let soon = t2.addingTimeInterval(3600)
+        #expect(BackupDuplicates.sweep(in: ModelContext(a.container), ledger: a.ledger, now: soon) == 0)
+        #expect(BackupDuplicates.sweep(in: ModelContext(b.container), ledger: b.ledger, now: soon) == 0)
+        for h in [a, b] {
+            #expect(try count(Client.self, in: h) == 2)
+            #expect(try count(Proposal.self, in: h) == 2)
+        }
+    }
+
+    /// R2-2: iCloud's first download dropped this install's marker; the
+    /// change notice writes it again from the list, as it was. An install
+    /// with no list gets none.
+    @Test func theFirstDownloadGetsTheMarkerWrittenAgain() throws {
+        let h = try BackupHarness()
+        try h.restore(try source.backUp().url, now: t1)
+        BackupMarkers.eraseAll(in: h.markers, tokens: MemoryTokenStore())
+        BackupMarkers.changed(reason: NSUbiquitousKeyValueStoreInitialSyncChange, in: ModelContext(h.container),
+                              ledger: h.ledger, now: t2)
+        let markers = BackupMarkers.all(in: h.markers)
+        #expect(markers.map(\.token) == [h.ledger.list(now: t2)?.token])
+        #expect(markers.first?.firstRestoredAt == t1)
+        #expect(markers.first?.madeAt == BackupHarness.madeAt)
+        let other = try BackupHarness()
+        BackupMarkers.changed(reason: NSUbiquitousKeyValueStoreInitialSyncChange, in: ModelContext(other.container),
+                              ledger: other.ledger, now: t2)
+        #expect(BackupMarkers.all(in: other.markers).isEmpty)
+    }
+
+    /// R2-4: the list can't be written before the save: nothing changes.
+    @Test func aListThatCantBeWrittenFirstStopsTheRestore() throws {
+        let h = try BackupHarness()
+        // A file where the list's folder should be.
+        try Data([1]).write(to: h.folder.appending(path: "ledger"))
+        #expect(throws: Backup.Problem.couldNotSave) { try h.restore(try source.backUp().url, now: t1) }
+        #expect(try count(Client.self, in: h) == 0)
+        #expect(BackupMarkers.all(in: h.markers).isEmpty)
+    }
+
+    /// R2-4: the list can't be written after the save: the records stay,
+    /// the marker comes down, and the result says doubles can't be removed.
+    @Test func aListThatCantBeWrittenAfterTheSaveIsSaid() throws {
+        let h = try BackupHarness()
+        let ledgerFolder = h.folder.appending(path: "ledger")
+        let outcome = try h.restore(try source.backUp().url, now: t1, save: { context in
+            try context.save()
+            // The list's folder goes, and a file takes its place.
+            try FileManager.default.removeItem(at: ledgerFolder)
+            try Data([1]).write(to: ledgerFolder)
+        })
+        #expect(outcome.doublesNotTracked)
+        #expect(try count(Client.self, in: h) == 1)
+        #expect(BackupMarkers.all(in: h.markers).isEmpty)
+        #expect(RestoreBackupView.resultNote(outcome).contains("won't be able to remove doubles"))
+    }
+
+    /// R2-5: setup's restore exit saves nothing setup had on screen; its
+    /// finish does (the same answers).
+    @Test func setupsRestoreExitSavesNoneOfSetupsRecords() throws {
+        let h = try BackupHarness()
+        var answers = FirstRun.Answers()
+        answers.companyName = "Typed before Restore"
+        answers.taxRate = "8"
+        answers.categories = Set(ServiceCatalog.standardCategories.map(\.key))
+        FirstRun.leave(.restoredFromBackup(discarding: answers), operatorID: "op", in: h.context, defaults: h.defaults)
+        #expect(try count(ServiceItem.self, in: h) == 0)
+        #expect(try count(BusinessProfile.self, in: h) == 0)
+        #expect(try count(PaymentMethod.self, in: h) == 0)
+        #expect(h.defaults.bool(forKey: FirstRun.completedKey("op")))
+        #expect(FirstRun.isChecklistHidden(operatorID: "op", defaults: h.defaults))
+        // The control: setup's own finish saves them.
+        let other = try BackupHarness()
+        FirstRun.leave(.finished(answers), operatorID: "op", in: other.context, defaults: other.defaults)
+        #expect(try count(ServiceItem.self, in: other) > 0)
+        #expect(try count(BusinessProfile.self, in: other) == 1)
+        #expect(!FirstRun.isChecklistHidden(operatorID: "op", defaults: other.defaults))
     }
 }

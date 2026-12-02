@@ -228,6 +228,9 @@ struct RestoreBackupView: View {
         if outcome.invoiceNumbersReused > 0 {
             lines.append("\(outcome.invoiceNumbersReused) restored invoices have a number an invoice here already has; PlowR gives the one of each pair that wasn't sent a new number.")
         }
+        if outcome.doublesNotTracked {
+            lines.append("PlowR couldn't keep its list of what this restore added, so it won't be able to remove doubles of these records if iCloud brings them too.")
+        }
         if outcome.servicesSameName > 0 {
             lines.append("Your service catalog may show some services twice: the backup's and the ones already here. Remove the extras in Settings → Service Catalog.")
         }
@@ -256,8 +259,7 @@ struct RestoreBackupView: View {
 
     /// Reads iCloud's markers afresh (BackupMarkers.restoredElsewhere).
     private func readMarkers() {
-        restoredElsewhere = BackupMarkers.restoredElsewhere(in: BackupMarkers.appStore, operatorID: authManager.userID,
-                                                            defaults: .standard, now: .now)
+        restoredElsewhere = BackupMarkers.restoredElsewhere(.app, operatorID: authManager.userID, now: .now)
     }
 
     private func open(_ url: URL) {

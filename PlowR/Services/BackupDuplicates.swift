@@ -41,14 +41,19 @@ nonisolated enum BackupDuplicates {
     /// Returns how many objects it deleted itself (not their cascades).
     @discardableResult
     static func sweep(in context: ModelContext, ledger: BackupLedger = .app, now: Date = .now) -> Int {
-        guard let list = ledger.list(now: now), !list.ids.isEmpty else { return 0 }
+        guard let list = ledger.list(now: now) else { return 0 }
         // Fresh from iCloud before deciding: another device's restore of
         // this business may have arrived since.
         ledger.markers.synchronize()
         let others = BackupMarkers.others(in: ledger.markers, operatorID: list.operatorID, token: list.token, now: now)
-        // Tells the others this device knows of their restores.
-        BackupMarkers.update(list, in: ledger.markers) { $0.seen = Array(Set($0.seen ?? []).union(others.map(\.token))).sorted() }
-        guard BackupMarkers.mayDelete(firstRestoredAt: list.firstRestoredAt, token: list.token, others: others) else {
+        // Tells the others this device knows of their restores, whatever
+        // happens next: a device that has restored first waits for it.
+        BackupMarkers.update(list, in: ledger.markers) {
+            $0.seen = Array(Set($0.seen ?? []).union(others.map(\.token))).sorted()
+        }
+        guard !list.ids.isEmpty else { return 0 }
+        guard BackupMarkers.mayDelete(firstRestoredAt: list.firstRestoredAt, token: list.token, others: others,
+                                      now: now) else {
             return 0
         }
         var claimed = false
@@ -70,7 +75,7 @@ nonisolated enum BackupDuplicates {
                 // this one (and so deleted unasked) is never answered by
                 // the other deleting too.
                 if !claimed {
-                    BackupMarkers.update(list, in: ledger.markers) { $0.deleting = true }
+                    BackupMarkers.update(list, in: ledger.markers) { $0.deletingSince = now }
                     claimed = true
                 }
                 for pair in pairs { delete(pair.remove, from: context) }
@@ -110,19 +115,21 @@ nonisolated struct BackupRestoredList: Codable, Equatable, Sendable {
     var ids: [String]
 }
 
-/// Where the restore's bookkeeping lives: the list file, the preferences
-/// that hold this install's token, and iCloud's key-value storage for the
-/// markers. Tests pass a file, preferences and an in-memory store of their
-/// own; nothing under tests reaches iCloud (BackupMarkers.appStore).
-/// Unchecked: `UserDefaults` is documented thread-safe, and the rest is.
-nonisolated struct BackupLedger: @unchecked Sendable {
+/// Where the restore's bookkeeping lives: the list file, this install's
+/// token (in the Keychain, so it outlives a wipe of preferences or a
+/// reinstall), and iCloud's key-value storage for the markers. Tests pass a
+/// file and in-memory stores of their own; nothing under tests reaches the
+/// Keychain or iCloud (BackupMarkers.appStore, appTokens).
+nonisolated struct BackupLedger: Sendable {
     var file: URL
-    var defaults: UserDefaults
+    var tokens: any BackupTokenStore
     var markers: any BackupMarkerStore
 
     static let fileName = "PlowR Restored Records.json"
     static var appFile: URL { URL.applicationSupportDirectory.appending(path: fileName) }
-    static var app: BackupLedger { BackupLedger(file: appFile, defaults: .standard, markers: BackupMarkers.appStore) }
+    static var app: BackupLedger {
+        BackupLedger(file: appFile, tokens: BackupMarkers.appTokens, markers: BackupMarkers.appStore)
+    }
 
     /// This install's restores of the last 30 days; nil (and the file
     /// removed) after that, or when there was none.
@@ -140,15 +147,24 @@ nonisolated struct BackupLedger: @unchecked Sendable {
 
     /// The list as a restore at `now` for `operatorID` starts it: the
     /// earlier one's ids and first time if it's still current and for the
-    /// same business, otherwise a new one.
-    func starting(operatorID: String, now: Date) -> BackupRestoredList {
-        let token = BackupMarkers.token(defaults: defaults)
+    /// same business, otherwise a new one. Nil when this install's token
+    /// can't be read or made (the Keychain refused).
+    func starting(operatorID: String, now: Date) -> BackupRestoredList? {
+        guard let token = BackupMarkers.token(in: tokens) else { return nil }
         if var list = list(now: now), list.operatorID == operatorID, list.token == token {
             list.restoredAt = now
             return list
         }
         return BackupRestoredList(operatorID: operatorID, token: token, firstRestoredAt: now, restoredAt: now,
                                   madeAt: .distantPast, ids: [])
+    }
+
+    /// The list file as it is now, to put back (`restore(_:)`).
+    func saved() -> Data? { try? Data(contentsOf: file) }
+
+    /// Puts the list file back as `saved()` found it (none: removed).
+    func restore(_ saved: Data?) {
+        if let saved { try? saved.write(to: file, options: .atomic) } else { try? FileManager.default.removeItem(at: file) }
     }
 
     /// Writes the list, whole.
@@ -158,6 +174,38 @@ nonisolated struct BackupLedger: @unchecked Sendable {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try encoder.encode(list).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
+}
+
+// MARK: - This install's token
+
+/// Where this install's token is kept: the Keychain, or a stand-in for tests.
+nonisolated protocol BackupTokenStore: Sendable {
+    func read() -> KeychainItem.Read
+    /// Whether it was written.
+    func save(_ token: String) -> Bool
+    func delete()
+}
+
+/// The Keychain: a generic password on this device only (not iCloud
+/// Keychain), readable after the first unlock.
+nonisolated struct KeychainTokenStore: BackupTokenStore {
+    private let item = KeychainItem(account: "backupInstallToken", afterFirstUnlock: true)
+
+    func read() -> KeychainItem.Read { item.read() }
+    func save(_ token: String) -> Bool { item.save(token) }
+    func delete() { item.delete() }
+}
+
+/// In memory: the app's under tests, and tests' own.
+nonisolated final class MemoryTokenStore: BackupTokenStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var token: String?
+
+    init(_ token: String? = nil) { self.token = token }
+
+    func read() -> KeychainItem.Read { lock.withLock { token.map { .found($0) } ?? .missing } }
+    func save(_ token: String) -> Bool { lock.withLock { self.token = token }; return true }
+    func delete() { lock.withLock { token = nil } }
 }
 
 // MARK: - The marker in iCloud
@@ -212,8 +260,10 @@ nonisolated struct BackupRestoreMarker: Codable, Equatable, Sendable {
     var madeAt: Date
     /// The other installs whose markers for this business it has read.
     var seen: [String]?
-    /// It has deleted (or is about to delete) restored copies.
-    var deleting: Bool?
+    /// When it last deleted restored copies (written just before): a
+    /// device that deleted without knowing of this one's. It holds the
+    /// first restorer back only for `settleTime` after.
+    var deletingSince: Date?
 }
 
 /// The shared marker (Joe, 2026-12-02): every restore writes one under
@@ -221,32 +271,47 @@ nonisolated struct BackupRestoreMarker: Codable, Equatable, Sendable {
 /// - Restore refuses while another install's restore of this business is
 ///   under a day old (`restoredElsewhere`): its records are on their way.
 /// - The sweep (`mayDelete`): with no other install's restore of this
-///   business in the 30 days, it deletes as before. With others, only the
-///   install that restored first may delete, and only once every other
-///   has said it knows of that one (`seen`) and none has deleted on its own
-///   (`deleting`). A later install always keeps its copies. So of any two,
-///   at most one deletes, also when only one of them has the other's
-///   marker yet: the one without it deletes, and the one with it keeps.
-///   What remains: two installs that each sweep while neither has the
-///   other's marker, though each has the other's records, both delete.
-/// Delete Everything removes every PlowR marker (`eraseAll`).
+///   business in the 30 days, it deletes only once this install's first
+///   restore is `settleTime` old, so another device's marker has had a day
+///   to arrive. With others, only the install that restored first may
+///   delete, and only once every other has said it knows of that one
+///   (`seen`) and none has deleted on its own in the last `settleTime`
+///   (`deletingSince`). A later install always keeps its copies. So of any
+///   two, at most one deletes, also when only one of them has the other's
+///   marker yet: the one without it deletes (after a day), and the one with
+///   it keeps. What remains: two installs that each sweep a day or more
+///   after restoring while neither has yet had the other's marker, though
+///   each has the other's records, both delete.
+/// - The token is in the Keychain, so a wipe of preferences or a reinstall
+///   keeps it: the install's own marker is never taken for another's.
+/// Delete Everything removes every PlowR marker and the token (`eraseAll`);
+/// Remove from This Device removes this install's own (`eraseOwn`).
 nonisolated enum BackupMarkers {
     static let prefix = "backupRestore."
-    /// This install's token, in standard preferences.
-    static let tokenKey = "backupInstallToken"
-    static let recentRestore: TimeInterval = 24 * 60 * 60
+    /// A day: how long the gate makes another device wait after a restore,
+    /// how old a restore must be before a device that knows of no other
+    /// deletes, and how long a blind delete holds the first restorer back.
+    static let settleTime: TimeInterval = 24 * 60 * 60
 
     /// iCloud's store in the app; under tests, memory only.
     static let appStore: any BackupMarkerStore = PlowRApp.isRunningUnderTests ? MemoryMarkerStore() : ICloudMarkerStore()
+    /// The Keychain in the app; under tests, memory only.
+    static let appTokens: any BackupTokenStore = PlowRApp.isRunningUnderTests ? MemoryTokenStore() : KeychainTokenStore()
 
     static func key(token: String) -> String { prefix + token }
 
     /// This install's random token, made the first time it's asked for.
-    static func token(defaults: UserDefaults) -> String {
-        if let token = defaults.string(forKey: tokenKey), !token.isEmpty { return token }
-        let token = UUID().uuidString
-        defaults.set(token, forKey: tokenKey)
-        return token
+    /// Nil when the Keychain can't be read (locked) or won't keep a new one:
+    /// a token made up then would be taken for another device's.
+    static func token(in tokens: any BackupTokenStore) -> String? {
+        switch tokens.read() {
+        case .found(let token): return token
+        case .unreadable: return nil
+        case .missing:
+            let token = UUID().uuidString
+            guard tokens.save(token), tokens.read() == .found(token) else { return nil }
+            return token
+        }
     }
 
     static func encoded(_ marker: BackupRestoreMarker) -> Data? {
@@ -278,26 +343,32 @@ nonisolated enum BackupMarkers {
     /// When another install restored this business, if that was under a
     /// day ago (the latest such).
     static func restoredElsewhere(_ others: [BackupRestoreMarker], now: Date) -> Date? {
-        others.map(\.restoredAt).filter { now.timeIntervalSince($0) < recentRestore }.max()
+        others.map(\.restoredAt).filter { now.timeIntervalSince($0) < settleTime }.max()
     }
 
-    /// `restoredElsewhere` read fresh from `store`.
-    static func restoredElsewhere(in store: any BackupMarkerStore, operatorID: String, defaults: UserDefaults,
-                                  now: Date) -> Date? {
-        store.synchronize()
-        return restoredElsewhere(others(in: store, operatorID: operatorID, token: token(defaults: defaults), now: now),
-                                 now: now)
+    /// `restoredElsewhere` read fresh from the ledger's store. This
+    /// install's own markers never count: the token's, and the list's.
+    static func restoredElsewhere(_ ledger: BackupLedger, operatorID: String, now: Date) -> Date? {
+        ledger.markers.synchronize()
+        let mine = Set([token(in: ledger.tokens), ledger.list(now: now)?.token].compactMap { $0 })
+        let elsewhere = all(in: ledger.markers).filter {
+            $0.operatorID == operatorID && !mine.contains($0.token)
+                && now.timeIntervalSince($0.restoredAt) < BackupDuplicates.keptFor
+        }
+        return restoredElsewhere(elsewhere, now: now)
     }
 
     /// Whether this install may delete its restored copies: no other
-    /// install has restored this business in the 30 days; or this one
-    /// restored first (earlier first restore, the smaller token on a tie;
-    /// every install works it out the same way), every other knows it, and
-    /// none has deleted.
-    static func mayDelete(firstRestoredAt: Date, token: String, others: [BackupRestoreMarker]) -> Bool {
-        others.allSatisfy { other in
+    /// install has restored this business in the 30 days and its own first
+    /// restore is a day old; or this one restored first (earlier first
+    /// restore, the smaller token on a tie; every install works it out the
+    /// same way), every other knows it, and none has deleted in the last day.
+    static func mayDelete(firstRestoredAt: Date, token: String, others: [BackupRestoreMarker], now: Date) -> Bool {
+        guard !others.isEmpty else { return now.timeIntervalSince(firstRestoredAt) >= settleTime }
+        return others.allSatisfy { other in
             (firstRestoredAt, token) < (other.firstRestoredAt, other.token)
-                && (other.seen ?? []).contains(token) && other.deleting != true
+                && (other.seen ?? []).contains(token)
+                && (other.deletingSince.map { now.timeIntervalSince($0) >= settleTime } ?? true)
         }
     }
 
@@ -334,7 +405,7 @@ nonisolated enum BackupMarkers {
         // A restore again within the 30 days keeps what the others were told.
         if let earlier, earlier.operatorID == list.operatorID, earlier.firstRestoredAt == list.firstRestoredAt {
             marker.seen = earlier.seen
-            marker.deleting = earlier.deleting
+            marker.deletingSince = earlier.deletingSince
         }
         store.set(encoded(marker), forKey: key)
         return before
@@ -345,8 +416,53 @@ nonisolated enum BackupMarkers {
         store.set(before, forKey: key(token: token))
     }
 
-    /// Delete Everything: every PlowR marker in iCloud's key-value storage.
-    static func eraseAll(in store: any BackupMarkerStore) {
+    /// Delete Everything: every PlowR marker in iCloud's key-value storage,
+    /// and this install's token.
+    static func eraseAll(in store: any BackupMarkerStore, tokens: any BackupTokenStore) {
         for key in store.keys where key.hasPrefix(prefix) { store.set(nil, forKey: key) }
+        tokens.delete()
+    }
+
+    /// Remove from This Device: this install's own marker (its records stay
+    /// in iCloud, but this install won't sweep them again, so its marker
+    /// mustn't keep another device waiting) and its token.
+    static func eraseOwn(in store: any BackupMarkerStore, tokens: any BackupTokenStore) {
+        if case .found(let token) = tokens.read() { store.set(nil, forKey: key(token: token)) }
+        tokens.delete()
+    }
+
+    // MARK: Following iCloud
+
+    /// iCloud's key-value storage changed (`didChangeExternallyNotification`,
+    /// its reason). On the first download for this install, writes before
+    /// it may have been dropped, so this install's own marker is written
+    /// again from its list; on any change, the sweep runs again (a marker
+    /// that arrived may let it, or stop it).
+    @discardableResult
+    static func changed(reason: Int?, in context: ModelContext, ledger: BackupLedger, now: Date) -> Int {
+        if reason == NSUbiquitousKeyValueStoreInitialSyncChange, let list = ledger.list(now: now) {
+            record(list, in: ledger.markers, now: now)
+        }
+        return BackupDuplicates.sweep(in: context, ledger: ledger, now: now)
+    }
+}
+
+/// Follows iCloud's key-value storage from launch (PlowRApp, not under
+/// tests): `BackupMarkers.changed` on every change from elsewhere.
+@MainActor
+enum BackupMarkerWatch {
+    private static var observer: NSObjectProtocol?
+
+    static func start(container: ModelContainer) {
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(
+            forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
+            object: NSUbiquitousKeyValueStore.default, queue: nil) { note in
+            let reason = note.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int
+            MainActorNotice.run {
+                BackupMarkers.changed(reason: reason, in: container.mainContext, ledger: .app, now: .now)
+            }
+        }
+        NSUbiquitousKeyValueStore.default.synchronize()
     }
 }
