@@ -540,6 +540,26 @@
       "style": "release",
       "topics": [
         {
+          "id": "release-2-0",
+          "title": "PlowR 2.0: your data kept safe, and getting paid made simpler",
+          "summary": "A backup file, a warning when iCloud stops syncing, Email and Text on invoices, client credit and tips, one-tap Done on the route, and one word for each thing.",
+          "screens": [],
+          "bullets": [
+            "**Back Up to a File** and **Restore from a File** in **Settings**: one file with your whole business, saved wherever you like.",
+            "A red card on **Home** when changes stop reaching iCloud, and **Check PlowR** in **Settings** to see that everything PlowR needs is working.",
+            "**Email** and **Text** on an invoice or quote open Mail or Messages addressed to the client, with the PDF attached. Each send is kept on the document.",
+            "Money received above the balance can be a tip or client credit. Credit comes off that client's next invoice.",
+            "An invoice has its own date, and your **Tax ID** can print on it.",
+            "**Complete Stop** completes at once, and the main button stays at the bottom of the route screen. The text to the next client comes after.",
+            "A client's page is a page to read, with **Edit Details** for the form.",
+            "Home shows work done and not billed yet, and opens **Bill Unbilled Work**.",
+            "Weather says how old it is, and the storm alert can arrive without opening PlowR.",
+            "Tap a visit anywhere to open it. **Search** and **Settings** are on every tab.",
+            "One word for each thing: client, quote and job.",
+            "Photos take far less room in iCloud, and long invoices lay out properly."
+          ]
+        },
+        {
           "id": "release-1-10",
           "title": "PlowR 1.10: quicker everyday jobs, and expenses",
           "summary": "Expenses and mileage with receipts, a Work Log, search from Home, a visit's own field buttons, and Undo for the one-way taps.",

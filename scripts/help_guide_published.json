@@ -1,5 +1,5 @@
 {
-  "version": "1.10.0",
+  "version": "2.0.0",
   "title": "PlowR Help",
   "lede": "Tips and how-tos for running your routes, clients and day.",
   "description": "How to use PlowR: setting up your business, adding clients, building routes with expected services, running a route and texting clients, tips and common questions.",
@@ -10,7 +10,7 @@
       "title": "Getting started",
       "nav": "Getting started",
       "style": "cards",
-      "intro": "PlowR has five tabs: Home, Clients, Routes, Documents and Schedule. Settings is the gear at the top of Home, and Home's **Quick Actions** start the everyday jobs: **New Client**, **Schedule Visit**, **Log Work**, **New Invoice**, **New Route**, **Season Report**, **Work Log** and **Expenses**. Log Work and New Invoice ask which client first.",
+      "intro": "PlowR has five tabs: Home, Clients, Routes, Documents and Schedule. **Search** (the magnifying glass) and **Settings** (the gear) are at the top of every tab, and Home's **Quick Actions** start the everyday jobs: **New Client**, **Schedule Visit**, **Log Work**, **New Invoice**, **New Route**, **Season Report**, **Jobs** and **Expenses**. Log Work and New Invoice ask which client first.",
       "topics": [
         {
           "id": "set-up-business",
@@ -18,20 +18,33 @@
           "summary": "Your name, logo, services, prices and tax rate, in about a minute.",
           "screens": ["home", "settings"],
           "shots": [
-            { "file": "start-how-will-you-be-using.jpg", "alt": "How will you be using PlowR?" },
             { "file": "start-welcome-to-plowr-setup.jpg", "alt": "Welcome to PlowR setup" },
             { "file": "start-what-do-you-do.jpg", "alt": "What do you do?" },
             { "file": "start-home-get-started-card.jpg", "alt": "Home, Get Started card" }
           ],
           "steps": [
-            "Choose **I run a service business**, then sign in with Apple.",
-            "Enter your **Business name**, your mailing address if you'd like (where clients mail a check), and add your logo. They go on your proposals and invoices.",
+            "Sign in with Apple.",
+            "Enter your **Business name**, your mailing address if you'd like (where clients mail a check), and add your logo. They go on your quotes and invoices.",
             "Under **What do you do?**, pick Snow Removal, Lawn Care, Cleanup, or any mix. PlowR adds the usual services and prices, which you can change later.",
             "Enter your **Default tax rate (%)**.",
-            "Turn on **Alerts** and **Your location** if you'd like them. Every step has **Skip**.",
+            "Turn on **Alerts** and **Your location** if you'd like them.",
+            "Every step after the first has **Back**, and nothing you entered is lost going back. **Skip** moves on without saving that step; what you typed stays, so go **Back** and tap **Continue** if you change your mind.",
             "On Home, the **Get Started** card walks you through your first client, route and invoice. Hid it too soon? **Settings → Show Get Started** brings it back."
           ],
           "note": "PlowR is free for up to 10 active clients and one route, for as long as you like. PlowR Pro adds unlimited clients and routes, Service Reports, storm tools, client import and a Request Link. Items marked [PRO] need it."
+        },
+        {
+          "id": "sample-data",
+          "title": "Explore with sample data",
+          "summary": "Fill PlowR with made-up clients and work to look around, then clear it all in one tap.",
+          "screens": ["home", "settings"],
+          "steps": [
+            "To try PlowR before you add your own clients: on Home, before you've added a client or a route, tap **Explore with sample data** on the **Get Started** card.",
+            "PlowR adds 6 made-up clients tagged **Sample**, a route, visits for today and the coming days, invoices in each state, a quote, and a few weeks of jobs and texts. Their services are named from your Service Catalog.",
+            "Look around: run the route, open a client, send yourself an invoice. Sample clients never trigger overdue or follow-up reminders.",
+            "When you're ready for your own, tap **Clear Sample Data** on Home's **You're looking at sample data** card, or in **Settings → Help**."
+          ],
+          "note": "Clear removes the made-up clients still tagged Sample and everything made for them, including visits, jobs, invoices and payments you added for one, plus the sample route. Your own clients stay, even one you tagged Sample. Took the Sample tag off a client? They're yours, and Clear leaves them. Until you clear it, sample data counts toward the free plan's 10 clients and one route."
         }
       ]
     },
@@ -40,7 +53,7 @@
       "title": "Adding clients",
       "nav": "Adding clients",
       "style": "cards",
-      "intro": "Add clients one at a time, bring in a whole list, or let new customers come to you.",
+      "intro": "Add clients one at a time, bring in a whole list, or let new clients come to you.",
       "topics": [
         {
           "id": "add-client",
@@ -54,10 +67,10 @@
           ],
           "steps": [
             "Open the **Clients** tab, tap **+**, and choose **New Client**.",
-            "Choose **Existing Customer** (someone you already work for) or **New Lead** (someone you hope to win). Enter their **Full Name**; a phone number, email and **Route Notes** (a gate code, say: they show at the client's stops on every route) are optional. Or tap **Import Contact** to fill it in from your Contacts.",
+            "Choose **Existing Client** (someone you already work for) or **New Lead** (someone you hope to win). Enter their **Full Name**; a phone number, email and **Route Notes** (a gate code, say: they show at the client's stops on every route) are optional. Or tap **Import Contact** to fill it in from your Contacts.",
             "Type the **Street Address** and pick the match. PlowR pins it on the map.",
             "Tap **Save**.",
-            "On the client's page, add the rest: tags, **Expected Services**, billing preferences, **Tax Exempt**, **Route Notes**, and other properties. Changed Route Notes reach every route the client is on. The buttons at the top of the page are **Contact**, **Invoice**, **Schedule**, **Log Work** (a job done off a route, for their Service History) and **Photos**."
+            "The client's page shows who they are and how to reach them (tap the address for directions, the phone to call), then their upcoming visits, money and documents, **Jobs**, contracts, photos and properties. The buttons at the top are **Contact**, **Schedule**, **Log Work** (a job done off a route), **Invoice** and **Quote**; Invoice offers an invoice you haven't sent before starting a new one. To change anything about the client, tap **Edit**: **Edit Details** has the contact details, the address and pin (**Adjust Pin**), billing (**Preferred Payment** from your payment methods, **Tax Exempt**, **Default Discount**), route settings (**Expected Services**, **Route Notes**, **Skip arrival message prompt**), tags and notes. Changed Route Notes reach every route the client is on. **Mark Inactive** and **Delete Client** are at the bottom of the page."
           ],
           "note": "Tip: set a client's **Expected Services** once and every route they're on starts with them."
         },
@@ -83,7 +96,7 @@
         },
         {
           "id": "request-link",
-          "title": "Let new customers find you",
+          "title": "Let new clients find you",
           "summary": "Share your Request Link; each request becomes a lead.",
           "screens": ["clients", "settings"],
           "pro": true,
@@ -92,13 +105,13 @@
             { "file": "clients-new-lead-from-a-request.jpg", "alt": "New Lead from a request" }
           ],
           "steps": [
-            "Go to **Settings → Business → Request Link**.",
+            "Go to **Settings → Your Business → Request Link**.",
             "Share it however suits you: **Copy Link**, **Share Link**, a QR code for a flyer or truck, or **Text to a Client**.",
             "When someone sends a request, you get a text. Tap **Add to PlowR**, check the details, and tap **Save Lead**."
           ],
           "tips": [
             { "id": "tip-pipeline", "title": "Keep track of leads", "message": "**Pipeline** shows who's quoted and who needs a follow-up." },
-            { "id": "tip-request-link", "title": "Let customers find you", "message": "Share your **Request Link** on a flyer or your truck; each request becomes a lead." }
+            { "id": "tip-request-link", "title": "Let clients find you", "message": "Share your **Request Link** on a flyer or your truck; each request becomes a lead." }
           ]
         }
       ]
@@ -116,7 +129,7 @@
           "summary": "Name it, add stops, and put them in order.",
           "screens": ["routes", "routeDetail"],
           "tips": [
-            { "id": "tip-optimize-order", "title": "Let PlowR order your stops", "message": "Tap **⋯** and **Optimize Order** for the shortest drive between stops." }
+            { "id": "tip-optimize-order", "title": "Let PlowR order your stops", "message": "Tap **Optimize Order** above your stops for the shortest drive." }
           ],
           "shots": [
             { "file": "routes-new-route-sheet.jpg", "alt": "New Route sheet" },
@@ -128,7 +141,7 @@
             "Give it a **Route Name**, like \"Monday North Side\".",
             "Tap **Add Stop**, choose clients from **Your Clients** (or **Enter Manually** for a one-time stop), then tap **Done**. A long list? Type a name, address or phone number in **Search Clients**.",
             "Drag stops into the order you want, and tap **Save**.",
-            "Or let PlowR order them: on the route page, tap **⋯** → **Optimize Order**."
+            "Or let PlowR order them: on the route page, tap **Optimize Order** above the stops. It goes by driving distance; a drive time the map can't give within a few seconds is estimated in a straight line, and PlowR says so after. **Cancel**, beside **Calculating driving distances…**, stops it and leaves the order as it was. **Edit Route** is beside it."
           ]
         },
         {
@@ -165,10 +178,10 @@
             "Open the **Schedule** tab and tap **+**.",
             "In **Schedule Visit**, choose the **Client** (**Search Clients** finds one by name, address or phone number) and the **Date**.",
             "Under **Recurrence**, turn on **Repeat** and pick a **Frequency**: Daily, Weekly, Every 2 Weeks or Monthly. For Weekly, choose the days.",
-            "Turn on **End Date** if the work stops at the end of a season, then tap **Add**.",
-            "On the day, tap the visit (on **Schedule** or Home's **Today**) to open it. **Record Services** adds photos, services and notes (its expected services start ticked), **Complete** ticks it off, and **Complete & Invoice** does both and opens the draft invoice to check and send. Swipe a visit for the quick **Complete**, **Skip**, **Invoice** and **Delete**."
+            "Turn on **End Date** if the work stops at the end of a season, then tap **Save**.",
+            "On the day, tap the visit to open it: wherever a visit shows (Home's **Today** and **Coming Up**, the **Schedule**'s day, **Past Due** and **Upcoming**, and a client's **Upcoming Visits**), tapping it opens the same visit. **Record Services** adds photos, services and notes (its expected services start ticked), **Complete** ticks it off, and **Complete & Invoice** does both and opens the draft invoice to check and send. Swipe a visit for the quick **Complete**, **Skip**, **Invoice** and **Delete**."
           ],
-          "note": "Swipe a visit to **Complete**, **Skip** or **Delete** it. **Undo** appears for a few seconds after Delete, Skip or Complete. Want visits on your iPhone calendar too? Turn on **Settings → Calendar → Add Visits to Calendar**.",
+          "note": "Swipe a visit to **Complete**, **Skip** or **Delete** it. **Undo** appears for a few seconds after Delete, Skip or Complete. A visit three or more days late asks **Did this happen?** in the Schedule's **Past Due**: **Done** completes it (if a route already recorded that day's job, that job counts, not a second one), and **Didn't Happen** skips it. Want visits on your iPhone calendar too? Turn on **Settings → Calendar → Add Visits to Calendar**.",
           "tips": [
             { "id": "tip-repeat-visit", "title": "Same work every week?", "message": "Turn on **Repeat** for weekly or monthly visits." },
             { "id": "tip-route-from-day", "title": "Route a busy day", "message": "Tap **Create Route** to turn this day's visits into a route." }
@@ -198,12 +211,12 @@
           ],
           "steps": [
             "Tap **Start Route** on the route page or on Home's Today card.",
-            "Tap **Navigate** to get directions in Apple Maps, Google Maps or Waze.",
-            "At the stop, tap **Record Services** to add before and after photos, the services done (**Add Expected** fills them in), and notes. Then **Save**.",
-            "Tap **Complete · Text Next Client** to finish the stop and move on. (It says **Complete Stop** when there's no one to text.)",
+            "Tap **Navigate** to get directions in Apple Maps, Google Maps or Waze. Pick one once and PlowR uses it from then on; to pick again, touch and hold **Navigate** and choose **Choose Map App…**.",
+            "At the stop, tap **Record Services** to add before and after photos, the services done (**Add Expected** fills them in), and notes. Then **Save** at the bottom. To make an invoice too, choose **Draft** or **Mark Sent** under **Invoice** first. Just a photo? Tap **Camera** on the stop: the photo is saved on the stop as an after photo straight away.",
+            "Tap **Complete Stop** at the bottom of the screen to finish the stop and move on. Then PlowR offers to text the next client; the text is optional. Tapped it by mistake? Tap **Undo**, in the bar at the bottom or on the text offer.",
             "When a stop has expected services and nothing is recorded for it yet, the button names them instead, like **Done: Mow, Trim**. One tap completes the stop and records those services at your catalog prices, as **Add Expected** and **Save** would. A service priced per square foot is named only where the property has a measured area: elsewhere it would be $0, so add it in **Record Services**, which asks for its price. Did something else? Tap **Complete Without Services**, or record the work in **Record Services** first. Tapped it by mistake? On any stop but the last, tap **Undo** in the bar at the bottom: the services come off with it. After the last stop, change them from the **Route Recap**.",
             "Couldn't do a stop (a vehicle in the way, a locked gate)? Tap **Can't Service**, pick a reason and tap **Save & Move On**. PlowR moves on without recording a visit, time or services, and the reason shows in the **Route Recap** and on the route's page until its next run.",
-            "After the last stop, tap **Review & End Route** to see the **Route Recap**, then **End Route**. Stops completed with nothing recorded, from Siri or Control Center, say, can get their expected services there: tap **Record Expected Services**, check the stops and services it lists, and confirm. Nothing already recorded or invoiced is changed.",
+            "After the last stop, tap **Review & End Route** to see the **Route Recap**, then **End Route**. Ending with stops not done yet, PlowR says how many and asks first. Stops completed with nothing recorded, from Siri or Control Center, say, can get their expected services there: tap **Record Expected Services**, check the stops and services it lists, and confirm. Nothing already recorded or invoiced is changed.",
             "A visit that isn't on a route? Tap it in Home's **Today** for **Record Services**, **Complete** and **Complete & Invoice**, as on **Schedule**."
           ],
           "note": "Set Location to **Always** so PlowR records arrival and departure times even when the app is closed."
@@ -218,13 +231,13 @@
             { "file": "run-messages-compose.jpg", "alt": "Messages compose" }
           ],
           "steps": [
-            "When you complete a stop, PlowR offers **Notify Next Client?** with a ready message: \"I'm on my way and about N minutes out.\"",
+            "When you complete a stop, PlowR offers **Notify Next Client?** with a ready message: \"I'm on my way and about N minutes out.\" The stop is already completed; the text is up to you.",
             "Add a quick note if you need one, like Running Late, Weather Delay or Gate / Access, or type your own.",
             "Turn on **Include my location link** if you want them to see where you are.",
-            "Tap **Send Message**. It goes from your own Messages app. Or tap **Complete Without Text**.",
+            "Tap **Send Message**. It goes from your own Messages app. Or tap **No Text**.",
             "Drove off without completing the stop? Shortly after you leave its area, PlowR offers the same text. It says what **Send Message** or **Complete Without Text** will do: complete the stop you left and record the services it names, the same ones as the **Done:** button. To complete it without them, tap **Cancel**, then **Complete Without Services** on the stop. If something was recorded there meanwhile, PlowR says which of those services aren't recorded."
           ],
-          "note": "Client doesn't want texts? Turn on **Skip arrival message prompt** on their page."
+          "note": "Client doesn't want texts? Turn on **Skip arrival message prompt** in **Edit** on their page."
         },
         {
           "id": "message-all",
@@ -248,11 +261,11 @@
       "topics": [
         {
           "id": "work-log",
-          "title": "See all your work in the Work Log",
+          "title": "See all your jobs",
           "summary": "Every job for every client, by day, with the time and what it came to.",
           "screens": ["home"],
           "steps": [
-            "On **Home**, tap **Work Log** under Quick Actions. Completed route stops and visits, and work logged by hand, are listed by day.",
+            "On **Home**, tap **Jobs** under Quick Actions. Completed route stops and visits, and work logged by hand, are listed by day.",
             "Tap the filter button to choose the period (**Today**, **Yesterday**, **This Week**, **Last Week**, **This Month** or **Custom Dates**), one service, or **Not Billed** or **Invoiced** work.",
             "The top shows the **Jobs**, the **Time** and the **Value**. Tap a job to open it and make a correction."
           ],
@@ -262,16 +275,31 @@
           "id": "bill-work",
           "title": "Bill your unbilled work",
           "summary": "A draft invoice for every client's recorded jobs, at once.",
-          "screens": ["documents"],
+          "screens": ["documents", "home"],
           "steps": [
-            "Open **Documents**, tap **+**, and choose **Bill Unbilled Work**.",
+            "Open **Documents**, tap **+**, and choose **Bill Unbilled Work**. Or tap the row on Home's **Needs You** that says how much isn't billed yet and for how many clients; the route recap offers the same, above **End Route**.",
             "Choose **This Month**, **Last Month** or **All Unbilled**. Untick any client you're not billing yet.",
             "Tap **Create Draft Invoices** (it shows how many and the total). Each client gets one draft, a line per service done, with its day.",
-            "Check each draft in **Documents**, then send it. **Search Documents** finds one by client, invoice number or notes, and the filter button sorts the list by **Newest**, **Due Date**, **Amount** or **Client**."
+            "Check each draft in **Documents**, then send it. **Search Documents** finds one by client, invoice number or notes, and the filter button sorts the list by **Newest**, **Due Date**, **Amount** or **Client**.",
+            "A draft invoice is dated the day you send it, or share it to the client. To give it another date, open it, tap **Edit** and change **Invoice Date**: sending it then keeps that date. A sent invoice's date changes only with a revision."
           ],
+          "note": "Home's figure is all work not billed yet, after each client's discount and before tax (it says so when any invoice will charge tax), the same as **Bill Unbilled Work** shows for **All Unbilled**. Work a contract covers isn't in it, and jobs with no services recorded are counted apart until you record them.",
           "tips": [
             { "id": "tip-bill-work", "title": "Bill everyone at once", "message": "Tap **+** and **Bill Unbilled Work** for a draft invoice per client." }
           ]
+        },
+        {
+          "id": "send-invoice",
+          "title": "Email or text an invoice",
+          "summary": "Send the PDF from Mail or Messages, with a short message written for you.",
+          "screens": ["documents"],
+          "steps": [
+            "Open an invoice or quote and tap **Email** or **Text**.",
+            "Mail or Messages opens addressed to the client, with the PDF attached and a message with the amount due, the due date and your payment link. Change anything you like, then tap **Send**.",
+            "Once it's sent, a draft invoice is marked sent and the client shows **Awaiting Response**. The invoice shows the latest send, such as **Emailed Nov 30**: tap it to see every time it went out, and to whom.",
+            "Sharing it to the client with **Mark Sent** on is kept the same way. A copy that isn't going to the client isn't."
+          ],
+          "note": "Nothing goes out until you tap Send. A message you cancel, save as a draft, or that fails isn't kept. Without a mail account or Messages on the device, the share sheet opens instead, with the PDF and the message. The amount in the message is always the one the PDF asks for, after payments and credit."
         },
         {
           "id": "payment-reminders",
@@ -279,13 +307,26 @@
           "summary": "A friendly text with the amount owed and the due date.",
           "screens": ["documents"],
           "steps": [
-            "In **Documents**, touch and hold a sent invoice and tap **Send Reminder**, or open the invoice and tap **Remind**.",
+            "In **Documents**, touch and hold a sent invoice and tap **Send Reminder**, or open the invoice and tap **Remind** (under **More** when there's more than one other action).",
             "PlowR writes the text with the amount and due date; you send it from Messages."
           ],
           "note": "It needs the client's phone number and a device that can send texts. An invoice is overdue from the day after its due date; overdue invoices show in red, and Home counts them.",
           "tips": [
             { "id": "tip-reminder", "title": "Nudge a late payer", "message": "Touch and hold an overdue invoice and tap **Send Reminder**." }
           ]
+        },
+        {
+          "id": "client-credit",
+          "title": "Tips and client credit",
+          "summary": "Record more than is owed as a tip or credit, give credit by hand, and use it on the next invoice.",
+          "screens": ["documents", "clients"],
+          "steps": [
+            "On an invoice's **Payments**, type the whole amount received. When it's more than the balance, choose whether **The extra** is a **Tip** or **Credit for** the client. A tip counts as money received and shows as **Tips** in your reports; it is never put toward the invoice or taxed.",
+            "To give credit by hand (a refund owed, goodwill or a referral reward), open the client, tap **Credit**, then **Give Credit**.",
+            "On the client's next invoice, tap **Apply** in the banner at the top, or **Apply Credit** in **Payments**. PlowR also asks before you share an invoice while the client has credit. Credit comes off after tax, like a payment, and is never applied by itself.",
+            "Tap **Remove** beside the credit in **Payments** to give it back to the client. Voiding the invoice gives it back too."
+          ],
+          "note": "Credit isn't money received, so it doesn't count in Money In or your reports. Every device should run the newest PlowR: an older one doesn't know about credit and would ask for the full balance."
         },
         {
           "id": "payment-methods",
@@ -295,9 +336,10 @@
           "steps": [
             "Go to **Settings → Payment Methods** and tap **+**.",
             "Add how you take payment: a Venmo, PayPal, Square or Cash App link, a Zelle handle, check or cash.",
-            "Your invoices list them. A payment link also prints as a code your client can scan to pay.",
+            "Your invoices list them, and each payment link is a link your client can tap. The first one in your list that's a web address also prints as a code your client can scan to pay, and goes in invoices you email or text.",
             "In **Settings → Business Profile**, add your **Mailing Address**: it prints on your documents and under a check payment, so clients know where to mail it.",
-            "There too, choose your **Payment Terms**: **Due on receipt**, or **Net 7** to **Net 60** days. New invoices are due that many days after they're made, and their PDFs say so. You can still change the due date on any invoice; invoices already made keep theirs."
+            "There too, choose your **Payment Terms**: **Due on receipt**, or **Net 7** to **Net 60** days. New invoices are due that many days after they're made, and their PDFs say so. You can still change the due date on any invoice; invoices already made keep theirs.",
+            "Add your **Tax ID** there too if you want it printed on your invoices. Left empty, nothing is shown, and quotes never show it."
           ],
           "tips": [
             { "id": "tip-payment-methods", "title": "Get paid faster", "message": "Add a payment link in **Settings → Payment Methods**; invoices print a code to scan and pay." }
@@ -314,7 +356,7 @@
             "To keep the receipt, tap **Add Receipt** while adding or changing an expense: **Take Photo** or **Choose Photo**. Tap the photo to see it full screen; **Replace Receipt** and **Remove Receipt** are below it. Expenses with a receipt show a paperclip in the list.",
             "Tap **+** and **Log Mileage** for a business trip: the distance, what it was for (a supply run, say) and, if you like, the route or client.",
             "Switch between **Expenses** and **Mileage** at the top. Both are listed by month, newest first, with each month's total. Tap one to change it; swipe left to delete it.",
-            "The **Summary** at the top shows **Income** (money received in the period), **Spent**, **Net** (income less spent), what you spent in each category and the distance you logged. Tap the period to change it: **This Month**, **Last Month**, **This Year**, **Last Year** and **Last 12 Months**, plus **This Season** and **Last Season** once you set **Season Starts** in **Settings → Business Profile**.",
+            "The **Summary** at the top shows **Income** (money received in the period), **Spent**, **Net before tax** (income less the sales tax in it and what you spent; **Sales tax collected** shows that tax when there is any), what you spent in each category and the distance you logged. Tap the period to change it: **This Month**, **Last Month**, **This Year**, **Last Year** and **Last 12 Months**, plus **This Season** and **Last Season** once you set **Season Starts** in **Settings → Business Profile**.",
             "At tax time, open **Settings → Export Data** and send the **Expenses** and **Mileage** files to your accountant. The Expenses file says which have a receipt; the photos stay in PlowR."
           ],
           "note": "PlowR doesn't track mileage by GPS: type the distance from your odometer or a map."
@@ -329,9 +371,9 @@
       "topics": [
         {
           "id": "search",
-          "title": "Search everything from Home",
+          "title": "Search everything from any tab",
           "emoji": "🔍",
-          "summary": "Tap the magnifying glass on **Home** to search your clients, documents, routes and jobs at once: a name, an invoice number, a route or a word from a job's notes. Tap a result to open it.",
+          "summary": "Tap the magnifying glass at the top of any tab to search your clients, documents, routes and jobs at once: a name, an invoice number, a route or a word from a job's notes. Tap a result to open it.",
           "screens": ["home"]
         },
         {
@@ -402,7 +444,7 @@
           "id": "export-data",
           "title": "Export your data",
           "emoji": "💾",
-          "summary": "Settings → Business → Export Data makes spreadsheets of everything. Share All sends them together.",
+          "summary": "Settings → Tools → Export Data makes spreadsheets of everything. Share All sends them together.",
           "screens": ["settings"]
         }
       ]
@@ -427,6 +469,12 @@
           "screens": ["settings"]
         },
         {
+          "id": "payment-problem",
+          "title": "PlowR says there's a payment problem",
+          "summary": "The App Store couldn't charge your PlowR Pro renewal and is still trying. You keep Pro meanwhile. Tap Update Payment (or Settings → PlowR Pro → Manage Subscription) to fix your payment method; the note goes once the App Store has charged it.",
+          "screens": ["settings"]
+        },
+        {
           "id": "client-limit",
           "title": "I hit the 10-client limit",
           "summary": "Clients you mark inactive don't count. Or try PlowR Pro for unlimited clients and routes.",
@@ -439,9 +487,49 @@
           "screens": ["settings"]
         },
         {
-          "id": "client-mode",
-          "title": "Can a client use PlowR too?",
-          "summary": "Yes. Choosing \"I'm looking for services\" lets people find businesses near them and request work.",
+          "id": "backup",
+          "title": "Back up and restore",
+          "summary": "**Settings → Tools → Back Up to a File** makes one PlowR backup file you keep where you like; **Restore from a File** loads it back, on this phone or a new one.",
+          "screens": ["settings"],
+          "lead": "iCloud keeps your data in step across your devices, but it isn't a copy you hold. A backup file is: keep one somewhere other than your phone.",
+          "steps": [
+            "Open **Settings → Tools → Back Up to a File**. Turn on **Include photos and receipts** to put your job photos and receipts in it too (the size is shown), then tap **Back Up Now**.",
+            "Tap **Save to Files** to keep it in Files, iCloud Drive or on a USB drive, or **Share** to send it to a computer.",
+            "To load it back, open **Settings → Tools → Restore from a File** and choose the file. PlowR checks the whole file and shows what's in it before anything changes.",
+            "In a business with no records yet, tap **Restore**. In one that already has records, **Add What's Missing** adds what the backup has and this business doesn't: nothing here is changed or removed, but anything deleted since the backup comes back.",
+            "Restore waits while a route is running, and with iCloud on, until iCloud has finished bringing your data to this device.",
+            "Restore on one device only; your others get it from iCloud. If another of your devices restored in the last day, PlowR says so and waits for iCloud to bring it. After a restore, records iCloud brings later can show twice for up to a day before PlowR removes the doubles.",
+            "Setting up PlowR on a new phone? Tap **Restore from a Backup File** on the first setup screen: PlowR goes straight to the restore, without adding setup's standard services, and opens your business when it's done."
+          ],
+          "note": "The file isn't encrypted: it holds your clients' names, addresses, phone numbers and money, so keep it somewhere private. Settings and switches, the route in progress, your sign-in and your subscription aren't in it. Restoring is free on every plan. Restoring from Settings into a business that went through setup but has no clients, routes, documents or jobs yet offers, within a day of setting up on this phone, **Start Fresh**, which removes the standard services setup added on this phone (and the business profile, if setup made it) and uses the backup's, or **Keep Both**, which keeps them and can leave a service in your catalog twice (remove the extra in **Settings → Service Catalog**). Delete Account & Data can't reach backup files you saved outside PlowR: delete those yourself."
+        },
+        {
+          "id": "check-plowr",
+          "title": "Is everything set up? Check PlowR",
+          "summary": "**Settings → Help → Check PlowR** shows what PlowR needs, whether each is fine, and a button to fix what isn't. **Send Diagnostics** emails support what it shows, with no client details.",
+          "screens": ["settings", "checkPlowR"],
+          "lead": "Each line says its state in plain words: green is fine, amber is worth fixing, red is broken. Nothing on the screen changes your data, and it works on every plan.",
+          "steps": [
+            "**iCloud**: whether your changes reach iCloud, when the last upload and download worked, and the last problem. **Open Settings** goes to the Settings app.",
+            "**Location**: Never, While Using or Always, and Precise or Approximate. Arrival times need Always and Precise. PlowR asks for Always on the route screen, never here.",
+            "**Notifications**: allowed, off or not asked. **Turn On** asks once; when they're off, **Open Settings** goes to PlowR's notification settings.",
+            "**Calendar**: off is fine, it's optional. On without access to your calendars, or with an update that failed, needs fixing.",
+            "**Plan**: Pro, free or read only, and when the App Store last answered. That time can be StoreKit's saved answer from shortly before. **Restore Purchases** asks it again.",
+            "**Weather**: when it last updated. **Refresh** gets it now. **Map Pins**: clients and properties still waiting for a pin; **Find Pins Now** looks them up, as an import does.",
+            "**Photo Storage**: the space your photos and receipts take on this device. **Recent Problems**: the last 20 things that went wrong on this device, in PlowR's own words."
+          ],
+          "note": "**Send Diagnostics** (at the bottom of Check PlowR, and under **Contact Support**) opens an email to support with what Check PlowR shows, the app and iOS versions, your device model, how many records of each kind are on this device, and the recent problems. It has no client details: no names, addresses, phone numbers, emails, amounts or notes. You see it before it goes, and nothing is sent until you tap Send. When Mail can't send, it offers to open your own mail app or the share sheet, with the address at the top."
+        },
+        {
+          "id": "find-in-settings",
+          "title": "Where is everything in Settings?",
+          "summary": "Tap the gear at the top of any tab. **Your Business** has your profile, service catalog, payment methods and Request Link; **Tools** has Import from Spreadsheet, Export Data, Back Up to a File and Restore from a File, followed by **Calendar** and **Data & Backup** (iCloud) in their own sections; then **Help**, **Account** and **Legal**. **Delete Account & Data** is last, on its own.",
+          "screens": ["settings"]
+        },
+        {
+          "id": "delete-data",
+          "title": "How do I delete my data?",
+          "summary": "**Settings → Delete Account & Data**, at the bottom. Its screen says what each choice does: **Export My Data First** keeps spreadsheets; **Remove from This Device** takes PlowR's data off this device only and turns iCloud sync off here; **Delete Everything** removes it from this device, iCloud and your other devices. Remove and Delete Everything each ask once more before they run. Removing or deleting your data doesn't cancel PlowR Pro: do that in **Settings → PlowR Pro → Manage Subscription**.",
           "screens": ["settings"]
         }
       ]
@@ -452,6 +540,26 @@
       "nav": "What's new",
       "style": "release",
       "topics": [
+        {
+          "id": "release-2-0",
+          "title": "PlowR 2.0: your data kept safe, and getting paid made simpler",
+          "summary": "A backup file, a warning when iCloud stops syncing, Email and Text on invoices, client credit and tips, one-tap Done on the route, and one word for each thing.",
+          "screens": [],
+          "bullets": [
+            "**Back Up to a File** and **Restore from a File** in **Settings**: one file with your whole business, saved wherever you like.",
+            "A red card on **Home** when changes stop reaching iCloud, and **Check PlowR** in **Settings** to see that everything PlowR needs is working.",
+            "**Email** and **Text** on an invoice or quote open Mail or Messages addressed to the client, with the PDF attached. Each send is kept on the document.",
+            "Money received above the balance can be a tip or client credit. Credit comes off that client's next invoice.",
+            "An invoice has its own date, and your **Tax ID** can print on it.",
+            "**Complete Stop** completes at once, and the main button stays at the bottom of the route screen. The text to the next client comes after.",
+            "A client's page is a page to read, with **Edit Details** for the form.",
+            "Home shows work done and not billed yet, and opens **Bill Unbilled Work**.",
+            "Weather says how old it is, and the storm alert can arrive without opening PlowR.",
+            "Tap a visit anywhere to open it. **Search** and **Settings** are on every tab.",
+            "One word for each thing: client, quote and job.",
+            "Photos take far less room in iCloud, and long invoices lay out properly."
+          ]
+        },
         {
           "id": "release-1-10",
           "title": "PlowR 1.10: quicker everyday jobs, and expenses",
