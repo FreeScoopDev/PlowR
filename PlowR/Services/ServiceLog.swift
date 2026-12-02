@@ -276,7 +276,8 @@ enum ServiceLog {
     /// compares), that no visit has yet, whose run's match day
     /// (`runMatchDay`, the day `visitForStop` would have been asked about) is
     /// the visit's day. A night job past midnight whose own day also has a
-    /// visit there is left alone: which of the two was it? None when there
+    /// visit there with no record of its own is left alone: which of the two
+    /// was it? (A visit that day with its own record has its work.) None when there
     /// are two or more jobs, or when the visit has its own record already:
     /// completing fills that one. Leaving one out only means Done records the
     /// work as Complete does.
@@ -291,7 +292,8 @@ enum ServiceLog {
                   calendar.isDate(runDay, inSameDayAs: visit.scheduledDate) else { return false }
             let ownDay = job.startedAt ?? job.performedAt
             return calendar.isDate(ownDay, inSameDayAs: runDay)
-                || visits(of: client, at: place, on: ownDay, in: context, calendar: calendar).isEmpty
+                || visits(of: client, at: place, on: ownDay, in: context, calendar: calendar)
+                    .allSatisfy { record(forKey: visitKey($0.id), in: context) != nil }
         }
         guard jobs.count == 1 else { return nil }
         return jobs.first

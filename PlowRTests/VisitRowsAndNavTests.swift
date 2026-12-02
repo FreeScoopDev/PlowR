@@ -274,6 +274,20 @@ struct VisitRowsAndNavTests {
         #expect(ServiceLog.routeJob(for: first, in: h.context) == nil)
     }
 
+    /// The next day's visit already has its own work on file, so the job
+    /// past midnight can only be the night's: the night's visit takes it.
+    @Test func aNextDaysVisitWithItsOwnRecordDoesntHoldTheNightsJob() throws {
+        let h = try Harness(stopCount: 2)
+        let (night, jobs) = try nightRun(h)
+        let first = try visit(h, client: 1, on: night.addingTimeInterval(20 * 3_600))
+        let second = try visit(h, client: 1, on: night.addingTimeInterval(34 * 3_600))
+        let own = ServiceRecord(operatorID: "op", sourceKey: ServiceLog.visitKey(second.id), source: .visit)
+        own.clientID = h.clients[1].id.uuidString
+        h.context.insert(own)
+        try h.context.save()
+        #expect(ServiceLog.routeJob(for: first, in: h.context)?.id == jobs[1].id)
+    }
+
     @Test func didntHappenSkipsAndUndoPutsItBack() throws {
         let h = try Harness(stopCount: 0)
         let center = center(h)
