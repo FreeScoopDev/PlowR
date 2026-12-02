@@ -41,7 +41,16 @@ nonisolated enum BackupDuplicates {
     /// Returns how many objects it deleted itself (not their cascades).
     @discardableResult
     static func sweep(in context: ModelContext, ledger: BackupLedger = .app, now: Date = .now) -> Int {
-        guard let list = ledger.list(now: now) else { return 0 }
+        guard let list = ledger.list(now: now) else {
+            // No list at all (a reinstall keeps the Keychain's token, not the
+            // file), not just one unreadable before the first unlock: this
+            // install won't sweep that restore again, so its marker mustn't
+            // hold another device back.
+            if !FileManager.default.fileExists(atPath: ledger.file.path), case .found(let token) = ledger.tokens.read() {
+                ledger.markers.set(nil, forKey: BackupMarkers.key(token: token))
+            }
+            return 0
+        }
         // Fresh from iCloud before deciding: another device's restore of
         // this business may have arrived since.
         ledger.markers.synchronize()
@@ -52,8 +61,8 @@ nonisolated enum BackupDuplicates {
             $0.seen = Array(Set($0.seen ?? []).union(others.map(\.token))).sorted()
         }
         guard !list.ids.isEmpty else { return 0 }
-        guard BackupMarkers.mayDelete(firstRestoredAt: list.firstRestoredAt, token: list.token, others: others,
-                                      now: now) else {
+        guard BackupMarkers.mayDelete(firstRestoredAt: list.firstRestoredAt, latestRestoredAt: list.restoredAt,
+                                      token: list.token, others: others, now: now) else {
             return 0
         }
         var claimed = false
@@ -363,8 +372,13 @@ nonisolated enum BackupMarkers {
     /// restore is a day old; or this one restored first (earlier first
     /// restore, the smaller token on a tie; every install works it out the
     /// same way), every other knows it, and none has deleted in the last day.
-    static func mayDelete(firstRestoredAt: Date, token: String, others: [BackupRestoreMarker], now: Date) -> Bool {
-        guard !others.isEmpty else { return now.timeIntervalSince(firstRestoredAt) >= settleTime }
+    /// The age is the latest restore's (its copies need the day too); who
+    /// restored first goes by the first.
+    static func mayDelete(firstRestoredAt: Date, latestRestoredAt: Date? = nil, token: String,
+                          others: [BackupRestoreMarker], now: Date) -> Bool {
+        guard !others.isEmpty else {
+            return now.timeIntervalSince(latestRestoredAt ?? firstRestoredAt) >= settleTime
+        }
         return others.allSatisfy { other in
             (firstRestoredAt, token) < (other.firstRestoredAt, other.token)
                 && (other.seen ?? []).contains(token)

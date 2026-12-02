@@ -1629,10 +1629,10 @@ struct BackupRoundTwoTests {
 
     private func count<M: PersistentModel>(_ type: M.Type, in h: BackupHarness) throws -> Int { try h.all(M.self).count }
 
-    /// R2-1: restore, preferences wiped (the Keychain token stays), restore
-    /// again into the same iCloud: the install's own marker isn't taken for
-    /// another device's, the gate doesn't say so, and the doubles go.
-    @Test func aPreferencesWipeKeepsTheInstallsOwnMarker() throws {
+    /// R2-1: a second restore on the same install carries on its own
+    /// marker and list (one marker, not taken for another device's), and
+    /// the doubles of both go.
+    @Test func restoringAgainCarriesOnTheInstallsOwnMarker() throws {
         let a = try BackupHarness()
         try a.restore(try source.backUp().url, now: t1)
         a.defaults.removePersistentDomain(forName: a.suite)
@@ -1650,6 +1650,55 @@ struct BackupRoundTwoTests {
         BackupDuplicates.sweep(in: ModelContext(a.container), ledger: a.ledger, now: dayLater)
         #expect(try count(Client.self, in: a) == 2)
         #expect(try count(Proposal.self, in: a) == 1)
+    }
+
+    /// R3-1: a reinstall keeps the Keychain's token but not the list; its
+    /// next sweep takes down the old marker, which held the later restorer
+    /// back, and that one then deletes its doubles.
+    @Test func aReinstallTakesDownItsOldMarker() throws {
+        let markers = MemoryMarkerStore()
+        let x = try BackupHarness(markers: markers)
+        let a = try BackupHarness(markers: markers)
+        let file = try source.backUp().url
+        try x.restore(file, now: t1)
+        try a.restore(file, now: t2)
+        try a.arrive(try a.open(file))
+        // X restored first and hasn't seen A: A keeps its doubles.
+        #expect(BackupDuplicates.sweep(in: ModelContext(a.container), ledger: a.ledger, now: dayLater) == 0)
+        // X reinstalled: the same token, a fresh folder with no list.
+        let reinstalled = try BackupHarness(markers: markers, tokens: x.tokens)
+        BackupDuplicates.sweep(in: ModelContext(reinstalled.container), ledger: reinstalled.ledger, now: dayLater)
+        #expect(BackupMarkers.all(in: markers).map(\.token) == [a.ledger.list(now: dayLater)?.token])
+        #expect(x.tokens.read() != .missing)
+        #expect(BackupDuplicates.sweep(in: ModelContext(a.container), ledger: a.ledger, now: dayLater) == 2)
+    }
+
+    /// R3-3: after a reinstall (same token, no list), the old restore isn't
+    /// "another device", and a new restore leaves one marker.
+    @Test func aReinstallIsntAnotherDevice() throws {
+        let x = try BackupHarness()
+        try x.restore(try source.backUp().url, now: t1)
+        let reinstalled = try BackupHarness(markers: x.markers, tokens: x.tokens)
+        #expect(BackupMarkers.restoredElsewhere(reinstalled.ledger, operatorID: "op", now: t2) == nil)
+        try reinstalled.restore(try source.backUp().url, now: t2)
+        #expect(BackupMarkers.all(in: x.markers).count == 1)
+        #expect(Backup.Problem.keychainLocked.message == "Unlock your phone, then try again.")
+    }
+
+    /// R3-2: the day counts from the latest restore: a re-restore five
+    /// days on gets its day too, though the first restore is older.
+    @Test func aReRestoreGetsItsOwnDay() throws {
+        let a = try BackupHarness()
+        try a.restore(try source.backUp().url, now: t1)
+        source.context.insert(Client(name: "Lee", phone: "", address: "", operatorID: "op"))
+        try source.context.save()
+        let second = try source.backUp().url
+        let fiveDays = t1.addingTimeInterval(5 * 86_400)
+        try a.restore(second, now: fiveDays)
+        try a.arrive(try a.open(second))
+        #expect(BackupDuplicates.sweep(in: ModelContext(a.container), ledger: a.ledger,
+                                       now: fiveDays.addingTimeInterval(3600)) == 0)
+        #expect(try count(Client.self, in: a) == 4)
     }
 
     /// R2-1: a restore that adds nothing writes no marker and no list, so

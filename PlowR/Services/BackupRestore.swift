@@ -274,7 +274,7 @@ nonisolated enum BackupRestore {
         // this restore as early as it can; it's put back if the save fails.
         // A restore that adds nothing leaves no marker and no list: a marker
         // would hold another device back for nothing.
-        guard var list = ledger.starting(operatorID: operatorID, now: now) else { throw Backup.Problem.couldNotSave }
+        guard var list = ledger.starting(operatorID: operatorID, now: now) else { throw Backup.Problem.keychainLocked }
         list.madeAt = opened.manifest.madeAt
         let listBefore = ledger.saved()
         var markerBefore: Data?
