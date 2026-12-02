@@ -109,6 +109,19 @@ nonisolated enum BackupArchiveReader {
         }
     }
 
+    /// What a failed write while reading a backup in says: a full disk is
+    /// said as one; anything else is a file that couldn't be read in.
+    static func problem(writing error: Error) -> Backup.Problem {
+        let error = error as NSError
+        let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError
+        let full = [error, underlying].contains { error in
+            guard let error else { return false }
+            return (error.domain == NSCocoaErrorDomain && error.code == NSFileWriteOutOfSpaceError)
+                || (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOSPC))
+        }
+        return full ? .diskFull : .couldNotRead
+    }
+
     /// Extracts `archive` into `folder` and returns what was read, by path.
     /// Throws `damaged` for a file that isn't an archive.
     static func extract(_ archive: URL, into folder: URL,
@@ -152,11 +165,12 @@ nonisolated enum BackupArchiveReader {
             var hasher = SHA256()
             var handle: FileHandle?
             if let target {
-                guard manager.createFile(atPath: target.path, contents: nil),
-                      let opened = try? FileHandle(forWritingTo: target) else {
-                    throw Backup.Problem.couldNotWrite
+                do {
+                    try Data().write(to: target)
+                    handle = try FileHandle(forWritingTo: target)
+                } catch {
+                    throw problem(writing: error)
                 }
-                handle = opened
             }
             defer { try? handle?.close() }
             // The blob is read whole even when skipped: the stream moves on
@@ -175,7 +189,7 @@ nonisolated enum BackupArchiveReader {
                 if let handle {
                     let piece = Data(buffer[0..<count])
                     hasher.update(data: piece)
-                    do { try handle.write(contentsOf: piece) } catch { throw Backup.Problem.couldNotWrite }
+                    do { try handle.write(contentsOf: piece) } catch { throw problem(writing: error) }
                 }
                 left -= UInt64(count)
             }

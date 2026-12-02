@@ -55,6 +55,16 @@ enum FirstRun {
         defaults.removeObject(forKey: checklistHiddenKey(operatorID))
     }
 
+    /// Setup's Restore from a Backup File, once a restore worked: setup is
+    /// done (so it doesn't come back, even for a backup with no clients or
+    /// profile), and the Get Started card, which is for a new business,
+    /// stays hidden (Settings' Show Get Started brings it back). Nothing of
+    /// setup's own is saved: no standard services, no payment methods.
+    static func finishByRestore(operatorID: String, defaults: UserDefaults = .standard) {
+        defaults.set(true, forKey: completedKey(operatorID))
+        hideChecklist(operatorID: operatorID, defaults: defaults)
+    }
+
     /// Per business, in standard preferences (Delete Account & Data clears them).
     static func completedKey(_ operatorID: String) -> String { "setupCompleted.\(operatorID)" }
     static func checklistHiddenKey(_ operatorID: String) -> String { "getStartedHidden.\(operatorID)" }

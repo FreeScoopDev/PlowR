@@ -40,7 +40,7 @@ struct AccountEraserTests {
                            CalendarSync.enabledKey, CalendarSync.seenKey, CalendarSync.removalOwedKey,
                            EventKitVisitCalendarStore.calendarIDKey, SiteEvents.placedKey,
                            SiteEvents.accessKey, SiteDepartures.key, MapLinks.rememberedAppKey,
-                           RecentProblems.key, Subscription.lastCheckedKey] + SyncHealth.keys + BackupDuplicates.keys
+                           RecentProblems.key, Subscription.lastCheckedKey] + SyncHealth.keys + [BackupMarkers.tokenKey]
 
         let container: ModelContainer
         let context: ModelContext
@@ -50,6 +50,9 @@ struct AccountEraserTests {
         let tmp: URL
         let storeFolder: URL
         let workOrders: URL
+        /// The restored-records list (BackupLedger) and iCloud's markers, in memory.
+        let restoredList: URL
+        let markers = MemoryMarkerStore()
         let routeStore: ActiveRouteStore
         let surfaces = FakeRouteSurfaces()
         let notifications = FakeNotifications()
@@ -86,6 +89,7 @@ struct AccountEraserTests {
             tmp = folder.appending(path: "tmp")
             storeFolder = folder.appending(path: "store")
             workOrders = folder.appending(path: "clientWorkOrders.json")
+            restoredList = folder.appending(path: BackupLedger.fileName)
             self.container = container
             context = container.mainContext
             routeStore = ActiveRouteStore(defaults: defaults, surfaces: surfaces, now: { Date() })
@@ -157,6 +161,14 @@ struct AccountEraserTests {
                 try Data([9]).write(to: dir.appending(path: "photo"))
             }
             try Data("[]".utf8).write(to: workOrders)
+            try Data("{}".utf8).write(to: restoredList)
+            let mine = BackupRestoreMarker(operatorID: "op", token: "this-install", firstRestoredAt: Date(),
+                                           restoredAt: Date(), madeAt: Date())
+            var other = mine
+            other.token = "another-install"
+            for marker in [mine, other] {
+                markers.set(BackupMarkers.encoded(marker), forKey: BackupMarkers.key(token: marker.token))
+            }
             let response = URLResponse(url: cachedRequest.url ?? folder, mimeType: "application/json",
                                        expectedContentLength: 2, textEncodingName: nil)
             cache.storeCachedResponse(CachedURLResponse(response: response, data: Data("{}".utf8)), for: cachedRequest)
@@ -167,7 +179,8 @@ struct AccountEraserTests {
                           temporaryDirectory: tmp, urlCache: cache, archiveFolders: [storeFolder], notifications: notifications,
                           regions: regions, sites: sites, routeStore: routeStore, clearWidget: { [unowned self] in widgetCleared = true },
                           stopImportPins: { [unowned self] in importPinsStopped = true },
-                          eraseCalendar: { [unowned self] in calendarErased = true })
+                          eraseCalendar: { [unowned self] in calendarErased = true },
+                          restoredList: restoredList, restoreMarkers: markers)
         }
 
         func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
@@ -243,6 +256,27 @@ struct AccountEraserTests {
         defer { account.removeFiles() }
         #expect(account.eraser().eraseAll().isEmpty)
         #expect(account.calendarErased)
+    }
+
+    // A restore's list of what it inserted (a file in Application Support)
+    // and its markers in iCloud's key-value storage (Backup, critic round 1).
+    @Test func theRestoreListAndItsICloudMarkersAreErased() throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        #expect(account.markers.keys.count == 2, "no markers were set up, so this checks nothing")
+        #expect(account.eraser().eraseAll().isEmpty)
+        #expect(!account.exists(account.restoredList))
+        #expect(BackupMarkers.all(in: account.markers).isEmpty)
+    }
+
+    // Remove from This Device deletes nothing in iCloud: the restored
+    // records are still there, and so is what guards them.
+    @Test func removeFromThisDeviceTakesTheListButLeavesICloudsMarkers() throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        #expect(account.eraser().removeFromThisDevice().isEmpty)
+        #expect(!account.exists(account.restoredList))
+        #expect(BackupMarkers.all(in: account.markers).count == 2)
     }
 
     // Through the real calendar sync, with a calendar in memory.

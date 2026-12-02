@@ -68,6 +68,10 @@ nonisolated enum Backup {
         case notEnoughSpace(needed: Int64)
         case cancelled
         case couldNotWrite
+        /// The disk filled while a backup was read in.
+        case diskFull
+        /// A backup couldn't be read in, for another reason.
+        case couldNotRead
         case couldNotSave
         case routeRunning
 
@@ -79,6 +83,8 @@ nonisolated enum Backup {
                 "Not enough free space: this needs about \(ByteCountFormatter.string(fromByteCount: needed, countStyle: .file)) free."
             case .cancelled: "Cancelled. Nothing was kept."
             case .couldNotWrite: "The backup couldn't be written. Try again."
+            case .diskFull: "This phone ran out of space reading the backup, so nothing was restored. Free some space, then try again."
+            case .couldNotRead: "The backup couldn't be read, so nothing was restored. Try again."
             case .couldNotSave: "The records couldn't be saved, so nothing was restored. Try again."
             case .routeRunning: "End the route first."
             }

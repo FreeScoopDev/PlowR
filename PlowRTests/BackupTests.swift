@@ -19,8 +19,12 @@ final class BackupHarness {
     let folder: URL
     let defaults: UserDefaults
     let suite: String
+    /// iCloud's key-value storage, in memory: two harnesses given the same
+    /// one are two devices on one iCloud account.
+    let markers: MemoryMarkerStore
 
-    init() throws {
+    init(markers: MemoryMarkerStore = MemoryMarkerStore()) throws {
+        self.markers = markers
         container = try ModelContainer(for: Schema(PlowRApp.models),
                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true,
                                                                           cloudKitDatabase: .none))
@@ -35,6 +39,12 @@ final class BackupHarness {
     deinit {
         try? FileManager.default.removeItem(at: folder)
         UserDefaults().removePersistentDomain(forName: suite)
+    }
+
+    /// The restore's list file, this harness's token (in its preferences) and the markers.
+    var ledger: BackupLedger {
+        BackupLedger(file: folder.appending(path: "ledger").appending(path: BackupLedger.fileName), defaults: defaults,
+                     markers: markers)
     }
 
     static let about = BackupExport.About(appVersion: "2.0", appBuild: "300")
@@ -52,10 +62,44 @@ final class BackupHarness {
     }
 
     @discardableResult
-    func restore(_ file: URL, operatorID: String = "op",
-                 save: (ModelContext) throws -> Void = { try $0.save() }) throws -> BackupRestore.Outcome {
-        try BackupRestore.restore(try open(file), container: container, operatorID: operatorID, defaults: defaults,
-                                  now: Self.madeAt, save: save, checkCancelled: {}, progress: { _ in })
+    func restore(_ file: URL, operatorID: String = "op", now: Date = BackupHarness.madeAt,
+                 save: (ModelContext) throws -> Void = { try $0.save() },
+                 checkCancelled: () throws -> Void = {}) throws -> BackupRestore.Outcome {
+        try restore(try open(file), operatorID: operatorID, now: now, save: save, checkCancelled: checkCancelled)
+    }
+
+    @discardableResult
+    func restore(_ opened: BackupRestore.Opened, operatorID: String = "op", now: Date = BackupHarness.madeAt,
+                 save: (ModelContext) throws -> Void = { try $0.save() },
+                 checkCancelled: () throws -> Void = {}) throws -> BackupRestore.Outcome {
+        try BackupRestore.restore(opened, container: container, operatorID: operatorID, ledger: ledger,
+                                  now: now, save: save, checkCancelled: checkCancelled, progress: { _ in })
+    }
+
+    /// Marks `models` as a restore here inserted them, at `now`.
+    func markRestored(_ models: [any PersistentModel], at now: Date) throws {
+        var list = ledger.starting(operatorID: "op", now: now)
+        list.ids += models.compactMap { BackupDuplicates.key($0.persistentModelID) }
+        try ledger.write(list)
+    }
+
+    /// Records arriving from iCloud: each record of `opened` inserted as it
+    /// is (its own id, linked to the others that arrive with it), not as a
+    /// restore, so nothing here marks them restored and nothing is skipped.
+    func arrive(_ opened: BackupRestore.Opened) throws {
+        var made: [String: [UUID: any PersistentModel]] = [:]
+        var all: [(table: any BackupTableKind, record: Backup.Record, model: any PersistentModel)] = []
+        for table in Backup.tables {
+            for record in opened.records[table.name] ?? [] {
+                guard let value = record["id"], let id = try? UUID(backupValue: value) else { continue }
+                let model = try table.make(record, operatorID: "op")
+                made[table.name, default: [:]][id] = model
+                all.append((table, record, model))
+            }
+        }
+        for item in all { item.table.insert(item.model, into: context) }
+        for item in all { item.table.link(item.model, record: item.record, to: made) }
+        try context.save()
     }
 
     func all<M: PersistentModel>(_ type: M.Type) throws -> [M] {
@@ -110,7 +154,8 @@ struct BackupRoundTripTests {
     let record: ServiceRecord, property: Property, text: SentText, contract: Contract, check: TriggerCheck
     let expense: Expense, trip: MileageEntry
 
-    static let photoBytes = Data((0..<3000).map { UInt8($0 % 251) })
+    /// 2.5 MB: over two of the reader's 1 MiB chunks, and not a whole number of them.
+    static let photoBytes = Data((0..<2_500_000).map { UInt8(($0 &* 31 &+ $0 / 4099) % 251) })
     static let receiptBytes = Data((0..<2000).map { UInt8(($0 * 7) % 256) })
     static let logoBytes = Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3])
 
@@ -454,6 +499,7 @@ struct BackupRoundTripTests {
     }
 
     @Test func everyStoredPropertyComesBack() throws {
+        #expect(Self.photoBytes.count > 2 * BackupArchiveReader.chunk)
         let made = try source.backUp()
         let outcome = try target.restore(made.url)
         #expect(outcome.restoredTotal == 21)
@@ -566,6 +612,33 @@ struct BackupCatalogTests {
             #expect(missing.isEmpty, "\(entity.name) doesn't back up \(missing.sorted())")
             let unknown = table.coveredNames.subtracting(stored)
             #expect(unknown.isEmpty, "\(entity.name)'s table names \(unknown.sorted()), which the model hasn't")
+        }
+    }
+
+    /// A to-many list counted as covered (`rebuilt`) is really rebuilt: the
+    /// model at its other end has a link (BackupParent) back to this one,
+    /// under the inverse's name. A name merely typed into `rebuilt` fails
+    /// (critic round 1, m4).
+    @Test func everyRebuiltListHasALinkBack() {
+        let schema = Schema(PlowRApp.models)
+        for entity in schema.entities {
+            guard let table = Backup.table(named: entity.name) else { continue }
+            for name in table.rebuiltNames {
+                guard let relationship = entity.relationships.first(where: { $0.name == name }) else {
+                    Issue.record("\(entity.name).\(name) is rebuilt but isn't a relationship")
+                    continue
+                }
+                let destination = schema.entities.first { $0.name == relationship.destination }
+                let inverse = relationship.inverseName ?? destination?.relationships.first {
+                    $0.destination == entity.name && ($0.inverseName == name || $0.inverseName == nil)
+                }?.name
+                guard let inverse, let child = Backup.table(named: relationship.destination) else {
+                    Issue.record("\(entity.name).\(name) has no inverse or no table for \(relationship.destination)")
+                    continue
+                }
+                #expect(child.parentModels[inverse] == entity.name,
+                        "\(relationship.destination) has no link \(inverse) back to \(entity.name) for \(name)")
+            }
         }
     }
 
@@ -753,13 +826,22 @@ struct BackupRestoreTests {
         target.context.insert(mine)
         try target.context.save()
         struct Full: Error {}
+        // The context the save failed in, saved again later (as anything
+        // holding it might): only the rollback leaves nothing in it to save.
+        var failed: ModelContext?
         #expect(throws: Backup.Problem.couldNotSave) {
-            try target.restore(made.url, save: { _ in throw Full() })
+            try target.restore(made.url, save: { context in
+                failed = context
+                throw Full()
+            })
         }
+        try failed?.save()
         #expect(try target.all(Client.self).map(\.name) == ["Already here"])
         #expect(try target.all(Proposal.self).isEmpty)
         #expect(try target.all(ProposalLineItem.self).isEmpty)
-        #expect(BackupDuplicates.restored(defaults: target.defaults, now: BackupHarness.madeAt) == nil)
+        #expect(target.ledger.list(now: BackupHarness.madeAt) == nil)
+        // The marker that went up before the save is taken down again.
+        #expect(BackupMarkers.all(in: target.markers).isEmpty)
     }
 
     @Test func aCancelledExportLeavesNoTempFile() throws {
@@ -820,8 +902,18 @@ struct BackupRestoreTests {
     @Test func aRestoreIsRememberedForTheSweep() throws {
         try invoice(in: source)
         try target.restore(try source.backUp().url)
-        let marked = BackupDuplicates.restored(defaults: target.defaults, now: BackupHarness.madeAt)
-        #expect(marked?.count == 5)
+        let list = target.ledger.list(now: BackupHarness.madeAt)
+        #expect(list?.ids.count == 5)
+        #expect(list?.operatorID == "op")
+        #expect(list?.token == BackupMarkers.token(defaults: target.defaults))
+        // In the file, not in preferences.
+        #expect(target.defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("backupRestored") }.isEmpty)
+        // And the marker for the other devices.
+        let markers = BackupMarkers.all(in: target.markers)
+        #expect(markers.count == 1)
+        #expect(markers.first?.operatorID == "op")
+        #expect(markers.first?.restoredAt == BackupHarness.madeAt)
+        #expect(markers.first?.madeAt == BackupHarness.madeAt)
     }
 }
 
@@ -834,7 +926,12 @@ struct BackupDuplicatesTests {
     init() throws { h = try BackupHarness() }
 
     private func mark(_ models: [any PersistentModel], at date: Date? = nil) {
-        BackupDuplicates.markRestored(models.map(\.persistentModelID), at: date ?? now, defaults: h.defaults)
+        try? h.markRestored(models, at: date ?? now)
+    }
+
+    @discardableResult
+    private func sweep(_ context: ModelContext? = nil, now: Date? = nil) -> Int {
+        BackupDuplicates.sweep(in: context ?? h.context, ledger: h.ledger, now: now ?? self.now)
     }
 
     @Test func theRestoredCopyOfARecordGoes() throws {
@@ -845,7 +942,7 @@ struct BackupDuplicatesTests {
         for client in [fromICloud, restored, unrelated] { h.context.insert(client) }
         try h.context.save()
         mark([restored, unrelated])
-        #expect(BackupDuplicates.sweep(in: h.context, defaults: h.defaults, now: now) == 1)
+        #expect(sweep() == 1)
         #expect(try h.all(Client.self).map(\.name).sorted() == ["Dana (iCloud)", "Other, restored"])
     }
 
@@ -856,7 +953,7 @@ struct BackupDuplicatesTests {
         h.context.insert(one)
         h.context.insert(two)
         try h.context.save()
-        #expect(BackupDuplicates.sweep(in: h.context, defaults: h.defaults, now: now) == 0)
+        #expect(sweep() == 0)
         #expect(try h.all(Client.self).count == 2)
     }
 
@@ -868,10 +965,10 @@ struct BackupDuplicatesTests {
         h.context.insert(two)
         try h.context.save()
         mark([two], at: now.addingTimeInterval(-BackupDuplicates.keptFor - 1))
-        #expect(BackupDuplicates.sweep(in: h.context, defaults: h.defaults, now: now) == 0)
+        #expect(sweep() == 0)
         #expect(try h.all(Client.self).count == 2)
         // And the list is forgotten.
-        #expect(h.defaults.object(forKey: BackupDuplicates.restoredKey) == nil)
+        #expect(!FileManager.default.fileExists(atPath: h.ledger.file.path))
     }
 
     @Test func twoRestoredCopiesAreBothKept() throws {
@@ -882,7 +979,7 @@ struct BackupDuplicatesTests {
         h.context.insert(two)
         try h.context.save()
         mark([one, two])
-        #expect(BackupDuplicates.sweep(in: h.context, defaults: h.defaults, now: now) == 0)
+        #expect(sweep() == 0)
         #expect(try h.all(Client.self).count == 2)
     }
 
@@ -901,7 +998,7 @@ struct BackupDuplicatesTests {
         zoneCopy.client = copy
         try h.context.save()
         mark([copy, zoneCopy])
-        BackupDuplicates.sweep(in: h.context, defaults: h.defaults, now: now)
+        sweep()
         #expect(try h.all(Client.self).map(\.name) == ["iCloud"])
         let zones = try h.all(PropertyZone.self)
         #expect(zones.map(\.label) == ["Front"])
@@ -923,7 +1020,7 @@ struct BackupDuplicatesTests {
         contractCopy.client = copy
         try h.context.save()
         mark([copy, contractCopy])
-        BackupDuplicates.sweep(in: h.context, defaults: h.defaults, now: now)
+        sweep()
         #expect(try h.all(Client.self).map(\.name) == ["iCloud"])
         let contracts = try h.all(Contract.self)
         #expect(contracts.map(\.name) == ["Season"])
@@ -945,7 +1042,7 @@ struct BackupDuplicatesTests {
         h.context.insert(fromICloud)
         try h.context.save()
         #expect(try h.all(Client.self).count == 2)
-        BackupDuplicates.sweep(in: ModelContext(h.container), defaults: h.defaults, now: BackupHarness.madeAt)
+        sweep(ModelContext(h.container), now: BackupHarness.madeAt)
         let left = try h.all(Client.self)
         #expect(left.count == 1)
         #expect(left.first?.persistentModelID == fromICloud.persistentModelID)
@@ -953,6 +1050,7 @@ struct BackupDuplicatesTests {
 }
 
 /// Criterion 7: when Restore may start.
+@MainActor
 struct BackupRestoreGateTests {
     @Test(arguments: [
         // route, account, sync on, import finished → state
@@ -969,16 +1067,67 @@ struct BackupRestoreGateTests {
                                         importFinishedThisLaunch: imported) == expected)
     }
 
-    @Test func anImportFinishedThisLaunch() {
+    /// Only an import that succeeded: a failed one (a new phone on a poor
+    /// connection) proves nothing about what's here (critic round 1, M1).
+    @Test func anImportSucceededThisLaunch() {
         let launch = Date(timeIntervalSinceReferenceDate: 1000)
-        #expect(BackupRestoreGate.importFinishedThisLaunch(importEnded: true, lastImport: nil, launchedAt: launch))
-        #expect(BackupRestoreGate.importFinishedThisLaunch(importEnded: false, lastImport: launch.addingTimeInterval(5),
-                                                           launchedAt: launch))
+        #expect(BackupRestoreGate.importFinishedThisLaunch(importSucceeded: true, lastImport: nil, launchedAt: launch))
+        // SyncHealth keeps only a successful import's time.
+        #expect(BackupRestoreGate.importFinishedThisLaunch(importSucceeded: false,
+                                                           lastImport: launch.addingTimeInterval(5), launchedAt: launch))
         // Last launch's import doesn't count.
-        #expect(!BackupRestoreGate.importFinishedThisLaunch(importEnded: false, lastImport: launch.addingTimeInterval(-5),
-                                                            launchedAt: launch))
-        #expect(!BackupRestoreGate.importFinishedThisLaunch(importEnded: false, lastImport: nil, launchedAt: launch))
+        #expect(!BackupRestoreGate.importFinishedThisLaunch(importSucceeded: false,
+                                                            lastImport: launch.addingTimeInterval(-5), launchedAt: launch))
+        #expect(!BackupRestoreGate.importFinishedThisLaunch(importSucceeded: false, lastImport: nil, launchedAt: launch))
+        // The watch's own flags: a failed import ends setup's wait, not this one.
+        let watch = CloudImportWatch(health: SyncHealth(defaults: UserDefaults(suiteName: "gate-\(UUID())") ?? .standard))
+        watch.record(importEnded: true, succeeded: false)
+        #expect(watch.importEnded)
+        #expect(!BackupRestoreGate.importFinishedThisLaunch(watch, lastImport: nil))
+        watch.record(importEnded: true, succeeded: true)
+        #expect(BackupRestoreGate.importFinishedThisLaunch(watch, lastImport: nil))
         #expect(BackupRestoreGate.State.waitingForICloud.message == "Waiting for iCloud to finish…")
+    }
+
+    /// Another device restored this business under a day ago: refused, and said plainly.
+    @Test func anotherDevicesRecentRestoreIsWaitedFor() {
+        let then = Date(timeIntervalSinceReferenceDate: 900_000_000)
+        let state = BackupRestoreGate.state(routeRunning: false, accountAvailable: true, syncOnHere: true,
+                                            importFinishedThisLaunch: true, restoredElsewhereAt: then)
+        #expect(state == .restoredElsewhere(then))
+        #expect(state.message?.hasPrefix("Restored on another device on ") == true)
+        #expect(state.message?.hasSuffix(". Wait for iCloud to bring it here.") == true)
+        // A route still comes first; and with sync off here nothing is on its way.
+        #expect(BackupRestoreGate.state(routeRunning: true, accountAvailable: true, syncOnHere: true,
+                                        importFinishedThisLaunch: true, restoredElsewhereAt: then) == .endRouteFirst)
+        #expect(BackupRestoreGate.state(routeRunning: false, accountAvailable: true, syncOnHere: false,
+                                        importFinishedThisLaunch: true, restoredElsewhereAt: then) == .ready)
+        #expect(BackupRestoreGate.oneDeviceLine == "Restore on one device only; your others get it from iCloud.")
+    }
+
+    /// The marker read: another install's restore of this business, under a day old.
+    @Test func whatCountsAsAnotherDevicesRestore() throws {
+        let now = Date(timeIntervalSinceReferenceDate: 900_000_000)
+        let store = MemoryMarkerStore()
+        let suite = "gate-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let mine = BackupMarkers.token(defaults: defaults)
+        func put(_ token: String, _ operatorID: String, hoursAgo: Double) {
+            let at = now.addingTimeInterval(-hoursAgo * 3600)
+            let marker = BackupRestoreMarker(operatorID: operatorID, token: token, firstRestoredAt: at, restoredAt: at,
+                                             madeAt: at)
+            store.set(BackupMarkers.encoded(marker), forKey: BackupMarkers.key(token: token))
+        }
+        put(mine, "op", hoursAgo: 1)
+        put("other-business", "someone-else", hoursAgo: 1)
+        put("old", "op", hoursAgo: 25)
+        #expect(BackupMarkers.restoredElsewhere(in: store, operatorID: "op", defaults: defaults, now: now) == nil)
+        put("phone", "op", hoursAgo: 2)
+        #expect(BackupMarkers.restoredElsewhere(in: store, operatorID: "op", defaults: defaults, now: now)
+                == now.addingTimeInterval(-2 * 3600))
+        // The token is made once and kept.
+        #expect(BackupMarkers.token(defaults: defaults) == mine)
         #expect(BackupRestoreGate.State.endRouteFirst.message == "End the route first.")
     }
 }
@@ -1020,5 +1169,431 @@ struct BackupWordingAndFilesTests {
         // Late evening in New York is already the next day in UTC.
         let date = calendar.date(from: DateComponents(year: 2026, month: 11, day: 30, hour: 23)) ?? .distantPast
         #expect(Backup.fileName(on: date, calendar: calendar) == "PlowR Backup 2026-11-30.plowrbackup")
+    }
+}
+
+/// The sweep and a restored parent's children (critic round 1, C1): a child
+/// with no twin moves to the copy that's kept; only twinned children go.
+@MainActor
+struct BackupSweepChildrenTests {
+    let h: BackupHarness
+    let now = Date(timeIntervalSinceReferenceDate: 820_000_000)
+
+    init() throws { h = try BackupHarness() }
+
+    /// An invoice that came from iCloud (kept) and its restored copy, each
+    /// with the same line (twins).
+    private func invoices() throws -> (kept: Proposal, copy: Proposal, copyLine: ProposalLineItem) {
+        let client = Client(name: "Dana", phone: "", address: "", operatorID: "op")
+        h.context.insert(client)
+        let kept = Proposal(operatorID: "op", client: client)
+        kept.notes = "kept"
+        let copy = Proposal(operatorID: "op", client: client)
+        copy.id = kept.id
+        copy.notes = "restored copy"
+        let line = ProposalLineItem(serviceName: "Mowing", zoneLabel: "", quantity: 1, unitType: "flat", unitPrice: 40)
+        let copyLine = ProposalLineItem(serviceName: "Mowing copy", zoneLabel: "", quantity: 1, unitType: "flat",
+                                        unitPrice: 40)
+        copyLine.id = line.id
+        for model in [kept, copy] as [any PersistentModel] { h.context.insert(model) }
+        h.context.insert(line)
+        h.context.insert(copyLine)
+        line.proposal = kept
+        copyLine.proposal = copy
+        try h.context.save()
+        return (kept, copy, copyLine)
+    }
+
+    private func payment(on invoice: Proposal, _ amount: Double) throws -> Payment {
+        let payment = Payment(amount: amount, method: "cash", receivedAt: now, operatorID: "op")
+        h.context.insert(payment)
+        payment.invoice = invoice
+        try h.context.save()
+        return payment
+    }
+
+    /// A payment recorded on the restored copy after the restore: it isn't
+    /// a restored record, and nothing else has it.
+    @Test func aPaymentRecordedAfterTheRestoreMovesToTheKeptInvoice() throws {
+        let (kept, copy, copyLine) = try invoices()
+        _ = try payment(on: copy, 25)
+        try h.markRestored([copy, copyLine], at: now)
+        BackupDuplicates.sweep(in: h.context, ledger: h.ledger, now: now)
+        let documents = try h.all(Proposal.self)
+        #expect(documents.map(\.notes) == ["kept"])
+        let payments = try h.all(Payment.self)
+        #expect(payments.map(\.amount) == [25])
+        #expect(payments.first?.invoice?.persistentModelID == kept.persistentModelID)
+        // The twinned line went with the copy; the kept one stays.
+        #expect(try h.all(ProposalLineItem.self).map(\.serviceName) == ["Mowing"])
+    }
+
+    /// A restored payment that iCloud had lost: restored, but no twin.
+    @Test func aRestoredPaymentWithNoTwinMovesToTheKeptInvoice() throws {
+        let (kept, copy, copyLine) = try invoices()
+        let restored = try payment(on: copy, 60)
+        try h.markRestored([copy, copyLine, restored], at: now)
+        BackupDuplicates.sweep(in: h.context, ledger: h.ledger, now: now)
+        let payments = try h.all(Payment.self)
+        #expect(payments.map(\.amount) == [60])
+        #expect(payments.first?.invoice?.persistentModelID == kept.persistentModelID)
+    }
+
+    /// A nullified child (a contract) with no twin moves to the kept client too.
+    @Test func aContractWithNoTwinMovesToTheKeptClient() throws {
+        let client = Client(name: "iCloud", phone: "", address: "", operatorID: "op")
+        let copy = Client(name: "restored", phone: "", address: "", operatorID: "op")
+        copy.id = client.id
+        let contract = Contract(name: "Only on the copy", startDate: now, endDate: now, operatorID: "op")
+        for model in [client, copy, contract] as [any PersistentModel] { h.context.insert(model) }
+        contract.client = copy
+        try h.context.save()
+        try h.markRestored([copy, contract], at: now)
+        BackupDuplicates.sweep(in: h.context, ledger: h.ledger, now: now)
+        #expect(try h.all(Client.self).map(\.name) == ["iCloud"])
+        let contracts = try h.all(Contract.self)
+        #expect(contracts.map(\.name) == ["Only on the copy"])
+        #expect(contracts.first?.client?.name == "iCloud")
+    }
+}
+
+/// The same backup restored on two devices before either's upload arrived
+/// (critic round 1, C2): each gets the other's copies, both sweep, and a
+/// copy of every record is still somewhere.
+@MainActor
+struct BackupTwoDevicesTests {
+    let source: BackupHarness
+    let t1 = Date(timeIntervalSinceReferenceDate: 815_000_000)
+    var t2: Date { t1.addingTimeInterval(600) }
+    var later: Date { t1.addingTimeInterval(3600) }
+    /// What the backup holds, by model.
+    var expected: [String: Set<UUID>] = [:]
+
+    init() throws {
+        source = try BackupHarness()
+        let ctx = source.context
+        let client = Client(name: "Dana", phone: "", address: "", operatorID: "op")
+        ctx.insert(client)
+        let zone = PropertyZone(label: "Front")
+        ctx.insert(zone)
+        zone.client = client
+        let contract = Contract(name: "Season", startDate: t1, endDate: t1, operatorID: "op")
+        ctx.insert(contract)
+        contract.client = client
+        let invoice = Proposal(operatorID: "op", client: client)
+        invoice.invoiceNumber = "INV-1"
+        ctx.insert(invoice)
+        let line = ProposalLineItem(serviceName: "Mowing", zoneLabel: "", quantity: 1, unitType: "flat", unitPrice: 40)
+        ctx.insert(line)
+        line.proposal = invoice
+        let payment = Payment(amount: 40, method: "cash", receivedAt: t1, operatorID: "op")
+        ctx.insert(payment)
+        payment.invoice = invoice
+        try ctx.save()
+        expected = ["Client": [client.id], "PropertyZone": [zone.id], "Contract": [contract.id],
+                    "Proposal": [invoice.id], "ProposalLineItem": [line.id], "Payment": [payment.id]]
+    }
+
+    /// `h`'s own restored objects still there, by model and id: what the
+    /// other device ends up with too once deletes have synced (each
+    /// device's copies of the other's are those same records).
+    private func own(_ h: BackupHarness) throws -> [String: Set<UUID>] {
+        let list = Set(h.ledger.list(now: later)?.ids ?? [])
+        func ids<M: PersistentModel>(_ type: M.Type, _ id: KeyPath<M, UUID>) throws -> Set<UUID> {
+            Set(try h.all(M.self).filter { BackupDuplicates.key($0.persistentModelID).map(list.contains) ?? false }
+                .map { $0[keyPath: id] })
+        }
+        return ["Client": try ids(Client.self, \.id), "PropertyZone": try ids(PropertyZone.self, \.id),
+                "Contract": try ids(Contract.self, \.id), "Proposal": try ids(Proposal.self, \.id),
+                "ProposalLineItem": try ids(ProposalLineItem.self, \.id), "Payment": try ids(Payment.self, \.id)]
+    }
+
+    /// Both restore, then each gets the other's copies (records first; the
+    /// markers as `deliver` says), and each sweeps twice. Returns what each
+    /// swept, and checks a copy of every record survives.
+    @discardableResult
+    private func run(_ a: BackupHarness, _ b: BackupHarness,
+                     deliver: () -> Void = {}) throws -> (a: Int, b: Int) {
+        let file = try source.backUp().url
+        try a.restore(file, now: t1)
+        try b.restore(file, now: t2)
+        let fromA = try a.open(try a.backUp().url)
+        let fromB = try b.open(try b.backUp().url)
+        try a.arrive(fromB)
+        try b.arrive(fromA)
+        deliver()
+        var swept = (a: 0, b: 0)
+        for _ in 0..<2 {
+            swept.a += BackupDuplicates.sweep(in: ModelContext(a.container), ledger: a.ledger, now: later)
+            swept.b += BackupDuplicates.sweep(in: ModelContext(b.container), ledger: b.ledger, now: later)
+        }
+        let ownA = try own(a)
+        let ownB = try own(b)
+        for (model, ids) in expected {
+            let left = (ownA[model] ?? []).union(ownB[model] ?? [])
+            #expect(left.isSuperset(of: ids), "\(model): no copy left of \(ids.subtracting(left))")
+        }
+        return swept
+    }
+
+    /// One iCloud account: each device has the other's marker. The one that
+    /// restored first deletes its copies (once the other has said it knows
+    /// of it); the later one keeps every one of its own.
+    @Test func bothSeeEachOtherOnlyTheFirstDeletes() throws {
+        let markers = MemoryMarkerStore()
+        let a = try BackupHarness(markers: markers)
+        let b = try BackupHarness(markers: markers)
+        let swept = try run(a, b)
+        // Its client, invoice and contract; the zone, line and payment
+        // copies went with the client and invoice (cascade).
+        #expect(swept.a == 3)
+        #expect(swept.b == 0)
+        #expect(try own(b) == expected)
+    }
+
+    /// iCloud hasn't brought one device the other's marker yet: the one
+    /// without it deletes (it can't know), and the one with it keeps, so no
+    /// worse than one side deleting. Either way round.
+    @Test(arguments: [true, false])
+    func oneMarkerNotDeliveredYet(firstIsBlind: Bool) throws {
+        let a = try BackupHarness()
+        let b = try BackupHarness()
+        let swept = try run(a, b) {
+            // Only one way: the other store keeps only its own marker.
+            let (from, to) = firstIsBlind ? (a.markers, b.markers) : (b.markers, a.markers)
+            for key in from.keys { to.set(from.data(forKey: key), forKey: key) }
+        }
+        // The blind one deleted; the other kept all of its own.
+        #expect((firstIsBlind ? swept.a : swept.b) == 3)
+        #expect((firstIsBlind ? swept.b : swept.a) == 0)
+    }
+
+    /// The rule itself, as both devices work it out.
+    @Test func whoMayDelete() {
+        let early = Date(timeIntervalSinceReferenceDate: 1000)
+        let late = early.addingTimeInterval(60)
+        func marker(_ token: String, _ at: Date, seen: [String]? = nil, deleting: Bool? = nil) -> BackupRestoreMarker {
+            BackupRestoreMarker(operatorID: "op", token: token, firstRestoredAt: at, restoredAt: at, madeAt: at,
+                                seen: seen, deleting: deleting)
+        }
+        // Alone: deletes.
+        #expect(BackupMarkers.mayDelete(firstRestoredAt: early, token: "a", others: []))
+        // First, and the other knows of it: deletes. The later one never does.
+        #expect(BackupMarkers.mayDelete(firstRestoredAt: early, token: "a", others: [marker("b", late, seen: ["a"])]))
+        #expect(!BackupMarkers.mayDelete(firstRestoredAt: late, token: "b", others: [marker("a", early, seen: ["b"])]))
+        // First, but the other hasn't heard of it, or has deleted on its own: keeps.
+        #expect(!BackupMarkers.mayDelete(firstRestoredAt: early, token: "a", others: [marker("b", late)]))
+        #expect(!BackupMarkers.mayDelete(firstRestoredAt: early, token: "a",
+                                         others: [marker("b", late, seen: ["a"], deleting: true)]))
+        // The same time: the smaller token is first.
+        #expect(BackupMarkers.mayDelete(firstRestoredAt: early, token: "a", others: [marker("b", early, seen: ["a"])]))
+        #expect(!BackupMarkers.mayDelete(firstRestoredAt: early, token: "b", others: [marker("a", early, seen: ["b"])]))
+    }
+
+    /// A second restore within the 30 days keeps the first time, so the
+    /// order between devices doesn't change under them; markers over 30
+    /// days old are dropped.
+    @Test func restoringAgainKeepsTheFirstTime() throws {
+        let h = try BackupHarness()
+        let stale = BackupRestoreMarker(operatorID: "op", token: "gone", firstRestoredAt: .distantPast,
+                                        restoredAt: t1.addingTimeInterval(-BackupDuplicates.keptFor - 1),
+                                        madeAt: .distantPast)
+        h.markers.set(BackupMarkers.encoded(stale), forKey: BackupMarkers.key(token: "gone"))
+        let file = try source.backUp().url
+        try h.restore(file, now: t1)
+        try h.restore(file, now: t2)
+        let markers = BackupMarkers.all(in: h.markers)
+        #expect(markers.count == 1)
+        #expect(markers.first?.firstRestoredAt == t1)
+        #expect(markers.first?.restoredAt == t2)
+        #expect(h.ledger.list(now: t2)?.firstRestoredAt == t1)
+    }
+}
+
+/// Critic round 1: M2 (expenses), M3 (setup), m1 (the list), m2 (messages), m3 (invoice numbers).
+@MainActor
+struct BackupRestoreRoundOneTests {
+    let source: BackupHarness
+    let target: BackupHarness
+    let captured = Date(timeIntervalSinceReferenceDate: 812_345_678.25)
+
+    init() throws {
+        source = try BackupHarness()
+        target = try BackupHarness()
+    }
+
+    private func expenseWithReceipt() throws -> Expense {
+        let expense = Expense(operatorID: "op", amount: 87.65, category: .fuel)
+        expense.receiptData = Data(repeating: 3, count: 5000)
+        expense.receiptCapturedAt = captured
+        source.context.insert(expense)
+        try source.context.save()
+        return expense
+    }
+
+    /// M2: the receipt's file is gone when the restore reads it; the expense
+    /// is in anyway, with its amount, and without its receipt.
+    @Test func anExpenseWhoseReceiptCantBeReadIsStillRestored() throws {
+        let expense = try expenseWithReceipt()
+        let opened = try target.open(try source.backUp().url)
+        try FileManager.default.removeItem(at: opened.folder.appending(
+            path: Backup.entry(folder: Backup.receiptsFolder, id: expense.id)))
+        let outcome = try target.restore(opened)
+        let restored = try target.all(Expense.self)
+        #expect(restored.count == 1)
+        #expect(restored.first?.amount == 87.65)
+        #expect(restored.first?.receiptData == nil)
+        #expect(restored.first?.receiptCapturedAt == captured)
+        #expect(outcome.restored["Expense"] == 1)
+        #expect(outcome.receiptsFailed == 1)
+        #expect(outcome.picturesFailed == 0)
+    }
+
+    /// M2 and m1: the records' save works, then the receipts' fails (or
+    /// PlowR is ended): the expense is in, and the list already names it.
+    @Test func aFailedReceiptBatchKeepsTheExpenseAndTheList() throws {
+        let expense = try expenseWithReceipt()
+        var saves = 0
+        struct Full: Error {}
+        let outcome = try target.restore(try source.backUp().url, save: { context in
+            saves += 1
+            if saves > 1 { throw Full() }
+            try context.save()
+        })
+        #expect(saves == 2)
+        let restored = try target.all(Expense.self)
+        #expect(restored.map(\.id) == [expense.id])
+        #expect(restored.first?.receiptData == nil)
+        #expect(outcome.receiptsFailed == 1)
+        let list = target.ledger.list(now: BackupHarness.madeAt)
+        #expect(list?.ids == restored.compactMap { BackupDuplicates.key($0.persistentModelID) })
+    }
+
+    /// M2: a receipt that reads is put on its expense.
+    @Test func aReceiptIsPutOnItsExpense() throws {
+        _ = try expenseWithReceipt()
+        let outcome = try target.restore(try source.backUp().url)
+        #expect(try target.all(Expense.self).first?.receiptData == Data(repeating: 3, count: 5000))
+        #expect(outcome.receiptsFailed == 0)
+    }
+
+    /// m2: a cancel during a restore says "Cancelled", and nothing is in.
+    @Test func aCancelDuringRestoreSaysCancelled() throws {
+        let client = Client(name: "Dana", phone: "", address: "", operatorID: "op")
+        source.context.insert(client)
+        try source.context.save()
+        #expect(throws: Backup.Problem.cancelled) {
+            try target.restore(try source.backUp().url, checkCancelled: { throw CancellationError() })
+        }
+        #expect(try target.all(Client.self).isEmpty)
+    }
+
+    /// m2: free space is checked before anything is read in.
+    @Test func notEnoughSpaceIsSaidBeforeReading() throws {
+        let client = Client(name: "Dana", phone: "", address: "", operatorID: "op")
+        source.context.insert(client)
+        try source.context.save()
+        let file = try source.backUp().url
+        let size = Int64(try #require(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize))
+        let folder = target.folder.appending(path: "in-space")
+        #expect(throws: Backup.Problem.notEnoughSpace(needed: size * 3)) {
+            try BackupRestore.read(file, into: folder, checkCancelled: {}, available: size)
+        }
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(BackupRestore.spaceNeeded(fileSize: 100, available: 300) == nil)
+        #expect(BackupRestore.spaceNeeded(fileSize: 100, available: 299) == 300)
+        #expect(BackupRestore.spaceNeeded(fileSize: 100, available: nil) == nil)
+    }
+
+    /// m2: the disk filling while a backup is read in is said as that.
+    @Test func aFullDiskWhileReadingIsSaidAsOne() {
+        let posix = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))
+        let cocoa = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteOutOfSpaceError)
+        let wrapped = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError,
+                              userInfo: [NSUnderlyingErrorKey: posix])
+        #expect(BackupArchiveReader.problem(writing: posix) == .diskFull)
+        #expect(BackupArchiveReader.problem(writing: cocoa) == .diskFull)
+        #expect(BackupArchiveReader.problem(writing: wrapped) == .diskFull)
+        #expect(BackupArchiveReader.problem(writing: NSError(domain: NSCocoaErrorDomain,
+                                                             code: NSFileWriteNoPermissionError)) == .couldNotRead)
+        #expect(Backup.Problem.diskFull.message.contains("ran out of space"))
+        #expect(!Backup.Problem.couldNotRead.message.contains("written"))
+    }
+
+    /// m3: a restored invoice whose number an invoice here has is counted and said.
+    @Test func aRestoredInvoiceWithANumberUsedHereIsCounted() throws {
+        let client = Client(name: "Dana", phone: "", address: "", operatorID: "op")
+        source.context.insert(client)
+        let old = Proposal(operatorID: "op", client: client)
+        old.invoiceNumber = "INV-7"
+        source.context.insert(old)
+        let other = Proposal(operatorID: "op", client: client)
+        other.invoiceNumber = "INV-8"
+        source.context.insert(other)
+        try source.context.save()
+        let made = try source.backUp()
+        let here = Client(name: "Here", phone: "", address: "", operatorID: "op")
+        target.context.insert(here)
+        let reused = Proposal(operatorID: "op", client: here)
+        reused.invoiceNumber = "INV-7"
+        target.context.insert(reused)
+        try target.context.save()
+        let outcome = try target.restore(made.url)
+        #expect(outcome.restored["Proposal"] == 2)
+        #expect(outcome.invoiceNumbersReused == 1)
+        #expect(RestoreBackupView.resultNote(outcome).contains("1 restored invoices have a number an invoice here already has"))
+    }
+
+    /// M3: setup's Restore from a Backup File ends setup, even for a backup
+    /// with no clients or profile, and keeps Get Started away.
+    @Test func setupFinishedByARestoreDoesntComeBack() throws {
+        let suite = "setup-restore-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(FirstRun.needsSetup(profiles: [], clients: [], operatorID: "op",
+                                    completed: defaults.bool(forKey: FirstRun.completedKey("op"))))
+        FirstRun.finishByRestore(operatorID: "op", defaults: defaults)
+        #expect(!FirstRun.needsSetup(profiles: [], clients: [], operatorID: "op",
+                                     completed: defaults.bool(forKey: FirstRun.completedKey("op"))))
+        #expect(FirstRun.isChecklistHidden(operatorID: "op", defaults: defaults))
+        // Another business on the device is untouched.
+        #expect(!defaults.bool(forKey: FirstRun.completedKey("other")))
+    }
+
+    /// M3: restored from setup's start, the app has the backup's services
+    /// and profile only: setup added nothing first.
+    @Test func restoringAtSetupsStartAddsOnlyTheBackups() throws {
+        let profile = BusinessProfile(operatorID: "op")
+        profile.companyName = "Acme"
+        source.context.insert(profile)
+        source.context.insert(ServiceItem(name: "Mowing", category: "lawn", unitType: "flat", pricePerUnit: 40,
+                                          operatorID: "op"))
+        try source.context.save()
+        let outcome = try target.restore(try source.backUp().url)
+        #expect(try target.all(ServiceItem.self).map(\.name) == ["Mowing"])
+        #expect(try target.all(BusinessProfile.self).map(\.companyName) == ["Acme"])
+        #expect(outcome.servicesSameName == 0)
+        #expect(!RestoreBackupView.resultNote(outcome).contains("twice"))
+    }
+
+    /// M3: restoring from Settings after setup added its standard services:
+    /// the same names twice are said on the result screen.
+    @Test func servicesNamedAsOnesHereAreSaid() throws {
+        source.context.insert(ServiceItem(name: "mowing", category: "lawn", unitType: "flat", pricePerUnit: 40,
+                                          operatorID: "op"))
+        source.context.insert(ServiceItem(name: "Aeration", category: "lawn", unitType: "flat", pricePerUnit: 90,
+                                          operatorID: "op"))
+        try source.context.save()
+        let made = try source.backUp()
+        target.context.insert(ServiceItem(name: "Mowing ", category: "lawn", unitType: "flat", pricePerUnit: 35,
+                                          operatorID: "op"))
+        // Another business's service doesn't count.
+        target.context.insert(ServiceItem(name: "Aeration", category: "lawn", unitType: "flat", pricePerUnit: 90,
+                                          operatorID: "someone-else"))
+        try target.context.save()
+        let outcome = try target.restore(made.url)
+        #expect(outcome.restored["ServiceItem"] == 2)
+        #expect(outcome.servicesSameName == 1)
+        #expect(RestoreBackupView.resultNote(outcome).contains("may show some services twice"))
     }
 }

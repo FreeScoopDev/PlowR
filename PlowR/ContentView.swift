@@ -25,6 +25,9 @@ struct ContentView: View {
     /// over the app afterwards (say, when the last client is deleted).
     @State private var tabsShownFor: String?
     @State private var importWait = CloudImportWait()
+    /// Setup's Restore from a Backup File is open: kept up until its result
+    /// is read, though the records it adds end setup's need for itself.
+    @State private var restoringFromSetup = false
 
     /// A new business, with nothing yet: first-run setup (FirstRun).
     private var needsSetup: Bool {
@@ -44,9 +47,18 @@ struct ContentView: View {
                 ClientHomeView()
             } else {
                 if authManager.isSignedIn {
-                    if needsSetup {
+                    if restoringFromSetup {
+                        NavigationStack {
+                            RestoreBackupView(setup: .init(cancel: { restoringFromSetup = false }, done: {
+                                FirstRun.finishByRestore(operatorID: authManager.userID)
+                                setupFinished = true
+                                restoringFromSetup = false
+                            }))
+                        }
+                    } else if needsSetup {
                         if importWait.isReady {
-                            SetupFlowView { setupFinished = true }
+                            SetupFlowView(onFinish: { setupFinished = true },
+                                          onRestore: { restoringFromSetup = true })
                         } else {
                             LookingForBusinessView { importWait.finish() }
                                 .task(id: authManager.userID) {
@@ -87,6 +99,7 @@ struct ContentView: View {
             // Another business signed in (or the same after Delete Account &
             // Data): its own first run.
             setupFinished = false
+            restoringFromSetup = false
             if tabsShownFor != userID { tabsShownFor = nil }
             importWait.reset(for: userID)
         }
@@ -132,6 +145,7 @@ struct ContentView: View {
     /// The tabs are what's on screen (not setup, sign-in or another role).
     private var showsTabs: Bool {
         !removalPending && userRole == UserRole.business && authManager.isSignedIn && !needsSetup
+            && !restoringFromSetup
     }
 
     /// Everything a destination's decision depends on.

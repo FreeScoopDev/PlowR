@@ -17,6 +17,9 @@ struct SetupFlowView: View {
     @Environment(AuthManager.self) private var authManager
     @Environment(\.modelContext) private var modelContext
     let onFinish: () -> Void
+    /// Restore from a Backup File, offered on the first step: leaves setup
+    /// before it adds anything (RestoreBackupView's `setup`).
+    var onRestore: (() -> Void)?
 
     private enum Step: Int, CaseIterable {
         case business, services, tax, alerts, pro
@@ -286,6 +289,13 @@ struct SetupFlowView: View {
                 Button("Skip") { skip() }
                     .font(.body.weight(.semibold))
                     .frame(minHeight: PlowRLayout.minTapTarget)
+                if step == .business, let onRestore {
+                    Button { onRestore() } label: {
+                        Label("Restore from a Backup File", systemImage: "arrow.counterclockwise.circle")
+                    }
+                    .font(.body.weight(.semibold))
+                    .frame(minHeight: PlowRLayout.minTapTarget)
+                }
             }
         }
     }

@@ -496,9 +496,11 @@
             "Tap **Save to Files** to keep it in Files, iCloud Drive or on a USB drive, or **Share** to send it to a computer.",
             "To load it back, open **Settings → Tools → Restore from a File** and choose the file. PlowR checks the whole file and shows what's in it before anything changes.",
             "In a business with no records yet, tap **Restore**. In one that already has records, **Add What's Missing** adds what the backup has and this business doesn't: nothing here is changed or removed, but anything deleted since the backup comes back.",
-            "Restore waits while a route is running, and with iCloud on, until iCloud has finished bringing your data to this device."
+            "Restore waits while a route is running, and with iCloud on, until iCloud has finished bringing your data to this device.",
+            "Restore on one device only; your others get it from iCloud. If another of your devices restored in the last day, PlowR says so and waits for iCloud to bring it.",
+            "Setting up PlowR on a new phone? Tap **Restore from a Backup File** on the first setup screen: PlowR goes straight to the restore, without adding setup's standard services, and opens your business when it's done."
           ],
-          "note": "The file isn't encrypted: it holds your clients' names, addresses, phone numbers and money, so keep it somewhere private. Settings and switches, the route in progress, your sign-in and your subscription aren't in it. Restoring is free on every plan. Delete Account & Data can't reach backup files you saved outside PlowR: delete those yourself."
+          "note": "The file isn't encrypted: it holds your clients' names, addresses, phone numbers and money, so keep it somewhere private. Settings and switches, the route in progress, your sign-in and your subscription aren't in it. Restoring is free on every plan. Restoring into a business that already went through setup can leave a service in your catalog twice (setup's and the backup's); the result says so, and you can remove the extra in **Settings → Service Catalog**. Delete Account & Data can't reach backup files you saved outside PlowR: delete those yourself."
         },
         {
           "id": "check-plowr",

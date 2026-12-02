@@ -8,8 +8,22 @@ import UniformTypeIdentifiers
 /// changes before that tap, nothing here is ever changed or deleted, and
 /// it isn't a Pro feature: the plan's rules apply afterwards as they stand.
 /// Never while a route is running, and with iCloud on, only once this
-/// launch has heard from iCloud (BackupRestoreGate).
+/// launch has heard from iCloud and while no other device's restore is
+/// under a day old (BackupRestoreGate).
+///
+/// First-run setup opens it too (`setup`), before setup adds anything: a
+/// business coming back from a backup gets the backup's services and
+/// payment methods, not setup's standard ones beside them. Cancel goes back
+/// to setup; after a restore, Continue opens the app.
 struct RestoreBackupView: View {
+    /// From first-run setup: what Cancel and Continue do.
+    struct FromSetup {
+        var cancel: () -> Void
+        var done: () -> Void
+    }
+
+    var setup: FromSetup?
+
     @Environment(\.modelContext) private var modelContext
     @Environment(AuthManager.self) private var authManager
     @Environment(ActiveRouteStore.self) private var activeRoute
@@ -24,6 +38,10 @@ struct RestoreBackupView: View {
     @State private var opened: BackupRestore.Opened?
     @State private var appIsEmpty = true
     @State private var confirmingAdd = false
+    @State private var confirmingRestore = false
+    /// Another device's restore of this business, under a day old
+    /// (BackupMarkers), read fresh when a file is opened and before restoring.
+    @State private var restoredElsewhere: Date?
     @State private var outcome: BackupRestore.Outcome?
     @State private var problem: String?
     @State private var background = BackupBackgroundTime()
@@ -54,7 +72,25 @@ struct RestoreBackupView: View {
             Button("Add What's Missing") { restore() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Records from the backup that aren't here are added. Nothing here is changed or removed, but anything deleted since the backup was made comes back.")
+            Text("Records from the backup that aren't here are added. Nothing here is changed or removed, but anything deleted since the backup was made comes back. \(BackupRestoreGate.oneDeviceLine)")
+        }
+        .confirmationDialog("Restore This Backup?", isPresented: $confirmingRestore, titleVisibility: .visible) {
+            Button("Restore") { restore() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Everything in the backup is added to this business. \(BackupRestoreGate.oneDeviceLine)")
+        }
+        .toolbar {
+            if let setup, outcome == nil {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        running?.cancel()
+                        discard()
+                        setup.cancel()
+                    }
+                    .disabled(running != nil && opened != nil)
+                }
+            }
         }
         .onDisappear {
             running?.cancel()
@@ -115,10 +151,10 @@ struct RestoreBackupView: View {
                 ProgressView(value: progress.fraction) { Text(runningWhat) }
                 Button("Cancel", role: .cancel) { running?.cancel() }
             } else if let message = gate.message {
-                Label(message, systemImage: gate == .waitingForICloud ? "icloud" : "exclamationmark.triangle")
+                Label(message, systemImage: gate == .endRouteFirst ? "exclamationmark.triangle" : "icloud")
                     .foregroundStyle(PlowRColor.Status.owed.text)
             } else if appIsEmpty {
-                Button { restore() } label: {
+                Button { confirmingRestore = true } label: {
                     Label("Restore", systemImage: "arrow.counterclockwise.circle")
                 }
             } else {
@@ -156,9 +192,17 @@ struct RestoreBackupView: View {
         } header: {
             SectionTitle("Restored")
         } footer: {
-            SectionNote(verbatim: resultNote(outcome))
+            SectionNote(verbatim: Self.resultNote(outcome))
         }
         .listRowBackground(PlowRColor.surface)
+
+        if let setup {
+            Section {
+                Button { setup.done() } label: { Text("Continue") }
+                    .buttonStyle(.plowRAction)
+            }
+            .listRowBackground(PlowRColor.surface)
+        }
 
         if outcome.skippedTotal > 0 {
             Section {
@@ -172,10 +216,20 @@ struct RestoreBackupView: View {
         }
     }
 
-    private func resultNote(_ outcome: BackupRestore.Outcome) -> String {
+    /// What the result screen says under the counts.
+    static func resultNote(_ outcome: BackupRestore.Outcome) -> String {
         var lines = ["\(outcome.restoredTotal) records restored, \(outcome.skippedTotal) already here."]
         if outcome.picturesFailed > 0 {
-            lines.append("\(outcome.picturesFailed) photos or receipts couldn't be added. Restore again to add the rest.")
+            lines.append("\(outcome.picturesFailed) job photos couldn't be added. Restore again to add the rest.")
+        }
+        if outcome.receiptsFailed > 0 {
+            lines.append("\(outcome.receiptsFailed) receipts couldn't be added; their expenses are here without them.")
+        }
+        if outcome.invoiceNumbersReused > 0 {
+            lines.append("\(outcome.invoiceNumbersReused) restored invoices have a number an invoice here already has; PlowR gives the one of each pair that wasn't sent a new number.")
+        }
+        if outcome.servicesSameName > 0 {
+            lines.append("Your service catalog may show some services twice: the backup's and the ones already here. Remove the extras in Settings → Service Catalog.")
         }
         return lines.joined(separator: " ")
     }
@@ -195,9 +249,15 @@ struct RestoreBackupView: View {
             routeRunning: activeRoute.isActive,
             accountAvailable: iCloud.state == .available || iCloud.state == .checking,
             syncOnHere: PlowRApp.isCloudKitAvailable && !PlowRApp.isSyncTurnedOff && !syncOffHere,
-            importFinishedThisLaunch: BackupRestoreGate.importFinishedThisLaunch(
-                importEnded: importWatch.importEnded, lastImport: iCloud.health.lastImport,
-                launchedAt: importWatch.launchedAt))
+            importFinishedThisLaunch: BackupRestoreGate.importFinishedThisLaunch(importWatch,
+                                                                                 lastImport: iCloud.health.lastImport),
+            restoredElsewhereAt: restoredElsewhere)
+    }
+
+    /// Reads iCloud's markers afresh (BackupMarkers.restoredElsewhere).
+    private func readMarkers() {
+        restoredElsewhere = BackupMarkers.restoredElsewhere(in: BackupMarkers.appStore, operatorID: authManager.userID,
+                                                            defaults: .standard, now: .now)
     }
 
     private func open(_ url: URL) {
@@ -210,6 +270,7 @@ struct RestoreBackupView: View {
             do {
                 let result = try await BackupRestore.open(url)
                 appIsEmpty = BackupRestore.isEmpty(modelContext, operatorID: authManager.userID)
+                readMarkers()
                 opened = result
             } catch {
                 problem = (error as? Backup.Problem)?.message ?? Backup.Problem.damaged("").message
@@ -222,6 +283,8 @@ struct RestoreBackupView: View {
     }
 
     private func restore() {
+        // Fresh from iCloud: another device may have restored since the file was opened.
+        readMarkers()
         guard let opened, gate == .ready else {
             if gate == .endRouteFirst { problem = Backup.Problem.routeRunning.message }
             return

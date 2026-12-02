@@ -25,12 +25,15 @@ nonisolated struct BackupParent<M: PersistentModel> {
     /// The other record's model (`PlowRoute` for `RouteStop.route`).
     let model: String
     let readID: (M) -> UUID?
+    /// The other record itself, for the duplicate sweep.
+    let readParent: (M) -> (any PersistentModel)?
     let link: (M, any PersistentModel) -> Void
 
     init<P: PersistentModel>(_ name: String, _ path: ReferenceWritableKeyPath<M, P?>, id: KeyPath<P, UUID>) {
         self.name = name
         model = String(describing: P.self)
         readID = { $0[keyPath: path]?[keyPath: id] }
+        readParent = { $0[keyPath: path] }
         link = { child, parent in
             if let parent = parent as? P { child[keyPath: path] = parent }
         }
@@ -76,9 +79,14 @@ nonisolated protocol BackupTableKind {
     var title: String { get }
     /// The stored property and relationship names this table writes or rebuilds.
     var coveredNames: Set<String> { get }
+    /// The to-many relationships rebuilt from their children's links.
+    var rebuiltNames: [String] { get }
     var parentModels: [String: String] { get }
     var pictureFolder: String? { get }
     var streamsPictures: Bool { get }
+    /// A record whose picture is left out is still restored (an expense
+    /// without its receipt); otherwise (a job photo) it's left out too.
+    var keepsRecordWithoutPicture: Bool { get }
     func needsPicture(_ record: Backup.Record) -> Bool
 
     func check(_ record: Backup.Record) throws
@@ -91,7 +99,18 @@ nonisolated protocol BackupTableKind {
     func link(_ model: any PersistentModel, record: Backup.Record, to restored: [String: [UUID: any PersistentModel]])
     func setPicture(_ data: Data, on model: any PersistentModel)
     func insert(_ model: any PersistentModel, into context: ModelContext)
-    func sweep(in context: ModelContext, isRestored: (PersistentIdentifier) -> Bool) throws -> Int
+    /// The object `id` names, in `context`.
+    func registered(_ id: PersistentIdentifier, in context: ModelContext) -> (any PersistentModel)?
+    func duplicates(in context: ModelContext,
+                    isRestored: (PersistentIdentifier) -> Bool) throws -> [BackupDuplicatePair]
+    func adopt(childrenOf keepFor: [PersistentIdentifier: any PersistentModel], parentModel: String,
+               in context: ModelContext) throws
+}
+
+/// A restored copy the sweep deletes, and the copy it keeps.
+nonisolated struct BackupDuplicatePair {
+    var remove: any PersistentModel
+    var keep: any PersistentModel
 }
 
 extension BackupTable: BackupTableKind {
@@ -101,12 +120,15 @@ extension BackupTable: BackupTableKind {
         Set(properties.map(\.name) + parents.map(\.name) + rebuilt + [picture?.name].compactMap { $0 })
     }
 
+    var rebuiltNames: [String] { rebuilt }
+
     var parentModels: [String: String] {
         Dictionary(uniqueKeysWithValues: parents.map { ($0.name, $0.model) })
     }
 
     var pictureFolder: String? { picture?.folder }
     var streamsPictures: Bool { picture?.streamed == true }
+    var keepsRecordWithoutPicture: Bool { picture?.withoutIt != nil }
 
     /// A streamed record that must have its picture in the file: a job
     /// photo always; an expense whose receipt is set (the keys a left-out
@@ -226,23 +248,47 @@ extension BackupTable: BackupTableKind {
         if let model = model as? M { context.insert(model) }
     }
 
+    func registered(_ id: PersistentIdentifier, in context: ModelContext) -> (any PersistentModel)? {
+        var fetch = FetchDescriptor<M>(predicate: #Predicate { $0.persistentModelID == id })
+        fetch.fetchLimit = 1
+        return (try? context.fetch(fetch))?.first
+    }
+
     /// Two objects with one `id`: the restored copy goes when one that
-    /// didn't come from a restore is there (BackupDuplicates).
-    func sweep(in context: ModelContext, isRestored: (PersistentIdentifier) -> Bool) throws -> Int {
+    /// didn't come from a restore is there (BackupDuplicates), and that one
+    /// is kept (the first, if there are several).
+    func duplicates(in context: ModelContext,
+                    isRestored: (PersistentIdentifier) -> Bool) throws -> [BackupDuplicatePair] {
         var fetch = FetchDescriptor<M>()
         fetch.propertiesToFetch = [id]
-        let all = try context.fetch(fetch)
         var byID: [UUID: [M]] = [:]
-        for model in all where !model.isDeleted { byID[model[keyPath: id], default: []].append(model) }
-        var removed = 0
+        for model in try context.fetch(fetch) where !model.isDeleted {
+            byID[model[keyPath: id], default: []].append(model)
+        }
+        var pairs: [BackupDuplicatePair] = []
         for copies in byID.values where copies.count > 1 {
             let fromRestore = copies.filter { isRestored($0.persistentModelID) }
-            guard fromRestore.count < copies.count else { continue }
-            for copy in fromRestore {
-                context.delete(copy)
-                removed += 1
+            guard let keep = copies.first(where: { !isRestored($0.persistentModelID) }) else { continue }
+            for copy in fromRestore { pairs.append(BackupDuplicatePair(remove: copy, keep: keep)) }
+        }
+        return pairs
+    }
+
+    /// Before a restored parent goes: each child of it whose `id` no other
+    /// object of this model has moves to the copy that's kept. A child with
+    /// a twin stays, to go with the cascade or be swept in its own turn.
+    func adopt(childrenOf keepFor: [PersistentIdentifier: any PersistentModel], parentModel: String,
+               in context: ModelContext) throws {
+        let links = parents.filter { $0.model == parentModel }
+        guard !links.isEmpty else { return }
+        let all = try context.fetch(FetchDescriptor<M>()).filter { !$0.isDeleted }
+        var count: [UUID: Int] = [:]
+        for model in all { count[model[keyPath: id], default: 0] += 1 }
+        for model in all where count[model[keyPath: id]] == 1 {
+            for link in links {
+                guard let parent = link.readParent(model), let keep = keepFor[parent.persistentModelID] else { continue }
+                link.link(model, keep)
             }
         }
-        return removed
     }
 }

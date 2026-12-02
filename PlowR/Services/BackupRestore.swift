@@ -30,8 +30,14 @@ nonisolated enum BackupRestore {
     struct Outcome: Equatable, Sendable {
         var restored: [String: Int] = [:]
         var skipped: [String: Int] = [:]
-        /// Photos and receipts that couldn't be added: restoring again adds them.
+        /// Job photos that couldn't be added: restoring again adds them.
         var picturesFailed = 0
+        /// Receipts that couldn't be added: their expenses are in without them.
+        var receiptsFailed = 0
+        /// Restored invoices whose number an invoice here already had.
+        var invoiceNumbersReused = 0
+        /// Restored services named as one already here.
+        var servicesSameName = 0
         /// The business profile setup made took the backup's details.
         var profileFilled = false
 
@@ -46,11 +52,27 @@ nonisolated enum BackupRestore {
     @concurrent
     static func open(_ file: URL, folder: URL = Backup.workFolder().appending(path: UUID().uuidString),
                      checkCancelled: @escaping @Sendable () throws -> Void = { try Task.checkCancellation() }) async throws -> Opened {
-        try read(file, into: folder, checkCancelled: checkCancelled)
+        try read(file, into: folder, checkCancelled: checkCancelled,
+                 available: BackupExport.availableSpace(at: Backup.workFolder().deletingLastPathComponent()))
     }
 
-    static func read(_ file: URL, into folder: URL, checkCancelled: () throws -> Void) throws -> Opened {
+    /// Reading a backup in needs about three times the file free: the
+    /// entries unpacked (photos don't shrink in the archive, so about the
+    /// file again; records more), and the database growing by as much.
+    /// Nil when there's enough, or when free space can't be read.
+    static func spaceNeeded(fileSize: Int64, available: Int64?) -> Int64? {
+        guard let available else { return nil }
+        let needed = fileSize * 3
+        return available >= needed ? nil : needed
+    }
+
+    static func read(_ file: URL, into folder: URL, checkCancelled: () throws -> Void,
+                     available: Int64? = nil) throws -> Opened {
         let manager = FileManager.default
+        let size = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        if let needed = spaceNeeded(fileSize: size, available: available) {
+            throw Backup.Problem.notEnoughSpace(needed: needed)
+        }
         do {
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
             let found = try BackupArchiveReader.extract(file, into: folder, checkCancelled: checkCancelled)
@@ -126,12 +148,12 @@ nonisolated enum BackupRestore {
     // MARK: Restoring
 
     @concurrent
-    static func run(_ opened: Opened, container: ModelContainer, operatorID: String, defaults: UserDefaults = .standard,
+    static func run(_ opened: Opened, container: ModelContainer, operatorID: String, ledger: BackupLedger = .app,
                     now: Date = .now,
                     save: @escaping @Sendable (ModelContext) throws -> Void = { try $0.save() },
                     checkCancelled: @escaping @Sendable () throws -> Void = { try Task.checkCancellation() },
                     progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Outcome {
-        try restore(opened, container: container, operatorID: operatorID, defaults: defaults, now: now, save: save,
+        try restore(opened, container: container, operatorID: operatorID, ledger: ledger, now: now, save: save,
                     checkCancelled: checkCancelled, progress: progress)
     }
 
@@ -141,9 +163,29 @@ nonisolated enum BackupRestore {
         var id: UUID
     }
 
-    static func restore(_ opened: Opened, container: ModelContainer, operatorID: String, defaults: UserDefaults,
+    /// A picture to add after the records' save: onto a record that save
+    /// inserted (an expense's receipt), or with its record (a job photo,
+    /// which is nothing without it).
+    private struct Picture {
+        var planned: Planned
+        var onto: PersistentIdentifier?
+    }
+
+    /// `restoring`, with a cancel said as one.
+    static func restore(_ opened: Opened, container: ModelContainer, operatorID: String, ledger: BackupLedger,
                         now: Date, save: (ModelContext) throws -> Void, checkCancelled: () throws -> Void,
                         progress: (Double) -> Void) throws -> Outcome {
+        do {
+            return try restoring(opened, container: container, operatorID: operatorID, ledger: ledger, now: now,
+                                 save: save, checkCancelled: checkCancelled, progress: progress)
+        } catch is CancellationError {
+            throw Backup.Problem.cancelled
+        }
+    }
+
+    private static func restoring(_ opened: Opened, container: ModelContainer, operatorID: String,
+                                  ledger: BackupLedger, now: Date, save: (ModelContext) throws -> Void,
+                                  checkCancelled: () throws -> Void, progress: (Double) -> Void) throws -> Outcome {
         defer { try? FileManager.default.removeItem(at: opened.folder) }
         let context = ModelContext(container)
         context.autosaveEnabled = false
@@ -153,6 +195,7 @@ nonisolated enum BackupRestore {
         let empty = isEmpty(context, operatorID: operatorID)
         let localProfile = BusinessProfiles.current(try context.fetch(FetchDescriptor<BusinessProfile>()),
                                                     operatorID: operatorID)
+        let here = try Here(context, operatorID: operatorID)
         let profileTable = String(describing: BusinessProfile.self)
 
         // What goes in: decided parents first, so a skipped parent takes
@@ -160,7 +203,7 @@ nonisolated enum BackupRestore {
         var outcome = Outcome()
         var restoring: [String: Set<UUID>] = [:]
         var firstSave: [Planned] = []
-        var later: [Planned] = []
+        var later: [Picture] = []
         var fillFrom: Planned?
         for table in tables {
             for record in opened.records[table.name] ?? [] {
@@ -184,10 +227,15 @@ nonisolated enum BackupRestore {
                     continue
                 }
                 restoring[table.name, default: []].insert(id)
-                if table.streamsPictures, let folder = table.pictureFolder,
-                   opened.pictures.contains(Backup.entry(folder: folder, id: id)) {
-                    later.append(planned)
+                let hasPicture = table.streamsPictures && table.pictureFolder.map {
+                    opened.pictures.contains(Backup.entry(folder: $0, id: id))
+                } == true
+                if hasPicture, !table.keepsRecordWithoutPicture {
+                    // A job photo: in with its photo, or not at all.
+                    later.append(Picture(planned: planned, onto: nil))
                 } else {
+                    // Everything else goes in the one save; an expense's
+                    // receipt follows, onto it.
                     firstSave.append(planned)
                 }
             }
@@ -219,90 +267,191 @@ nonisolated enum BackupRestore {
         try checkCancelled()
         progress(0.2)
 
+        // The marker goes up before the save, so another device hears of
+        // this restore as early as it can; it's put back if the save fails.
+        var list = ledger.starting(operatorID: operatorID, now: now)
+        list.madeAt = opened.manifest.madeAt
+        let markerBefore = BackupMarkers.record(list, in: ledger.markers, now: now)
         for (planned, model) in models { planned.table.insert(model, into: context) }
         for (planned, model) in models { planned.table.link(model, record: planned.record, to: made) }
         do {
             try save(context)
         } catch {
             context.rollback()
+            BackupMarkers.undo(token: list.token, to: markerBefore, in: ledger.markers)
             throw Backup.Problem.couldNotSave
         }
-        BackupDuplicates.markRestored(models.map { $0.model.persistentModelID }, at: now, defaults: defaults)
-        for (planned, _) in models { outcome.restored[planned.table.name, default: 0] += 1 }
+        // Written now and once more after the pictures: if PlowR is ended
+        // in between, the sweep still knows every record this save put in.
+        list.ids.append(contentsOf: models.compactMap { BackupDuplicates.key($0.model.persistentModelID) })
+        try? ledger.write(list)
+        for (planned, model) in models {
+            outcome.restored[planned.table.name, default: 0] += 1
+            outcome.invoiceNumbersReused += here.reusesInvoiceNumber(model) ? 1 : 0
+            outcome.servicesSameName += here.sharesServiceName(model) ? 1 : 0
+            if planned.table.streamsPictures, planned.table.needsPicture(planned.record),
+               let folder = planned.table.pictureFolder,
+               opened.pictures.contains(Backup.entry(folder: folder, id: planned.id)) {
+                later.append(Picture(planned: planned, onto: model.persistentModelID))
+            }
+        }
         outcome.profileFilled = filled != nil
         progress(0.3)
 
-        // Pictures, a batch at a time: a batch that fails is counted, and
-        // restoring again adds it (its records were never saved).
+        // Pictures, a batch at a time: a batch that fails is counted. A job
+        // photo that failed was never saved, so restoring again adds it; a
+        // receipt's expense is already in.
+        var inserted: [String] = []
         for start in stride(from: 0, to: later.count, by: pictureBatch) {
             let batch = Array(later[start..<min(start + pictureBatch, later.count)])
             if (try? checkCancelled()) == nil {
-                outcome.picturesFailed += later.count - start
+                for picture in later[start...] { outcome.countFailed(picture.onto) }
                 break
             }
             let batchContext = ModelContext(container)
             batchContext.autosaveEnabled = false
-            var inserted: [(Planned, any PersistentModel)] = []
+            var done: [(Picture, any PersistentModel)] = []
             autoreleasepool {
-                for planned in batch {
+                for picture in batch {
+                    let planned = picture.planned
                     guard let folder = planned.table.pictureFolder,
                           let data = try? Data(contentsOf: opened.folder.appending(
-                            path: Backup.entry(folder: folder, id: planned.id))),
-                          let model = try? planned.table.make(planned.record, operatorID: operatorID) else {
-                        outcome.picturesFailed += 1
+                            path: Backup.entry(folder: folder, id: planned.id))) else {
+                        outcome.countFailed(picture.onto)
                         continue
                     }
-                    planned.table.setPicture(data, on: model)
-                    planned.table.insert(model, into: batchContext)
-                    inserted.append((planned, model))
+                    if let onto = picture.onto {
+                        guard let model = planned.table.registered(onto, in: batchContext) else {
+                            outcome.countFailed(onto)
+                            continue
+                        }
+                        planned.table.setPicture(data, on: model)
+                        done.append((picture, model))
+                    } else {
+                        guard let model = try? planned.table.make(planned.record, operatorID: operatorID) else {
+                            outcome.countFailed(nil)
+                            continue
+                        }
+                        planned.table.setPicture(data, on: model)
+                        planned.table.insert(model, into: batchContext)
+                        done.append((picture, model))
+                    }
                 }
             }
             do {
                 try save(batchContext)
-                BackupDuplicates.markRestored(inserted.map { $0.1.persistentModelID }, at: now, defaults: defaults)
-                for (planned, _) in inserted { outcome.restored[planned.table.name, default: 0] += 1 }
+                for (picture, model) in done where picture.onto == nil {
+                    inserted.append(contentsOf: [BackupDuplicates.key(model.persistentModelID)].compactMap { $0 })
+                    outcome.restored[picture.planned.table.name, default: 0] += 1
+                }
             } catch {
                 batchContext.rollback()
-                outcome.picturesFailed += inserted.count
+                for (picture, _) in done { outcome.countFailed(picture.onto) }
             }
             progress(0.3 + 0.65 * Double(start + batch.count) / Double(later.count))
         }
+        if !inserted.isEmpty {
+            list.ids.append(contentsOf: inserted)
+            try? ledger.write(list)
+        }
 
         // A record iCloud brought meanwhile, restored as well: the restored copy goes.
-        BackupDuplicates.sweep(in: ModelContext(container), defaults: defaults, now: now)
+        BackupDuplicates.sweep(in: ModelContext(container), ledger: ledger, now: now)
         progress(1)
         return outcome
+    }
+
+    /// What's here before a restore, for what the result screen says.
+    private struct Here {
+        /// The business's invoice numbers.
+        var invoiceNumbers: Set<String>
+        /// The business's service names, compared without case or spaces.
+        var serviceNames: Set<String>
+
+        init(_ context: ModelContext, operatorID: String) throws {
+            let documents = try context.fetch(FetchDescriptor<Proposal>(predicate: #Predicate { $0.operatorID == operatorID }))
+            invoiceNumbers = Set(documents.filter(\.isInvoice).map(\.invoiceNumber))
+            let services = try context.fetch(FetchDescriptor<ServiceItem>(predicate: #Predicate { $0.operatorID == operatorID }))
+            serviceNames = Set(services.map { BackupRestore.serviceName($0.name) })
+        }
+
+        /// A restored invoice whose number an invoice here has: the
+        /// duplicate-number rule (InvoiceRecords) renumbers whichever of
+        /// the two wasn't sent.
+        func reusesInvoiceNumber(_ model: any PersistentModel) -> Bool {
+            guard let document = model as? Proposal, document.isInvoice else { return false }
+            return invoiceNumbers.contains(document.invoiceNumber)
+        }
+
+        /// A restored service named as one here (setup's standard services
+        /// beside the backup's).
+        func sharesServiceName(_ model: any PersistentModel) -> Bool {
+            guard let service = model as? ServiceItem else { return false }
+            return serviceNames.contains(BackupRestore.serviceName(service.name))
+        }
+    }
+
+    /// A service's name as two catalogs are compared: no case, no spaces at the ends.
+    static func serviceName(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+}
+
+nonisolated extension BackupRestore.Outcome {
+    /// A picture that couldn't be added: a job photo (not restored; a
+    /// second restore adds it) or a receipt (its expense is in without it).
+    mutating func countFailed(_ onto: PersistentIdentifier?) {
+        if onto == nil { picturesFailed += 1 } else { receiptsFailed += 1 }
     }
 }
 
 /// Whether Restore may start. Never while a route is running. With an
 /// iCloud account available and sync on here, only once this launch has
-/// seen an iCloud import finish: a record restored before iCloud brings
-/// the same one would be there twice (BackupDuplicates sweeps what still
-/// slips through). There's no "restore anyway" while iCloud is available.
+/// seen an iCloud import succeed (a failed one proves nothing about what's
+/// here): a record restored before iCloud brings the same one would be
+/// there twice (BackupDuplicates sweeps what still slips through); and not
+/// while another device's restore of this business is under a day old
+/// (BackupMarkers): its records are on their way here. There's no "restore
+/// anyway" while iCloud is available.
 nonisolated enum BackupRestoreGate {
     enum State: Equatable, Sendable {
         case ready, endRouteFirst, waitingForICloud
+        case restoredElsewhere(Date)
 
         var message: String? {
             switch self {
             case .ready: nil
             case .endRouteFirst: "End the route first."
             case .waitingForICloud: "Waiting for iCloud to finish…"
+            case .restoredElsewhere(let date):
+                "Restored on another device on \(date.formatted(date: .abbreviated, time: .shortened)). Wait for iCloud to bring it here."
             }
         }
     }
 
+    /// Said with every restore: the shared marker catches two devices only
+    /// once iCloud has carried it.
+    static let oneDeviceLine = "Restore on one device only; your others get it from iCloud."
+
     static func state(routeRunning: Bool, accountAvailable: Bool, syncOnHere: Bool,
-                      importFinishedThisLaunch: Bool) -> State {
+                      importFinishedThisLaunch: Bool, restoredElsewhereAt: Date? = nil) -> State {
         if routeRunning { return .endRouteFirst }
-        if accountAvailable && syncOnHere && !importFinishedThisLaunch { return .waitingForICloud }
+        guard accountAvailable && syncOnHere else { return .ready }
+        if !importFinishedThisLaunch { return .waitingForICloud }
+        if let restoredElsewhereAt { return .restoredElsewhere(restoredElsewhereAt) }
         return .ready
     }
 
-    /// An import finished since launch: CloudImportWatch saw one end, or the
-    /// last one SyncHealth kept ended after launch.
-    static func importFinishedThisLaunch(importEnded: Bool, lastImport: Date?, launchedAt: Date) -> Bool {
-        importEnded || (lastImport.map { $0 >= launchedAt } ?? false)
+    /// An import succeeded since launch: CloudImportWatch saw one succeed,
+    /// or the last successful one SyncHealth kept ended after launch.
+    static func importFinishedThisLaunch(importSucceeded: Bool, lastImport: Date?, launchedAt: Date) -> Bool {
+        importSucceeded || (lastImport.map { $0 >= launchedAt } ?? false)
+    }
+
+    /// `importFinishedThisLaunch` from the app's watch: its success, not its end.
+    @MainActor
+    static func importFinishedThisLaunch(_ watch: CloudImportWatch, lastImport: Date?) -> Bool {
+        importFinishedThisLaunch(importSucceeded: watch.importSucceeded, lastImport: lastImport,
+                                 launchedAt: watch.launchedAt)
     }
 }

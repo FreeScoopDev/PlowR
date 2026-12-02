@@ -79,6 +79,12 @@ struct AccountEraser {
     var eraseCalendar: @MainActor () throws -> Void = { try CalendarSync.shared.eraseAll() }
     /// What iCloud sync reported, held in memory after its preferences go.
     var forgetSyncHealth: @MainActor () -> Void = { SyncHealth.shared.forget() }
+    /// The list of what restores from a backup file inserted (BackupLedger),
+    /// in Application Support.
+    var restoredList: URL = BackupLedger.appFile
+    /// iCloud's key-value storage, where each restore leaves a marker for
+    /// the user's other devices (BackupMarkers). Memory only under tests.
+    var restoreMarkers: any BackupMarkerStore = BackupMarkers.appStore
     var now: () -> Date = { Date() }
 
     /// Removes everything it can. Returns the steps that failed; empty means
@@ -139,6 +145,10 @@ struct AccountEraser {
             savedAt = now()
         }
         failures += eraseFromDevice()
+        // The restore markers in iCloud: every record is gone, so there's
+        // nothing left for them to guard (Remove from This Device leaves
+        // iCloud alone, these with it).
+        BackupMarkers.eraseAll(in: restoreMarkers)
         // Before preferences: they say which calendar is PlowR's.
         attempt(Self.calendarStep) { try eraseCalendar() }
         return Erased(failures: failures, savedAt: savedAt, hadRecords: hadRecords)
@@ -238,6 +248,7 @@ struct AccountEraser {
             do { try body() } catch { failures.append(Failure(step: step, reason: error.localizedDescription)) }
         }
         attempt("work orders") { try removeIfPresent(workOrdersFile) }
+        attempt("restored records list") { try removeIfPresent(restoredList) }
         attempt("weather") { try weather.eraseAll() }
         // Documents and exported spreadsheets (CSVExport) left from sharing.
         attempt("shared files") {
