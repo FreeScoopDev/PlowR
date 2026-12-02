@@ -347,6 +347,26 @@ struct AccessTests {
         #expect(store.make().plan == .pro)
     }
 
+    /// Check PlowR's "App Store last checked": set by a definite answer,
+    /// kept for the next launch, left alone when the App Store can't be asked.
+    @Test func theLastDefiniteAnswerIsKept() async throws {
+        let store = try Store()
+        store.answer = Self.never
+        let subscription = store.make()
+        #expect(subscription.lastChecked == nil)
+        await subscription.refresh()
+        #expect(subscription.lastChecked == Self.start)
+        store.answer = Self.offline
+        store.now = Self.start.addingTimeInterval(3_600)
+        await subscription.refresh()
+        #expect(subscription.lastChecked == Self.start)
+        #expect(store.make().lastChecked == Self.start)
+        store.answer = Self.subscribed
+        await subscription.refresh()
+        #expect(subscription.lastChecked == Self.start.addingTimeInterval(3_600))
+        #expect(subscription.proConfirmedAt == Self.start.addingTimeInterval(3_600))
+    }
+
     @Test func runningOutIsReadOnTheNextRefresh() async throws {
         let store = try Store()
         store.answer = Self.subscribed

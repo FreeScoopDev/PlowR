@@ -28,6 +28,9 @@ final class Subscription {
     static let proConfirmedAtKey = "subscriptionProConfirmedAt"
     /// The last read found a renewal charge failing (grace or billing retry).
     static let paymentIssueKey = "subscriptionPaymentIssue"
+    /// When StoreKit last gave a definite answer (anything but `unknown`),
+    /// whatever the plan: Check PlowR's "App Store last checked".
+    static let lastCheckedKey = "subscriptionLastChecked"
 
     /// How long a business that was Pro stays Pro while the App Store can't
     /// be asked, counted from StoreKit's last word that it was Pro.
@@ -87,7 +90,9 @@ final class Subscription {
     private(set) var plan: Access.Plan
     /// Pro, but a renewal charge is failing: `Access.needsPaymentFix`.
     private(set) var paymentIssue: Bool
-    @ObservationIgnored private var proConfirmedAt: Date?
+    @ObservationIgnored private(set) var proConfirmedAt: Date?
+    /// When StoreKit last gave a definite answer (`lastCheckedKey`).
+    private(set) var lastChecked: Date?
 
     @ObservationIgnored private let read: () async -> Entitlements
     @ObservationIgnored private let defaults: UserDefaults
@@ -112,6 +117,7 @@ final class Subscription {
         plan = defaults.string(forKey: Self.planKey).flatMap(Access.Plan.init) ?? .free
         paymentIssue = defaults.bool(forKey: Self.paymentIssueKey)
         proConfirmedAt = defaults.object(forKey: Self.proConfirmedAtKey) as? Date
+        lastChecked = defaults.object(forKey: Self.lastCheckedKey) as? Date
     }
 
     /// The one rule for the plan, from what StoreKit says now, the plan last
@@ -167,6 +173,10 @@ final class Subscription {
         guard mine == generation else { return }
         if entitlements.active { heldUntil = nil }
         let now = now()
+        if entitlements.renewal != .unknown {
+            lastChecked = now
+            defaults.set(now, forKey: Self.lastCheckedKey)
+        }
         if let heldUntil, now < heldUntil {
             set(Reading(plan: .pro, paymentIssue: false, confirmsPro: false), now: now)
         } else {

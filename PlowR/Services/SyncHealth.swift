@@ -198,9 +198,12 @@ final class SyncHealth {
     }
 
     @ObservationIgnored private let defaults: UserDefaults
+    /// Where a failed sync is listed for Check PlowR: the same preferences.
+    @ObservationIgnored private let problems: RecentProblems
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        problems = RecentProblems(defaults: defaults)
         load()
     }
 
@@ -239,6 +242,9 @@ final class SyncHealth {
         } else {
             let error = event.error ?? SyncError(domain: "PlowR", code: 0)
             lastError = RecordedError(at: event.ended, kind: event.kind, error: error)
+            // Check PlowR's list: which way, and the error's domain and code.
+            problems.record(.iCloud, event.kind == .exporting ? "An upload to iCloud failed" : "A download from iCloud failed",
+                            domain: error.domain, code: error.code, now: event.ended)
             if event.kind == .exporting {
                 if failingSince == nil { failingSince = event.ended }
                 exportFailure = error

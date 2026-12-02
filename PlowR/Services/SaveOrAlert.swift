@@ -24,12 +24,16 @@ nonisolated enum SaveOrAlert {
     }
 
     /// Runs `save`; nil when it didn't throw, else the failure to show.
-    static func attempt(line: String, save: () throws -> Void, undo: () -> Void = {}) -> Failure? {
+    /// The failure is also kept for Check PlowR (`problems`): fixed words
+    /// and the error's domain and code, never `line` or the system's words.
+    static func attempt(line: String, save: () throws -> Void, undo: () -> Void = {},
+                        problems: RecentProblems = .shared) -> Failure? {
         do {
             try save()
             return nil
         } catch {
             log.error("Save failed: \(error.localizedDescription, privacy: .public)")
+            problems.record(.save, "A save failed", error: error)
             undo()
             return Failure(message: "\(line) \(error.localizedDescription)")
         }

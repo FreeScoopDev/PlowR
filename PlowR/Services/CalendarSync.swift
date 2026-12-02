@@ -37,6 +37,8 @@ final class CalendarSync {
 
     @ObservationIgnored private let store: any VisitCalendarStore
     @ObservationIgnored private let defaults: UserDefaults
+    /// Where a failed sync is listed for Check PlowR: the same preferences.
+    @ObservationIgnored private let problems: RecentProblems
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let delay: Duration
     @ObservationIgnored private var context: ModelContext?
@@ -54,6 +56,7 @@ final class CalendarSync {
          now: @escaping () -> Date = Date.init, delay: Duration = .seconds(2)) {
         self.store = store
         self.defaults = defaults
+        problems = RecentProblems(defaults: defaults)
         self.now = now
         self.delay = delay
         isEnabled = defaults.bool(forKey: Self.enabledKey)
@@ -130,6 +133,7 @@ final class CalendarSync {
             problem = nil
         } catch {
             problem = "Couldn't update the “PlowR” calendar. \(error.localizedDescription)"
+            problems.record(.calendar, "Couldn't update the PlowR calendar", error: error)
         }
     }
 
@@ -161,6 +165,7 @@ final class CalendarSync {
     private func removeForTurnOff() {
         if store.access != .full, store.remembersCalendar {
             problem = CalendarOutOfReach().localizedDescription
+            problems.record(.calendar, "Couldn't remove the PlowR calendar's events: no calendar access")
             removalOwed = true
             return
         }
@@ -170,6 +175,7 @@ final class CalendarSync {
             removalOwed = false
         } catch {
             problem = "Couldn't remove the “PlowR” calendar's events. \(error.localizedDescription)"
+            problems.record(.calendar, "Couldn't remove the PlowR calendar's events", error: error)
             removalOwed = true
         }
     }

@@ -17,6 +17,14 @@ enum ShareFile {
             case .file: "Couldn't Save the File"
             }
         }
+
+        /// Check PlowR's words for it (RecentProblems).
+        var problemWords: String {
+            switch self {
+            case .pdf: "Couldn't make a PDF to share"
+            case .file: "Couldn't save a file to share"
+            }
+        }
     }
 
     /// What the alert says.
@@ -28,7 +36,7 @@ enum ShareFile {
 
     /// Writes `data` to `url` (protected), and returns the URL to share, or
     /// what to tell the user. `write` stands in for the disk in tests.
-    static func write(_ data: Data, to url: URL, kind: Kind = .pdf,
+    static func write(_ data: Data, to url: URL, kind: Kind = .pdf, problems: RecentProblems = .shared,
                       using write: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .completeFileProtection) })
         -> Result<URL, Failure> {
         do {
@@ -38,13 +46,16 @@ enum ShareFile {
             let nsError = error as NSError
             // The file name carries a client's name: private, as the system's words may be.
             log.error("Couldn't write \(url.lastPathComponent, privacy: .private): \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public) \(error.localizedDescription, privacy: .private)")
-            return .failure(failure(error, kind: kind))
+            return .failure(failure(error, kind: kind, problems: problems))
         }
     }
 
     /// The alert for `error`: the kind's title, and the system's own words on
-    /// one line.
-    static func failure(_ error: Error, kind: Kind) -> Failure {
+    /// one line. Kept for Check PlowR too (`problems`), as fixed words and
+    /// the error's domain and code: the system's words can name the file,
+    /// and the file is named after a client.
+    static func failure(_ error: Error, kind: Kind, problems: RecentProblems = .shared) -> Failure {
+        problems.record(.share, kind.problemWords, error: error)
         let line = error.localizedDescription
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
