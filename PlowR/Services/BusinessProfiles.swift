@@ -9,7 +9,7 @@ import SwiftData
 /// `mergeDuplicates` folds the others into it.
 enum BusinessProfiles {
     /// The business's profile: the same record on every device (lowest ID).
-    static func current(_ profiles: [BusinessProfile], operatorID: String) -> BusinessProfile? {
+    nonisolated static func current(_ profiles: [BusinessProfile], operatorID: String) -> BusinessProfile? {
         profiles.filter { $0.operatorID == operatorID }.min { $0.id.uuidString < $1.id.uuidString }
     }
 
@@ -44,7 +44,7 @@ enum BusinessProfiles {
     }
 
     /// Fills `keep`'s empty fields from `other`; nothing `keep` has is lost.
-    static func fill(_ keep: BusinessProfile, from other: BusinessProfile) {
+    nonisolated static func fill(_ keep: BusinessProfile, from other: BusinessProfile) {
         func text(_ path: ReferenceWritableKeyPath<BusinessProfile, String>) {
             if keep[keyPath: path].isEmpty { keep[keyPath: path] = other[keyPath: path] }
         }

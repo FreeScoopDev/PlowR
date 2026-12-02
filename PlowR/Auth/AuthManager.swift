@@ -9,25 +9,50 @@ protocol SavedSignIn {
     func delete()
 }
 
-/// The Keychain, on this device only. Save, load and delete share one query,
-/// so a delete always finds what a save wrote.
-struct KeychainSignIn: SavedSignIn {
+/// One generic-password item in the Keychain, on this device only (never
+/// in iCloud Keychain). Save, read and delete share one query, so a delete
+/// always finds what a save wrote. The sign-in uses it, and so does the
+/// backup's install token (BackupTokenStore).
+nonisolated struct KeychainItem: Sendable {
+    var account: String
+    var service = "com.Scoops.PlowR"
+    /// The sign-in's is readable only while the phone is unlocked; the
+    /// backup token's after the first unlock (a launch in the background).
+    var afterFirstUnlock = false
+
     private var item: [CFString: Any] {
         [kSecClass: kSecClassGenericPassword,
-         kSecAttrAccount: "appleUserID",
-         kSecAttrService: "com.Scoops.PlowR"]
+         kSecAttrAccount: account,
+         kSecAttrService: service]
     }
 
-    func save(_ userID: String) {
-        guard let data = userID.data(using: .utf8) else { return }
+    /// Whether the item was written.
+    @discardableResult
+    func save(_ text: String) -> Bool {
+        guard let data = text.data(using: .utf8) else { return false }
         var query = item
         query[kSecValueData] = data
-        query[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        query[kSecAttrAccessible] = afterFirstUnlock ? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            : kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         SecItemDelete(item as CFDictionary)
-        SecItemAdd(query as CFDictionary, nil)
+        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
     }
 
-    func load() -> String? {
+    func delete() {
+        SecItemDelete(item as CFDictionary)
+    }
+
+    /// What a read found: the text, nothing saved, or no answer (the phone
+    /// is locked, or no Keychain access). Only `missing` means none.
+    enum Read: Equatable, Sendable {
+        case found(String)
+        case missing
+        case unreadable
+    }
+
+    /// The item's text as saved, empty included; nil when there's none or
+    /// it can't be read.
+    func text() -> String? {
         var query = item
         query[kSecReturnData] = true
         query[kSecMatchLimit] = kSecMatchLimitOne
@@ -37,19 +62,6 @@ struct KeychainSignIn: SavedSignIn {
         return String(data: data, encoding: .utf8)
     }
 
-    func delete() {
-        SecItemDelete(item as CFDictionary)
-    }
-
-    /// What a read found: the ID, nothing saved, or no answer (the phone
-    /// is locked: the item is readable only while it's unlocked). Only
-    /// `missing` means signed out.
-    nonisolated enum Read: Equatable {
-        case found(String)
-        case missing
-        case unreadable
-    }
-
     func read() -> Read {
         var query = item
         query[kSecReturnData] = true
@@ -57,14 +69,35 @@ struct KeychainSignIn: SavedSignIn {
         var result: AnyObject?
         switch SecItemCopyMatching(query as CFDictionary, &result) {
         case errSecSuccess:
-            guard let data = result as? Data, let id = String(data: data, encoding: .utf8) else { return .unreadable }
-            return id.isEmpty ? .missing : .found(id)
+            guard let data = result as? Data, let text = String(data: data, encoding: .utf8) else { return .unreadable }
+            return text.isEmpty ? .missing : .found(text)
         case errSecItemNotFound:
             return .missing
         default:
             return .unreadable
         }
     }
+}
+
+/// The signed-in Apple user ID in the Keychain (KeychainItem).
+struct KeychainSignIn: SavedSignIn {
+    private let keychain = KeychainItem(account: "appleUserID")
+
+    func save(_ userID: String) {
+        keychain.save(userID)
+    }
+
+    func load() -> String? {
+        keychain.text()
+    }
+
+    func delete() {
+        keychain.delete()
+    }
+
+    typealias Read = KeychainItem.Read
+
+    func read() -> Read { keychain.read() }
 }
 
 @Observable

@@ -203,14 +203,15 @@ struct DeleteDataView: View {
 enum DeleteDataCopy {
     static let exportLines = [
         "Saves your clients, proposals, invoices, payments, contracts, schedule, Service History, expenses and mileage as spreadsheets, a copy to keep.",
-        "They can't be loaded back into PlowR.",
+        "They can't be loaded back into PlowR: for that, use Back Up to a File in Settings → Tools.",
         "Routes, photos and settings aren't in them: share photos from each client's Photos page."
     ]
 
     static func removeLines(syncOff: Bool) -> [String] {
         syncOff ? [
             "iCloud sync is off on this device, so this is the only way to delete here: it permanently removes what's on this device, which isn't in iCloud.",
-            "To delete your iCloud data, turn sync back on in Settings → Data & Backup, reopen PlowR, then choose Delete Everything, or do it from another device."
+            "To delete your iCloud data, turn sync back on in Settings → Data & Backup, reopen PlowR, then choose Delete Everything, or do it from another device.",
+            backupFilesLine
         ] : [
             "Takes PlowR's data off this device only and turns iCloud sync off here. Your iCloud and your other devices keep it.",
             "Anything this device hasn't sent to iCloud yet is lost, so be online and give it a minute first."
@@ -219,8 +220,12 @@ enum DeleteDataCopy {
 
     static let deleteEverythingLines = [
         "Permanently removes all your PlowR data: clients, routes, jobs, documents, contracts, photos and settings, from this device and from your iCloud, so also from your other devices.",
-        "Stay online with PlowR open for a minute afterwards so iCloud gets the deletion."
+        "Stay online with PlowR open for a minute afterwards so iCloud gets the deletion.",
+        backupFilesLine
     ]
+
+    /// Backup files saved outside PlowR are the user's, and PlowR can't reach them.
+    static let backupFilesLine = "Backup files you saved outside PlowR (in Files, iCloud Drive or elsewhere) are yours: PlowR can't reach them, so delete those yourself."
 
     /// Deleting data leaves an App Store subscription running (App Review
     /// checks this is said). The second while only Remove is offered.

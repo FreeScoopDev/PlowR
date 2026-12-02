@@ -79,6 +79,14 @@ struct AccountEraser {
     var eraseCalendar: @MainActor () throws -> Void = { try CalendarSync.shared.eraseAll() }
     /// What iCloud sync reported, held in memory after its preferences go.
     var forgetSyncHealth: @MainActor () -> Void = { SyncHealth.shared.forget() }
+    /// The list of what restores from a backup file inserted (BackupLedger),
+    /// in Application Support.
+    var restoredList: URL = BackupLedger.appFile
+    /// iCloud's key-value storage, where each restore leaves a marker for
+    /// the user's other devices (BackupMarkers). Memory only under tests.
+    var restoreMarkers: any BackupMarkerStore = BackupMarkers.appStore
+    /// This install's token for those markers, in the Keychain.
+    var restoreTokens: any BackupTokenStore = BackupMarkers.appTokens
     var now: () -> Date = { Date() }
 
     /// Removes everything it can. Returns the steps that failed; empty means
@@ -139,6 +147,9 @@ struct AccountEraser {
             savedAt = now()
         }
         failures += eraseFromDevice()
+        // The restore markers in iCloud: every record is gone, so there's
+        // nothing left for them to guard; and this install's token.
+        BackupMarkers.eraseAll(in: restoreMarkers, tokens: restoreTokens)
         // Before preferences: they say which calendar is PlowR's.
         attempt(Self.calendarStep) { try eraseCalendar() }
         return Erased(failures: failures, savedAt: savedAt, hadRecords: hadRecords)
@@ -211,6 +222,10 @@ struct AccountEraser {
         undoCenter.discardAll()
         routeStore.eraseAll()
         stopImportPins()
+        // This install's own restore marker, before its token and list go:
+        // it won't sweep again, so its marker mustn't hold another device
+        // back. Other devices' markers, like everything in iCloud, stay.
+        BackupMarkers.eraseOwn(in: restoreMarkers, tokens: restoreTokens)
         failures += eraseFromDevice()
         // Only when everything else went: the database can't be got back, and
         // the failures stay on screen (Settings) to retry.
@@ -238,6 +253,7 @@ struct AccountEraser {
             do { try body() } catch { failures.append(Failure(step: step, reason: error.localizedDescription)) }
         }
         attempt("work orders") { try removeIfPresent(workOrdersFile) }
+        attempt("restored records list") { try removeIfPresent(restoredList) }
         attempt("weather") { try weather.eraseAll() }
         // Documents and exported spreadsheets (CSVExport) left from sharing.
         attempt("shared files") {
@@ -289,12 +305,15 @@ struct AccountEraser {
     /// Documents and spreadsheets written to share: the PDFs and CSVs
     /// (CSVExport's) at the top level of `folder`, and the folder that
     /// `DocumentFile` writes each document's PDF under, which goes whole,
-    /// with every document's folder in it. Nothing else in `folder`, and no
+    /// with every document's folder in it; and a backup's own copies: a
+    /// `.plowrbackup` and the backup work folder (Backup.workFolderName),
+    /// where a backup is written and read. Nothing else in `folder`, and no
     /// other subfolder, is PlowR's to remove. No folder means none.
     nonisolated static func sharedFiles(in folder: URL, fileManager: FileManager = .default) throws -> [URL] {
         try files(in: folder, fileManager: fileManager) {
-            ["pdf", "csv"].contains($0.pathExtension.lowercased())
+            ["pdf", "csv", Backup.fileExtension].contains($0.pathExtension.lowercased())
                 || $0.lastPathComponent == DocumentFile.sharedFolderName
+                || $0.lastPathComponent == Backup.workFolderName
         }
     }
 

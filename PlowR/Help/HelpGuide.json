@@ -486,6 +486,23 @@
           "screens": ["settings"]
         },
         {
+          "id": "backup",
+          "title": "Back up and restore",
+          "summary": "**Settings → Tools → Back Up to a File** makes one PlowR backup file you keep where you like; **Restore from a File** loads it back, on this phone or a new one.",
+          "screens": ["settings"],
+          "lead": "iCloud keeps your data in step across your devices, but it isn't a copy you hold. A backup file is: keep one somewhere other than your phone.",
+          "steps": [
+            "Open **Settings → Tools → Back Up to a File**. Turn on **Include photos and receipts** to put your job photos and receipts in it too (the size is shown), then tap **Back Up Now**.",
+            "Tap **Save to Files** to keep it in Files, iCloud Drive or on a USB drive, or **Share** to send it to a computer.",
+            "To load it back, open **Settings → Tools → Restore from a File** and choose the file. PlowR checks the whole file and shows what's in it before anything changes.",
+            "In a business with no records yet, tap **Restore**. In one that already has records, **Add What's Missing** adds what the backup has and this business doesn't: nothing here is changed or removed, but anything deleted since the backup comes back.",
+            "Restore waits while a route is running, and with iCloud on, until iCloud has finished bringing your data to this device.",
+            "Restore on one device only; your others get it from iCloud. If another of your devices restored in the last day, PlowR says so and waits for iCloud to bring it. After a restore, records iCloud brings later can show twice for up to a day before PlowR removes the doubles.",
+            "Setting up PlowR on a new phone? Tap **Restore from a Backup File** on the first setup screen: PlowR goes straight to the restore, without adding setup's standard services, and opens your business when it's done."
+          ],
+          "note": "The file isn't encrypted: it holds your clients' names, addresses, phone numbers and money, so keep it somewhere private. Settings and switches, the route in progress, your sign-in and your subscription aren't in it. Restoring is free on every plan. Restoring from Settings into a business that went through setup but has no clients, routes, documents or jobs yet offers, within a day of setting up on this phone, **Start Fresh**, which removes the standard services setup added on this phone (and the business profile, if setup made it) and uses the backup's, or **Keep Both**, which keeps them and can leave a service in your catalog twice (remove the extra in **Settings → Service Catalog**). Delete Account & Data can't reach backup files you saved outside PlowR: delete those yourself."
+        },
+        {
           "id": "check-plowr",
           "title": "Is everything set up? Check PlowR",
           "summary": "**Settings → Help → Check PlowR** shows what PlowR needs, whether each is fine, and a button to fix what isn't. **Send Diagnostics** emails support what it shows, with no client details.",
@@ -505,7 +522,7 @@
         {
           "id": "find-in-settings",
           "title": "Where is everything in Settings?",
-          "summary": "Tap the gear at the top of any tab. **Your Business** has your profile, service catalog, payment methods and Request Link; **Tools** has Import from Spreadsheet and Export Data, followed by **Calendar** and **Data & Backup** (iCloud) in their own sections; then **Help**, **Account** and **Legal**. **Delete Account & Data** is last, on its own.",
+          "summary": "Tap the gear at the top of any tab. **Your Business** has your profile, service catalog, payment methods and Request Link; **Tools** has Import from Spreadsheet, Export Data, Back Up to a File and Restore from a File, followed by **Calendar** and **Data & Backup** (iCloud) in their own sections; then **Help**, **Account** and **Legal**. **Delete Account & Data** is last, on its own.",
           "screens": ["settings"]
         },
         {
