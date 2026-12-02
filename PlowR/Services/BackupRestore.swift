@@ -38,6 +38,11 @@ nonisolated enum BackupRestore {
         var invoiceNumbersReused = 0
         /// Restored services named as one already here.
         var servicesSameName = 0
+        /// Start Fresh: setup's services and payment methods removed, and
+        /// whether its profile gave way to the backup's.
+        var servicesReplaced = 0
+        var paymentMethodsReplaced = 0
+        var profileReplaced = false
         /// The list of what this restore added couldn't be written: PlowR
         /// can't remove doubles of these records if iCloud brings them too.
         var doublesNotTracked = false
@@ -148,16 +153,41 @@ nonisolated enum BackupRestore {
         return counts.allSatisfy { $0 == 0 }
     }
 
+    /// Services or payment methods of this business's own: setup ran here.
+    static func hasOwnCatalog(_ context: ModelContext, operatorID: String) -> Bool {
+        let services = try? context.fetchCount(FetchDescriptor<ServiceItem>(predicate: #Predicate { $0.operatorID == operatorID }))
+        let methods = try? context.fetchCount(FetchDescriptor<PaymentMethod>(predicate: #Predicate { $0.operatorID == operatorID }))
+        return (services ?? 1) > 0 || (methods ?? 1) > 0
+    }
+
+    /// What the restore button offers (Joe, 2026-12-02, "Start Fresh or
+    /// Keep Both").
+    enum Choice: Equatable, Sendable {
+        /// An empty app with nothing of setup's: Restore.
+        case restore
+        /// An empty app that went through setup here, from Settings: Start
+        /// Fresh (setup's services, payment methods and profile replaced by
+        /// the backup's) or Keep Both.
+        case startFreshOrKeepBoth
+        /// An app with real data: Add What's Missing only.
+        case addWhatsMissing
+    }
+
+    static func choice(isEmpty: Bool, hasOwnCatalog: Bool, fromSetup: Bool) -> Choice {
+        guard isEmpty else { return .addWhatsMissing }
+        return hasOwnCatalog && !fromSetup ? .startFreshOrKeepBoth : .restore
+    }
+
     // MARK: Restoring
 
     @concurrent
-    static func run(_ opened: Opened, container: ModelContainer, operatorID: String, ledger: BackupLedger = .app,
-                    now: Date = .now,
+    static func run(_ opened: Opened, container: ModelContainer, operatorID: String, startFresh: Bool = false,
+                    ledger: BackupLedger = .app, now: Date = .now,
                     save: @escaping @Sendable (ModelContext) throws -> Void = { try $0.save() },
                     checkCancelled: @escaping @Sendable () throws -> Void = { try Task.checkCancellation() },
                     progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Outcome {
-        try restore(opened, container: container, operatorID: operatorID, ledger: ledger, now: now, save: save,
-                    checkCancelled: checkCancelled, progress: progress)
+        try restore(opened, container: container, operatorID: operatorID, startFresh: startFresh, ledger: ledger,
+                    now: now, save: save, checkCancelled: checkCancelled, progress: progress)
     }
 
     private struct Planned {
@@ -174,20 +204,21 @@ nonisolated enum BackupRestore {
         var onto: PersistentIdentifier?
     }
 
-    /// `restoring`, with a cancel said as one.
-    static func restore(_ opened: Opened, container: ModelContainer, operatorID: String, ledger: BackupLedger,
-                        now: Date, save: (ModelContext) throws -> Void, checkCancelled: () throws -> Void,
-                        progress: (Double) -> Void) throws -> Outcome {
+    /// `restoring`, with a cancel said as one. `startFresh`: Start Fresh
+    /// (`Choice.startFreshOrKeepBoth`), for an empty app only.
+    static func restore(_ opened: Opened, container: ModelContainer, operatorID: String, startFresh: Bool = false,
+                        ledger: BackupLedger, now: Date, save: (ModelContext) throws -> Void,
+                        checkCancelled: () throws -> Void, progress: (Double) -> Void) throws -> Outcome {
         do {
-            return try restoring(opened, container: container, operatorID: operatorID, ledger: ledger, now: now,
-                                 save: save, checkCancelled: checkCancelled, progress: progress)
+            return try restoring(opened, container: container, operatorID: operatorID, startFresh: startFresh,
+                                 ledger: ledger, now: now, save: save, checkCancelled: checkCancelled, progress: progress)
         } catch is CancellationError {
             throw Backup.Problem.cancelled
         }
     }
 
     private static func restoring(_ opened: Opened, container: ModelContainer, operatorID: String,
-                                  ledger: BackupLedger, now: Date, save: (ModelContext) throws -> Void,
+                                  startFresh: Bool, ledger: BackupLedger, now: Date, save: (ModelContext) throws -> Void,
                                   checkCancelled: () throws -> Void, progress: (Double) -> Void) throws -> Outcome {
         defer { try? FileManager.default.removeItem(at: opened.folder) }
         let context = ModelContext(container)
@@ -196,14 +227,40 @@ nonisolated enum BackupRestore {
         var local: [String: Set<UUID>] = [:]
         for table in tables { local[table.name] = Set(try table.ids(in: context, operatorID: nil)) }
         let empty = isEmpty(context, operatorID: operatorID)
-        let localProfile = BusinessProfiles.current(try context.fetch(FetchDescriptor<BusinessProfile>()),
-                                                    operatorID: operatorID)
-        let here = try Here(context, operatorID: operatorID)
         let profileTable = String(describing: BusinessProfile.self)
+        var here = try Here(context, operatorID: operatorID)
+
+        // Start Fresh: this business's services and payment methods go, and
+        // its profile if the backup has one (the backup's replaces it, so
+        // there's still one). Deleted in the records' save, so a failed save
+        // keeps them; nothing is deleted before the file has passed every
+        // check (`open`), and never in an app with records.
+        var replaced: [any PersistentModel] = []
+        var outcome = Outcome()
+        if startFresh {
+            guard empty else { throw Backup.Problem.noLongerEmpty }
+            let services = try context.fetch(FetchDescriptor<ServiceItem>(predicate: #Predicate { $0.operatorID == operatorID }))
+            let methods = try context.fetch(FetchDescriptor<PaymentMethod>(predicate: #Predicate { $0.operatorID == operatorID }))
+            let profiles = (opened.records[profileTable] ?? []).isEmpty ? []
+                : try context.fetch(FetchDescriptor<BusinessProfile>(predicate: #Predicate { $0.operatorID == operatorID }))
+            replaced = services.map { $0 as any PersistentModel } + methods.map { $0 as any PersistentModel }
+                + profiles.map { $0 as any PersistentModel }
+            // What's going isn't "here": the backup's copies go in, not skipped.
+            local[String(describing: ServiceItem.self)]?.subtract(services.map(\.id))
+            local[String(describing: PaymentMethod.self)]?.subtract(methods.map(\.id))
+            local[profileTable]?.subtract(profiles.map(\.id))
+            here.serviceNames = []
+            outcome.servicesReplaced = services.count
+            outcome.paymentMethodsReplaced = methods.count
+            outcome.profileReplaced = !profiles.isEmpty
+        }
+        let gone = Set(replaced.map(\.persistentModelID))
+        let localProfile = BusinessProfiles.current(
+            try context.fetch(FetchDescriptor<BusinessProfile>()).filter { !gone.contains($0.persistentModelID) },
+            operatorID: operatorID)
 
         // What goes in: decided parents first, so a skipped parent takes
         // everything under it with it.
-        var outcome = Outcome()
         var restoring: [String: Set<UUID>] = [:]
         var firstSave: [Planned] = []
         var later: [Picture] = []
@@ -285,6 +342,8 @@ nonisolated enum BackupRestore {
             ledger.restore(listBefore)
             marked = false
         }
+        // Right before deleting: iCloud may have brought records meanwhile.
+        if !replaced.isEmpty, !isEmpty(context, operatorID: operatorID) { throw Backup.Problem.noLongerEmpty }
         if !models.isEmpty || later.contains(where: { $0.onto == nil }) {
             // The list goes down before the marker goes up, so a marker
             // always has a list behind it here: if PlowR is ended after the
@@ -297,6 +356,7 @@ nonisolated enum BackupRestore {
             markerBefore = BackupMarkers.record(list, in: ledger.markers, now: now)
             marked = true
         }
+        for model in replaced { delete(model, from: context) }
         for (planned, model) in models { planned.table.insert(model, into: context) }
         for (planned, model) in models { planned.table.link(model, record: planned.record, to: made) }
         do {
@@ -400,6 +460,10 @@ nonisolated enum BackupRestore {
         BackupDuplicates.sweep(in: ModelContext(container), ledger: ledger, now: now)
         progress(1)
         return outcome
+    }
+
+    private static func delete<M: PersistentModel>(_ model: M, from context: ModelContext) {
+        context.delete(model)
     }
 
     /// What's here before a restore, for what the result screen says.

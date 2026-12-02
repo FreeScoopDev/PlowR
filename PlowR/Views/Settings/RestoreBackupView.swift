@@ -37,6 +37,8 @@ struct RestoreBackupView: View {
     @State private var progress = BackupProgress()
     @State private var opened: BackupRestore.Opened?
     @State private var appIsEmpty = true
+    /// What Restore offers (BackupRestore.choice).
+    @State private var choice = BackupRestore.Choice.restore
     @State private var confirmingAdd = false
     @State private var confirmingRestore = false
     /// Another device's restore of this business, under a day old
@@ -75,10 +77,19 @@ struct RestoreBackupView: View {
             Text("Records from the backup that aren't here are added. Nothing here is changed or removed, but anything deleted since the backup was made comes back. \(BackupRestoreGate.oneDeviceLine)")
         }
         .confirmationDialog("Restore This Backup?", isPresented: $confirmingRestore, titleVisibility: .visible) {
-            Button("Restore") { restore() }
+            if choice == .startFreshOrKeepBoth {
+                Button("Start Fresh", role: .destructive) { restore(startFresh: true) }
+                Button("Keep Both") { restore() }
+            } else {
+                Button("Restore") { restore() }
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Everything in the backup is added to this business. \(BackupRestoreGate.oneDeviceLine)")
+            if choice == .startFreshOrKeepBoth {
+                Text("Start Fresh removes the services and payment methods set up on this phone and puts the backup's business details in place of these. Keep Both keeps them, and some services may show twice. \(BackupRestoreGate.oneDeviceLine)")
+            } else {
+                Text("Everything in the backup is added to this business. \(BackupRestoreGate.oneDeviceLine)")
+            }
         }
         .toolbar {
             if let setup, outcome == nil {
@@ -231,10 +242,23 @@ struct RestoreBackupView: View {
         if outcome.doublesNotTracked {
             lines.append("PlowR couldn't keep its list of what this restore added, so it won't be able to remove doubles of these records if iCloud brings them too.")
         }
+        if let replaced = Self.replacedLine(outcome) { lines.append(replaced) }
         if outcome.servicesSameName > 0 {
             lines.append("Your service catalog may show some services twice: the backup's and the ones already here. Remove the extras in Settings → Service Catalog.")
         }
         return lines.joined(separator: " ")
+    }
+
+    /// Start Fresh's: what of setup's gave way to the backup's.
+    static func replacedLine(_ outcome: BackupRestore.Outcome) -> String? {
+        func count(_ n: Int, _ one: String, _ many: String) -> String? { n > 0 ? "\(n) \(n == 1 ? one : many)" : nil }
+        var parts = [count(outcome.servicesReplaced, "service", "services"),
+                     count(outcome.paymentMethodsReplaced, "payment method", "payment methods")].compactMap { $0 }
+        if outcome.profileReplaced { parts.append("the business details") }
+        guard !parts.isEmpty else { return nil }
+        let list = parts.count == 1 ? parts[0]
+            : parts.dropLast().joined(separator: ", ") + " and " + (parts.last ?? "")
+        return "\(list) from setup \(parts.count == 1 && !outcome.profileReplaced && (outcome.servicesReplaced + outcome.paymentMethodsReplaced) == 1 ? "was" : "were") replaced by the backup's."
     }
 
     /// A model's count, by its name, in the backup's order; none for zero.
@@ -272,6 +296,10 @@ struct RestoreBackupView: View {
             do {
                 let result = try await BackupRestore.open(url)
                 appIsEmpty = BackupRestore.isEmpty(modelContext, operatorID: authManager.userID)
+                choice = BackupRestore.choice(
+                    isEmpty: appIsEmpty,
+                    hasOwnCatalog: BackupRestore.hasOwnCatalog(modelContext, operatorID: authManager.userID),
+                    fromSetup: setup != nil)
                 readMarkers()
                 opened = result
             } catch {
@@ -284,7 +312,7 @@ struct RestoreBackupView: View {
         background.begin { task.cancel() }
     }
 
-    private func restore() {
+    private func restore(startFresh: Bool = false) {
         // Fresh from iCloud: another device may have restored since the file was opened.
         readMarkers()
         guard let opened, gate == .ready else {
@@ -300,7 +328,7 @@ struct RestoreBackupView: View {
         let task = Task {
             do {
                 outcome = try await BackupRestore.run(opened, container: container, operatorID: operatorID,
-                                                      progress: { value in
+                                                      startFresh: startFresh, progress: { value in
                     Task { @MainActor in progress.fraction = value }
                 })
                 self.opened = nil

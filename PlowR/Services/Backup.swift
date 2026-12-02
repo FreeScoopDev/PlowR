@@ -75,6 +75,8 @@ nonisolated enum Backup {
         case couldNotSave
         /// The Keychain couldn't be read for this install's token (locked).
         case keychainLocked
+        /// Start Fresh, but records arrived (from iCloud) since the choice.
+        case noLongerEmpty
         case routeRunning
 
         var message: String {
@@ -87,6 +89,7 @@ nonisolated enum Backup {
             case .couldNotWrite: "The backup couldn't be written. Try again."
             case .diskFull: "This phone ran out of space reading the backup, so nothing was restored. Free some space, then try again."
             case .keychainLocked: "Unlock your phone, then try again."
+            case .noLongerEmpty: "Records have arrived from iCloud since you chose Start Fresh, so nothing was changed. Choose the file again to add what's missing."
             case .couldNotRead: "The backup couldn't be read, so nothing was restored. Try again."
             case .couldNotSave: "The records couldn't be saved, so nothing was restored. Try again."
             case .routeRunning: "End the route first."
