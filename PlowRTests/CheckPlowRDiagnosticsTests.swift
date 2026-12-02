@@ -27,7 +27,7 @@ extension CheckPlowRTests {
         let operatorID = CheckPlowRTests.plant("Operator")
         var planted: [String] = []
         /// Amounts, phone digits and coordinates, as they'd be written out.
-        let numbers = ["98765", "41.98765", "71.12345", "5550199"]
+        let numbers = ["98765", "98,765", "41.98765", "71.12345", "5550199", "555-0199"]
 
         private func p(_ field: String) -> String {
             let word = CheckPlowRTests.plant(field)
@@ -47,8 +47,12 @@ extension CheckPlowRTests {
             // An imported client whose address the map didn't know, and one waiting for a pin.
             let client = Client(name: p("ClientName"), phone: "555-0199", address: p("ClientAddress"), operatorID: op)
             client.email = p("ClientEmail")
-            client.tags = [ClientImport.tag(for: Date())]
-            let waiting = Client(name: p("WaitingName"), phone: "", address: p("WaitingAddress"), operatorID: op)
+            client.notes = p("ClientNotes")
+            client.defaultStopNotes = p("RouteNotes")
+            client.preferredPayment = p("PreferredPayment")
+            client.tags = [ClientImport.tag(for: Date()), p("ClientTag")]
+            let waiting = Client(name: p("WaitingName"), phone: p("WaitingPhone"), address: p("WaitingAddress"),
+                                 operatorID: op)
             waiting.tags = [ClientImport.tag(for: Date())]
             let pinned = Client(name: p("PinnedName"), phone: "", address: p("PinnedAddress"), operatorID: op)
             pinned.latitude = 41.987654
@@ -60,11 +64,17 @@ extension CheckPlowRTests {
             stop.completedNotes = p("StopNotes")
             stop.placeNotes = p("PlaceNotes")
             stop.cantServiceReason = p("CantService")
+            stop.stopNotes = p("StopReminder")
+            stop.equipmentNotes = p("Equipment")
+            stop.clientPhone = p("StopPhone")
+            stop.clientAddress = p("StopAddress")
             let proposal = Proposal(operatorID: op, client: client)
             proposal.notes = p("InvoiceNotes")
             proposal.invoiceNumber = p("InvoiceNumber")
             proposal.voidNote = p("VoidNote")
             proposal.disclaimer = p("Disclaimer")
+            proposal.clientPhone = p("InvoicePhone")
+            proposal.clientAddress = p("InvoiceAddress")
             let line = ProposalLineItem(serviceName: p("LineService"), zoneLabel: p("LineZone"), quantity: 1,
                                         unitType: "flat", unitPrice: 98_765.43)
             line.itemNotes = p("LineNotes")
@@ -82,12 +92,17 @@ extension CheckPlowRTests {
             profile.tagline = p("Tagline")
             profile.licenseNumber = p("License")
             profile.taxNumber = p("TaxNumber")
+            profile.defaultDisclaimer = p("DefaultDisclaimer")
+            profile.requestWelcome = p("RequestWelcome")
+            profile.customVisitReasons = [p("VisitReasonPreset")]
+            profile.requestServices = [p("RequestService")]
             let photo = StopPhoto(operatorID: op, clientID: client.id.uuidString, routeID: route.id.uuidString,
                                   isBefore: true, imageData: Data([1, 2, 3]))
             photo.caption = p("Caption")
             let visit = ScheduledVisit(operatorID: op, clientID: client.id.uuidString, clientName: p("VisitClient"),
                                        clientAddress: p("VisitAddress"), scheduledDate: Date())
             visit.notes = p("VisitNotes")
+            visit.visitReason = p("VisitReason")
             let record = ServiceRecord(operatorID: op, sourceKey: "visit:\(UUID().uuidString)", source: .visit)
             record.clientName = p("RecordClient")
             record.propertyAddress = p("RecordAddress")
@@ -104,13 +119,16 @@ extension CheckPlowRTests {
             expense.note = p("ExpenseNote")
             expense.clientName = p("ExpenseClient")
             expense.routeName = p("ExpenseRoute")
+            expense.unit = p("ExpenseUnit")
+            let service = ServiceItem(name: p("ServiceName"), category: "Lawn", unitType: "perUnit",
+                                      pricePerUnit: 98_765.43, operatorID: op)
+            service.unitLabel = p("UnitLabel")
             let mileage = MileageEntry(operatorID: op, distance: 98_765, unit: .miles, purpose: p("TripPurpose"))
             mileage.note = p("TripNote")
             mileage.routeName = p("TripRoute")
             mileage.clientName = p("TripClient")
             let others: [any PersistentModel] = [
-                ServiceItem(name: p("ServiceName"), category: "Lawn", unitType: "flat", pricePerUnit: 98_765.43,
-                            operatorID: op),
+                service,
                 profile,
                 PaymentMethod(operatorID: op, label: p("MethodLabel"), value: p("MethodValue"), methodType: "venmo"),
                 photo, visit, record, text, check, expense, mileage,
@@ -122,9 +140,11 @@ extension CheckPlowRTests {
             property.client = client
             let contract = Contract(name: p("ContractName"), startDate: Date(), endDate: Date(), operatorID: op)
             contract.notes = p("ContractNotes")
+            contract.serviceNames = [p("ContractService")]
+            contract.clientName = p("ContractClient")
             context.insert(contract)
             contract.client = client
-            let payment = Payment(amount: 98_765.43, method: "Cash", receivedAt: Date(), operatorID: op)
+            let payment = Payment(amount: 98_765.43, method: p("PaymentMethod"), receivedAt: Date(), operatorID: op)
             payment.note = p("PaymentNote")
             context.insert(payment)
             payment.invoice = proposal
@@ -177,12 +197,14 @@ extension CheckPlowRTests {
 
     @Test func theDiagnosticsHaveCountsAndStates() async throws {
         let (text, _) = try await plantedText()
-        #expect(text.hasPrefix("PlowR diagnostics\n"))
+        // Shared outside Mail, the text says where it goes.
+        #expect(text.hasPrefix("Send to \(CheckPlowR.supportAddress)\n"))
+        #expect(text.contains("\nPlowR diagnostics\n"))
         #expect(text.contains("App: 2.0.0 (300)"))
         #expect(text.contains("iOS: 26.1"))
         #expect(text.contains("Device: iPhone17,3"))
         #expect(text.contains("iCloud sync on this device: on"))
-        #expect(text.contains("App Store last checked: "))
+        #expect(text.contains("App Store last answered: "))
         #expect(text.contains("- Location [fine]: Always, Precise"))
         #expect(text.contains("- Notifications [fine]: Allowed"))
         #expect(text.contains("- Plan [fine]: Pro"))
@@ -198,6 +220,21 @@ extension CheckPlowRTests {
         #expect(text.contains("Pins: The map didn't know an address"))
         // The pins the store has: the import-tagged client without one.
         #expect(text.contains("Map Pins [worthFixing]: "))
+    }
+
+    /// The same, with the facts the screen itself gathers from the store.
+    @Test func theGatheredDiagnosticsHaveNoClientDetail() async throws {
+        let store = try PlantedStore()
+        let facts = await CheckPlowRGathering.facts(context: store.context, operatorID: store.operatorID,
+                                                    access: Access(plan: .free, clientCount: 3))
+        #expect(facts.pins.notFound == 1 && facts.pins.waiting == 1)
+        let app = CheckPlowR.AppInfo(version: "2.0.0", build: "300", system: "26.1", model: "iPhone17,3")
+        let text = CheckPlowR.diagnostics(app: app, facts: facts, counts: CheckPlowR.recordCounts(in: store.context),
+                                          problems: [])
+        #expect(text.contains("Map Pins [worthFixing]: 1 client or property waiting for a pin"))
+        for word in store.planted + store.numbers {
+            #expect(!text.contains(word), "\(word) leaked into the diagnostics")
+        }
     }
 
     @Test func theDiagnosticsHaveNoClientDetail() async throws {

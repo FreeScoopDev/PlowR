@@ -28,8 +28,8 @@ final class Subscription {
     static let proConfirmedAtKey = "subscriptionProConfirmedAt"
     /// The last read found a renewal charge failing (grace or billing retry).
     static let paymentIssueKey = "subscriptionPaymentIssue"
-    /// When StoreKit last gave a definite answer (anything but `unknown`),
-    /// whatever the plan: Check PlowR's "App Store last checked".
+    /// When the App Store itself last answered a read (`Entitlements.appStoreAnswered`),
+    /// whatever the plan: Check PlowR's "App Store last answered".
     static let lastCheckedKey = "subscriptionLastChecked"
 
     /// How long a business that was Pro stays Pro while the App Store can't
@@ -65,6 +65,11 @@ final class Subscription {
         var everSubscribed: Bool
         /// The App Store's renewal state.
         var renewal: Renewal
+        /// The App Store answered a call that needs it during this read
+        /// (`readStoreKit`): the subscription's status, or for someone who
+        /// never subscribed, the product. The device's own transactions
+        /// don't count. Check PlowR only; the plan never reads it.
+        var appStoreAnswered = false
     }
 
     /// The plan worked out from one read.
@@ -91,11 +96,14 @@ final class Subscription {
     /// Pro, but a renewal charge is failing: `Access.needsPaymentFix`.
     private(set) var paymentIssue: Bool
     @ObservationIgnored private(set) var proConfirmedAt: Date?
-    /// When StoreKit last gave a definite answer (`lastCheckedKey`).
+    /// When the App Store last answered a read (`lastCheckedKey`).
     private(set) var lastChecked: Date?
 
     @ObservationIgnored private let read: () async -> Entitlements
-    @ObservationIgnored private let defaults: UserDefaults
+    /// Where the plan, its times and `lastChecked` are kept: standard
+    /// preferences for the app (`shared`), so Delete Account & Data's
+    /// removal of the domain takes them.
+    @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored private let now: () -> Date
     /// A purchase just made in the app counts until then, or until StoreKit's
     /// own lists show it: they can take a moment to (StoreKit's test store,
@@ -173,7 +181,7 @@ final class Subscription {
         guard mine == generation else { return }
         if entitlements.active { heldUntil = nil }
         let now = now()
-        if entitlements.renewal != .unknown {
+        if entitlements.appStoreAnswered {
             lastChecked = now
             defaults.set(now, forKey: Self.lastCheckedKey)
         }
@@ -282,18 +290,23 @@ final class Subscription {
     /// the product, or, when the App Store can't list it, from the latest
     /// transaction. Anything that fails is `unknown`.
     nonisolated static func readRenewal() async -> Renewal {
+        await readRenewalAnswer().renewal
+    }
+
+    /// `readRenewal`, and whether the App Store answered the status call.
+    nonisolated static func readRenewalAnswer() async -> (renewal: Renewal, answered: Bool) {
         var groupID = try? await Product.products(for: [productID]).first?.subscription?.subscriptionGroupID
         if groupID == nil, let latest = await Transaction.latest(for: productID) {
             groupID = latest.unsafePayloadValue.subscriptionGroupID
         }
         guard let groupID, let statuses = try? await Product.SubscriptionInfo.status(for: groupID) else {
-            return .unknown
+            return (.unknown, false)
         }
-        return renewal(from: statuses.map { status in
+        return (renewal(from: statuses.map { status in
             let verified = if case .verified = status.transaction { true } else { false }
             return Status(verified: verified, productID: status.transaction.unsafePayloadValue.productID,
                           state: renewal(status.state))
-        })
+        }), true)
     }
 
     /// StoreKit's answer: its current entitlements, and every purchase ever.
@@ -334,9 +347,26 @@ final class Subscription {
         for await result in Transaction.currentEntitlements { current.append(purchase(result)) }
         var history: [Purchase] = []
         for await result in Transaction.all { history.append(purchase(result)) }
-        let found = entitlements(current: current, history: history, renewal: .none)
+        var found = entitlements(current: current, history: history, renewal: .none)
         // Never subscribed (or only refunded): nothing to ask or to hold.
-        guard found.everSubscribed else { return found }
-        return entitlements(current: current, history: history, renewal: await readRenewal())
+        // The device's transactions answer that without the App Store, so
+        // whether it was reached is asked of the product (Check PlowR).
+        guard found.everSubscribed else {
+            found.appStoreAnswered = await appStoreAnswers()
+            return found
+        }
+        let answer = await readRenewalAnswer()
+        var read = entitlements(current: current, history: history, renewal: answer.renewal)
+        read.appStoreAnswered = answer.answered
+        return read
+    }
+
+    /// Whether the App Store lists PlowR Pro now. StoreKit may answer
+    /// `Product.products(for:)` (and a subscription's status) from a cache
+    /// it keeps for a while, so this is "StoreKit answered from the App
+    /// Store or its recent copy", not proof of a live connection.
+    nonisolated static func appStoreAnswers() async -> Bool {
+        guard let products = try? await Product.products(for: [productID]) else { return false }
+        return !products.isEmpty
     }
 }

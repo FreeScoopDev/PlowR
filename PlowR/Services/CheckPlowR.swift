@@ -190,15 +190,15 @@ nonisolated enum CheckPlowR {
             line.state = "Off: no arrival times or travel estimates"
             line.health = .broken
             line.fix = .openSettings
-        case .whileUsing:
-            line.state = "While Using, \(accuracy)"
-            line.detail = "Arrivals aren't caught with PlowR closed. Set Location to Always."
-            line.health = .worthFixing
-            line.fix = .openSettings
-        case .always:
-            line.state = "Always, \(accuracy)"
+        case .whileUsing, .always:
+            line.state = "\(fact.access == .always ? "Always" : "While Using"), \(accuracy)"
+            // The route screen's own notes, in its order: Precise first.
             if !fact.precise {
-                line.detail = "Arrival times need Precise Location."
+                line.detail = RouteGPS.preciseNote
+            } else if fact.access == .whileUsing {
+                line.detail = RouteGPS.alwaysNote
+            }
+            if line.detail != nil {
                 line.health = .worthFixing
                 line.fix = .openSettings
             }
@@ -267,8 +267,8 @@ nonisolated enum CheckPlowR {
             line.state = "Read only since your subscription ended"
             line.health = .worthFixing
         }
-        line.detail = fact.lastChecked.map { "App Store last checked \(ago($0, now: now))" }
-            ?? "App Store not checked yet"
+        line.detail = fact.lastChecked.map { "App Store last answered \(ago($0, now: now))" }
+            ?? "No answer from the App Store yet"
         return line
     }
 
@@ -276,9 +276,10 @@ nonisolated enum CheckPlowR {
         var line = Line(area: .weather, title: "Weather", symbol: PlowRSymbol.weather.name, state: "",
                         health: .fine, fix: .refreshWeather)
         guard fact.hasPlace else {
-            line.state = "No place yet: add a client with an address"
+            // The place comes from the clients' pins, the business address
+            // or the phone's location: Refresh works it out again.
+            line.state = "No place yet: add an address"
             line.health = .info
-            line.fix = nil
             return line
         }
         guard let fetched = fact.fetchedAt else {
@@ -359,6 +360,29 @@ nonisolated enum CheckPlowR {
         var model: String
     }
 
+    /// The longest mailto link Send Diagnostics opens; a longer one goes
+    /// to the share sheet instead. Mail apps take far longer links, but
+    /// none promises a limit, and the text is a few kilobytes.
+    static let mailtoLimit = 16_000
+
+    /// A `mailto:` link to `address` with `subject` and `body` filled in,
+    /// for a mail app other than Apple Mail. Every character a mail link
+    /// gives a meaning (`&`, `=`, `+`, `#`, `?`) is percent-encoded, so the
+    /// body arrives as written. Nil if it can't be made or is longer than
+    /// `mailtoLimit`.
+    static func mailtoURL(to address: String, subject: String, body: String) -> URL? {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+#?/:;@,$!'()*")
+        func encode(_ text: String) -> String? { text.addingPercentEncoding(withAllowedCharacters: allowed) }
+        guard let subject = encode(subject), let body = encode(body) else { return nil }
+        var components = URLComponents()
+        components.scheme = "mailto"
+        components.path = address
+        components.percentEncodedQuery = "subject=\(subject)&body=\(body)"
+        guard let url = components.url, url.absoluteString.count <= mailtoLimit else { return nil }
+        return url
+    }
+
     /// How many records of one model this device holds.
     struct RecordCount: Equatable, Sendable {
         var model: String
@@ -371,6 +395,8 @@ nonisolated enum CheckPlowR {
     static func diagnostics(app: AppInfo, facts: Facts, counts: [RecordCount],
                             problems: [RecentProblems.Entry]) -> String {
         var out: [String] = [
+            "Send to \(supportAddress)",
+            "",
             "PlowR diagnostics",
             "Sent from Check PlowR. It holds no client details: no names, addresses, phone numbers, amounts or notes.",
             "",
@@ -379,7 +405,7 @@ nonisolated enum CheckPlowR {
             "Device: \(app.model)",
             "Made: \(stamp(facts.now))",
             "iCloud sync on this device: \(facts.iCloud.turnedOffHere ? "off" : "on")",
-            "App Store last checked: \(facts.plan.lastChecked.map(stamp) ?? "never")",
+            "App Store last answered: \(facts.plan.lastChecked.map(stamp) ?? "never")",
             "",
             "Check PlowR"
         ]

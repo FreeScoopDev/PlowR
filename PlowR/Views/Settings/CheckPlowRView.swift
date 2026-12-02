@@ -182,11 +182,14 @@ struct CheckPlowRLineRow: View {
 }
 
 /// Send Diagnostics: Mail to PlowR support with the diagnostics text
-/// (`CheckPlowR.diagnostics`), which the user sees before sending; without
-/// Mail, the share sheet with the same text. Nothing is sent by PlowR
-/// itself. On Check PlowR and under Contact Support.
+/// (`CheckPlowR.diagnostics`), which the user sees before sending. Without
+/// Apple Mail, a filled-in `mailto:` link for whatever mail app they use;
+/// if nothing opens it (or it's too long), the share sheet with the same
+/// text, which starts with the address to send it to. Nothing is sent by
+/// PlowR itself. On Check PlowR and under Contact Support.
 struct SendDiagnosticsButton: View {
     @Environment(AuthManager.self) private var authManager
+    @Environment(\.openURL) private var openURL
     @Environment(\.modelContext) private var modelContext
     @Environment(\.access) private var access
     @State private var gathering = false
@@ -223,6 +226,11 @@ struct SendDiagnosticsButton: View {
                                                          access: access)
         if MailComposer.canSend {
             mail = DiagnosticsText(body: body)
+        } else if let link = CheckPlowR.mailtoURL(to: CheckPlowR.supportAddress,
+                                                  subject: CheckPlowR.diagnosticsSubject, body: body) {
+            openURL(link) { opened in
+                if !opened { share = DiagnosticsText(body: body) }
+            }
         } else {
             share = DiagnosticsText(body: body)
         }

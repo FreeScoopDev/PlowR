@@ -61,10 +61,15 @@ struct RecentProblemsTests {
         problems.record(.iCloud, "B", now: Self.start.addingTimeInterval(1))
         problems.record(.iCloud, "B", now: Self.start.addingTimeInterval(2))
         problems.record(.iCloud, "B", now: Self.start.addingTimeInterval(3))
-        let entries = problems.entries
+        var entries = problems.entries
         #expect(entries.map(\.message) == ["B", "A"])
         #expect(entries.first?.count == 3)
         #expect(entries.first?.date == Self.start.addingTimeInterval(3))
+        // An older one again moves up, with its count.
+        problems.record(.pins, "A", now: Self.start.addingTimeInterval(4))
+        entries = problems.entries
+        #expect(entries.map(\.message) == ["A", "B"])
+        #expect(entries.first?.count == 2)
     }
 
     @Test func onlyTheDomainAndCodeOfAnError() throws {
@@ -87,11 +92,37 @@ struct RecentProblemsTests {
         #expect(problems.entries.count == 20)
     }
 
-    /// Delete Account & Data removes the preferences domain, and the list is
-    /// one of its keys (AccountEraserTests.Account.keys covers the erase).
-    @Test func theKeyIsInStandardPreferences() {
-        #expect(AccountEraserTests.Account.keys.contains(RecentProblems.key))
-        #expect(AccountEraserTests.Account.keys.contains(Subscription.lastCheckedKey))
+    /// Delete Account & Data removes the standard preferences domain: the
+    /// app's list, and the plan's last answer, must be kept there.
+    @Test func theAppKeepsItInStandardPreferences() async throws {
+        #expect(RecentProblems.defaults(underTests: false) === UserDefaults.standard)
+        // Under tests, a suite of its own, never the test host's.
+        #expect(RecentProblems.shared.defaults !== UserDefaults.standard)
+        #expect(Subscription.shared.defaults === UserDefaults.standard)
+    }
+
+    @Test func aProblemTakingTurnsDoesNotPushAnEarlierOneOut() throws {
+        let d = try Defaults()
+        let problems = RecentProblems(defaults: d.defaults)
+        problems.record(.save, "A", now: Self.start)
+        for index in 0..<30 {
+            problems.record(.iCloud, index.isMultiple(of: 2) ? "B" : "C", now: Self.start.addingTimeInterval(Double(index + 1)))
+        }
+        let entries = problems.entries
+        #expect(entries.map(\.message) == ["C", "B", "A"])
+        #expect(entries.first?.count == 15 && entries[1].count == 15)
+    }
+
+    @Test func instancesOnOneKeyLoseNothing() async throws {
+        let d = try Defaults()
+        let first = RecentProblems(defaults: d.defaults), second = RecentProblems(defaults: d.defaults)
+        await withTaskGroup(of: Void.self) { group in
+            for index in 0..<10 {
+                group.addTask { first.record(.save, "F\(index)") }
+                group.addTask { second.record(.calendar, "S\(index)") }
+            }
+        }
+        #expect(first.entries.count == 20)
     }
 
     // MARK: - The places that record
@@ -156,11 +187,15 @@ struct RecentProblemsTests {
         container.mainContext.insert(ScheduledVisit(operatorID: "op", clientID: "c", clientName: "Pat Doe",
                                                     clientAddress: "1 Main St", scheduledDate: Self.start.addingTimeInterval(86_400)))
         store.applyFails = true
+        store.applyError = NSError(domain: "EKErrorDomain", code: 7,
+                                   userInfo: [NSLocalizedDescriptionKey: "Pat Doe's visit couldn't be saved"])
         await sync.setEnabled(true)
         #expect(sync.problem != nil)
         let entry = try #require(RecentProblems(defaults: d.defaults).entries.first)
         #expect(entry.area == .calendar)
-        #expect(entry.message.hasPrefix("Couldn't update the PlowR calendar (NSCocoaErrorDomain "))
+        #expect(entry.message == "Couldn't update the PlowR calendar (EKErrorDomain 7)")
+        // The alert still has the system's words.
+        #expect(sync.problem?.contains("Pat Doe") == true)
         #expect(!entry.message.contains("Pat"))
     }
 

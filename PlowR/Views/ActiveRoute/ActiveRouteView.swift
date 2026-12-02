@@ -301,13 +301,13 @@ struct ActiveRouteView: View {
     /// Location on While Using: GPS works on screen, but job-site arrivals
     /// and departures (and the offer to text the next client) need Always.
     private var alwaysLocationNote: some View {
-        locationNote("Arrival and departure times are recorded only while PlowR is on screen. Set Location to Always to record them with the app closed.",
+        locationNote(RouteGPS.alwaysNote,
                      settingsLabel: "Open Settings to set Location to Always")
     }
 
     /// Approximate location: iOS watches no job-site areas (RouteGPS.needsPrecise).
     private var preciseLocationNote: some View {
-        locationNote("Arrival and departure times aren't recorded: Precise Location is off for PlowR. Turn it on in Settings to record them.",
+        locationNote(RouteGPS.preciseNote,
                      settingsLabel: "Open Settings to turn on Precise Location")
     }
 

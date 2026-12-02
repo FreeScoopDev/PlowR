@@ -10,9 +10,10 @@ import Foundation
 /// relaunch and Delete Account & Data's removal of the preferences domain
 /// takes it. Nothing is held in memory: every read goes to the preferences,
 /// so a wiped domain reads empty at once. Recording is cheap and safe from
-/// any thread (a lock around the read and write). The same problem again
-/// straight after itself is counted on the newest entry rather than added,
-/// so one failing sync can't push every other problem out.
+/// any thread: one lock, shared by every instance (CalendarSync and
+/// SyncHealth keep their own on the same key), around the read and write.
+/// A problem already listed is moved up and counted rather than added
+/// again, so two failures taking turns can't push every other problem out.
 nonisolated final class RecentProblems: @unchecked Sendable {
     nonisolated enum Area: String, Codable, Sendable, CaseIterable {
         case save = "Save"
@@ -36,12 +37,16 @@ nonisolated final class RecentProblems: @unchecked Sendable {
     /// The app's, in standard preferences. Under tests, a suite of its own,
     /// so a test of a failure path doesn't write into the test host's
     /// preferences (tests that check recording pass their own).
-    static let shared = RecentProblems(defaults: PlowRApp.isRunningUnderTests
-                                       ? UserDefaults(suiteName: "PlowRTests.RecentProblems") ?? .standard
-                                       : .standard)
+    static let shared = RecentProblems(defaults: defaults(underTests: PlowRApp.isRunningUnderTests))
 
-    private let defaults: UserDefaults
-    private let lock = NSLock()
+    /// Standard preferences for the app; a suite of its own under tests.
+    static func defaults(underTests: Bool) -> UserDefaults {
+        underTests ? UserDefaults(suiteName: "PlowRTests.RecentProblems") ?? .standard : .standard
+    }
+
+    let defaults: UserDefaults
+    /// One for every instance: they may share a defaults key.
+    private static let lock = NSLock()
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -49,7 +54,7 @@ nonisolated final class RecentProblems: @unchecked Sendable {
 
     /// Newest first.
     var entries: [Entry] {
-        lock.withLock { read() }.reversed()
+        Self.lock.withLock { read() }.reversed()
     }
 
     /// Records `words` (PlowR's own, never interpolated record text), with
@@ -66,15 +71,14 @@ nonisolated final class RecentProblems: @unchecked Sendable {
     }
 
     private func add(_ area: Area, _ message: String, now: Date) {
-        lock.withLock {
+        Self.lock.withLock {
             var list = read()
-            if var last = list.last, last.area == area, last.message == message {
-                last.count += 1
-                last.date = now
-                list[list.count - 1] = last
-            } else {
-                list.append(Entry(date: now, area: area, message: message))
+            var entry = Entry(date: now, area: area, message: message)
+            if let index = list.firstIndex(where: { $0.area == area && $0.message == message }) {
+                entry.count = list[index].count + 1
+                list.remove(at: index)
             }
+            list.append(entry)
             if list.count > Self.limit { list.removeFirst(list.count - Self.limit) }
             if let data = try? JSONEncoder().encode(list) { defaults.set(data, forKey: Self.key) }
         }

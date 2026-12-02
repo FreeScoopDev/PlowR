@@ -87,7 +87,7 @@ enum CheckPlowRGathering {
         let sync = CalendarSync.shared
         var access: CheckPlowR.Calendars.Access?
         if readsSystem {
-            access = switch EventKitVisitCalendarStore().access {
+            access = switch EventKitVisitCalendarStore.currentAccess {
             case .full: .full
             case .canAsk: .canAsk
             case .denied: .denied

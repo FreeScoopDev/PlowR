@@ -87,12 +87,16 @@ struct CheckPlowRTests {
         facts.location = CheckPlowR.Location(access: .whileUsing, precise: true, onMac: false)
         var location = try line(.location, facts)
         #expect(location.state == "While Using, Precise")
-        #expect(location.detail?.contains("aren't caught with PlowR closed") == true)
+        #expect(location.detail == RouteGPS.alwaysNote)
         #expect(location.health == .worthFixing && location.fix == .openSettings)
 
         facts.location = CheckPlowR.Location(access: .always, precise: false, onMac: false)
         location = try line(.location, facts)
         #expect(location.state == "Always, Approximate" && location.health == .worthFixing)
+        #expect(location.detail == RouteGPS.preciseNote)
+        // While Using and Approximate: the route screen's Precise note first.
+        facts.location = CheckPlowR.Location(access: .whileUsing, precise: false, onMac: false)
+        #expect(try line(.location, facts).detail == RouteGPS.preciseNote)
 
         facts.location = CheckPlowR.Location(access: .off, precise: true, onMac: false)
         location = try line(.location, facts)
@@ -142,7 +146,7 @@ struct CheckPlowRTests {
 
     @Test func planCases() throws {
         var facts = Self.fine()
-        #expect(try line(.plan, facts).detail?.hasPrefix("App Store last checked ") == true)
+        #expect(try line(.plan, facts).detail?.hasPrefix("App Store last answered ") == true)
         facts.plan.state = .readOnly
         var plan = try line(.plan, facts)
         #expect(plan.health == .worthFixing && plan.fix == .restorePurchases && plan.state.hasPrefix("Read only"))
@@ -154,7 +158,7 @@ struct CheckPlowRTests {
         facts.plan = CheckPlowR.Plan(state: .pro, lastChecked: nil, proConfirmedAt: Self.now.addingTimeInterval(-2 * 86_400))
         plan = try line(.plan, facts)
         #expect(plan.health == .worthFixing && plan.state.hasPrefix("Pro for now"))
-        #expect(plan.detail == "App Store not checked yet")
+        #expect(plan.detail == "No answer from the App Store yet")
         // Restore is offered on every plan.
         for state in [CheckPlowR.Plan.State.pro, .proPaymentProblem, .free, .freeAfterCancelling, .readOnly] {
             facts.plan.state = state
@@ -177,7 +181,8 @@ struct CheckPlowRTests {
         #expect(weather.state.hasPrefix("Couldn't update") && weather.health == .worthFixing)
         facts.weather = CheckPlowR.Weather(hasPlace: false, fetchedAt: nil, failed: false)
         weather = try line(.weather, facts)
-        #expect(weather.health == .info && weather.fix == nil)
+        #expect(weather.health == .info && weather.fix == .refreshWeather)
+        #expect(weather.state == "No place yet: add an address")
     }
 
     // MARK: Pins
@@ -213,6 +218,33 @@ struct CheckPlowRTests {
         #expect(CheckPlowRLineRow.status(for: .worthFixing) == .owed)
         #expect(CheckPlowRLineRow.status(for: .broken) == .overdue)
         #expect(CheckPlowRLineRow.status(for: .info) == nil)
+    }
+
+    // MARK: - The mail link without Apple Mail
+
+    @Test func theMailLinkRoundTripsSubjectAndBody() throws {
+        let body = "Send to x\nA & B = C + D # E? 100% sûr, naïve ☃︎\r\nlast/line;@,$!'()*"
+        let url = try #require(CheckPlowR.mailtoURL(to: CheckPlowR.supportAddress, subject: "PlowR diagnostics",
+                                                    body: body))
+        #expect(url.scheme == "mailto")
+        let parts = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        #expect(parts.path == CheckPlowR.supportAddress)
+        let items = parts.queryItems ?? []
+        #expect(items.map(\.name) == ["subject", "body"])
+        #expect(items.first { $0.name == "subject" }?.value == "PlowR diagnostics")
+        #expect(items.first { $0.name == "body" }?.value == body)
+        // No character a mail link gives a meaning is left bare in the body.
+        let query = parts.percentEncodedQuery ?? ""
+        #expect(query.components(separatedBy: "&").count == 2)
+        #expect(!query.contains("+") && !query.contains("#"))
+    }
+
+    @Test func aMailLinkTooLongIsNotMade() {
+        let long = String(repeating: "é", count: CheckPlowR.mailtoLimit)
+        #expect(CheckPlowR.mailtoURL(to: CheckPlowR.supportAddress, subject: "s", body: long) == nil)
+        let fits = CheckPlowR.diagnostics(app: CheckPlowR.AppInfo(version: "1", build: "1", system: "26", model: "x"),
+                                          facts: Self.fine(), counts: [], problems: [])
+        #expect(CheckPlowR.mailtoURL(to: CheckPlowR.supportAddress, subject: "s", body: fits) != nil)
     }
 
     // MARK: - The photo folder

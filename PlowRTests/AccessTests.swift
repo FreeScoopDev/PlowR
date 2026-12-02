@@ -347,24 +347,47 @@ struct AccessTests {
         #expect(store.make().plan == .pro)
     }
 
-    /// Check PlowR's "App Store last checked": set by a definite answer,
-    /// kept for the next launch, left alone when the App Store can't be asked.
-    @Test func theLastDefiniteAnswerIsKept() async throws {
+    /// Check PlowR's "App Store last answered": only a read the App Store
+    /// itself answered sets it, never the device's own transactions (a
+    /// "never subscribed" read made offline), and it's kept for the next launch.
+    @Test func theLastAppStoreAnswerIsKept() async throws {
         let store = try Store()
-        store.answer = Self.never
+        store.answer = Self.never                      // the device's transactions, App Store not reached
         let subscription = store.make()
+        await subscription.refresh()
         #expect(subscription.lastChecked == nil)
+        #expect(subscription.plan == .free)
+        var reached = Self.never
+        reached.appStoreAnswered = true
+        store.answer = reached
         await subscription.refresh()
         #expect(subscription.lastChecked == Self.start)
+        #expect(store.defaults.object(forKey: Subscription.lastCheckedKey) as? Date == Self.start)
         store.answer = Self.offline
         store.now = Self.start.addingTimeInterval(3_600)
         await subscription.refresh()
         #expect(subscription.lastChecked == Self.start)
         #expect(store.make().lastChecked == Self.start)
-        store.answer = Self.subscribed
+        var subscribed = Self.subscribed
+        subscribed.appStoreAnswered = true
+        store.answer = subscribed
         await subscription.refresh()
         #expect(subscription.lastChecked == Self.start.addingTimeInterval(3_600))
-        #expect(subscription.proConfirmedAt == Self.start.addingTimeInterval(3_600))
+        #expect(subscription.plan == .pro)
+    }
+
+    /// Whether the App Store answered never changes the plan.
+    @Test func theAppStoreAnswerDoesNotChangeThePlan() {
+        for base in [Self.never, Self.subscribed, Self.expired, Self.offline] {
+            var answered = base
+            answered.appStoreAnswered = true
+            for last in [Access.Plan.pro, .free, .lapsed] {
+                for confirmed in [nil, Self.start.addingTimeInterval(-3_600), Self.start.addingTimeInterval(-5 * 86_400)] {
+                    #expect(Subscription.plan(for: base, last: last, confirmedAt: confirmed, now: Self.start)
+                            == Subscription.plan(for: answered, last: last, confirmedAt: confirmed, now: Self.start))
+                }
+            }
+        }
     }
 
     @Test func runningOutIsReadOnTheNextRefresh() async throws {

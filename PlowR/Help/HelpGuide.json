@@ -500,7 +500,7 @@
             "**Weather**: when it last updated. **Refresh** gets it now. **Map Pins**: clients and properties still waiting for a pin; **Find Pins Now** looks them up, as an import does.",
             "**Photo Storage**: the space your photos and receipts take on this device. **Recent Problems**: the last 20 things that went wrong on this device, in PlowR's own words."
           ],
-          "note": "**Send Diagnostics** (at the bottom of Check PlowR, and under **Contact Support**) opens an email to support with what Check PlowR shows, the app and iOS versions, your device model, how many records of each kind are on this device, and the recent problems. It has no client details: no names, addresses, phone numbers, emails, amounts or notes. You see it before it goes, and nothing is sent until you tap Send. Without Mail set up, it opens the share sheet instead."
+          "note": "**Send Diagnostics** (at the bottom of Check PlowR, and under **Contact Support**) opens an email to support with what Check PlowR shows, the app and iOS versions, your device model, how many records of each kind are on this device, and the recent problems. It has no client details: no names, addresses, phone numbers, emails, amounts or notes. You see it before it goes, and nothing is sent until you tap Send. Without Apple Mail, it opens your own mail app the same way, or the share sheet with the address at the top."
         },
         {
           "id": "find-in-settings",

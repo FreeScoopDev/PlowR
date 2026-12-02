@@ -22,6 +22,8 @@ final class FakeVisitCalendarStore: VisitCalendarStore {
     /// Which calendar each event is in; "PlowR" when not set.
     var calendarOf: [String: String] = [:]
     var applyFails = false
+    /// What a failing apply throws.
+    var applyError: any Error = CocoaError(.fileWriteUnknown)
     /// A removal that "works" but leaves the event, as EventKit does when it
     /// can't find the event it was given.
     var removalsDontTake = false
@@ -46,7 +48,7 @@ final class FakeVisitCalendarStore: VisitCalendarStore {
     }
 
     func apply(_ changes: [CalendarChange]) throws {
-        if applyFails { throw CocoaError(.fileWriteUnknown) }
+        if applyFails { throw applyError }
         if calendars.isEmpty {
             calendars = ["PlowR"]
             remembersCalendar = true
