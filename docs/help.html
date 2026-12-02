@@ -1,15 +1,15 @@
 <!DOCTYPE html>
 <html lang="en">
-<!-- Made by scripts/help_guide.py from scripts/help_guide_published.json, the help as PlowR 1.10.0 shipped.
+<!-- Made by scripts/help_guide.py from scripts/help_guide_published.json, the help as PlowR 2.0.0 shipped.
      Don't edit this page: edit the JSON, then run python3 scripts/help_guide.py. -->
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="How to use PlowR: setting up your business, adding clients, building routes with expected services, running a route and texting clients, tips and common questions.">
-    <meta name="plowr-help-version" content="1.10.0">
-    <meta name="plowr-help-source" content="859da083e780327a46e50cb5f85e2f706efa40a371b9465939ae3feb03fa47c9">
+    <meta name="plowr-help-version" content="2.0.0">
+    <meta name="plowr-help-source" content="1843cadf8ad1f71cd7ef39cd8524480f5cff190fae0dc48818915f3140cfd9a2">
     <meta name="plowr-help-script" content="b1e2c8973aab8b3475f69ade97e15b6bc539146793a27e47d202ed8a0db3e222">
-    <meta name="plowr-help-page" content="b1702e7fc4588d71e5eb47d9fad35f3d8ce61e718c61a68ca46172a1a669f769">
+    <meta name="plowr-help-page" content="4a3bb71cd599a4d4ba4730f80a5eb1dbb67d160f81a29f58bf915c698807f0a9">
     <title>PlowR Help — Tips &amp; Tricks</title>
     <style>
         :root { color-scheme: light dark; --text: #1c1c1e; --muted: #6e6e73; --link: #0071e3; --card: #f2f2f7; --bg: #ffffff; --shot: #e5e5ea; --shot2: #dedee3; --line: #c7c7cc; --warn: #b25000; }
@@ -67,31 +67,42 @@
 
 <section id="start">
     <h2>Getting started</h2>
-    <p class="intro">PlowR has five tabs: Home, Clients, Routes, Documents and Schedule. Settings is the gear at the top of Home, and Home's <span class="ui">Quick Actions</span> start the everyday jobs: <span class="ui">New Client</span>, <span class="ui">Schedule Visit</span>, <span class="ui">Log Work</span>, <span class="ui">New Invoice</span>, <span class="ui">New Route</span>, <span class="ui">Season Report</span>, <span class="ui">Work Log</span> and <span class="ui">Expenses</span>. Log Work and New Invoice ask which client first.</p>
+    <p class="intro">PlowR has five tabs: Home, Clients, Routes, Documents and Schedule. <span class="ui">Search</span> (the magnifying glass) and <span class="ui">Settings</span> (the gear) are at the top of every tab, and Home's <span class="ui">Quick Actions</span> start the everyday jobs: <span class="ui">New Client</span>, <span class="ui">Schedule Visit</span>, <span class="ui">Log Work</span>, <span class="ui">New Invoice</span>, <span class="ui">New Route</span>, <span class="ui">Season Report</span>, <span class="ui">Jobs</span> and <span class="ui">Expenses</span>. Log Work and New Invoice ask which client first.</p>
 
     <div class="card" id="set-up-business">
         <h3>Set up your business</h3>
         <div class="shots">
-            <img class="shot" src="help/start-how-will-you-be-using.jpg" alt="How will you be using PlowR?" loading="lazy">
             <img class="shot" src="help/start-welcome-to-plowr-setup.jpg" alt="Welcome to PlowR setup" loading="lazy">
             <img class="shot" src="help/start-what-do-you-do.jpg" alt="What do you do?" loading="lazy">
             <img class="shot" src="help/start-home-get-started-card.jpg" alt="Home, Get Started card" loading="lazy">
         </div>
         <ol class="steps">
-            <li>Choose <span class="ui">I run a service business</span>, then sign in with Apple.</li>
-            <li>Enter your <span class="ui">Business name</span>, your mailing address if you'd like (where clients mail a check), and add your logo. They go on your proposals and invoices.</li>
+            <li>Sign in with Apple.</li>
+            <li>Enter your <span class="ui">Business name</span>, your mailing address if you'd like (where clients mail a check), and add your logo. They go on your quotes and invoices.</li>
             <li>Under <span class="ui">What do you do?</span>, pick Snow Removal, Lawn Care, Cleanup, or any mix. PlowR adds the usual services and prices, which you can change later.</li>
             <li>Enter your <span class="ui">Default tax rate (%)</span>.</li>
-            <li>Turn on <span class="ui">Alerts</span> and <span class="ui">Your location</span> if you'd like them. Every step has <span class="ui">Skip</span>.</li>
+            <li>Turn on <span class="ui">Alerts</span> and <span class="ui">Your location</span> if you'd like them.</li>
+            <li>Every step after the first has <span class="ui">Back</span>, and nothing you entered is lost going back. <span class="ui">Skip</span> moves on without saving that step; what you typed stays, so go <span class="ui">Back</span> and tap <span class="ui">Continue</span> if you change your mind.</li>
             <li>On Home, the <span class="ui">Get Started</span> card walks you through your first client, route and invoice. Hid it too soon? <span class="ui">Settings → Show Get Started</span> brings it back.</li>
         </ol>
         <div class="note">PlowR is free for up to 10 active clients and one route, for as long as you like. PlowR Pro adds unlimited clients and routes, Service Reports, storm tools, client import and a Request Link. Items marked <span class="pro">PRO</span> need it.</div>
+    </div>
+
+    <div class="card" id="sample-data">
+        <h3>Explore with sample data</h3>
+        <ol class="steps">
+            <li>To try PlowR before you add your own clients: on Home, before you've added a client or a route, tap <span class="ui">Explore with sample data</span> on the <span class="ui">Get Started</span> card.</li>
+            <li>PlowR adds 6 made-up clients tagged <span class="ui">Sample</span>, a route, visits for today and the coming days, invoices in each state, a quote, and a few weeks of jobs and texts. Their services are named from your Service Catalog.</li>
+            <li>Look around: run the route, open a client, send yourself an invoice. Sample clients never trigger overdue or follow-up reminders.</li>
+            <li>When you're ready for your own, tap <span class="ui">Clear Sample Data</span> on Home's <span class="ui">You're looking at sample data</span> card, or in <span class="ui">Settings → Help</span>.</li>
+        </ol>
+        <div class="note">Clear removes the made-up clients still tagged Sample and everything made for them, including visits, jobs, invoices and payments you added for one, plus the sample route. Your own clients stay, even one you tagged Sample. Took the Sample tag off a client? They're yours, and Clear leaves them. Until you clear it, sample data counts toward the free plan's 10 clients and one route.</div>
     </div>
 </section>
 
 <section id="clients">
     <h2>Adding clients</h2>
-    <p class="intro">Add clients one at a time, bring in a whole list, or let new customers come to you.</p>
+    <p class="intro">Add clients one at a time, bring in a whole list, or let new clients come to you.</p>
 
     <div class="card" id="add-client">
         <h3>Add a client</h3>
@@ -102,10 +113,10 @@
         </div>
         <ol class="steps">
             <li>Open the <span class="ui">Clients</span> tab, tap <span class="ui">+</span>, and choose <span class="ui">New Client</span>.</li>
-            <li>Choose <span class="ui">Existing Customer</span> (someone you already work for) or <span class="ui">New Lead</span> (someone you hope to win). Enter their <span class="ui">Full Name</span>; a phone number, email and <span class="ui">Route Notes</span> (a gate code, say: they show at the client's stops on every route) are optional. Or tap <span class="ui">Import Contact</span> to fill it in from your Contacts.</li>
+            <li>Choose <span class="ui">Existing Client</span> (someone you already work for) or <span class="ui">New Lead</span> (someone you hope to win). Enter their <span class="ui">Full Name</span>; a phone number, email and <span class="ui">Route Notes</span> (a gate code, say: they show at the client's stops on every route) are optional. Or tap <span class="ui">Import Contact</span> to fill it in from your Contacts.</li>
             <li>Type the <span class="ui">Street Address</span> and pick the match. PlowR pins it on the map.</li>
             <li>Tap <span class="ui">Save</span>.</li>
-            <li>On the client's page, add the rest: tags, <span class="ui">Expected Services</span>, billing preferences, <span class="ui">Tax Exempt</span>, <span class="ui">Route Notes</span>, and other properties. Changed Route Notes reach every route the client is on. The buttons at the top of the page are <span class="ui">Contact</span>, <span class="ui">Invoice</span>, <span class="ui">Schedule</span>, <span class="ui">Log Work</span> (a job done off a route, for their Service History) and <span class="ui">Photos</span>.</li>
+            <li>The client's page shows who they are and how to reach them (tap the address for directions, the phone to call), then their upcoming visits, money and documents, <span class="ui">Jobs</span>, contracts, photos and properties. The buttons at the top are <span class="ui">Contact</span>, <span class="ui">Schedule</span>, <span class="ui">Log Work</span> (a job done off a route), <span class="ui">Invoice</span> and <span class="ui">Quote</span>; Invoice offers an invoice you haven't sent before starting a new one. To change anything about the client, tap <span class="ui">Edit</span>: <span class="ui">Edit Details</span> has the contact details, the address and pin (<span class="ui">Adjust Pin</span>), billing (<span class="ui">Preferred Payment</span> from your payment methods, <span class="ui">Tax Exempt</span>, <span class="ui">Default Discount</span>), route settings (<span class="ui">Expected Services</span>, <span class="ui">Route Notes</span>, <span class="ui">Skip arrival message prompt</span>), tags and notes. Changed Route Notes reach every route the client is on. <span class="ui">Mark Inactive</span> and <span class="ui">Delete Client</span> are at the bottom of the page.</li>
         </ol>
         <div class="note">Tip: set a client's <span class="ui">Expected Services</span> once and every route they're on starts with them.</div>
     </div>
@@ -125,13 +136,13 @@
     </div>
 
     <div class="card" id="request-link">
-        <h3>Let new customers find you <span class="pro">PRO</span></h3>
+        <h3>Let new clients find you <span class="pro">PRO</span></h3>
         <div class="shots">
             <img class="shot" src="help/clients-request-link-screen.jpg" alt="Request Link screen" loading="lazy">
             <img class="shot" src="help/clients-new-lead-from-a-request.jpg" alt="New Lead from a request" loading="lazy">
         </div>
         <ol class="steps">
-            <li>Go to <span class="ui">Settings → Business → Request Link</span>.</li>
+            <li>Go to <span class="ui">Settings → Your Business → Request Link</span>.</li>
             <li>Share it however suits you: <span class="ui">Copy Link</span>, <span class="ui">Share Link</span>, a QR code for a flyer or truck, or <span class="ui">Text to a Client</span>.</li>
             <li>When someone sends a request, you get a text. Tap <span class="ui">Add to PlowR</span>, check the details, and tap <span class="ui">Save Lead</span>.</li>
         </ol>
@@ -154,7 +165,7 @@
             <li>Give it a <span class="ui">Route Name</span>, like "Monday North Side".</li>
             <li>Tap <span class="ui">Add Stop</span>, choose clients from <span class="ui">Your Clients</span> (or <span class="ui">Enter Manually</span> for a one-time stop), then tap <span class="ui">Done</span>. A long list? Type a name, address or phone number in <span class="ui">Search Clients</span>.</li>
             <li>Drag stops into the order you want, and tap <span class="ui">Save</span>.</li>
-            <li>Or let PlowR order them: on the route page, tap <span class="ui">⋯</span> → <span class="ui">Optimize Order</span>.</li>
+            <li>Or let PlowR order them: on the route page, tap <span class="ui">Optimize Order</span> above the stops. It goes by driving distance; a drive time the map can't give within a few seconds is estimated in a straight line, and PlowR says so after. <span class="ui">Cancel</span>, beside <span class="ui">Calculating driving distances…</span>, stops it and leaves the order as it was. <span class="ui">Edit Route</span> is beside it.</li>
         </ol>
     </div>
 
@@ -183,10 +194,10 @@
             <li>Open the <span class="ui">Schedule</span> tab and tap <span class="ui">+</span>.</li>
             <li>In <span class="ui">Schedule Visit</span>, choose the <span class="ui">Client</span> (<span class="ui">Search Clients</span> finds one by name, address or phone number) and the <span class="ui">Date</span>.</li>
             <li>Under <span class="ui">Recurrence</span>, turn on <span class="ui">Repeat</span> and pick a <span class="ui">Frequency</span>: Daily, Weekly, Every 2 Weeks or Monthly. For Weekly, choose the days.</li>
-            <li>Turn on <span class="ui">End Date</span> if the work stops at the end of a season, then tap <span class="ui">Add</span>.</li>
-            <li>On the day, tap the visit (on <span class="ui">Schedule</span> or Home's <span class="ui">Today</span>) to open it. <span class="ui">Record Services</span> adds photos, services and notes (its expected services start ticked), <span class="ui">Complete</span> ticks it off, and <span class="ui">Complete &amp; Invoice</span> does both and opens the draft invoice to check and send. Swipe a visit for the quick <span class="ui">Complete</span>, <span class="ui">Skip</span>, <span class="ui">Invoice</span> and <span class="ui">Delete</span>.</li>
+            <li>Turn on <span class="ui">End Date</span> if the work stops at the end of a season, then tap <span class="ui">Save</span>.</li>
+            <li>On the day, tap the visit to open it: wherever a visit shows (Home's <span class="ui">Today</span> and <span class="ui">Coming Up</span>, the <span class="ui">Schedule</span>'s day, <span class="ui">Past Due</span> and <span class="ui">Upcoming</span>, and a client's <span class="ui">Upcoming Visits</span>), tapping it opens the same visit. <span class="ui">Record Services</span> adds photos, services and notes (its expected services start ticked), <span class="ui">Complete</span> ticks it off, and <span class="ui">Complete &amp; Invoice</span> does both and opens the draft invoice to check and send. Swipe a visit for the quick <span class="ui">Complete</span>, <span class="ui">Skip</span>, <span class="ui">Invoice</span> and <span class="ui">Delete</span>.</li>
         </ol>
-        <div class="note">Swipe a visit to <span class="ui">Complete</span>, <span class="ui">Skip</span> or <span class="ui">Delete</span> it. <span class="ui">Undo</span> appears for a few seconds after Delete, Skip or Complete. Want visits on your iPhone calendar too? Turn on <span class="ui">Settings → Calendar → Add Visits to Calendar</span>.</div>
+        <div class="note">Swipe a visit to <span class="ui">Complete</span>, <span class="ui">Skip</span> or <span class="ui">Delete</span> it. <span class="ui">Undo</span> appears for a few seconds after Delete, Skip or Complete. A visit three or more days late asks <span class="ui">Did this happen?</span> in the Schedule's <span class="ui">Past Due</span>: <span class="ui">Done</span> completes it (if a route already recorded that day's job, that job counts, not a second one), and <span class="ui">Didn't Happen</span> skips it. Want visits on your iPhone calendar too? Turn on <span class="ui">Settings → Calendar → Add Visits to Calendar</span>.</div>
     </div>
 </section>
 
@@ -203,12 +214,12 @@
         </div>
         <ol class="steps">
             <li>Tap <span class="ui">Start Route</span> on the route page or on Home's Today card.</li>
-            <li>Tap <span class="ui">Navigate</span> to get directions in Apple Maps, Google Maps or Waze.</li>
-            <li>At the stop, tap <span class="ui">Record Services</span> to add before and after photos, the services done (<span class="ui">Add Expected</span> fills them in), and notes. Then <span class="ui">Save</span>.</li>
-            <li>Tap <span class="ui">Complete · Text Next Client</span> to finish the stop and move on. (It says <span class="ui">Complete Stop</span> when there's no one to text.)</li>
+            <li>Tap <span class="ui">Navigate</span> to get directions in Apple Maps, Google Maps or Waze. Pick one once and PlowR uses it from then on; to pick again, touch and hold <span class="ui">Navigate</span> and choose <span class="ui">Choose Map App…</span>.</li>
+            <li>At the stop, tap <span class="ui">Record Services</span> to add before and after photos, the services done (<span class="ui">Add Expected</span> fills them in), and notes. Then <span class="ui">Save</span> at the bottom. To make an invoice too, choose <span class="ui">Draft</span> or <span class="ui">Mark Sent</span> under <span class="ui">Invoice</span> first. Just a photo? Tap <span class="ui">Camera</span> on the stop: the photo is saved on the stop as an after photo straight away.</li>
+            <li>Tap <span class="ui">Complete Stop</span> at the bottom of the screen to finish the stop and move on. Then PlowR offers to text the next client; the text is optional. Tapped it by mistake? Tap <span class="ui">Undo</span>, in the bar at the bottom or on the text offer.</li>
             <li>When a stop has expected services and nothing is recorded for it yet, the button names them instead, like <span class="ui">Done: Mow, Trim</span>. One tap completes the stop and records those services at your catalog prices, as <span class="ui">Add Expected</span> and <span class="ui">Save</span> would. A service priced per square foot is named only where the property has a measured area: elsewhere it would be $0, so add it in <span class="ui">Record Services</span>, which asks for its price. Did something else? Tap <span class="ui">Complete Without Services</span>, or record the work in <span class="ui">Record Services</span> first. Tapped it by mistake? On any stop but the last, tap <span class="ui">Undo</span> in the bar at the bottom: the services come off with it. After the last stop, change them from the <span class="ui">Route Recap</span>.</li>
             <li>Couldn't do a stop (a vehicle in the way, a locked gate)? Tap <span class="ui">Can't Service</span>, pick a reason and tap <span class="ui">Save &amp; Move On</span>. PlowR moves on without recording a visit, time or services, and the reason shows in the <span class="ui">Route Recap</span> and on the route's page until its next run.</li>
-            <li>After the last stop, tap <span class="ui">Review &amp; End Route</span> to see the <span class="ui">Route Recap</span>, then <span class="ui">End Route</span>. Stops completed with nothing recorded, from Siri or Control Center, say, can get their expected services there: tap <span class="ui">Record Expected Services</span>, check the stops and services it lists, and confirm. Nothing already recorded or invoiced is changed.</li>
+            <li>After the last stop, tap <span class="ui">Review &amp; End Route</span> to see the <span class="ui">Route Recap</span>, then <span class="ui">End Route</span>. Ending with stops not done yet, PlowR says how many and asks first. Stops completed with nothing recorded, from Siri or Control Center, say, can get their expected services there: tap <span class="ui">Record Expected Services</span>, check the stops and services it lists, and confirm. Nothing already recorded or invoiced is changed.</li>
             <li>A visit that isn't on a route? Tap it in Home's <span class="ui">Today</span> for <span class="ui">Record Services</span>, <span class="ui">Complete</span> and <span class="ui">Complete &amp; Invoice</span>, as on <span class="ui">Schedule</span>.</li>
         </ol>
         <div class="note">Set Location to <span class="ui">Always</span> so PlowR records arrival and departure times even when the app is closed.</div>
@@ -221,13 +232,13 @@
             <img class="shot" src="help/run-messages-compose.jpg" alt="Messages compose" loading="lazy">
         </div>
         <ol class="steps">
-            <li>When you complete a stop, PlowR offers <span class="ui">Notify Next Client?</span> with a ready message: "I'm on my way and about N minutes out."</li>
+            <li>When you complete a stop, PlowR offers <span class="ui">Notify Next Client?</span> with a ready message: "I'm on my way and about N minutes out." The stop is already completed; the text is up to you.</li>
             <li>Add a quick note if you need one, like Running Late, Weather Delay or Gate / Access, or type your own.</li>
             <li>Turn on <span class="ui">Include my location link</span> if you want them to see where you are.</li>
-            <li>Tap <span class="ui">Send Message</span>. It goes from your own Messages app. Or tap <span class="ui">Complete Without Text</span>.</li>
+            <li>Tap <span class="ui">Send Message</span>. It goes from your own Messages app. Or tap <span class="ui">No Text</span>.</li>
             <li>Drove off without completing the stop? Shortly after you leave its area, PlowR offers the same text. It says what <span class="ui">Send Message</span> or <span class="ui">Complete Without Text</span> will do: complete the stop you left and record the services it names, the same ones as the <span class="ui">Done:</span> button. To complete it without them, tap <span class="ui">Cancel</span>, then <span class="ui">Complete Without Services</span> on the stop. If something was recorded there meanwhile, PlowR says which of those services aren't recorded.</li>
         </ol>
-        <div class="note">Client doesn't want texts? Turn on <span class="ui">Skip arrival message prompt</span> on their page.</div>
+        <div class="note">Client doesn't want texts? Turn on <span class="ui">Skip arrival message prompt</span> in <span class="ui">Edit</span> on their page.</div>
     </div>
 
     <div class="card" id="message-all">
@@ -245,9 +256,9 @@
     <p class="intro">Bill the work you've done, remind clients who owe, and make paying you easy.</p>
 
     <div class="card" id="work-log">
-        <h3>See all your work in the Work Log</h3>
+        <h3>See all your jobs</h3>
         <ol class="steps">
-            <li>On <span class="ui">Home</span>, tap <span class="ui">Work Log</span> under Quick Actions. Completed route stops and visits, and work logged by hand, are listed by day.</li>
+            <li>On <span class="ui">Home</span>, tap <span class="ui">Jobs</span> under Quick Actions. Completed route stops and visits, and work logged by hand, are listed by day.</li>
             <li>Tap the filter button to choose the period (<span class="ui">Today</span>, <span class="ui">Yesterday</span>, <span class="ui">This Week</span>, <span class="ui">Last Week</span>, <span class="ui">This Month</span> or <span class="ui">Custom Dates</span>), one service, or <span class="ui">Not Billed</span> or <span class="ui">Invoiced</span> work.</li>
             <li>The top shows the <span class="ui">Jobs</span>, the <span class="ui">Time</span> and the <span class="ui">Value</span>. Tap a job to open it and make a correction.</li>
         </ol>
@@ -257,20 +268,44 @@
     <div class="card" id="bill-work">
         <h3>Bill your unbilled work</h3>
         <ol class="steps">
-            <li>Open <span class="ui">Documents</span>, tap <span class="ui">+</span>, and choose <span class="ui">Bill Unbilled Work</span>.</li>
+            <li>Open <span class="ui">Documents</span>, tap <span class="ui">+</span>, and choose <span class="ui">Bill Unbilled Work</span>. Or tap the row on Home's <span class="ui">Needs You</span> that says how much isn't billed yet and for how many clients; the route recap offers the same, above <span class="ui">End Route</span>.</li>
             <li>Choose <span class="ui">This Month</span>, <span class="ui">Last Month</span> or <span class="ui">All Unbilled</span>. Untick any client you're not billing yet.</li>
             <li>Tap <span class="ui">Create Draft Invoices</span> (it shows how many and the total). Each client gets one draft, a line per service done, with its day.</li>
             <li>Check each draft in <span class="ui">Documents</span>, then send it. <span class="ui">Search Documents</span> finds one by client, invoice number or notes, and the filter button sorts the list by <span class="ui">Newest</span>, <span class="ui">Due Date</span>, <span class="ui">Amount</span> or <span class="ui">Client</span>.</li>
+            <li>A draft invoice is dated the day you send it, or share it to the client. To give it another date, open it, tap <span class="ui">Edit</span> and change <span class="ui">Invoice Date</span>: sending it then keeps that date. A sent invoice's date changes only with a revision.</li>
         </ol>
+        <div class="note">Home's figure is all work not billed yet, after each client's discount and before tax (it says so when any invoice will charge tax), the same as <span class="ui">Bill Unbilled Work</span> shows for <span class="ui">All Unbilled</span>. Work a contract covers isn't in it, and jobs with no services recorded are counted apart until you record them.</div>
+    </div>
+
+    <div class="card" id="send-invoice">
+        <h3>Email or text an invoice</h3>
+        <ol class="steps">
+            <li>Open an invoice or quote and tap <span class="ui">Email</span> or <span class="ui">Text</span>.</li>
+            <li>Mail or Messages opens addressed to the client, with the PDF attached and a message with the amount due, the due date and your payment link. Change anything you like, then tap <span class="ui">Send</span>.</li>
+            <li>Once it's sent, a draft invoice is marked sent and the client shows <span class="ui">Awaiting Response</span>. The invoice shows the latest send, such as <span class="ui">Emailed Nov 30</span>: tap it to see every time it went out, and to whom.</li>
+            <li>Sharing it to the client with <span class="ui">Mark Sent</span> on is kept the same way. A copy that isn't going to the client isn't.</li>
+        </ol>
+        <div class="note">Nothing goes out until you tap Send. A message you cancel, save as a draft, or that fails isn't kept. Without a mail account or Messages on the device, the share sheet opens instead, with the PDF and the message. The amount in the message is always the one the PDF asks for, after payments and credit.</div>
     </div>
 
     <div class="card" id="payment-reminders">
         <h3>Remind a client to pay</h3>
         <ol class="steps">
-            <li>In <span class="ui">Documents</span>, touch and hold a sent invoice and tap <span class="ui">Send Reminder</span>, or open the invoice and tap <span class="ui">Remind</span>.</li>
+            <li>In <span class="ui">Documents</span>, touch and hold a sent invoice and tap <span class="ui">Send Reminder</span>, or open the invoice and tap <span class="ui">Remind</span> (under <span class="ui">More</span> when there's more than one other action).</li>
             <li>PlowR writes the text with the amount and due date; you send it from Messages.</li>
         </ol>
         <div class="note">It needs the client's phone number and a device that can send texts. An invoice is overdue from the day after its due date; overdue invoices show in red, and Home counts them.</div>
+    </div>
+
+    <div class="card" id="client-credit">
+        <h3>Tips and client credit</h3>
+        <ol class="steps">
+            <li>On an invoice's <span class="ui">Payments</span>, type the whole amount received. When it's more than the balance, choose whether <span class="ui">The extra</span> is a <span class="ui">Tip</span> or <span class="ui">Credit for</span> the client. A tip counts as money received and shows as <span class="ui">Tips</span> in your reports; it is never put toward the invoice or taxed.</li>
+            <li>To give credit by hand (a refund owed, goodwill or a referral reward), open the client, tap <span class="ui">Credit</span>, then <span class="ui">Give Credit</span>.</li>
+            <li>On the client's next invoice, tap <span class="ui">Apply</span> in the banner at the top, or <span class="ui">Apply Credit</span> in <span class="ui">Payments</span>. PlowR also asks before you share an invoice while the client has credit. Credit comes off after tax, like a payment, and is never applied by itself.</li>
+            <li>Tap <span class="ui">Remove</span> beside the credit in <span class="ui">Payments</span> to give it back to the client. Voiding the invoice gives it back too.</li>
+        </ol>
+        <div class="note">Credit isn't money received, so it doesn't count in Money In or your reports. Every device should run the newest PlowR: an older one doesn't know about credit and would ask for the full balance.</div>
     </div>
 
     <div class="card" id="payment-methods">
@@ -278,9 +313,10 @@
         <ol class="steps">
             <li>Go to <span class="ui">Settings → Payment Methods</span> and tap <span class="ui">+</span>.</li>
             <li>Add how you take payment: a Venmo, PayPal, Square or Cash App link, a Zelle handle, check or cash.</li>
-            <li>Your invoices list them. A payment link also prints as a code your client can scan to pay.</li>
+            <li>Your invoices list them, and each payment link is a link your client can tap. The first one in your list that's a web address also prints as a code your client can scan to pay, and goes in invoices you email or text.</li>
             <li>In <span class="ui">Settings → Business Profile</span>, add your <span class="ui">Mailing Address</span>: it prints on your documents and under a check payment, so clients know where to mail it.</li>
             <li>There too, choose your <span class="ui">Payment Terms</span>: <span class="ui">Due on receipt</span>, or <span class="ui">Net 7</span> to <span class="ui">Net 60</span> days. New invoices are due that many days after they're made, and their PDFs say so. You can still change the due date on any invoice; invoices already made keep theirs.</li>
+            <li>Add your <span class="ui">Tax ID</span> there too if you want it printed on your invoices. Left empty, nothing is shown, and quotes never show it.</li>
         </ol>
     </div>
 
@@ -292,7 +328,7 @@
             <li>To keep the receipt, tap <span class="ui">Add Receipt</span> while adding or changing an expense: <span class="ui">Take Photo</span> or <span class="ui">Choose Photo</span>. Tap the photo to see it full screen; <span class="ui">Replace Receipt</span> and <span class="ui">Remove Receipt</span> are below it. Expenses with a receipt show a paperclip in the list.</li>
             <li>Tap <span class="ui">+</span> and <span class="ui">Log Mileage</span> for a business trip: the distance, what it was for (a supply run, say) and, if you like, the route or client.</li>
             <li>Switch between <span class="ui">Expenses</span> and <span class="ui">Mileage</span> at the top. Both are listed by month, newest first, with each month's total. Tap one to change it; swipe left to delete it.</li>
-            <li>The <span class="ui">Summary</span> at the top shows <span class="ui">Income</span> (money received in the period), <span class="ui">Spent</span>, <span class="ui">Net</span> (income less spent), what you spent in each category and the distance you logged. Tap the period to change it: <span class="ui">This Month</span>, <span class="ui">Last Month</span>, <span class="ui">This Year</span>, <span class="ui">Last Year</span> and <span class="ui">Last 12 Months</span>, plus <span class="ui">This Season</span> and <span class="ui">Last Season</span> once you set <span class="ui">Season Starts</span> in <span class="ui">Settings → Business Profile</span>.</li>
+            <li>The <span class="ui">Summary</span> at the top shows <span class="ui">Income</span> (money received in the period), <span class="ui">Spent</span>, <span class="ui">Net before tax</span> (income less the sales tax in it and what you spent; <span class="ui">Sales tax collected</span> shows that tax when there is any), what you spent in each category and the distance you logged. Tap the period to change it: <span class="ui">This Month</span>, <span class="ui">Last Month</span>, <span class="ui">This Year</span>, <span class="ui">Last Year</span> and <span class="ui">Last 12 Months</span>, plus <span class="ui">This Season</span> and <span class="ui">Last Season</span> once you set <span class="ui">Season Starts</span> in <span class="ui">Settings → Business Profile</span>.</li>
             <li>At tax time, open <span class="ui">Settings → Export Data</span> and send the <span class="ui">Expenses</span> and <span class="ui">Mileage</span> files to your accountant. The Expenses file says which have a receipt; the photos stay in PlowR.</li>
         </ol>
         <div class="note">PlowR doesn't track mileage by GPS: type the distance from your odometer or a map.</div>
@@ -302,7 +338,7 @@
 <section id="tips">
     <h2>Quick tips</h2>
     <div class="tips">
-        <div class="tip" id="search"><strong>🔍 Search everything from Home</strong><span>Tap the magnifying glass on <span class="ui">Home</span> to search your clients, documents, routes and jobs at once: a name, an invoice number, a route or a word from a job's notes. Tap a result to open it.</span></div>
+        <div class="tip" id="search"><strong>🔍 Search everything from any tab</strong><span>Tap the magnifying glass at the top of any tab to search your clients, documents, routes and jobs at once: a name, an invoice number, a route or a word from a job's notes. Tap a result to open it.</span></div>
         <div class="tip" id="siri"><strong>🗣️ Hands-free with Siri</strong><span>"Complete current stop in PlowR" or "Notify next client in PlowR". Completing with Siri records the visit, not services: add them in <span class="ui">Record Services</span>.</span></div>
         <div class="tip" id="control-center"><strong>🎛️ Control Center</strong><span>Add Complete Current Stop to Control Center to finish a stop in one tap. It records the visit, not services: add them in <span class="ui">Record Services</span>.</span></div>
         <div class="tip" id="widget"><strong>📱 Today's Route widget</strong><span>See your progress and next stop on your Home Screen.</span></div>
@@ -310,7 +346,7 @@
         <div class="tip" id="storm-card"><strong>❄️ Storm card <span class="pro">PRO</span></strong><span>When a storm's forecast reaches a contract's trigger, Home offers to text those clients.</span></div>
         <div class="tip" id="service-report"><strong>📄 Service Report <span class="pro">PRO</span></strong><span>Arrival and departure times, timed photos and weather for each visit, as a PDF for a client or insurer. A route stop's minutes are counted from the GPS arrival when PlowR caught it ("min, GPS arrival to completion"); otherwise from when the stop became the current stop, which includes the drive there ("min, including travel").</span></div>
         <div class="tip" id="calendar"><strong>📅 Your calendar</strong><span>Settings → Calendar → Add Visits to Calendar keeps a PlowR calendar in step.</span></div>
-        <div class="tip" id="export-data"><strong>💾 Export your data</strong><span>Settings → Business → Export Data makes spreadsheets of everything. Share All sends them together.</span></div>
+        <div class="tip" id="export-data"><strong>💾 Export your data</strong><span>Settings → Tools → Export Data makes spreadsheets of everything. Share All sends them together.</span></div>
     </div>
 </section>
 
@@ -324,6 +360,10 @@
         <summary>What happens if my Pro subscription ends?</summary>
         <p>Nothing is deleted. With 10 or fewer active clients you're back on the free tier. With more, PlowR is read only: you can still view, export and record payments, and subscribing again unlocks everything.</p>
     </details>
+    <details id="payment-problem">
+        <summary>PlowR says there's a payment problem</summary>
+        <p>The App Store couldn't charge your PlowR Pro renewal and is still trying. You keep Pro meanwhile. Tap Update Payment (or Settings → PlowR Pro → Manage Subscription) to fix your payment method; the note goes once the App Store has charged it.</p>
+    </details>
     <details id="client-limit">
         <summary>I hit the 10-client limit</summary>
         <p>Clients you mark inactive don't count. Or try PlowR Pro for unlimited clients and routes.</p>
@@ -332,15 +372,44 @@
         <summary>My data isn't on my other device</summary>
         <p>Check both devices are signed in to the same Apple ID with iCloud on for PlowR. Settings → Data &amp; Backup shows whether iCloud is working.</p>
     </details>
-    <details id="client-mode">
-        <summary>Can a client use PlowR too?</summary>
-        <p>Yes. Choosing "I'm looking for services" lets people find businesses near them and request work.</p>
+    <details id="backup">
+        <summary>Back up and restore</summary>
+        <p><span class="ui">Settings → Tools → Back Up to a File</span> makes one PlowR backup file you keep where you like; <span class="ui">Restore from a File</span> loads it back, on this phone or a new one.</p>
+    </details>
+    <details id="check-plowr">
+        <summary>Is everything set up? Check PlowR</summary>
+        <p><span class="ui">Settings → Help → Check PlowR</span> shows what PlowR needs, whether each is fine, and a button to fix what isn't. <span class="ui">Send Diagnostics</span> emails support what it shows, with no client details.</p>
+    </details>
+    <details id="find-in-settings">
+        <summary>Where is everything in Settings?</summary>
+        <p>Tap the gear at the top of any tab. <span class="ui">Your Business</span> has your profile, service catalog, payment methods and Request Link; <span class="ui">Tools</span> has Import from Spreadsheet, Export Data, Back Up to a File and Restore from a File, followed by <span class="ui">Calendar</span> and <span class="ui">Data &amp; Backup</span> (iCloud) in their own sections; then <span class="ui">Help</span>, <span class="ui">Account</span> and <span class="ui">Legal</span>. <span class="ui">Delete Account &amp; Data</span> is last, on its own.</p>
+    </details>
+    <details id="delete-data">
+        <summary>How do I delete my data?</summary>
+        <p><span class="ui">Settings → Delete Account &amp; Data</span>, at the bottom. Its screen says what each choice does: <span class="ui">Export My Data First</span> keeps spreadsheets; <span class="ui">Remove from This Device</span> takes PlowR's data off this device only and turns iCloud sync off here; <span class="ui">Delete Everything</span> removes it from this device, iCloud and your other devices. Remove and Delete Everything each ask once more before they run. Removing or deleting your data doesn't cancel PlowR Pro: do that in <span class="ui">Settings → PlowR Pro → Manage Subscription</span>.</p>
     </details>
     <p>More answers on the <a href="https://getplowr.app/support.html">Support</a> page, or write to <a href="mailto:support@getplowr.app">support@getplowr.app</a>.</p>
 </section>
 
 <section id="new">
     <h2>What's new</h2>
+    <div class="card release" id="release-2-0">
+        <h3>PlowR 2.0: your data kept safe, and getting paid made simpler</h3>
+        <ul>
+            <li><span class="ui">Back Up to a File</span> and <span class="ui">Restore from a File</span> in <span class="ui">Settings</span>: one file with your whole business, saved wherever you like.</li>
+            <li>A red card on <span class="ui">Home</span> when changes stop reaching iCloud, and <span class="ui">Check PlowR</span> in <span class="ui">Settings</span> to see that everything PlowR needs is working.</li>
+            <li><span class="ui">Email</span> and <span class="ui">Text</span> on an invoice or quote open Mail or Messages addressed to the client, with the PDF attached. Each send is kept on the document.</li>
+            <li>Money received above the balance can be a tip or client credit. Credit comes off that client's next invoice.</li>
+            <li>An invoice has its own date, and your <span class="ui">Tax ID</span> can print on it.</li>
+            <li><span class="ui">Complete Stop</span> completes at once, and the main button stays at the bottom of the route screen. The text to the next client comes after.</li>
+            <li>A client's page is a page to read, with <span class="ui">Edit Details</span> for the form.</li>
+            <li>Home shows work done and not billed yet, and opens <span class="ui">Bill Unbilled Work</span>.</li>
+            <li>Weather says how old it is, and the storm alert can arrive without opening PlowR.</li>
+            <li>Tap a visit anywhere to open it. <span class="ui">Search</span> and <span class="ui">Settings</span> are on every tab.</li>
+            <li>One word for each thing: client, quote and job.</li>
+            <li>Photos take far less room in iCloud, and long invoices lay out properly.</li>
+        </ul>
+    </div>
     <div class="card release" id="release-1-10">
         <h3>PlowR 1.10: quicker everyday jobs, and expenses</h3>
         <ul>
