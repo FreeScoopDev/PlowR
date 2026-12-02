@@ -7,12 +7,12 @@ import Foundation
 /// them were written over one temporary file.
 nonisolated enum DocumentFile {
 
-    /// "Invoice INV-0042 – Dana Smith.pdf", "Proposal – Dana Smith.pdf"; a
+    /// "Invoice INV-0042 – Dana Smith.pdf", "Quote – Dana Smith.pdf"; a
     /// document with no number yet leaves it out, and one with no client
     /// name is just its kind and number. Characters a file name can't
     /// safely hold are taken out of the client's name.
     static func name(isInvoice: Bool, number: String, clientName: String) -> String {
-        let kind = isInvoice ? "Invoice" : "Proposal"
+        let kind = isInvoice ? "Invoice" : "Quote"
         let number = safe(number)
         let client = String(safe(clientName).prefix(80)).trimmingCharacters(in: .whitespaces)
         var name = number.isEmpty ? kind : "\(kind) \(number)"

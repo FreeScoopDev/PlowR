@@ -94,8 +94,8 @@ struct ProPitch: View {
         ("checkmark.seal.fill", "Service Reports: arrival and departure times, timed photos and the weather for every visit"),
         ("cloud.bolt.rain.fill", "Storm and trigger tools for snow contracts"),
         ("square.and.arrow.down.on.square", "Import your client list from a spreadsheet"),
-        ("link", "A Request Link for new customers"),
-        ("doc.text.fill", "Invoices and proposals without the PlowR line")
+        ("link", "A Request Link for new clients"),
+        ("doc.text.fill", "Invoices and quotes without the PlowR line")
     ]
 
     var body: some View {

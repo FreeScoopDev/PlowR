@@ -28,7 +28,7 @@ struct WorkLogView: View {
                     periodRaw: $periodRaw,
                     customStart: $customStart, customEnd: $customEnd,
                     service: $service, billing: $billing)
-            .navigationTitle("Work Log")
+            .navigationTitle("Jobs")
             .navigationBarTitleDisplayMode(.inline)
             .onChange(of: scenePhase) { _, phase in if phase == .active { now = .now } }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
@@ -89,11 +89,11 @@ private struct WorkLogList: View {
             }
             if shown.isEmpty {
                 ContentUnavailableView {
-                    Label("No Work in This Period", systemImage: PlowRSymbol.workLog.name)
+                    Label("No Jobs in This Period", systemImage: PlowRSymbol.workLog.name)
                 } description: {
                     Text(records.isEmpty
                          ? "Completed stops and visits, and work logged by hand, appear here by day."
-                         : "No work matches these filters. Completed stops and visits appear here by day.")
+                         : "No jobs match these filters. Completed stops and visits appear here by day.")
                 }
                 .listRowBackground(Color.clear)   // the empty state sits on the page
             } else {
@@ -170,7 +170,7 @@ private struct WorkLogList: View {
                   ? "line.3.horizontal.decrease.circle.fill"
                   : "line.3.horizontal.decrease.circle")
         }
-        .accessibilityLabel("Filter Work Log")
+        .accessibilityLabel("Filter Jobs")
         .accessibilityValue(isFiltered ? "On" : "Off")
     }
 

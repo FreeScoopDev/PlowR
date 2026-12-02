@@ -378,7 +378,7 @@ private struct ClientPage: View {
     private func stageButtons(_ stage: Pipeline.Stage, canMarkCustomer: Bool, canMarkLead: Bool,
                               shrinking: Bool) -> some View {
         if canMarkCustomer {
-            stageButton("Mark as Customer", shrinking: shrinking) { Pipeline.markAsCustomer(client, in: modelContext) }
+            stageButton("Mark as Client", shrinking: shrinking) { Pipeline.markAsCustomer(client, in: modelContext) }
         }
         if canMarkLead {
             stageButton("Mark as Lead", shrinking: shrinking) { Pipeline.markAsLead(client, in: modelContext) }
@@ -434,7 +434,7 @@ private struct ClientPage: View {
                     actionTile(title: "Invoice", icon: "doc.badge.arrow.up", color: PlowRColor.brand) {
                         startDocument(invoice: true)
                     }
-                    actionTile(title: "Proposal", icon: "doc.text", color: PlowRColor.brand) {
+                    actionTile(title: "Quote", icon: "doc.text", color: PlowRColor.brand) {
                         startDocument(invoice: false)
                     }
                 }
@@ -620,7 +620,7 @@ private struct ClientPage: View {
                         Text(awaitingResponse ? "Awaiting Response" : "Client Responded")
                             .font(.subheadline)
                             .foregroundStyle(awaitingResponse ? PlowRColor.Status.owed.text : PlowRColor.Status.done.text)
-                        Text("Invoice or proposal sent \(sent, format: .relative(presentation: .named))")
+                        Text("Invoice or quote sent \(sent, format: .relative(presentation: .named))")
                             .font(.caption)
                             .foregroundStyle(PlowRColor.inkSecondary)
                     }
@@ -657,7 +657,7 @@ private struct ClientPage: View {
                 Button {
                     startDocument(invoice: false)
                 } label: {
-                    Label("New Proposal", systemImage: "doc.text")
+                    Label("New Quote", systemImage: "doc.text")
                         .font(.subheadline)
                         .frame(maxWidth: .infinity)
                 }
@@ -679,7 +679,7 @@ private struct ClientPage: View {
     // MARK: - Service History
 
     private var historySection: some View {
-        Section(title: "Service History") {
+        Section(title: "Jobs") {
             if client.totalVisits == 0 {
                 Text("No route visits recorded yet")
                     .foregroundStyle(PlowRColor.inkSecondary)
@@ -711,7 +711,7 @@ private struct ClientPage: View {
             NavigationLink {
                 ClientServiceHistoryView(client: client)
             } label: {
-                Label("All Work", systemImage: "list.bullet.clipboard")
+                Label("All Jobs", systemImage: "list.bullet.clipboard")
             }
             // Jobs, visits, invoices and photos together, newest first.
             NavigationLink {

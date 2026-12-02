@@ -15,7 +15,7 @@ enum FollowUpReminders {
         dates.map { client, date in
             let content = UNMutableNotificationContent()
             content.title = "Follow Up with \(client.name)"
-            content.body = "No reply to your proposal in \(Pipeline.followUpDays) days."
+            content.body = "No reply to your quote in \(Pipeline.followUpDays) days."
             content.sound = .default
             let when = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
             return UNNotificationRequest(identifier: prefix + client.id.uuidString, content: content,

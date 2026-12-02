@@ -202,7 +202,7 @@ struct DeleteDataView: View {
 /// can check every fact the old action sheet gave is still said.
 enum DeleteDataCopy {
     static let exportLines = [
-        "Saves your clients, proposals, invoices, payments, contracts, schedule, Service History, expenses and mileage as spreadsheets, a copy to keep.",
+        "Saves your clients, quotes, invoices, payments, contracts, schedule, jobs, expenses and mileage as spreadsheets, a copy to keep.",
         "They can't be loaded back into PlowR: for that, use Back Up to a File in Settings → Tools.",
         "Routes, photos and settings aren't in them: share photos from each client's Photos page."
     ]

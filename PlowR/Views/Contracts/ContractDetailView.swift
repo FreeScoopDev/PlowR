@@ -177,7 +177,7 @@ struct ContractDetailView: View {
                 Button("Mark Signed") { $gate.unless(ProGate.edit(access)) { confirmingSign = true } }
                 Button("Delete Draft", role: .destructive) { confirmingDelete = true }
             } footer: {
-                SectionNote("Mark it signed once the client has agreed. From then it counts: they're a customer, what was agreed is locked, and it can be cancelled but not deleted.")
+                SectionNote("Mark it signed once the client has agreed. From then it counts: they're a client, what was agreed is locked, and it can be cancelled but not deleted.")
             }
             .listRowBackground(PlowRColor.surface)
         case .upcoming, .active:
@@ -282,7 +282,7 @@ struct ContractDetailView: View {
             // (the footer says the tax each invoice adds).
             Text(Money.text(invoice?.total ?? installment.amount))
             if let invoice {
-                StatusChip(invoice.invoiceStatus.rawValue, status: invoice.invoiceStatus.chipStatus)
+                StatusChip(invoice.invoiceStatus.title, status: invoice.invoiceStatus.chipStatus)
             }
         }
     }

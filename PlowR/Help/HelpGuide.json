@@ -9,7 +9,7 @@
       "title": "Getting started",
       "nav": "Getting started",
       "style": "cards",
-      "intro": "PlowR has five tabs: Home, Clients, Routes, Documents and Schedule. **Search** (the magnifying glass) and **Settings** (the gear) are at the top of every tab, and Home's **Quick Actions** start the everyday jobs: **New Client**, **Schedule Visit**, **Log Work**, **New Invoice**, **New Route**, **Season Report**, **Work Log** and **Expenses**. Log Work and New Invoice ask which client first.",
+      "intro": "PlowR has five tabs: Home, Clients, Routes, Documents and Schedule. **Search** (the magnifying glass) and **Settings** (the gear) are at the top of every tab, and Home's **Quick Actions** start the everyday jobs: **New Client**, **Schedule Visit**, **Log Work**, **New Invoice**, **New Route**, **Season Report**, **Jobs** and **Expenses**. Log Work and New Invoice ask which client first.",
       "topics": [
         {
           "id": "set-up-business",
@@ -23,7 +23,7 @@
           ],
           "steps": [
             "Sign in with Apple.",
-            "Enter your **Business name**, your mailing address if you'd like (where clients mail a check), and add your logo. They go on your proposals and invoices.",
+            "Enter your **Business name**, your mailing address if you'd like (where clients mail a check), and add your logo. They go on your quotes and invoices.",
             "Under **What do you do?**, pick Snow Removal, Lawn Care, Cleanup, or any mix. PlowR adds the usual services and prices, which you can change later.",
             "Enter your **Default tax rate (%)**.",
             "Turn on **Alerts** and **Your location** if you'd like them.",
@@ -52,7 +52,7 @@
       "title": "Adding clients",
       "nav": "Adding clients",
       "style": "cards",
-      "intro": "Add clients one at a time, bring in a whole list, or let new customers come to you.",
+      "intro": "Add clients one at a time, bring in a whole list, or let new clients come to you.",
       "topics": [
         {
           "id": "add-client",
@@ -66,10 +66,10 @@
           ],
           "steps": [
             "Open the **Clients** tab, tap **+**, and choose **New Client**.",
-            "Choose **Existing Customer** (someone you already work for) or **New Lead** (someone you hope to win). Enter their **Full Name**; a phone number, email and **Route Notes** (a gate code, say: they show at the client's stops on every route) are optional. Or tap **Import Contact** to fill it in from your Contacts.",
+            "Choose **Existing Client** (someone you already work for) or **New Lead** (someone you hope to win). Enter their **Full Name**; a phone number, email and **Route Notes** (a gate code, say: they show at the client's stops on every route) are optional. Or tap **Import Contact** to fill it in from your Contacts.",
             "Type the **Street Address** and pick the match. PlowR pins it on the map.",
             "Tap **Save**.",
-            "The client's page shows who they are and how to reach them (tap the address for directions, the phone to call), then their upcoming visits, money and documents, **Service History**, contracts, photos and properties. The buttons at the top are **Contact**, **Schedule**, **Log Work** (a job done off a route, for their Service History), **Invoice** and **Proposal**; Invoice offers an invoice you haven't sent before starting a new one. To change anything about the client, tap **Edit**: **Edit Details** has the contact details, the address and pin (**Adjust Pin**), billing (**Preferred Payment** from your payment methods, **Tax Exempt**, **Default Discount**), route settings (**Expected Services**, **Route Notes**, **Skip arrival message prompt**), tags and notes. Changed Route Notes reach every route the client is on. **Mark Inactive** and **Delete Client** are at the bottom of the page."
+            "The client's page shows who they are and how to reach them (tap the address for directions, the phone to call), then their upcoming visits, money and documents, **Jobs**, contracts, photos and properties. The buttons at the top are **Contact**, **Schedule**, **Log Work** (a job done off a route), **Invoice** and **Quote**; Invoice offers an invoice you haven't sent before starting a new one. To change anything about the client, tap **Edit**: **Edit Details** has the contact details, the address and pin (**Adjust Pin**), billing (**Preferred Payment** from your payment methods, **Tax Exempt**, **Default Discount**), route settings (**Expected Services**, **Route Notes**, **Skip arrival message prompt**), tags and notes. Changed Route Notes reach every route the client is on. **Mark Inactive** and **Delete Client** are at the bottom of the page."
           ],
           "note": "Tip: set a client's **Expected Services** once and every route they're on starts with them."
         },
@@ -95,7 +95,7 @@
         },
         {
           "id": "request-link",
-          "title": "Let new customers find you",
+          "title": "Let new clients find you",
           "summary": "Share your Request Link; each request becomes a lead.",
           "screens": ["clients", "settings"],
           "pro": true,
@@ -110,7 +110,7 @@
           ],
           "tips": [
             { "id": "tip-pipeline", "title": "Keep track of leads", "message": "**Pipeline** shows who's quoted and who needs a follow-up." },
-            { "id": "tip-request-link", "title": "Let customers find you", "message": "Share your **Request Link** on a flyer or your truck; each request becomes a lead." }
+            { "id": "tip-request-link", "title": "Let clients find you", "message": "Share your **Request Link** on a flyer or your truck; each request becomes a lead." }
           ]
         }
       ]
@@ -260,11 +260,11 @@
       "topics": [
         {
           "id": "work-log",
-          "title": "See all your work in the Work Log",
+          "title": "See all your jobs",
           "summary": "Every job for every client, by day, with the time and what it came to.",
           "screens": ["home"],
           "steps": [
-            "On **Home**, tap **Work Log** under Quick Actions. Completed route stops and visits, and work logged by hand, are listed by day.",
+            "On **Home**, tap **Jobs** under Quick Actions. Completed route stops and visits, and work logged by hand, are listed by day.",
             "Tap the filter button to choose the period (**Today**, **Yesterday**, **This Week**, **Last Week**, **This Month** or **Custom Dates**), one service, or **Not Billed** or **Invoiced** work.",
             "The top shows the **Jobs**, the **Time** and the **Value**. Tap a job to open it and make a correction."
           ],
@@ -293,7 +293,7 @@
           "summary": "Send the PDF from Mail or Messages, with a short message written for you.",
           "screens": ["documents"],
           "steps": [
-            "Open an invoice or proposal and tap **Email** or **Text**.",
+            "Open an invoice or quote and tap **Email** or **Text**.",
             "Mail or Messages opens addressed to the client, with the PDF attached and a message with the amount due, the due date and your payment link. Change anything you like, then tap **Send**.",
             "Once it's sent, a draft invoice is marked sent and the client shows **Awaiting Response**. The invoice shows the latest send, such as **Emailed Nov 30**: tap it to see every time it went out, and to whom.",
             "Sharing it to the client with **Mark Sent** on is kept the same way. A copy that isn't going to the client isn't."
@@ -338,7 +338,7 @@
             "Your invoices list them, and each payment link is a link your client can tap. The first one in your list that's a web address also prints as a code your client can scan to pay, and goes in invoices you email or text.",
             "In **Settings → Business Profile**, add your **Mailing Address**: it prints on your documents and under a check payment, so clients know where to mail it.",
             "There too, choose your **Payment Terms**: **Due on receipt**, or **Net 7** to **Net 60** days. New invoices are due that many days after they're made, and their PDFs say so. You can still change the due date on any invoice; invoices already made keep theirs.",
-            "Add your **Tax ID** there too if you want it printed on your invoices. Left empty, nothing is shown, and proposals never show it."
+            "Add your **Tax ID** there too if you want it printed on your invoices. Left empty, nothing is shown, and quotes never show it."
           ],
           "tips": [
             { "id": "tip-payment-methods", "title": "Get paid faster", "message": "Add a payment link in **Settings → Payment Methods**; invoices print a code to scan and pay." }

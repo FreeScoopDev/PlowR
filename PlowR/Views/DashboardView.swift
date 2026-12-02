@@ -936,7 +936,7 @@ struct DashboardView: View {
                 }
                 .buttonStyle(.plain)
                 NavigationLink { WorkLogView() } label: {
-                    quickActionLabel("Work Log", icon: PlowRSymbol.workLog.name)
+                    quickActionLabel("Jobs", icon: PlowRSymbol.workLog.name)
                 }
                 .buttonStyle(.plain)
                 // Fuel and materials are logged where they're bought: from Home.

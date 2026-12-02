@@ -25,7 +25,7 @@ struct ProposalPreviewView: View {
 
     @State private var shareURL: URL?
 
-    private var docTitle: String { isInvoice ? "Invoice Preview" : "Proposal Preview" }
+    private var docTitle: String { isInvoice ? "Invoice Preview" : "Quote Preview" }
 
     var body: some View {
         NavigationStack {
@@ -48,7 +48,7 @@ struct ProposalPreviewView: View {
                                 } label: {
                                     Image(systemName: "square.and.arrow.up")
                                 }
-                                .accessibilityLabel(isInvoice ? "Share Invoice" : "Share Proposal")
+                                .accessibilityLabel(isInvoice ? "Share Invoice" : "Share Quote")
                             }
                             Button {
                                 onSave()

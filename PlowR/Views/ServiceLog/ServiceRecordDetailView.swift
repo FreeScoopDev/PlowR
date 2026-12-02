@@ -106,7 +106,7 @@ struct ServiceRecordDetailView: View {
                     if let invoice {
                         SectionNote("On invoice \(invoice.invoiceNumber).")
                     } else if record.source == .beforeLog {
-                        SectionNote("Completed before PlowR kept a Service History, or on an older version of PlowR, so whether it was billed wasn't tracked. It's never counted as owed.")
+                        SectionNote("Completed before PlowR kept jobs, or on an older version of PlowR, so whether it was billed wasn't tracked. It's never counted as owed.")
                     } else if !isBillable {
                         SectionNote("No charge: this work won't be billed.")
                     }
@@ -178,7 +178,7 @@ struct ServiceRecordDetailView: View {
             }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("It's removed from the Service History. Its photos stay in the client's gallery.")
+            Text("It's removed from Jobs. Its photos stay in the client's gallery.")
         }
         .onAppear(perform: load)
         // A photo deleted (held back for its Undo) leaves; undone, it's back.

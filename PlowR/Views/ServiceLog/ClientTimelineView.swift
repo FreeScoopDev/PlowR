@@ -103,7 +103,7 @@ struct ClientTimelineView: View {
         case .missedVisit: "Scheduled, not marked done"
         case .skippedVisit: "Skipped"
         case .cancelledVisit: "Cancelled"
-        case .quote: "Proposal made"
+        case .quote: "Quote made"
         case .invoiceMade: "Invoice made"
         case .invoiceSent: "Invoice sent"
         case .invoicePaid: "Invoice paid"

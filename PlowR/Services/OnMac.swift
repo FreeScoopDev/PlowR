@@ -15,6 +15,6 @@ nonisolated enum OnMac {
         "Routes are for planning and records here: PlowR doesn't follow your location on a Mac, so there are no GPS arrival and departure times, offers to text the next client when you leave a stop, or arrival estimates. Run routes on your iPhone.",
         "No camera: add photos from your library, and scan business cards on your iPhone.",
         "No Lock Screen Live Activity or Control Center control.",
-        "Everything else (clients, the schedule, proposals, invoices, payments, contracts and reports) works the same, and syncs with your iPhone and iPad through iCloud."
+        "Everything else (clients, the schedule, quotes, invoices, payments, contracts and reports) works the same, and syncs with your iPhone and iPad through iCloud."
     ]
 }

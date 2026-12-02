@@ -258,7 +258,7 @@ struct PDFGenerator {
 
         // Right — document title; compact mode shrinks it for narrow logo-heavy headers
         let titleSize: CGFloat = compactHeader ? 15 : 20
-        let docTitle = isInvoice ? "INVOICE" : "PROPOSAL"
+        let docTitle = isInvoice ? "INVOICE" : "QUOTE"
         drawText(docTitle, x: margin + leftW + 14, y: y - 2, width: rightW,
                  font: displayFont(titleSize), color: accent, kern: 2.5, alignment: .right, singleLine: true)
 

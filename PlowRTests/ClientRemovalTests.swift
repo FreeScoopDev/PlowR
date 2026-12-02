@@ -254,13 +254,13 @@ struct ClientRemovalTests {
         #expect(ClientRemoval.deleteMessage(for: full, isActive: true, locale: us)
             == "They'll be taken off 2 routes: Monday and Tuesday. "
             + "Their 2 upcoming visits and 4 photos will be deleted with them. "
-            + "Keep their 3 invoices or proposals and 1 past visit for your records, or delete everything? "
+            + "Keep their 3 invoices or quotes and 1 past visit for your records, or delete everything? "
             + "To keep them and their history, mark them Inactive instead: that takes them off their routes too.")
         let one = ClientRemoval.Footprint(routeNames: ["Monday"], visitsAhead: 1, documents: 1)
         #expect(ClientRemoval.deleteMessage(for: one, isActive: false, locale: us)
             == "They'll be taken off the route Monday. "
             + "Their 1 upcoming visit will be deleted with them. "
-            + "Keep their 1 invoice or proposal for your records, or delete everything?")
+            + "Keep their 1 invoice or quote for your records, or delete everything?")
         #expect(ClientRemoval.deleteMessage(for: .init(photos: 1), isActive: false, locale: us)
             == "Their 1 photo will be deleted with them. This can't be undone.")
         #expect(ClientRemoval.deleteMessage(for: .init(), isActive: false, locale: us) == "This can't be undone.")

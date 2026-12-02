@@ -167,7 +167,7 @@ struct DocumentListTests {
         typealias Filter = ProposalListView.FilterStatus
         #expect(Filter.invoices.emptyState.title == "No Invoices Yet")
         #expect(Filter.invoices.emptyState.startsInvoice == true)
-        #expect(Filter.proposals.emptyState.title == "No Proposals Yet")
+        #expect(Filter.proposals.emptyState.title == "No Quotes Yet")
         #expect(Filter.proposals.emptyState.startsInvoice == false)
         #expect(Filter.draft.emptyState.startsInvoice == true)
         #expect(Filter.overdue.emptyState.startsInvoice == nil)

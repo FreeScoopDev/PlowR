@@ -15,7 +15,7 @@ struct RoleSelectionView: View {
                 roleCard(
                     icon: "truck.box.fill",
                     title: "I run a service business",
-                    description: "Manage clients, plan routes, build proposals, and track jobs."
+                    description: "Manage clients, plan routes, build quotes, and track jobs."
                 ) {
                     userRole = UserRole.business
                 }

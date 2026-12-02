@@ -169,8 +169,8 @@ struct BillWorkView: View {
                         .font(.caption)
                         .foregroundStyle(PlowRColor.inkSecondary)
                     if case let unpriced = work.jobsNeedingAPrice, unpriced > 0 {
-                        Text(unpriced == 1 ? "1 job has a service at $0: set its price on the job's page (All Work)"
-                                           : "\(unpriced) jobs have a service at $0: set their price on each job's page (All Work)")
+                        Text(unpriced == 1 ? "1 job has a service at $0: set its price on the job's page (All Jobs)"
+                                           : "\(unpriced) jobs have a service at $0: set their price on each job's page (All Jobs)")
                             .font(.caption)
                             .foregroundStyle(PlowRColor.Status.owed.text)
                     }

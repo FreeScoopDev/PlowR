@@ -20,7 +20,7 @@ enum DocumentMessage {
         let isInvoice = document.isInvoice
         let number = document.invoiceNumber
         let from = company.isEmpty ? "" : " from \(company)"
-        let subject = isInvoice ? "Invoice \(number)\(from)" : "Proposal\(from)"
+        let subject = isInvoice ? "Invoice \(number)\(from)" : "Quote\(from)"
 
         func day(_ date: Date) -> String {
             var style = Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale, calendar: calendar)
@@ -44,7 +44,7 @@ enum DocumentMessage {
                                : "here's invoice \(number) for \(amount)"
             if let due = document.invoiceDueDate { opening += ", due \(day(due))" }
         } else {
-            opening += "here's your proposal for \(amount)"
+            opening += "here's your quote for \(amount)"
             if let until = document.validUntil { opening += ", valid until \(day(until))" }
         }
         var lines = [opening + "."]

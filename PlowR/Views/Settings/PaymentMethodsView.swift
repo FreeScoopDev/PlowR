@@ -216,7 +216,7 @@ private struct AddPaymentMethodSheet: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") {
+                    Button("Save") {
                         let method = PaymentMethod(
                             operatorID: "",
                             label: label.isEmpty ? preset.rawValue : label,

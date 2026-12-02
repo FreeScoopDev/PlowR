@@ -33,7 +33,7 @@ struct AddClientView: View {
             Form {
                 Section(title: "Client Type") {
                     Picker("Client Type", selection: $draft.kind) {
-                        ForEach(NewClientDraft.Kind.allCases) { Text($0.rawValue).tag($0) }
+                        ForEach(NewClientDraft.Kind.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
                 }

@@ -43,7 +43,7 @@ nonisolated extension Backup {
     }
 
     private static var documents: BackupTable<Proposal> {
-        BackupTable(title: "proposals and invoices", id: \.id, operatorID: \.operatorID, properties: [
+        BackupTable(title: "quotes and invoices", id: \.id, operatorID: \.operatorID, properties: [
             .init("id", \.id), .init("operatorID", \.operatorID), .init("clientID", \.clientID),
             .init("clientName", \.clientName), .init("clientAddress", \.clientAddress),
             .init("clientPhone", \.clientPhone), .init("notes", \.notes), .init("discountAmount", \.discountAmount),
@@ -115,7 +115,7 @@ nonisolated extension Backup {
     }
 
     private static var serviceRecords: BackupTable<ServiceRecord> {
-        BackupTable(title: "Service Log records", id: \.id, operatorID: \.operatorID, properties: [
+        BackupTable(title: "jobs", id: \.id, operatorID: \.operatorID, properties: [
             .init("id", \.id), .init("operatorID", \.operatorID), .init("sourceKey", \.sourceKey),
             .init("sourceRaw", \.sourceRaw), .init("clientID", \.clientID), .init("propertyID", \.propertyID),
             .init("clientName", \.clientName), .init("propertyAddress", \.propertyAddress),

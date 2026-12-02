@@ -72,7 +72,7 @@ struct ProposalDetailView: View {
     private var status: InvoiceStatus { proposal.invoiceStatus }
 
     private var navTitle: String {
-        proposal.isInvoice ? proposal.invoiceNumber : "Proposal"
+        proposal.isInvoice ? proposal.invoiceNumber : "Quote"
     }
 
     private var reminderMessage: String { proposal.reminderMessage() }
@@ -122,11 +122,11 @@ struct ProposalDetailView: View {
                     Button { startSend(.share) } label: {
                         Image(systemName: "square.and.arrow.up")
                     }
-                    .accessibilityLabel(proposal.isInvoice ? "Share Invoice" : "Share Proposal")
+                    .accessibilityLabel(proposal.isInvoice ? "Share Invoice" : "Share Quote")
                 } else {
                     Image(systemName: "square.and.arrow.up")
                         .foregroundStyle(.tertiary)
-                        .accessibilityLabel(proposal.isInvoice ? "Share Invoice" : "Share Proposal")
+                        .accessibilityLabel(proposal.isInvoice ? "Share Invoice" : "Share Quote")
                         .accessibilityValue("Unavailable")
                 }
             }
@@ -471,12 +471,12 @@ struct ProposalDetailView: View {
                 Label("Email", systemImage: PlowRSymbol.email.name)
             }
             .buttonStyle(.plowRSecondary)
-            .accessibilityLabel(proposal.isInvoice ? "Email Invoice" : "Email Proposal")
+            .accessibilityLabel(proposal.isInvoice ? "Email Invoice" : "Email Quote")
             Button { startSend(.text) } label: {
                 Label("Text", systemImage: PlowRSymbol.text.name)
             }
             .buttonStyle(.plowRSecondary)
-            .accessibilityLabel(proposal.isInvoice ? "Text Invoice" : "Text Proposal")
+            .accessibilityLabel(proposal.isInvoice ? "Text Invoice" : "Text Quote")
             if others.count > 1 {
                 Menu {
                     ForEach(others) { action in

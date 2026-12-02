@@ -664,7 +664,7 @@ struct AccountEraserTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let pdf = DocumentFile.url(name: "Invoice INV-0042 – Dana Smith.pdf", documentID: UUID(), in: folder)
         try Data("%PDF".utf8).write(to: pdf)
-        let other = DocumentFile.url(name: "Proposal – Dana Smith.pdf", documentID: UUID(), in: folder)
+        let other = DocumentFile.url(name: "Quote – Dana Smith.pdf", documentID: UUID(), in: folder)
         try Data("%PDF".utf8).write(to: other)
         let inbox = folder.appending(path: "Inbox")
         try FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)

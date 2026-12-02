@@ -360,10 +360,10 @@ struct PropertyTests {
     @Test func removingSaysWhatGoesWithIt() {
         #expect(PropertyEditing.removalMessage(stops: 1, visits: 3).hasPrefix("This also removes 1 route stop and 3 visits"))
         #expect(PropertyEditing.removalMessage(stops: 0, visits: 0)
-                == "Work already done there stays in the client's Service History.")
+                == "Jobs already done there stay on the client's page.")
         #expect(PropertyEditing.removalMessage(stops: 2, visits: 1)
                 == "This also removes 2 route stops and 1 visit not done yet. "
-                + "Work already done there stays in the client's Service History.")
+                + "Jobs already done there stay on the client's page.")
     }
 
     // A new visit booked from the Schedule: blank until a client is picked,

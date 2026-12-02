@@ -1,0 +1,6 @@
+### Changed
+- One word for each thing, everywhere in the app: **client** (never customer), **quote** (not proposal) and **job** for work done. PlowR said customer and client, proposal and quote, and Service History, Service Log, Work Log, All Work and Work for the same finished work, so the same thing read as three different ones from screen to screen. Now the Pipeline's stages are Lead, Quoted, Client and Lost (with Mark as Client), New Client offers Existing Client or New Lead, Documents makes a New Quote, a quote's PDF is titled QUOTE and its file and the email or text sent with it say quote, Home's Work Log and a client's Service History and All Work are Jobs, Search lists Jobs, and Export Data's files are Quotes and Jobs. Help says the same. Visit is unchanged. Only words changed: nothing stored was renamed, and the Clients spreadsheet still imports back column for column.
+- A sheet that adds something confirms with **Save**, as the others already did: Add Payment Method and a custom route stop said Add.
+
+### Internal
+- The service-language guard also fails a retired word (customer, proposal, Service History, Work Log, All Work) in a string on a shared screen. It reads only string text: comments, type names and code inside an interpolation don't trip it.
