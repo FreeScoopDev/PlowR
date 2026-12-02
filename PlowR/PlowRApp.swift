@@ -75,6 +75,8 @@ struct PlowRApp: App {
             ClientRemoval.takeInactiveClientsOffRoutes(in: container.mainContext)
             // The Service Log: the same work recorded on two devices, merged.
             ServiceLog.mergeDuplicates(in: container.mainContext)
+            // A restored record iCloud brought too (only after a restore).
+            BackupDuplicates.sweep(in: container.mainContext)
             // One profile per business (two devices may each have made one).
             BusinessProfiles.mergeDuplicates(in: container.mainContext)
             // Invoices and spreadsheets shared last time, off the device.

@@ -289,12 +289,15 @@ struct AccountEraser {
     /// Documents and spreadsheets written to share: the PDFs and CSVs
     /// (CSVExport's) at the top level of `folder`, and the folder that
     /// `DocumentFile` writes each document's PDF under, which goes whole,
-    /// with every document's folder in it. Nothing else in `folder`, and no
+    /// with every document's folder in it; and a backup's own copies: a
+    /// `.plowrbackup` and the backup work folder (Backup.workFolderName),
+    /// where a backup is written and read. Nothing else in `folder`, and no
     /// other subfolder, is PlowR's to remove. No folder means none.
     nonisolated static func sharedFiles(in folder: URL, fileManager: FileManager = .default) throws -> [URL] {
         try files(in: folder, fileManager: fileManager) {
-            ["pdf", "csv"].contains($0.pathExtension.lowercased())
+            ["pdf", "csv", Backup.fileExtension].contains($0.pathExtension.lowercased())
                 || $0.lastPathComponent == DocumentFile.sharedFolderName
+                || $0.lastPathComponent == Backup.workFolderName
         }
     }
 
