@@ -488,13 +488,13 @@
         {
           "id": "find-in-settings",
           "title": "Where is everything in Settings?",
-          "summary": "Tap the gear at the top of any tab. **Your Business** has your profile, service catalog, payment methods and Request Link; **Tools** has Import from Spreadsheet, Export Data, Calendar and Data & Backup (iCloud); then **Help**, **Account** and **Legal**. **Delete Account & Data** is last, on its own.",
+          "summary": "Tap the gear at the top of any tab. **Your Business** has your profile, service catalog, payment methods and Request Link; **Tools** has Import from Spreadsheet and Export Data, followed by **Calendar** and **Data & Backup** (iCloud) in their own sections; then **Help**, **Account** and **Legal**. **Delete Account & Data** is last, on its own.",
           "screens": ["settings"]
         },
         {
           "id": "delete-data",
           "title": "How do I delete my data?",
-          "summary": "**Settings → Delete Account & Data**, at the bottom. Its screen says what each choice does: **Export My Data First** keeps spreadsheets; **Remove from This Device** takes PlowR's data off this device only and turns iCloud sync off here; **Delete Everything** removes it from this device, iCloud and your other devices. Each asks once more before it runs. Neither cancels PlowR Pro: do that in **Settings → PlowR Pro → Manage Subscription**.",
+          "summary": "**Settings → Delete Account & Data**, at the bottom. Its screen says what each choice does: **Export My Data First** keeps spreadsheets; **Remove from This Device** takes PlowR's data off this device only and turns iCloud sync off here; **Delete Everything** removes it from this device, iCloud and your other devices. Remove and Delete Everything each ask once more before they run. Removing or deleting your data doesn't cancel PlowR Pro: do that in **Settings → PlowR Pro → Manage Subscription**.",
           "screens": ["settings"]
         }
       ]

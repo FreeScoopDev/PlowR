@@ -148,6 +148,132 @@ struct VisitRowsAndNavTests {
         #expect(ServiceLog.routeJob(for: visit, in: h.context) == nil)
     }
 
+    /// A job at the client's rental isn't the main house's visit.
+    @Test func aJobAtAnotherPropertyIsntTaken() throws {
+        let h = try Harness(stopCount: 1)
+        let stop = try #require(h.route.sortedStops.first)
+        stop.propertyID = UUID().uuidString                                     // the rental
+        let (visit, job) = try routeRanBeforeTheVisitArrived(h)
+        #expect(job.propertyID == stop.propertyID)
+        #expect(ServiceLog.routeJob(for: visit, in: h.context) == nil)
+    }
+
+    /// Work logged by hand that day isn't a route's job.
+    @Test func aHandLoggedJobIsntTaken() throws {
+        let h = try Harness(stopCount: 1)
+        let (visit, job) = try routeRanBeforeTheVisitArrived(h)
+        job.runID = ""
+        job.stopID = ""
+        #expect(ServiceLog.routeJob(for: visit, in: h.context) == nil)
+    }
+
+    /// A visit with a record of its own (Record Services before Done):
+    /// completing fills that one, and the route's job is left alone.
+    @Test func aVisitWithItsOwnRecordTakesNoJob() throws {
+        let h = try Harness(stopCount: 1)
+        let center = center(h)
+        let (visit, job) = try routeRanBeforeTheVisitArrived(h)
+        let own = ServiceRecord(operatorID: "op", sourceKey: ServiceLog.visitKey(visit.id), source: .visit)
+        own.clientID = h.client.id.uuidString
+        h.context.insert(own)
+        try h.context.save()
+        #expect(ServiceLog.routeJob(for: visit, in: h.context) == nil)
+        center.complete(visit, among: [visit], now: h.clock, linkingRouteJob: true)
+        #expect(job.visitID.isEmpty && job.sourceKey != ServiceLog.visitKey(visit.id))
+        #expect(own.visitID == visit.id.uuidString)
+    }
+
+    /// The visit was invoiced ahead: the job it takes goes on that invoice,
+    /// once, adding nothing to it; Undo takes it off again.
+    @Test func doneBillsTheLinkedJobOnTheVisitsInvoiceOnce() throws {
+        let h = try Harness(stopCount: 1)
+        let center = center(h)
+        let (visit, job) = try routeRanBeforeTheVisitArrived(h)
+        let invoice = Proposal(operatorID: "op", client: h.client)
+        invoice.invoiceNumber = "INV-0001"
+        h.context.insert(invoice)
+        let line = ProposalLineItem(serviceName: "Service", zoneLabel: "", quantity: 1, unitType: "flat", unitPrice: 50)
+        line.proposal = invoice
+        h.context.insert(line)
+        visit.proposalID = invoice.id.uuidString
+        try h.context.save()
+        let jobBefore = ServiceRecord.Fields(of: job)
+
+        center.complete(visit, among: [visit], now: h.clock, linkingRouteJob: true)
+        let records = try records(h)
+        #expect(records.map(\.id) == [job.id])
+        #expect(records.filter { $0.invoiceID == invoice.id.uuidString }.count == 1)
+        #expect(invoice.lineItems?.count == 1)
+
+        #expect(center.undo() == .undone)
+        #expect(ServiceRecord.Fields(of: job) == jobBefore && job.invoiceID.isEmpty)
+        #expect(try h.context.fetch(FetchDescriptor<Proposal>()).map(\.id) == [invoice.id])
+        #expect(invoice.lineItems?.count == 1)
+    }
+
+    // MARK: - A night run past midnight
+
+    /// A run started at 23:20: stop 0 at 23:30, stop 1 at 00:30 the next
+    /// day. Neither visit had reached the device, so both jobs are the
+    /// stops' own. The route matches work by the day the run started.
+    private func nightRun(_ h: Harness) throws -> (night: Date, jobs: [ServiceRecord]) {
+        let night = Calendar.current.startOfDay(for: h.clock.addingTimeInterval(-4 * 86_400))
+        let runStart = night.addingTimeInterval(23 * 3_600 + 20 * 60)
+        let run = UUID()
+        let jobs = zip(h.route.sortedStops, [runStart.addingTimeInterval(600), runStart.addingTimeInterval(4_200)])
+            .map { stop, at in
+                ServiceLog.recordStop(stop, of: h.clients[stop.order], run: run, operatorID: "op", startedAt: at,
+                                      runStartedAt: runStart, finishedAt: at.addingTimeInterval(600),
+                                      minutes: 10, in: h.context)
+            }
+        #expect(!Calendar.current.isDate(jobs[1].startedAt ?? .distantPast, inSameDayAs: night))
+        try h.context.save()
+        return (night, jobs)
+    }
+
+    private func visit(_ h: Harness, client: Int, on date: Date) throws -> ScheduledVisit {
+        let visit = ScheduledVisit(operatorID: "op", clientID: h.clients[client].id.uuidString,
+                                   clientName: h.clients[client].name, clientAddress: h.clients[client].address,
+                                   scheduledDate: date)
+        h.context.insert(visit)
+        try h.context.save()
+        return visit
+    }
+
+    @Test func doneOnTheNightsVisitTakesTheJobPastMidnight() throws {
+        let h = try Harness(stopCount: 2)
+        let center = center(h)
+        let (night, jobs) = try nightRun(h)
+        let visit = try visit(h, client: 1, on: night.addingTimeInterval(20 * 3_600))
+        let before = ServiceRecord.Fields(of: jobs[1])
+        #expect(ServiceLog.routeJob(for: visit, in: h.context)?.id == jobs[1].id)
+
+        center.complete(visit, among: [visit], now: h.clock, linkingRouteJob: true)
+        #expect(try records(h).count == 2)                                      // one job a stop, no third
+        #expect(jobs[1].visitID == visit.id.uuidString)
+
+        #expect(center.undo() == .undone)
+        #expect(ServiceRecord.Fields(of: jobs[1]) == before)
+        #expect(visit.status == .scheduled)
+    }
+
+    @Test func theNextDaysVisitDoesntTakeTheNightsJob() throws {
+        let h = try Harness(stopCount: 2)
+        let (night, _) = try nightRun(h)
+        let nextDay = try visit(h, client: 1, on: night.addingTimeInterval(34 * 3_600))
+        #expect(ServiceLog.routeJob(for: nextDay, in: h.context) == nil)
+    }
+
+    /// The client has a visit on both days: which one was the job past
+    /// midnight? Neither takes it.
+    @Test func aNightJobWithAVisitOnEachDayIsntTaken() throws {
+        let h = try Harness(stopCount: 2)
+        let (night, _) = try nightRun(h)
+        let first = try visit(h, client: 1, on: night.addingTimeInterval(20 * 3_600))
+        _ = try visit(h, client: 1, on: night.addingTimeInterval(34 * 3_600))
+        #expect(ServiceLog.routeJob(for: first, in: h.context) == nil)
+    }
+
     @Test func didntHappenSkipsAndUndoPutsItBack() throws {
         let h = try Harness(stopCount: 0)
         let center = center(h)
@@ -189,7 +315,8 @@ struct VisitRowsAndNavTests {
         }
     }
 
-    @Test func aLegThatNeverAnswersCountsAsUnavailable() async {
+    @Test(.timeLimit(.minutes(1)))
+    func aLegThatNeverAnswersCountsAsUnavailable() async {
         let never = NeverAnswers()
         defer { never.release() }
         let timed = RouteOptimizer.answering(within: .milliseconds(50)) { _, _ in await never.ask() }
@@ -199,13 +326,27 @@ struct VisitRowsAndNavTests {
         #expect(Date().timeIntervalSince(started) < 2)
     }
 
+    /// Cancel while a leg is held: it answers at once, not at the timeout.
+    @Test(.timeLimit(.minutes(1)))
+    func cancellingWhileALegIsHeldAnswersAtOnce() async {
+        let never = NeverAnswers()
+        defer { never.release() }
+        let timed = RouteOptimizer.answering(within: .seconds(30)) { _, _ in await never.ask() }
+        let started = Date()
+        let leg = Task { await timed(WP(latitude: 1, longitude: 0), WP(latitude: 1, longitude: 1)) }
+        leg.cancel()
+        #expect(await leg.value == .unavailable)
+        #expect(Date().timeIntervalSince(started) < 2)
+    }
+
     @Test func aLegThatAnswersInTimeKeepsItsAnswer() async {
         let timed = RouteOptimizer.answering(within: .seconds(5)) { _, _ in .seconds(42) }
         #expect(await timed(WP(latitude: 1, longitude: 0), WP(latitude: 1, longitude: 1)) == .seconds(42))
     }
 
     /// The whole run finishes with every leg estimated, rather than waiting.
-    @Test func aRunWhoseLegsNeverAnswerFallsBackToStraightLines() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func aRunWhoseLegsNeverAnswerFallsBackToStraightLines() async throws {
         let never = NeverAnswers()
         defer { never.release() }
         let timed = RouteOptimizer.answering(within: .milliseconds(50)) { _, _ in await never.ask() }
