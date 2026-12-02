@@ -170,6 +170,7 @@ def render(source_bytes):
         f'    <meta name="{SCRIPT_HASH}" content="{hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}">',
         f'    <meta name="{PAGE_HASH}" content="">',
         "    <title>PlowR Help — Tips &amp; Tricks</title>",
+        '    <meta name="apple-itunes-app" content="app-id=6796051098">',
         "    <style>",
         CSS,
         "    </style>",
