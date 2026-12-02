@@ -479,14 +479,17 @@ struct ActiveRouteView: View {
         .onChange(of: locationManager.currentLocation) { _, loc in
             guard let loc else { return }
             refreshETAIfDue(from: loc)
-            // GPS weather wins over the stops' (location switched back on).
-            if weatherPlace == nil || weatherFromStops,
+            // GPS weather wins over the stops' (location switched back on),
+            // and follows the phone once it's far from the place it's for.
+            if RouteWeatherSpot.gpsReplaces(weatherPlace, fromStops: weatherFromStops, fix: loc.coordinate),
                WeatherRules.mayAskAgain(lastAsked: gpsWeatherAskedAt, now: Date()) {
                 let place = WeatherPlace(loc.coordinate)
                 gpsWeatherAskedAt = Date()
                 Task {
                     let report = await WeatherStore.shared.weather(for: place)
-                    if weatherPlace == nil || (weatherFromStops && report != nil) {
+                    // A place already shown is replaced only by one with weather.
+                    if weatherPlace == nil || (report != nil
+                        && RouteWeatherSpot.gpsReplaces(weatherPlace, fromStops: weatherFromStops, fix: loc.coordinate)) {
                         weatherPlace = place
                         weatherFromStops = false
                     }
