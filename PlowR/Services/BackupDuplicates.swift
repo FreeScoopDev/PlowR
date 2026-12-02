@@ -114,7 +114,8 @@ nonisolated struct BackupRestoredList: Codable, Equatable, Sendable {
 /// that hold this install's token, and iCloud's key-value storage for the
 /// markers. Tests pass a file, preferences and an in-memory store of their
 /// own; nothing under tests reaches iCloud (BackupMarkers.appStore).
-nonisolated struct BackupLedger: Sendable {
+/// Unchecked: `UserDefaults` is documented thread-safe, and the rest is.
+nonisolated struct BackupLedger: @unchecked Sendable {
     var file: URL
     var defaults: UserDefaults
     var markers: any BackupMarkerStore
