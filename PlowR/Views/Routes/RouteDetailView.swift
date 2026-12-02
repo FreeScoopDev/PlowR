@@ -25,9 +25,8 @@ struct RouteDetailView: View {
         SkipTodayTip()
         OptimizeOrderTip()
     }
-    @State private var showingOptimizeConfirm = false
     @State private var isOptimizing = false
-    /// The driving-distance run, cancelled when the page goes away.
+    /// The driving-distance run, cancelled by Cancel or when the page goes away.
     @State private var optimizeTask: Task<Void, Never>?
     /// What the last driving-distance run has to say, if anything.
     @State private var optimizeNote: String?
@@ -104,7 +103,7 @@ struct RouteDetailView: View {
             }
 
             if route.sortedStops.isEmpty {
-                // The way forward on the page: the stop editor ⋯ → Edit Route opens.
+                // The way forward on the page: the stop editor Edit Route opens.
                 ContentUnavailableView {
                     Label("No Stops", systemImage: "mappin.slash")
                 } description: {
@@ -121,6 +120,7 @@ struct RouteDetailView: View {
                     }
                     .listRowBackground(PlowRColor.surface)
                 }
+                routeActionsSection
                 Section(title: "Stops") {
                     ForEach(Array(route.sortedStops.enumerated()), id: \.element.id) { index, stop in
                         let isSkipped = !todaysRun.isIncluded(stop.id)
@@ -186,14 +186,8 @@ struct RouteDetailView: View {
         .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .large)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
+                // Edit Route and Optimize Order are buttons above the stops.
                 Menu {
-                    Button { showingEditRoute = true } label: {
-                        Label("Edit Route", systemImage: "pencil")
-                    }
-                    Button { $gate.unless(ProGate.edit(access)) { showingOptimizeConfirm = true } } label: {
-                        Label("Optimize Order", systemImage: "arrow.triangle.swap")
-                    }
-                    .disabled(!canOptimize || isOptimizing)
                     Button { showingMessageAll = true } label: {
                         Label("Message All Clients", systemImage: "bubble.left.and.bubble.right")
                     }
@@ -207,19 +201,6 @@ struct RouteDetailView: View {
                 .accessibilityLabel("Route Options")
             }
         }
-        .confirmationDialog("Optimize Stop Order?", isPresented: $showingOptimizeConfirm, titleVisibility: .visible) {
-            Button("Optimize (Driving Distances)") {
-                PlowRTips.done(OptimizeOrderTip(), OptimizeOrderTip.routeOptimized)
-                optimizeTask = Task { await optimizeWithDrivingDistances() }
-            }
-            Button("Quick Optimize (Straight-Line)") {
-                PlowRTips.done(OptimizeOrderTip(), OptimizeOrderTip.routeOptimized)
-                optimizeRoute()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Reorders stops for the shortest route. 'Driving Distances' uses live map data for accuracy but takes a moment.")
-        }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
                 if isOptimizing {
@@ -228,8 +209,12 @@ struct RouteDetailView: View {
                         Text("Calculating driving distances…")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        // Stops the run; the order stays as it was.
+                        Button("Cancel") { optimizeTask?.cancel() }
+                            .buttonStyle(.plowRRowAction())
+                            .accessibilityLabel("Cancel Optimize Order")
                     }
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 4)
                 }
                 Button {
                     $gate.unless(startGate) {
@@ -281,6 +266,37 @@ struct RouteDetailView: View {
         .sheet(item: $editingStop) { stop in
             StopDetailView(stop: stop, client: clientFor(stop))
         }
+    }
+
+    // MARK: - Edit Route and Optimize Order
+
+    /// Edit Route and Optimize Order, side by side above the stops (stacked
+    /// at accessibility sizes), where the ⋯ menu used to hide them.
+    /// Optimize needs two pinned stops, and says so when it can't run.
+    private var routeActionsSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: PlowRLayout.space2) {
+                (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: PlowRLayout.space2))
+                                              : AnyLayout(HStackLayout(spacing: PlowRLayout.space2))) {
+                    Button { showingEditRoute = true } label: {
+                        Label("Edit Route", systemImage: "pencil")
+                    }
+                    .buttonStyle(.plowRSecondary)
+                    Button { $gate.unless(ProGate.edit(access)) { startOptimizing() } } label: {
+                        Label("Optimize Order", systemImage: "arrow.triangle.swap")
+                    }
+                    .buttonStyle(.plowRSecondary)
+                    .disabled(!canOptimize || isOptimizing)
+                }
+                if !canOptimize {
+                    Text("Optimize Order needs two or more stops with a pin on the map.")
+                        .font(.caption)
+                        .foregroundStyle(PlowRColor.inkSecondary)
+                }
+            }
+            .padding(.vertical, PlowRLayout.space1)
+        }
+        .listRowBackground(PlowRColor.surface)
     }
 
     // MARK: - Map Section
@@ -517,43 +533,34 @@ struct RouteDetailView: View {
 
     // MARK: - Route Optimization
 
-    /// Nearest-neighbour by MapKit driving times (RouteOptimizer.drivingOrder).
+    /// Optimize Order: driving distances at once, no question first. A leg
+    /// MapKit doesn't answer within `RouteOptimizer.legTimeout` is scored by
+    /// straight line, and the run says so after.
+    private func startOptimizing() {
+        PlowRTips.done(OptimizeOrderTip(), OptimizeOrderTip.routeOptimized)
+        optimizeTask = Task { await optimizeWithDrivingDistances() }
+    }
+
+    /// Nearest-neighbour by MapKit driving times (RouteOptimizeRun).
     /// Nothing is saved if the run is cancelled or the stops changed under it.
     private func optimizeWithDrivingDistances() async {
-        let stops = route.sortedStops
-        let before = Self.snapshot(of: stops)
-        let waypoints = stops.map { RouteOptimizer.Waypoint(latitude: $0.latitude, longitude: $0.longitude) }
-        guard waypoints.filter(\.hasGPS).count >= 2 else { return }
-
         isOptimizing = true
         defer {
             isOptimizing = false
             optimizeTask = nil
         }
-
-        let run = try? await RouteOptimizer.drivingOrder(of: waypoints) { await Self.mapKitTravelTime($0, $1) }
-        guard let result = run, !Task.isCancelled else { return }
-        guard route.modelContext != nil, !route.isDeleted,
-              Self.snapshot(of: route.sortedStops) == before else {
+        let travelTime = RouteOptimizer.answering(within: RouteOptimizer.legTimeout) {
+            await Self.mapKitTravelTime($0, $1)
+        }
+        switch await RouteOptimizeRun.run(route, travelTime: travelTime) {
+        case .reordered(let before, let note):
+            undoCenter.optimized(route, from: before)
+            if let note { optimizeNote = note }
+        case .stopsChanged:
             optimizeNote = "The route's stops changed while optimizing, so the order wasn't changed. Try again."
-            return
+        case .cancelled, .nothingToOrder:
+            break
         }
-
-        let order = StopOrderSnapshot(stops)
-        for (newOrder, origIdx) in result.order.enumerated() {
-            stops[origIdx].order = newOrder
-        }
-        undoCenter.optimized(route, from: order)
-        if let note = RouteOptimizer.estimateNote(estimatedLegs: result.estimatedLegs, legs: result.legs) {
-            optimizeNote = note
-        }
-    }
-
-    /// The stops by ID, as they stand, for RouteOptimizer.stopSnapshot.
-    private static func snapshot(of stops: [RouteStop]) -> [UUID: RouteOptimizer.StopPlace] {
-        RouteOptimizer.stopSnapshot(stops.map {
-            (id: $0.id, place: RouteOptimizer.StopPlace(order: $0.order, latitude: $0.latitude, longitude: $0.longitude))
-        })
     }
 
     /// MapKit's driving time for one leg. `calculateETA` is lighter than
@@ -572,17 +579,5 @@ struct RouteDetailView: View {
         } catch {
             return .unavailable
         }
-    }
-
-    /// Fast offline nearest-neighbor using great-circle distance.
-    private func optimizeRoute() {
-        let stops = route.sortedStops
-        let waypoints = stops.map { RouteOptimizer.Waypoint(latitude: $0.latitude, longitude: $0.longitude) }
-        let before = StopOrderSnapshot(stops)
-        let order = RouteOptimizer.nearestNeighborOrder(of: waypoints)
-        for (newOrder, origIdx) in order.enumerated() {
-            stops[origIdx].order = newOrder
-        }
-        undoCenter.optimized(route, from: before)
     }
 }
