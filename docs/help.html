@@ -8,8 +8,8 @@
     <meta name="description" content="How to use PlowR: setting up your business, adding clients, building routes with expected services, running a route and texting clients, tips and common questions.">
     <meta name="plowr-help-version" content="2.0.0">
     <meta name="plowr-help-source" content="1843cadf8ad1f71cd7ef39cd8524480f5cff190fae0dc48818915f3140cfd9a2">
-    <meta name="plowr-help-script" content="744d84cdda8164ae436c60b10752cca12596dd591700ddd55cfd10a0cfb7a476">
-    <meta name="plowr-help-page" content="f83e30980073ac59c40d71f5f95559252985b849254fed783d4e6addd4e2e8c3">
+    <meta name="plowr-help-script" content="a6666bea43e87bc4883d7ac822e146da3b5c01e83013c56be42831ac7d40e018">
+    <meta name="plowr-help-page" content="321f17c6b3fa78dd26562700bcac004d19288e2408b25b84610a8ae635553513">
     <title>Help | PlowR</title>
     <meta name="apple-itunes-app" content="app-id=6796051098">
     <link rel="canonical" href="https://getplowr.app/help.html">
@@ -55,7 +55,95 @@
         details summary { cursor: pointer; font-weight: 650; }
         .plowr-home .page details p { margin: .5rem 0 0; }
         .release ul { margin: .5rem 0 0; padding-left: 1.25rem; }
+        .plowr-home .page p.guide-version { margin: -.9rem 0 1.2rem; color: var(--muted); font-size: .92rem; }
+        .page [hidden] { display: none !important; }
+        .help-search { margin: 0 0 1.2rem; }
+        .help-search label { display: block; margin-bottom: .3rem; font-weight: 650; }
+        .help-search input { box-sizing: border-box; width: 100%; max-width: 34rem; padding: .6rem .85rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--card); color: var(--text); font: inherit; }
+        .help-search input:focus { outline: 2px solid var(--link); outline-offset: 1px; border-color: var(--link); }
+        .plowr-home .page .help-search p { margin: .4rem 0 0; color: var(--muted); font-size: .92rem; }
+        .plowr-home .page p.stuck { margin: .75rem 0 0; color: var(--muted); font-size: .92rem; }
     </style>
+    <script type="application/ld+json">
+        {
+            "@context": "https://schema.org",
+            "@type": "FAQPage",
+            "mainEntity": [
+                {
+                    "@type": "Question",
+                    "name": "Why does PlowR ask for Always location?",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "So it can record when you arrive at and leave each stop, and offer the next client's text, even with the app closed. With While Using, times are only recorded while PlowR is on screen."
+                    }
+                },
+                {
+                    "@type": "Question",
+                    "name": "What happens if my Pro subscription ends?",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "Nothing is deleted. With 10 or fewer active clients you're back on the free tier. With more, PlowR is read only: you can still view, export and record payments, and subscribing again unlocks everything."
+                    }
+                },
+                {
+                    "@type": "Question",
+                    "name": "PlowR says there's a payment problem",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "The App Store couldn't charge your PlowR Pro renewal and is still trying. You keep Pro meanwhile. Tap Update Payment (or Settings → PlowR Pro → Manage Subscription) to fix your payment method; the note goes once the App Store has charged it."
+                    }
+                },
+                {
+                    "@type": "Question",
+                    "name": "I hit the 10-client limit",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "Clients you mark inactive don't count. Or try PlowR Pro for unlimited clients and routes."
+                    }
+                },
+                {
+                    "@type": "Question",
+                    "name": "My data isn't on my other device",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "Check both devices are signed in to the same Apple ID with iCloud on for PlowR. Settings → Data & Backup shows whether iCloud is working."
+                    }
+                },
+                {
+                    "@type": "Question",
+                    "name": "Back up and restore",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "Settings → Tools → Back Up to a File makes one PlowR backup file you keep where you like; Restore from a File loads it back, on this phone or a new one."
+                    }
+                },
+                {
+                    "@type": "Question",
+                    "name": "Is everything set up? Check PlowR",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "Settings → Help → Check PlowR shows what PlowR needs, whether each is fine, and a button to fix what isn't. Send Diagnostics emails support what it shows, with no client details."
+                    }
+                },
+                {
+                    "@type": "Question",
+                    "name": "Where is everything in Settings?",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "Tap the gear at the top of any tab. Your Business has your profile, service catalog, payment methods and Request Link; Tools has Import from Spreadsheet, Export Data, Back Up to a File and Restore from a File, followed by Calendar and Data & Backup (iCloud) in their own sections; then Help, Account and Legal. Delete Account & Data is last, on its own."
+                    }
+                },
+                {
+                    "@type": "Question",
+                    "name": "How do I delete my data?",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "Settings → Delete Account & Data, at the bottom. Its screen says what each choice does: Export My Data First keeps spreadsheets; Remove from This Device takes PlowR's data off this device only and turns iCloud sync off here; Delete Everything removes it from this device, iCloud and your other devices. Remove and Delete Everything each ask once more before they run. Removing or deleting your data doesn't cancel PlowR Pro: do that in Settings → PlowR Pro → Manage Subscription."
+                    }
+                }
+            ]
+        }
+    </script>
 </head>
 <body class="plowr-home">
 <a class="skip-link" href="#main">Skip to content</a>
@@ -73,6 +161,16 @@
 <main id="main" tabindex="-1" class="home-shell page">
 <h1>PlowR Help</h1>
 <p class="lede">Tips and how-tos for running your routes, clients and day.</p>
+<p class="guide-version">This guide matches PlowR 2.0.</p>
+
+<div class="help-search" id="help-search" role="search" hidden>
+    <label for="help-search-field">Search help</label>
+    <input type="search" id="help-search-field" placeholder="Try invoice, route or backup" autocomplete="off" spellcheck="false">
+    <div aria-live="polite">
+        <p id="help-search-status"></p>
+        <p id="help-search-none" hidden>No matches. <a href="mailto:support@getplowr.app?subject=PlowR%20help">Email support</a></p>
+    </div>
+</div>
 
 <nav class="toc">
     <a href="#start">Getting started</a>
@@ -106,6 +204,7 @@
             <li>On Home, the <span class="ui">Get Started</span> card walks you through your first client, route and invoice. Hid it too soon? <span class="ui">Settings → Show Get Started</span> brings it back.</li>
         </ol>
         <div class="note">PlowR is free for up to 10 active clients and one route, for as long as you like. PlowR Pro adds unlimited clients and routes, Service Reports, storm tools, client import and a Request Link. Items marked <span class="pro">PRO</span> need it.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Set%20up%20your%20business" aria-label="Email support about Set up your business">Email support</a></p>
     </div>
 
     <div class="card" id="sample-data">
@@ -117,6 +216,7 @@
             <li>When you're ready for your own, tap <span class="ui">Clear Sample Data</span> on Home's <span class="ui">You're looking at sample data</span> card, or in <span class="ui">Settings → Help</span>.</li>
         </ol>
         <div class="note">Clear removes the made-up clients still tagged Sample and everything made for them, including visits, jobs, invoices and payments you added for one, plus the sample route. Your own clients stay, even one you tagged Sample. Took the Sample tag off a client? They're yours, and Clear leaves them. Until you clear it, sample data counts toward the free plan's 10 clients and one route.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Explore%20with%20sample%20data" aria-label="Email support about Explore with sample data">Email support</a></p>
     </div>
 </section>
 
@@ -139,6 +239,7 @@
             <li>The client's page shows who they are and how to reach them (tap the address for directions, the phone to call), then their upcoming visits, money and documents, <span class="ui">Jobs</span>, contracts, photos and properties. The buttons at the top are <span class="ui">Contact</span>, <span class="ui">Schedule</span>, <span class="ui">Log Work</span> (a job done off a route), <span class="ui">Invoice</span> and <span class="ui">Quote</span>; Invoice offers an invoice you haven't sent before starting a new one. To change anything about the client, tap <span class="ui">Edit</span>: <span class="ui">Edit Details</span> has the contact details, the address and pin (<span class="ui">Adjust Pin</span>), billing (<span class="ui">Preferred Payment</span> from your payment methods, <span class="ui">Tax Exempt</span>, <span class="ui">Default Discount</span>), route settings (<span class="ui">Expected Services</span>, <span class="ui">Route Notes</span>, <span class="ui">Skip arrival message prompt</span>), tags and notes. Changed Route Notes reach every route the client is on. <span class="ui">Mark Inactive</span> and <span class="ui">Delete Client</span> are at the bottom of the page.</li>
         </ol>
         <div class="note">Tip: set a client's <span class="ui">Expected Services</span> once and every route they're on starts with them.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Add%20a%20client" aria-label="Email support about Add a client">Email support</a></p>
     </div>
 
     <div class="card" id="import-clients">
@@ -153,6 +254,7 @@
             <li>Check what PlowR will add, then save. An import can be undone.</li>
         </ol>
         <div class="note">A notes column in your file becomes the client's <span class="ui">Route Notes</span>, which show at their stops on every route. On a device with a camera you can also use <span class="ui">Scan with Camera</span>.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Bring%20in%20your%20whole%20list" aria-label="Email support about Bring in your whole list">Email support</a></p>
     </div>
 
     <div class="card" id="request-link">
@@ -166,6 +268,7 @@
             <li>Share it however suits you: <span class="ui">Copy Link</span>, <span class="ui">Share Link</span>, a QR code for a flyer or truck, or <span class="ui">Text to a Client</span>.</li>
             <li>When someone sends a request, you get a text. Tap <span class="ui">Add to PlowR</span>, check the details, and tap <span class="ui">Save Lead</span>.</li>
         </ol>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Let%20new%20clients%20find%20you" aria-label="Email support about Let new clients find you">Email support</a></p>
     </div>
 </section>
 
@@ -187,6 +290,7 @@
             <li>Drag stops into the order you want, and tap <span class="ui">Save</span>.</li>
             <li>Or let PlowR order them: on the route page, tap <span class="ui">Optimize Order</span> above the stops. It goes by driving distance; a drive time the map can't give within a few seconds is estimated in a straight line, and PlowR says so after. <span class="ui">Cancel</span>, beside <span class="ui">Calculating driving distances…</span>, stops it and leaves the order as it was. <span class="ui">Edit Route</span> is beside it.</li>
         </ol>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Create%20a%20route" aria-label="Email support about Create a route">Email support</a></p>
     </div>
 
     <div class="card" id="stop-services">
@@ -201,6 +305,7 @@
             <li>Tap <span class="ui">Save</span>, then choose <span class="ui">Only on This Route</span> or <span class="ui">On All Routes From Now On</span>.</li>
         </ol>
         <div class="note">Your list of services and prices lives in <span class="ui">Settings → Service Catalog</span>. Skipping a stop just for today? Swipe it and tap <span class="ui">Skip Today</span>.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Set%20the%20services%20each%20stop%20needs" aria-label="Email support about Set the services each stop needs">Email support</a></p>
     </div>
 
     <div class="card" id="repeat-visits">
@@ -218,6 +323,7 @@
             <li>On the day, tap the visit to open it: wherever a visit shows (Home's <span class="ui">Today</span> and <span class="ui">Coming Up</span>, the <span class="ui">Schedule</span>'s day, <span class="ui">Past Due</span> and <span class="ui">Upcoming</span>, and a client's <span class="ui">Upcoming Visits</span>), tapping it opens the same visit. <span class="ui">Record Services</span> adds photos, services and notes (its expected services start ticked), <span class="ui">Complete</span> ticks it off, and <span class="ui">Complete &amp; Invoice</span> does both and opens the draft invoice to check and send. Swipe a visit for the quick <span class="ui">Complete</span>, <span class="ui">Skip</span>, <span class="ui">Invoice</span> and <span class="ui">Delete</span>.</li>
         </ol>
         <div class="note">Swipe a visit to <span class="ui">Complete</span>, <span class="ui">Skip</span> or <span class="ui">Delete</span> it. <span class="ui">Undo</span> appears for a few seconds after Delete, Skip or Complete. A visit three or more days late asks <span class="ui">Did this happen?</span> in the Schedule's <span class="ui">Past Due</span>: <span class="ui">Done</span> completes it (if a route already recorded that day's job, that job counts, not a second one), and <span class="ui">Didn't Happen</span> skips it. Want visits on your iPhone calendar too? Turn on <span class="ui">Settings → Calendar → Add Visits to Calendar</span>.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Optional%3A%20set%20up%20repeating%20visits" aria-label="Email support about Optional: set up repeating visits">Email support</a></p>
     </div>
 </section>
 
@@ -243,6 +349,7 @@
             <li>A visit that isn't on a route? Tap it in Home's <span class="ui">Today</span> for <span class="ui">Record Services</span>, <span class="ui">Complete</span> and <span class="ui">Complete &amp; Invoice</span>, as on <span class="ui">Schedule</span>.</li>
         </ol>
         <div class="note">Set Location to <span class="ui">Always</span> so PlowR records arrival and departure times even when the app is closed.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Start%20and%20work%20your%20route" aria-label="Email support about Start and work your route">Email support</a></p>
     </div>
 
     <div class="card" id="notify-next">
@@ -259,6 +366,7 @@
             <li>Drove off without completing the stop? Shortly after you leave its area, PlowR offers the same text. It says what <span class="ui">Send Message</span> or <span class="ui">Complete Without Text</span> will do: complete the stop you left and record the services it names, the same ones as the <span class="ui">Done:</span> button. To complete it without them, tap <span class="ui">Cancel</span>, then <span class="ui">Complete Without Services</span> on the stop. If something was recorded there meanwhile, PlowR says which of those services aren't recorded.</li>
         </ol>
         <div class="note">Client doesn't want texts? Turn on <span class="ui">Skip arrival message prompt</span> in <span class="ui">Edit</span> on their page.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Let%20the%20next%20client%20know%20you%27re%20coming" aria-label="Email support about Let the next client know you&#x27;re coming">Email support</a></p>
     </div>
 
     <div class="card" id="message-all">
@@ -268,6 +376,7 @@
             <li>Pick a preset (Coming Today, On My Way, Running Late, Weather Delay, Almost Done) or write your own.</li>
             <li>Choose <span class="ui">Send Individually</span> (recommended) or a group text.</li>
         </ol>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Message%20everyone%20on%20the%20route" aria-label="Email support about Message everyone on the route">Email support</a></p>
     </div>
 </section>
 
@@ -283,6 +392,7 @@
             <li>The top shows the <span class="ui">Jobs</span>, the <span class="ui">Time</span> and the <span class="ui">Value</span>. Tap a job to open it and make a correction.</li>
         </ol>
         <div class="note">Value is at the prices recorded with each job, before discounts, tax and contracts, so it can differ from what an invoice comes to.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20See%20all%20your%20jobs" aria-label="Email support about See all your jobs">Email support</a></p>
     </div>
 
     <div class="card" id="bill-work">
@@ -295,6 +405,7 @@
             <li>A draft invoice is dated the day you send it, or share it to the client. To give it another date, open it, tap <span class="ui">Edit</span> and change <span class="ui">Invoice Date</span>: sending it then keeps that date. A sent invoice's date changes only with a revision.</li>
         </ol>
         <div class="note">Home's figure is all work not billed yet, after each client's discount and before tax (it says so when any invoice will charge tax), the same as <span class="ui">Bill Unbilled Work</span> shows for <span class="ui">All Unbilled</span>. Work a contract covers isn't in it, and jobs with no services recorded are counted apart until you record them.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Bill%20your%20unbilled%20work" aria-label="Email support about Bill your unbilled work">Email support</a></p>
     </div>
 
     <div class="card" id="send-invoice">
@@ -306,6 +417,7 @@
             <li>Sharing it to the client with <span class="ui">Mark Sent</span> on is kept the same way. A copy that isn't going to the client isn't.</li>
         </ol>
         <div class="note">Nothing goes out until you tap Send. A message you cancel, save as a draft, or that fails isn't kept. Without a mail account or Messages on the device, the share sheet opens instead, with the PDF and the message. The amount in the message is always the one the PDF asks for, after payments and credit.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Email%20or%20text%20an%20invoice" aria-label="Email support about Email or text an invoice">Email support</a></p>
     </div>
 
     <div class="card" id="payment-reminders">
@@ -315,6 +427,7 @@
             <li>PlowR writes the text with the amount and due date; you send it from Messages.</li>
         </ol>
         <div class="note">It needs the client's phone number and a device that can send texts. An invoice is overdue from the day after its due date; overdue invoices show in red, and Home counts them.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Remind%20a%20client%20to%20pay" aria-label="Email support about Remind a client to pay">Email support</a></p>
     </div>
 
     <div class="card" id="client-credit">
@@ -326,6 +439,7 @@
             <li>Tap <span class="ui">Remove</span> beside the credit in <span class="ui">Payments</span> to give it back to the client. Voiding the invoice gives it back too.</li>
         </ol>
         <div class="note">Credit isn't money received, so it doesn't count in Money In or your reports. Every device should run the newest PlowR: an older one doesn't know about credit and would ask for the full balance.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Tips%20and%20client%20credit" aria-label="Email support about Tips and client credit">Email support</a></p>
     </div>
 
     <div class="card" id="payment-methods">
@@ -338,6 +452,7 @@
             <li>There too, choose your <span class="ui">Payment Terms</span>: <span class="ui">Due on receipt</span>, or <span class="ui">Net 7</span> to <span class="ui">Net 60</span> days. New invoices are due that many days after they're made, and their PDFs say so. You can still change the due date on any invoice; invoices already made keep theirs.</li>
             <li>Add your <span class="ui">Tax ID</span> there too if you want it printed on your invoices. Left empty, nothing is shown, and quotes never show it.</li>
         </ol>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Make%20paying%20you%20easy" aria-label="Email support about Make paying you easy">Email support</a></p>
     </div>
 
     <div class="card" id="expenses-mileage">
@@ -352,6 +467,7 @@
             <li>At tax time, open <span class="ui">Settings → Export Data</span> and send the <span class="ui">Expenses</span> and <span class="ui">Mileage</span> files to your accountant. The Expenses file says which have a receipt; the photos stay in PlowR.</li>
         </ol>
         <div class="note">PlowR doesn't track mileage by GPS: type the distance from your odometer or a map.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Log%20expenses%20and%20mileage" aria-label="Email support about Log expenses and mileage">Email support</a></p>
     </div>
 </section>
 
@@ -375,38 +491,47 @@
     <details id="why-always-location">
         <summary>Why does PlowR ask for Always location?</summary>
         <p>So it can record when you arrive at and leave each stop, and offer the next client's text, even with the app closed. With While Using, times are only recorded while PlowR is on screen.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Why%20does%20PlowR%20ask%20for%20Always%20location%3F" aria-label="Email support about Why does PlowR ask for Always location?">Email support</a></p>
     </details>
     <details id="pro-ends">
         <summary>What happens if my Pro subscription ends?</summary>
         <p>Nothing is deleted. With 10 or fewer active clients you're back on the free tier. With more, PlowR is read only: you can still view, export and record payments, and subscribing again unlocks everything.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20What%20happens%20if%20my%20Pro%20subscription%20ends%3F" aria-label="Email support about What happens if my Pro subscription ends?">Email support</a></p>
     </details>
     <details id="payment-problem">
         <summary>PlowR says there's a payment problem</summary>
         <p>The App Store couldn't charge your PlowR Pro renewal and is still trying. You keep Pro meanwhile. Tap Update Payment (or Settings → PlowR Pro → Manage Subscription) to fix your payment method; the note goes once the App Store has charged it.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20PlowR%20says%20there%27s%20a%20payment%20problem" aria-label="Email support about PlowR says there&#x27;s a payment problem">Email support</a></p>
     </details>
     <details id="client-limit">
         <summary>I hit the 10-client limit</summary>
         <p>Clients you mark inactive don't count. Or try PlowR Pro for unlimited clients and routes.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20I%20hit%20the%2010-client%20limit" aria-label="Email support about I hit the 10-client limit">Email support</a></p>
     </details>
     <details id="sync">
         <summary>My data isn't on my other device</summary>
         <p>Check both devices are signed in to the same Apple ID with iCloud on for PlowR. Settings → Data &amp; Backup shows whether iCloud is working.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20My%20data%20isn%27t%20on%20my%20other%20device" aria-label="Email support about My data isn&#x27;t on my other device">Email support</a></p>
     </details>
     <details id="backup">
         <summary>Back up and restore</summary>
         <p><span class="ui">Settings → Tools → Back Up to a File</span> makes one PlowR backup file you keep where you like; <span class="ui">Restore from a File</span> loads it back, on this phone or a new one.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Back%20up%20and%20restore" aria-label="Email support about Back up and restore">Email support</a></p>
     </details>
     <details id="check-plowr">
         <summary>Is everything set up? Check PlowR</summary>
         <p><span class="ui">Settings → Help → Check PlowR</span> shows what PlowR needs, whether each is fine, and a button to fix what isn't. <span class="ui">Send Diagnostics</span> emails support what it shows, with no client details.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Is%20everything%20set%20up%3F%20Check%20PlowR" aria-label="Email support about Is everything set up? Check PlowR">Email support</a></p>
     </details>
     <details id="find-in-settings">
         <summary>Where is everything in Settings?</summary>
         <p>Tap the gear at the top of any tab. <span class="ui">Your Business</span> has your profile, service catalog, payment methods and Request Link; <span class="ui">Tools</span> has Import from Spreadsheet, Export Data, Back Up to a File and Restore from a File, followed by <span class="ui">Calendar</span> and <span class="ui">Data &amp; Backup</span> (iCloud) in their own sections; then <span class="ui">Help</span>, <span class="ui">Account</span> and <span class="ui">Legal</span>. <span class="ui">Delete Account &amp; Data</span> is last, on its own.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Where%20is%20everything%20in%20Settings%3F" aria-label="Email support about Where is everything in Settings?">Email support</a></p>
     </details>
     <details id="delete-data">
         <summary>How do I delete my data?</summary>
         <p><span class="ui">Settings → Delete Account &amp; Data</span>, at the bottom. Its screen says what each choice does: <span class="ui">Export My Data First</span> keeps spreadsheets; <span class="ui">Remove from This Device</span> takes PlowR's data off this device only and turns iCloud sync off here; <span class="ui">Delete Everything</span> removes it from this device, iCloud and your other devices. Remove and Delete Everything each ask once more before they run. Removing or deleting your data doesn't cancel PlowR Pro: do that in <span class="ui">Settings → PlowR Pro → Manage Subscription</span>.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20How%20do%20I%20delete%20my%20data%3F" aria-label="Email support about How do I delete my data?">Email support</a></p>
     </details>
     <p>More answers on the <a href="https://getplowr.app/support.html">Support</a> page, or write to <a href="mailto:support@getplowr.app">support@getplowr.app</a>.</p>
 </section>
@@ -493,13 +618,76 @@
     </div>
 </footer>
 <script>
+(function () {
+    var box = document.getElementById("help-search");
+    var field = document.getElementById("help-search-field");
+    var status = document.getElementById("help-search-status");
+    var none = document.getElementById("help-search-none");
+    var items = Array.prototype.slice.call(document.querySelectorAll("main .card, main .tip, main details"));
+    var sections = Array.prototype.slice.call(document.querySelectorAll("main section"));
+    var openedBySearch = [];
+    var announce;
+    function fold(text) {
+        return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
+    }
+    items.forEach(function (item) {
+        var text = item.textContent;
+        var stuck = item.querySelector(".stuck");
+        if (stuck) text = text.replace(stuck.textContent, "");
+        item.searchText = fold(text);
+    });
+    function filter() {
+        var words = fold(field.value).split(/\s+/).filter(Boolean);
+        var shown = 0;
+        openedBySearch.forEach(function (d) { d.open = false; });
+        openedBySearch = [];
+        items.forEach(function (item) {
+            var match = words.every(function (w) { return item.searchText.indexOf(w) !== -1; });
+            item.hidden = !match;
+            if (!match) return;
+            shown++;
+            if (words.length && item.tagName === "DETAILS" && !item.open) {
+                item.open = true;
+                openedBySearch.push(item);
+            }
+        });
+        sections.forEach(function (sec) {
+            sec.hidden = words.length > 0 && !sec.querySelector(".card:not([hidden]), .tip:not([hidden]), details:not([hidden])");
+        });
+        // The count and the no-match line share one live region; waiting for
+        // a pause in typing keeps a screen reader from reading every key.
+        clearTimeout(announce);
+        announce = setTimeout(function () {
+            none.hidden = !words.length || shown > 0;
+            status.hidden = !words.length || shown === 0;
+            status.textContent = shown === 1 ? "1 match." : shown + " matches.";
+        }, 300);
+    }
+    function clearSearch() {
+        if (!field.value) return;
+        field.value = "";
+        filter();
+    }
+    // The app opens help.html#<topic id>. A FAQ answer sits in a closed
+    // <details>, which a link to its id scrolls to but leaves shut, so this
+    // opens it, first clearing a search that hides it. It reads only the
+    // address's #part.
     function openLinkedAnswer() {
         var id = decodeURIComponent(location.hash.slice(1));
-        var item = id && document.getElementById(id);
-        if (item && item.tagName === "DETAILS") item.open = true;
+        var target = id && document.getElementById(id);
+        if (!target) return;
+        for (var el = target; el; el = el.parentElement) {
+            if (el.hidden) { clearSearch(); target.scrollIntoView(); break; }
+        }
+        if (target.tagName === "DETAILS") target.open = true;
     }
+    box.hidden = false;
+    field.addEventListener("input", filter);
+    field.addEventListener("keydown", function (e) { if (e.key === "Escape") clearSearch(); });
+    if (field.value) filter();
     openLinkedAnswer();
     window.addEventListener("hashchange", openLinkedAnswer);
+})();
 </script>
 </body>
 </html>

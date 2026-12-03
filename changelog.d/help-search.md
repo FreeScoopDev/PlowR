@@ -1,0 +1,4 @@
+### Internal
+- The website's help page can be searched: a search field (shown only with JavaScript on) filters the topics, tips and FAQs as you type, says how many match, opens matching FAQ answers and offers an email to support when nothing matches. It runs in the page alone, with no library, network request or storage, so the site's no-tracking promise holds. A link to a FAQ still opens it, clearing a search that hides it.
+- Every help topic and FAQ answer ends with a "Still stuck?" email link whose subject names the topic, so a question arrives with its context.
+- The help page says which PlowR version it matches, taken from the pinned copy of the guide, and carries FAQPage structured data made from the FAQs; the home page carries SoftwareApplication structured data (no price or rating, as the page shows none).
