@@ -26,6 +26,7 @@ fails any other markup, which the app and this script would show differently.
 Standard library only."""
 
 import hashlib, html, json, re, sys
+from urllib.parse import quote
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -63,7 +64,15 @@ CSS = """\
         details { margin-top: .6rem; padding: .75rem 1rem; border: 1px solid var(--line); border-radius: .85rem; background: var(--card); }
         details summary { cursor: pointer; font-weight: 650; }
         .plowr-home .page details p { margin: .5rem 0 0; }
-        .release ul { margin: .5rem 0 0; padding-left: 1.25rem; }"""
+        .release ul { margin: .5rem 0 0; padding-left: 1.25rem; }
+        .plowr-home .page p.guide-version { margin: -.9rem 0 1.2rem; color: var(--muted); font-size: .92rem; }
+        .page [hidden] { display: none !important; }
+        .help-search { margin: 0 0 1.2rem; }
+        .help-search label { display: block; margin-bottom: .3rem; font-weight: 650; }
+        .help-search input { box-sizing: border-box; width: 100%; max-width: 34rem; padding: .6rem .85rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--card); color: var(--text); font: inherit; }
+        .help-search input:focus { outline: 2px solid var(--link); outline-offset: 1px; border-color: var(--link); }
+        .plowr-home .page .help-search p { margin: .4rem 0 0; color: var(--muted); font-size: .92rem; }
+        .plowr-home .page p.stuck { margin: .75rem 0 0; color: var(--muted); font-size: .92rem; }"""
 
 APP_STORE = "https://apps.apple.com/app/id6796051098"
 
@@ -99,21 +108,87 @@ FOOTER = """\
     </div>
 </footer>""".replace("APP", APP_STORE)
 
-# The app opens help.html#<topic id>. A FAQ answer sits in a closed <details>,
-# which a link to its id scrolls to but leaves shut, so this opens it. It reads
-# only the address's #part and sends nothing anywhere.
-OPEN_FAQ = """\
-<script>
-    function openLinkedAnswer() {
-        var id = decodeURIComponent(location.hash.slice(1));
-        var item = id && document.getElementById(id);
-        if (item && item.tagName === "DETAILS") item.open = true;
-    }
-    openLinkedAnswer();
-    window.addEventListener("hashchange", openLinkedAnswer);
-</script>"""
 
 PRO = '<span class="pro">PRO</span>'
+SUPPORT = "support@getplowr.app"
+
+# Search, with the FAQ deep links above folded in. The field starts hidden, so
+# a reader without JavaScript never sees a box that does nothing. It filters
+# the cards, tips and FAQs already on the page as you type: no library, no
+# network request, no storage, nothing sent anywhere.
+SEARCH = """\
+<script>
+(function () {
+    var box = document.getElementById("help-search");
+    var field = document.getElementById("help-search-field");
+    var status = document.getElementById("help-search-status");
+    var none = document.getElementById("help-search-none");
+    var items = Array.prototype.slice.call(document.querySelectorAll("main .card, main .tip, main details"));
+    var sections = Array.prototype.slice.call(document.querySelectorAll("main section"));
+    var openedBySearch = [];
+    var announce;
+    function fold(text) {
+        return text.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").replace(/[\\u2018\\u2019]/g, "'");
+    }
+    items.forEach(function (item) {
+        var text = item.textContent;
+        var stuck = item.querySelector(".stuck");
+        if (stuck) text = text.replace(stuck.textContent, "");
+        item.searchText = fold(text);
+    });
+    function filter() {
+        var words = fold(field.value).split(/\\s+/).filter(Boolean);
+        var shown = 0;
+        openedBySearch.forEach(function (d) { d.open = false; });
+        openedBySearch = [];
+        items.forEach(function (item) {
+            var match = words.every(function (w) { return item.searchText.indexOf(w) !== -1; });
+            item.hidden = !match;
+            if (!match) return;
+            shown++;
+            if (words.length && item.tagName === "DETAILS" && !item.open) {
+                item.open = true;
+                openedBySearch.push(item);
+            }
+        });
+        sections.forEach(function (sec) {
+            sec.hidden = words.length > 0 && !sec.querySelector(".card:not([hidden]), .tip:not([hidden]), details:not([hidden])");
+        });
+        // The count and the no-match line share one live region; waiting for
+        // a pause in typing keeps a screen reader from reading every key.
+        clearTimeout(announce);
+        announce = setTimeout(function () {
+            none.hidden = !words.length || shown > 0;
+            status.hidden = !words.length || shown === 0;
+            status.textContent = shown === 1 ? "1 match." : shown + " matches.";
+        }, 300);
+    }
+    function clearSearch() {
+        if (!field.value) return;
+        field.value = "";
+        filter();
+    }
+    // The app opens help.html#<topic id>. A FAQ answer sits in a closed
+    // <details>, which a link to its id scrolls to but leaves shut, so this
+    // opens it, first clearing a search that hides it. It reads only the
+    // address's #part.
+    function openLinkedAnswer() {
+        var id = decodeURIComponent(location.hash.slice(1));
+        var target = id && document.getElementById(id);
+        if (!target) return;
+        for (var el = target; el; el = el.parentElement) {
+            if (el.hidden) { clearSearch(); target.scrollIntoView(); break; }
+        }
+        if (target.tagName === "DETAILS") target.open = true;
+    }
+    box.hidden = false;
+    field.addEventListener("input", filter);
+    field.addEventListener("keydown", function (e) { if (e.key === "Escape") clearSearch(); });
+    if (field.value) filter();
+    openLinkedAnswer();
+    window.addEventListener("hashchange", openLinkedAnswer);
+})();
+</script>"""
 
 
 def inline(text):
@@ -127,6 +202,39 @@ def inline(text):
 
 def attr(text):
     return html.escape(text, quote=True)
+
+
+def plain(text):
+    """The JSON's markup as plain text, for a mail subject or structured data."""
+    out = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
+    out = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", r"\1", out)
+    return out.replace(" [PRO]", "").replace("[PRO]", "").strip()
+
+
+def stuck(topic, indent):
+    """A "Still stuck?" line: mail to support, its subject naming the topic."""
+    name = plain(topic["title"])
+    href = f"mailto:{SUPPORT}?subject={quote('PlowR help: ' + name, safe='')}"
+    return f'{indent}<p class="stuck">Still stuck? <a href="{attr(href)}" aria-label="{attr("Email support about " + name)}">Email support</a></p>'
+
+
+def short_version(version):
+    """2.0.0 as readers see it, 2.0; 2.0.1 stays."""
+    parts = version.split(".")
+    return ".".join(parts[:2]) if len(parts) == 3 and parts[2] == "0" else version
+
+
+def faq_data(guide):
+    """FAQPage structured data: each FAQ's question and the answer shown."""
+    questions = [
+        {"@type": "Question", "name": plain(t["title"]),
+         "acceptedAnswer": {"@type": "Answer", "text": plain(t["summary"])}}
+        for sec in guide["sections"] if sec["style"] == "faq" for t in sec["topics"]
+    ]
+    data = {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": questions}
+    text = json.dumps(data, ensure_ascii=False, indent=4).replace("</", "<\\/")
+    body = "\n".join("        " + line for line in text.splitlines())
+    return f'    <script type="application/ld+json">\n{body}\n    </script>'
 
 
 def title(topic):
@@ -151,6 +259,7 @@ def card(topic, lines):
         lines.append("        </ol>")
     if "note" in topic:
         lines.append(f'        <div class="note">{inline(topic["note"])}</div>')
+    lines.append(stuck(topic, "        "))
     lines.append("    </div>")
 
 
@@ -176,6 +285,7 @@ def section(sec, lines):
             lines.append(f'    <details id="{t["id"]}">')
             lines.append(f"        <summary>{title(t)}</summary>")
             lines.append(f"        <p>{inline(t['summary'])}</p>")
+            lines.append(stuck(t, "        "))
             lines.append("    </details>")
     elif style == "release":
         for t in sec["topics"]:
@@ -229,6 +339,7 @@ def render(source_bytes):
         "    <style>",
         CSS,
         "    </style>",
+        faq_data(guide),
         "</head>",
         '<body class="plowr-home">',
         HEADER,
@@ -236,6 +347,16 @@ def render(source_bytes):
         '<main id="main" tabindex="-1" class="home-shell page">',
         f"<h1>{inline(guide['title'])}</h1>",
         f'<p class="lede">{inline(guide["lede"])}</p>',
+        f'<p class="guide-version">This guide matches PlowR {attr(short_version(version))}.</p>',
+        "",
+        '<div class="help-search" id="help-search" role="search" hidden>',
+        '    <label for="help-search-field">Search help</label>',
+        '    <input type="search" id="help-search-field" placeholder="Try invoice, route or backup" autocomplete="off" spellcheck="false">',
+        '    <div aria-live="polite">',
+        '        <p id="help-search-status"></p>',
+        f'        <p id="help-search-none" hidden>No matches. <a href="mailto:{SUPPORT}?subject={quote("PlowR help", safe="")}">Email support</a></p>',
+        "    </div>",
+        "</div>",
         "",
         '<nav class="toc">',
     ]
@@ -248,7 +369,7 @@ def render(source_bytes):
         "</main>",
         "",
         FOOTER,
-        OPEN_FAQ,
+        SEARCH,
         "</body>",
         "</html>",
         "",
