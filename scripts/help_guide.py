@@ -98,6 +98,10 @@ FOOTER = """\
             <span aria-hidden="true">·</span>
             <a href="support.html">Support</a>
             <span aria-hidden="true">·</span>
+            <a href="whats-new.html">What's new</a>
+            <span aria-hidden="true">·</span>
+            <a href="press.html">Press</a>
+            <span aria-hidden="true">·</span>
             <a href="privacy-policy.html">Privacy</a>
             <span aria-hidden="true">·</span>
             <a href="terms-of-service.html">Terms</a>
@@ -296,6 +300,10 @@ def section(sec, lines):
                 lines.append(f"            <li>{inline(b)}</li>")
             lines.append("        </ul>")
             lines.append("    </div>")
+        # Every version on the App Store, with its date, is on whats-new.html
+        # (scripts/whats_new.py). One link rather than one per card: a card
+        # here can be for a version still in review, which that page holds back.
+        lines.append('    <p class="all-releases"><a href="whats-new.html">Every version of PlowR, with dates</a></p>')
     else:
         sys.exit(f"Unknown section style {style!r} in {sec['id']}")
     if "outro" in sec:

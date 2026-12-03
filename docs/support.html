@@ -21,6 +21,24 @@
     <meta name="twitter:card" content="summary_large_image">
     <link rel="stylesheet" href="assets/site.css">
     <link rel="stylesheet" href="assets/home.css">
+    <style>
+        /* The topic picker. Without JavaScript it stays hidden and every topic shows as a plain list. */
+        .page [hidden] { display: none !important; }
+        .page [id] { scroll-margin-top: 1.25rem; }
+        .picker { margin: 0; padding: 0; border: 0; }
+        .picker legend { margin-bottom: .5rem; padding: 0; font-weight: 650; }
+        .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .5rem; }
+        .choices label { display: flex; align-items: center; gap: .55rem; min-height: 2.75rem; padding: .5rem .85rem; border: 1px solid var(--line); border-radius: .6rem; background: var(--card); cursor: pointer; }
+        .choices label:hover { border-color: var(--link); }
+        .choices label:has(input:checked) { border-color: var(--link); box-shadow: inset 0 0 0 1px var(--link); font-weight: 650; }
+        .choices input { width: 1.1rem; height: 1.1rem; margin: 0; accent-color: var(--link); }
+        .plowr-home .page .picker-hint { color: var(--muted); }
+        .topic { margin-top: 1rem; }
+        .plowr-home .page .topic h3 { margin: 0 0 .25rem; }
+        .topic ul { margin: .3rem 0 0; }
+        .plowr-home .page .topic p.still { margin: .6rem 0 0; font-weight: 650; }
+        .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    </style>
 </head>
 <body class="plowr-home">
 <a class="skip-link" href="#main">Skip to content</a>
@@ -37,7 +55,89 @@
 
 <main id="main" tabindex="-1" class="home-shell page">
 <h1>Support</h1>
+<p class="lede">Pick what you need help with to see the answers that help most. If they don't settle it, the email under them is already set up for that topic.</p>
 
+<h2>Help by topic</h2>
+<fieldset class="picker" id="topic-picker" hidden>
+    <legend>What do you need help with?</legend>
+    <div class="choices">
+        <label><input type="radio" name="topic" value="subscription"> Subscription or restoring a purchase</label>
+        <label><input type="radio" name="topic" value="importing"> Importing clients</label>
+        <label><input type="radio" name="topic" value="routes"> Routes and the route screen</label>
+        <label><input type="radio" name="topic" value="invoices"> Invoices and quotes</label>
+        <label><input type="radio" name="topic" value="sync"> Sync or backup</label>
+        <label><input type="radio" name="topic" value="bug"> Something isn't working</label>
+        <label><input type="radio" name="topic" value="other"> Something else</label>
+    </div>
+</fieldset>
+<p class="picker-hint" id="picker-hint" hidden>Pick a topic to see the answers that help most, and an email already set up for it.</p>
+
+<div class="topics" id="topics">
+<section class="box topic" id="topic-subscription" aria-labelledby="topic-subscription-title">
+    <h3 id="topic-subscription-title">Subscription or restoring a purchase</h3>
+    <ul>
+        <li><a href="help.html#pro-ends">What happens if my Pro subscription ends?</a></li>
+        <li><a href="help.html#payment-problem">PlowR says there's a payment problem</a></li>
+        <li><a href="help.html#client-limit">I hit the 10-client limit</a></li>
+    </ul>
+    <p class="still">Still need help? <a href="mailto:support@getplowr.app?subject=PlowR%20support%3A%20Subscription%20or%20restoring%20a%20purchase&amp;body=Hi%2C%0A%0AApp%3A%20PlowR%0ATopic%3A%20Subscription%20or%20restoring%20a%20purchase%0A%0AMy%20question%3A%0A%0A%0APlowR%20version%20%28iPhone%20Settings%20%3E%20General%20%3E%20iPhone%20Storage%20%3E%20PlowR%29%3A%0ADevice%20%28for%20example%20iPhone%2016%20or%20iPad%20Air%29%3A%0AiOS%20version%20%28iPhone%20Settings%20%3E%20General%20%3E%20About%29%3A%0A%0AA%20screenshot%20helps%20if%20you%20have%20one.%0A" aria-label="Email support about subscription or restoring a purchase">Email support</a></p>
+</section>
+<section class="box topic" id="topic-importing" aria-labelledby="topic-importing-title">
+    <h3 id="topic-importing-title">Importing clients</h3>
+    <ul>
+        <li><a href="help.html#import-clients">Bring in your whole list</a></li>
+        <li><a href="help.html#add-client">Add a client</a></li>
+        <li><a href="help.html#request-link">Let new clients find you</a></li>
+    </ul>
+    <p class="still">Still need help? <a href="mailto:support@getplowr.app?subject=PlowR%20support%3A%20Importing%20clients&amp;body=Hi%2C%0A%0AApp%3A%20PlowR%0ATopic%3A%20Importing%20clients%0A%0AMy%20question%3A%0A%0A%0APlowR%20version%20%28iPhone%20Settings%20%3E%20General%20%3E%20iPhone%20Storage%20%3E%20PlowR%29%3A%0ADevice%20%28for%20example%20iPhone%2016%20or%20iPad%20Air%29%3A%0AiOS%20version%20%28iPhone%20Settings%20%3E%20General%20%3E%20About%29%3A%0A%0AA%20screenshot%20helps%20if%20you%20have%20one.%0A" aria-label="Email support about importing clients">Email support</a></p>
+</section>
+<section class="box topic" id="topic-routes" aria-labelledby="topic-routes-title">
+    <h3 id="topic-routes-title">Routes and the route screen</h3>
+    <ul>
+        <li><a href="help.html#create-route">Create a route</a></li>
+        <li><a href="help.html#run-route">Start and work your route</a></li>
+        <li><a href="help.html#why-always-location">Why does PlowR ask for Always location?</a></li>
+    </ul>
+    <p class="still">Still need help? <a href="mailto:support@getplowr.app?subject=PlowR%20support%3A%20Routes%20and%20the%20route%20screen&amp;body=Hi%2C%0A%0AApp%3A%20PlowR%0ATopic%3A%20Routes%20and%20the%20route%20screen%0A%0AMy%20question%3A%0A%0A%0APlowR%20version%20%28iPhone%20Settings%20%3E%20General%20%3E%20iPhone%20Storage%20%3E%20PlowR%29%3A%0ADevice%20%28for%20example%20iPhone%2016%20or%20iPad%20Air%29%3A%0AiOS%20version%20%28iPhone%20Settings%20%3E%20General%20%3E%20About%29%3A%0A%0AA%20screenshot%20helps%20if%20you%20have%20one.%0A" aria-label="Email support about routes and the route screen">Email support</a></p>
+</section>
+<section class="box topic" id="topic-invoices" aria-labelledby="topic-invoices-title">
+    <h3 id="topic-invoices-title">Invoices and quotes</h3>
+    <ul>
+        <li><a href="help.html#bill-work">Bill your unbilled work</a></li>
+        <li><a href="help.html#send-invoice">Email or text an invoice</a></li>
+        <li><a href="help.html#payment-methods">Make paying you easy</a></li>
+    </ul>
+    <p class="still">Still need help? <a href="mailto:support@getplowr.app?subject=PlowR%20support%3A%20Invoices%20and%20quotes&amp;body=Hi%2C%0A%0AApp%3A%20PlowR%0ATopic%3A%20Invoices%20and%20quotes%0A%0AMy%20question%3A%0A%0A%0APlowR%20version%20%28iPhone%20Settings%20%3E%20General%20%3E%20iPhone%20Storage%20%3E%20PlowR%29%3A%0ADevice%20%28for%20example%20iPhone%2016%20or%20iPad%20Air%29%3A%0AiOS%20version%20%28iPhone%20Settings%20%3E%20General%20%3E%20About%29%3A%0A%0AA%20screenshot%20helps%20if%20you%20have%20one.%0A" aria-label="Email support about invoices and quotes">Email support</a></p>
+</section>
+<section class="box topic" id="topic-sync" aria-labelledby="topic-sync-title">
+    <h3 id="topic-sync-title">Sync or backup</h3>
+    <ul>
+        <li><a href="help.html#sync">My data isn't on my other device</a></li>
+        <li><a href="help.html#backup">Back up and restore</a></li>
+        <li><a href="help.html#export-data">Export your data</a></li>
+    </ul>
+    <p class="still">Still need help? <a href="mailto:support@getplowr.app?subject=PlowR%20support%3A%20Sync%20or%20backup&amp;body=Hi%2C%0A%0AApp%3A%20PlowR%0ATopic%3A%20Sync%20or%20backup%0A%0AMy%20question%3A%0A%0A%0APlowR%20version%20%28iPhone%20Settings%20%3E%20General%20%3E%20iPhone%20Storage%20%3E%20PlowR%29%3A%0ADevice%20%28for%20example%20iPhone%2016%20or%20iPad%20Air%29%3A%0AiOS%20version%20%28iPhone%20Settings%20%3E%20General%20%3E%20About%29%3A%0A%0AA%20screenshot%20helps%20if%20you%20have%20one.%0A" aria-label="Email support about sync or backup">Email support</a></p>
+</section>
+<section class="box topic" id="topic-bug" aria-labelledby="topic-bug-title">
+    <h3 id="topic-bug-title">Something isn't working</h3>
+    <ul>
+        <li><a href="help.html#check-plowr">Is everything set up? Check PlowR</a></li>
+        <li><a href="help.html#sync">My data isn't on my other device</a></li>
+    </ul>
+    <p class="still">Still need help? <a href="mailto:support@getplowr.app?subject=PlowR%20support%3A%20Something%20isn%27t%20working&amp;body=Hi%2C%0A%0AApp%3A%20PlowR%0ATopic%3A%20Something%20isn%27t%20working%0A%0AWhat%20I%20was%20doing%2C%20what%20I%20expected%2C%20and%20what%20happened%20instead%3A%0A%0A%0ASteps%20to%20make%20it%20happen%20again%20%28if%20you%20know%20them%29%3A%0A%0A%0APlowR%20version%20%28iPhone%20Settings%20%3E%20General%20%3E%20iPhone%20Storage%20%3E%20PlowR%29%3A%0ADevice%20%28for%20example%20iPhone%2016%20or%20iPad%20Air%29%3A%0AiOS%20version%20%28iPhone%20Settings%20%3E%20General%20%3E%20About%29%3A%0A%0AA%20screenshot%20helps%20if%20you%20have%20one.%0A" aria-label="Email support about something isn't working">Email support</a></p>
+</section>
+<section class="box topic" id="topic-other" aria-labelledby="topic-other-title">
+    <h3 id="topic-other-title">Something else</h3>
+    <ul>
+        <li><a href="help.html#find-in-settings">Where is everything in Settings?</a></li>
+        <li><a href="help.html#delete-data">How do I delete my data?</a></li>
+    </ul>
+    <p class="still">Still need help? <a href="mailto:support@getplowr.app?subject=PlowR%20support%3A%20Something%20else&amp;body=Hi%2C%0A%0AApp%3A%20PlowR%0ATopic%3A%20Something%20else%0A%0AMy%20question%3A%0A%0A%0APlowR%20version%20%28iPhone%20Settings%20%3E%20General%20%3E%20iPhone%20Storage%20%3E%20PlowR%29%3A%0ADevice%20%28for%20example%20iPhone%2016%20or%20iPad%20Air%29%3A%0AiOS%20version%20%28iPhone%20Settings%20%3E%20General%20%3E%20About%29%3A%0A%0AA%20screenshot%20helps%20if%20you%20have%20one.%0A" aria-label="Email support about something else">Email support</a></p>
+</section>
+</div>
+<p class="sr-only" id="topic-status" aria-live="polite"></p>
+
+<h2>Email us</h2>
 <div class="box">
     <p><strong>Email:</strong> <a href="mailto:support@getplowr.app">support@getplowr.app</a><br>
     Tell us what you were doing, what you expected and what happened, and which device you're on. A screenshot helps. We read every message.</p>
@@ -56,7 +156,7 @@
 <p>Save the list as a CSV file (Numbers, Excel and Google Sheets can all do this), then use Settings › Import from Spreadsheet (it is also in the Clients tab's + menu). Importing is part of PlowR Pro. PlowR shows what it will add before it saves anything, and an import can be undone.</p>
 
 <h3>How do I keep a copy of my data?</h3>
-<p>Settings › Export Data makes spreadsheets of your clients, invoices, invoice lines, quotes, payments, contracts, schedule and jobs. Share All sends them together, to Files, Mail or AirDrop.</p>
+<p><em>Export Data</em> in Settings makes spreadsheets of your clients, invoices, invoice lines, quotes, payments, contracts, schedule and jobs. Share All sends them together, to Files, Mail or AirDrop.</p>
 
 <h3>How do I delete my data?</h3>
 <p>Settings › Delete Account &amp; Data. <em>Remove from This Device</em> clears this device and leaves your iCloud copy; <em>Delete Everything</em> deletes your data from this device and from iCloud, on every device. Export a copy first if you might want it later.</p>
@@ -73,6 +173,10 @@
             <span aria-hidden="true">·</span>
             <a href="support.html">Support</a>
             <span aria-hidden="true">·</span>
+            <a href="whats-new.html">What's new</a>
+            <span aria-hidden="true">·</span>
+            <a href="press.html">Press</a>
+            <span aria-hidden="true">·</span>
             <a href="privacy-policy.html">Privacy</a>
             <span aria-hidden="true">·</span>
             <a href="terms-of-service.html">Terms</a>
@@ -83,5 +187,42 @@
     </div>
 </footer>
 
+<script>
+// The topic picker: shows the chosen topic's answers and email, and remembers
+// the choice only in the address's #part, so a link can open a topic. No
+// network request, cookie or storage.
+(function () {
+    var picker = document.getElementById("topic-picker");
+    var hint = document.getElementById("picker-hint");
+    var status = document.getElementById("topic-status");
+    var topics = Array.prototype.slice.call(document.querySelectorAll("#topics .topic"));
+    var radios = Array.prototype.slice.call(picker.querySelectorAll("input[name=topic]"));
+    function show(id, announce) {
+        var shown = null;
+        topics.forEach(function (t) {
+            var match = t.id === "topic-" + id;
+            t.hidden = !match;
+            if (match) shown = t;
+        });
+        hint.hidden = !!shown;
+        radios.forEach(function (r) { r.checked = r.value === id; });
+        if (shown && announce) status.textContent = "Showing help for " + shown.querySelector("h3").textContent + ".";
+        return shown;
+    }
+    function fromHash() {
+        var id = location.hash.indexOf("#topic-") === 0 ? location.hash.slice(7) : "";
+        show(id, false);
+    }
+    picker.hidden = false;
+    radios.forEach(function (r) {
+        r.addEventListener("change", function () {
+            show(r.value, true);
+            history.replaceState(null, "", "#topic-" + r.value);
+        });
+    });
+    fromHash();
+    window.addEventListener("hashchange", fromHash);
+})();
+</script>
 </body>
 </html>
