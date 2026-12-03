@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="A snow plow and snow removal business app for iPhone: snow triggers on contracts, a storm card from the forecast, routes stop by stop, GPS arrival times, photos, and a Service Report for each property.">
-    <title>Snow plow and snow removal business app for iPhone — PlowR</title>
+    <title>Snow plow and snow removal business app for iPhone | PlowR</title>
     <meta name="apple-itunes-app" content="app-id=6796051098">
     <link rel="canonical" href="https://getplowr.app/snow-removal.html">
     <link rel="icon" href="assets/favicon-64.png" type="image/png">
@@ -12,7 +12,7 @@
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="PlowR">
     <meta property="og:url" content="https://getplowr.app/snow-removal.html">
-    <meta property="og:title" content="Snow plow and snow removal business app for iPhone — PlowR">
+    <meta property="og:title" content="Snow plow and snow removal business app for iPhone | PlowR">
     <meta property="og:description" content="A snow plow and snow removal business app for iPhone: snow triggers on contracts, a storm card from the forecast, routes stop by stop, GPS arrival times, photos, and a Service Report for each property.">
     <meta property="og:image" content="https://getplowr.app/assets/share-card.png">
     <meta property="og:image:width" content="1200">
@@ -20,44 +20,26 @@
     <meta property="og:image:alt" content="The PlowR app icon: a P with a mountain and a winding road.">
     <meta name="twitter:card" content="summary_large_image">
     <link rel="stylesheet" href="assets/site.css">
-    <style>
-        /* PlowR's design colours (PlowRColor in PlowR/DesignSystem.swift): ground, surface, line, ink, brand green, copper action.
-           The base rules are in assets/site.css; this page keeps its colours and what differs. */
-        :root { color-scheme: light dark; --bg: #F5F2EC; --card: #FFFFFF; --line: #DDD6CA; --text: #17201B; --muted: #5B635D; --brand: #1F4D3A; --action: #A85A22; --on-action: #FFFFFF; --action-soft: #F4E1D2; --action-text: #7E4318; }
-        @media (prefers-color-scheme: dark) {
-            :root { --bg: #0D1813; --card: #15251D; --line: #284034; --text: #EEF1EC; --muted: #A3AEA6; --brand: #9CCFB3; --action: #E0954F; --on-action: #1C0E03; --action-soft: #3A2715; --action-text: #F0B27A; }
-        }
-        * { box-sizing: border-box; }
-        body { padding: 0 16px; }
-        h1 { font-size: 2.2em; line-height: 1.15; margin: 0; }
-        .brandname { color: var(--brand); font-weight: 700; font-size: 1.1em; margin: 0 0 8px; }
-        p.lede { font-size: 1.2em; color: var(--muted); margin-top: 8px; }
-        h2 { line-height: 1.25; }
-        a { color: var(--brand); }
-        .appstore { display: inline-block; background: var(--action); color: var(--on-action); font-weight: 600; text-decoration: none; padding: 12px 22px; border-radius: 12px; margin: 8px 0; }
-        .box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; margin-top: 14px; }
-        .box p { margin: 6px 0; }
-        .box ul { padding-left: 20px; margin: 8px 0; }
-        .spotlight { border-left: 4px solid var(--brand); }
-        .muted { color: var(--muted); font-size: 0.92em; }
-        .pro { display: inline-block; font-size: 0.7em; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--action-soft); color: var(--action-text); vertical-align: middle; margin-left: 4px; }
-        .shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 20px 0 4px; }
-        .shots img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 18px; }
-        ul.features { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-        ul.features li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
-        ul.features strong { display: block; }
-        footer { border-top-color: var(--line); }
-        footer a { display: inline-block; }
-    </style>
+    <link rel="stylesheet" href="assets/home.css">
 </head>
-<body>
+<body class="plowr-home">
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+    <div class="home-shell header-inner">
+        <a class="wordmark" href="./"><img src="assets/apple-touch-icon.png" alt="" width="36" height="36">PlowR</a>
+        <nav aria-label="Main navigation">
+            <a href="help.html">Help</a>
+            <a href="support.html">Support</a>
+            <a href="https://apps.apple.com/app/id6796051098">Download</a>
+        </nav>
+    </div>
+</header>
 
-<main>
-<p class="brandname"><a href="./" style="text-decoration: none;">PlowR</a></p>
+<main id="main" tabindex="-1" class="home-shell page">
 <h1>A snow plow and snow removal app for small businesses</h1>
 <p class="lede">If you plow driveways and lots, shovel walks and spread salt, PlowR keeps the season on your iPhone: who's on contract, what the storm will do to them, the route to clear them, and a record of every push.</p>
 
-<p><a class="appstore" href="https://apps.apple.com/app/id6796051098">Download PlowR on the App Store</a></p>
+<div class="actions"><a class="button" href="https://apps.apple.com/app/id6796051098">Download PlowR on the App Store</a></div>
 
 <h2>Before the storm</h2>
 <div class="box">
@@ -99,12 +81,21 @@
 </div>
 </main>
 
-<footer>
-    <a href="./">Home</a>
-    <a href="help.html">Help</a>
-    <a href="support.html">Support</a>
-    <a href="privacy-policy.html">Privacy Policy</a>
-    <a href="terms-of-service.html">Terms of Service</a>
+<footer class="site-footer">
+    <div class="home-shell footer-inner">
+        <nav aria-label="Footer navigation">
+            <a href="help.html">Help</a>
+            <span aria-hidden="true">·</span>
+            <a href="support.html">Support</a>
+            <span aria-hidden="true">·</span>
+            <a href="privacy-policy.html">Privacy</a>
+            <span aria-hidden="true">·</span>
+            <a href="terms-of-service.html">Terms</a>
+            <span aria-hidden="true">·</span>
+            <a href="https://apps.apple.com/app/id6796051098">App Store</a>
+        </nav>
+        <p>© 2026 Scoops Dev LLC <span aria-hidden="true">·</span> <a href="https://scoopsdevstudios.com">More from Scoops Dev</a></p>
+    </div>
 </footer>
 
 </body>
