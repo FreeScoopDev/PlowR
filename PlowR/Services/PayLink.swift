@@ -44,4 +44,35 @@ enum PayLink {
               host.contains("."), !host.hasPrefix("."), !host.hasSuffix(".") else { return nil }
         return url
     }
+
+    /// What to keep from the Add Payment Method field, which starts filled
+    /// with the provider's `prefix` ("venmo.com/u/") so that only a handle
+    /// has to be typed. People paste their whole link after it instead, or
+    /// type the handle with its "@" or "$", and the two halves joined make a
+    /// link that opens nothing. So:
+    /// - a whole link after the prefix is kept alone, without the prefix;
+    /// - a handle's leading "@", and a "$" the prefix already ends with, go;
+    /// - the prefix with nothing after it is nothing ("" — no link to save).
+    /// A value that doesn't start with the prefix (it was cleared first) and
+    /// one with no prefix (Zelle, Check, Custom) is only trimmed.
+    nonisolated static func tidied(_ value: String, prefix: String) -> String {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prefix.isEmpty,
+              text.count >= prefix.count,
+              text.prefix(prefix.count).lowercased() == prefix.lowercased() else { return text }
+        var rest = String(text.dropFirst(prefix.count))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if isWholeLink(rest) { return rest }
+        if rest.hasPrefix("@") { rest.removeFirst() }
+        if prefix.hasSuffix("$"), rest.hasPrefix("$") { rest.removeFirst() }
+        return rest.isEmpty ? "" : String(text.prefix(prefix.count)) + rest
+    }
+
+    /// Whether `text` is a link by itself rather than a handle: it names a
+    /// scheme, or it's a host followed by a path ("venmo.com/u/x"). A handle
+    /// with a dot in it ("joe.smith") has no path, so it stays a handle.
+    private nonisolated static func isWholeLink(_ text: String) -> Bool {
+        if text.contains("://") { return true }
+        return text.contains("/") && url(from: text) != nil
+    }
 }

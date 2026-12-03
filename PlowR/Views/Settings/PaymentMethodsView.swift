@@ -220,14 +220,15 @@ private struct AddPaymentMethodSheet: View {
                         let method = PaymentMethod(
                             operatorID: "",
                             label: label.isEmpty ? preset.rawValue : label,
-                            value: value,
+                            value: PayLink.tidied(value, prefix: preset.urlPrefix),
                             methodType: preset.methodType,
                             sortOrder: nextSortOrder
                         )
                         onSave(method)
                         dismiss()
                     }
-                    .disabled(label.isEmpty || (preset.requiresValue && value.isEmpty))
+                    .disabled(label.isEmpty
+                              || (preset.requiresValue && PayLink.tidied(value, prefix: preset.urlPrefix).isEmpty))
                 }
             }
         }

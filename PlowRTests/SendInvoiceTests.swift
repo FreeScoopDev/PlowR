@@ -191,6 +191,38 @@ struct SendInvoiceTests {
         #expect(PayLink.url(from: typed) == nil)
     }
 
+    /// Add Payment Method starts the field with the provider's prefix. What
+    /// is saved must open: a whole link pasted after the prefix is kept
+    /// alone, and a handle's "@" or doubled "$" goes.
+    @Test(arguments: [
+        ("venmo.com/u/green", "venmo.com/u/", "venmo.com/u/green"),
+        ("venmo.com/u/https://venmo.com/u/green", "venmo.com/u/", "https://venmo.com/u/green"),
+        ("venmo.com/u/venmo.com/u/green", "venmo.com/u/", "venmo.com/u/green"),
+        ("venmo.com/u/ https://account.venmo.com/u/green ", "venmo.com/u/", "https://account.venmo.com/u/green"),
+        ("paypal.me/paypal.com/paypalme/green", "paypal.me/", "paypal.com/paypalme/green"),
+        ("venmo.com/u/@green", "venmo.com/u/", "venmo.com/u/green"),
+        ("venmo.com/u/green.lawns", "venmo.com/u/", "venmo.com/u/green.lawns"),
+        ("Venmo.com/u/green", "venmo.com/u/", "Venmo.com/u/green"),
+        ("cash.app/$$green", "cash.app/$", "cash.app/$green"),
+        ("cash.app/$cash.app/$green", "cash.app/$", "cash.app/$green"),
+        ("https://venmo.com/u/green", "venmo.com/u/", "https://venmo.com/u/green"),
+        ("  green@example.com ", "", "green@example.com"),
+        ("venmo.com/u/", "venmo.com/u/", ""),
+        ("venmo.com/u/@", "venmo.com/u/", ""),
+        ("   ", "venmo.com/u/", ""),
+    ])
+    func whatIsTypedAfterThePrefixIsTidied(_ typed: String, _ prefix: String, _ kept: String) {
+        #expect(PayLink.tidied(typed, prefix: prefix) == kept)
+    }
+
+    /// The reported case end to end: the tidied value is the pay link.
+    @Test func aWholeLinkPastedAfterThePrefixStillMakesThePayLink() {
+        let joined = "venmo.com/u/https://venmo.com/u/green"
+        #expect(PayLink.url(from: joined) == nil)
+        let kept = PayLink.tidied(joined, prefix: "venmo.com/u/")
+        #expect(PayLink.url(from: kept)?.absoluteString == "https://venmo.com/u/green")
+    }
+
     /// The image Payment Options draws, read back by a QR reader.
     @Test func theQRCodeEncodesTheLinkWithItsScheme() throws {
         let methods = [link("Handle", "@green", order: 0), link("Venmo", "venmo.com/u/green", order: 1)]
