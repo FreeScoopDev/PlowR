@@ -37,41 +37,81 @@ SCRIPT_HASH = "plowr-help-script"
 VERSION = "plowr-help-version"
 
 CSS = """\
-        :root { color-scheme: light dark; --text: #1c1c1e; --muted: #6e6e73; --link: #0071e3; --card: #f2f2f7; --bg: #ffffff; --shot: #e5e5ea; --shot2: #dedee3; --line: #c7c7cc; --warn: #b25000; }
-        @media (prefers-color-scheme: dark) {
-            :root { --text: #f2f2f7; --muted: #a1a1a6; --link: #4da3ff; --card: #1c1c1e; --bg: #000000; --shot: #2c2c2e; --shot2: #262628; --line: #48484a; --warn: #ff9f0a; }
-        }
-        * { box-sizing: border-box; }
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 760px; margin: 40px auto; padding: 0 20px; color: var(--text); background: var(--bg); line-height: 1.6; }
-        a { color: var(--link); }
-        h1 { font-size: 2.4em; margin-bottom: 0; }
-        p.lede { font-size: 1.2em; color: var(--muted); margin-top: 4px; }
-        nav.toc { display: flex; flex-wrap: wrap; gap: 8px; }
-        nav.toc a { background: var(--card); color: var(--text); padding: 6px 14px; border-radius: 999px; font-size: 0.9em; text-decoration: none; }
-        section { margin-top: 2.5em; }
-        section > h2 { margin-bottom: 4px; }
-        section > p.intro { color: var(--muted); margin-top: 0; }
-        .card { background: var(--card); border-radius: 12px; padding: 18px 20px; margin-top: 16px; }
-        .card h3 { margin: 0 0 4px; font-size: 1.15em; }
-        .card p.lead { margin: 0 0 4px; color: var(--muted); }
-        .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin: 14px 0 16px; }
-        img.shot { display: block; width: 100%; height: auto; padding: 0; border: 1px solid var(--line); border-radius: 18px; object-fit: cover; }
-        ol.steps { padding-left: 0; list-style: none; counter-reset: step; margin: 0; }
-        ol.steps li { counter-increment: step; position: relative; padding: 0 0 10px 38px; }
-        ol.steps li::before { content: counter(step); position: absolute; left: 0; top: 1px; width: 26px; height: 26px; border-radius: 50%; background: var(--link); color: #fff; font-size: 0.8em; font-weight: 600; display: flex; align-items: center; justify-content: center; }
-        .ui { font-weight: 600; }
-        .pro { display: inline-block; font-size: 0.7em; font-weight: 700; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--muted); color: var(--muted); vertical-align: middle; margin-left: 4px; }
-        .note { margin-top: 8px; padding: 10px 14px; background: var(--bg); border-radius: 10px; font-size: 0.92em; color: var(--muted); }
-        .tips { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 12px; }
-        .tip { background: var(--card); border-radius: 12px; padding: 14px 16px; }
+        /* The frame, tokens and type are in assets/site.css and assets/home.css, shared with the rest of the site. */
+        .plowr-home .page h1 + .lede { margin-bottom: 1.4rem; }
+        .plowr-home nav.toc { gap: .5rem; }
+        nav.toc a { padding: .35rem .85rem; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--text); font-size: .9rem; font-weight: 650; text-decoration: none; }
+        nav.toc a:hover { border-color: var(--link); }
+        .page section { margin-top: 2.5rem; }
+        .plowr-home .page section > h2 { margin: 0 0 .25rem; }
+        .plowr-home .page section > p.intro { margin-top: 0; color: var(--muted); }
+        .page [id] { scroll-margin-top: 1.25rem; }
+        .card { margin-top: 1rem; padding: clamp(1rem, 2.5vw, 1.4rem); border: 1px solid var(--line); border-radius: .85rem; background: var(--card); }
+        .plowr-home .page .card h3 { margin: 0 0 .25rem; }
+        .plowr-home .page .card p.lead { margin: 0 0 .25rem; color: var(--muted); }
+        .shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .75rem; margin: .9rem 0 1rem; }
+        img.shot { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 1.1rem; object-fit: cover; }
+        .page ol.steps { margin: 0; padding-left: 0; list-style: none; counter-reset: step; }
+        .page ol.steps li { position: relative; margin: 0; padding: 0 0 .6rem 2.4rem; counter-increment: step; }
+        ol.steps li::before { content: counter(step); position: absolute; left: 0; top: 1px; display: flex; align-items: center; justify-content: center; width: 1.65rem; height: 1.65rem; border-radius: 50%; background: var(--link); color: var(--card); font-size: .8rem; font-weight: 750; }
+        .ui { font-weight: 650; }
+        .note { margin-top: .5rem; padding: .65rem .9rem; border-radius: .6rem; background: var(--bg); color: var(--muted); font-size: .92rem; }
+        .tips { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .75rem; margin-top: .75rem; }
+        .tip { padding: .9rem 1rem; border: 1px solid var(--line); border-radius: .85rem; background: var(--card); }
         .tip strong { display: block; }
-        .tip span { color: var(--muted); font-size: 0.92em; }
-        details { background: var(--card); border-radius: 12px; padding: 12px 16px; margin-top: 10px; }
-        details summary { cursor: pointer; font-weight: 600; }
-        details p { margin: 8px 0 0; }
-        .release ul { padding-left: 20px; margin: 8px 0 0; }
-        footer { margin-top: 3em; padding-top: 1em; border-top: 1px solid var(--card); color: var(--muted); font-size: 0.9em; }
-        footer a { margin-right: 1em; }"""
+        .tip span { color: var(--muted); font-size: .92rem; }
+        details { margin-top: .6rem; padding: .75rem 1rem; border: 1px solid var(--line); border-radius: .85rem; background: var(--card); }
+        details summary { cursor: pointer; font-weight: 650; }
+        .plowr-home .page details p { margin: .5rem 0 0; }
+        .release ul { margin: .5rem 0 0; padding-left: 1.25rem; }"""
+
+APP_STORE = "https://apps.apple.com/app/id6796051098"
+
+# The site's header and footer, as on every other page (see docs/index.html).
+HEADER = """\
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+    <div class="home-shell header-inner">
+        <a class="wordmark" href="./"><img src="assets/apple-touch-icon.png" alt="" width="36" height="36">PlowR</a>
+        <nav aria-label="Main navigation">
+            <a href="help.html">Help</a>
+            <a href="support.html">Support</a>
+            <a href="APP">Download</a>
+        </nav>
+    </div>
+</header>""".replace("APP", APP_STORE)
+
+FOOTER = """\
+<footer class="site-footer">
+    <div class="home-shell footer-inner">
+        <nav aria-label="Footer navigation">
+            <a href="help.html">Help</a>
+            <span aria-hidden="true">·</span>
+            <a href="support.html">Support</a>
+            <span aria-hidden="true">·</span>
+            <a href="privacy-policy.html">Privacy</a>
+            <span aria-hidden="true">·</span>
+            <a href="terms-of-service.html">Terms</a>
+            <span aria-hidden="true">·</span>
+            <a href="APP">App Store</a>
+        </nav>
+        <p>© 2026 Scoops Dev LLC <span aria-hidden="true">·</span> <a href="https://scoopsdevstudios.com">More from Scoops Dev</a></p>
+    </div>
+</footer>""".replace("APP", APP_STORE)
+
+# The app opens help.html#<topic id>. A FAQ answer sits in a closed <details>,
+# which a link to its id scrolls to but leaves shut, so this opens it. It reads
+# only the address's #part and sends nothing anywhere.
+OPEN_FAQ = """\
+<script>
+    function openLinkedAnswer() {
+        var id = decodeURIComponent(location.hash.slice(1));
+        var item = id && document.getElementById(id);
+        if (item && item.tagName === "DETAILS") item.open = true;
+    }
+    openLinkedAnswer();
+    window.addEventListener("hashchange", openLinkedAnswer);
+</script>"""
 
 PRO = '<span class="pro">PRO</span>'
 
@@ -101,8 +141,8 @@ def card(topic, lines):
         lines.append(f'        <p class="lead">{inline(topic["lead"])}</p>')
     if topic.get("shots"):
         lines.append('        <div class="shots">')
-        for shot in topic["shots"]:
-            lines.append(f'            <img class="shot" src="help/{attr(shot["file"])}" alt="{attr(shot["alt"])}" loading="lazy">')
+        for shot in topic["shots"]:  # iPhone shots shrunk to 1300 tall (docs/help/SCREENSHOTS.md) are 598 x 1300; the size stops the page jumping as they load
+            lines.append(f'            <img class="shot" src="help/{attr(shot["file"])}" alt="{attr(shot["alt"])}" width="598" height="1300" loading="lazy">')
         lines.append("        </div>")
     if topic.get("steps"):
         lines.append('        <ol class="steps">')
@@ -169,14 +209,31 @@ def render(source_bytes):
         f'    <meta name="{SOURCE_HASH}" content="{hashlib.sha256(source_bytes).hexdigest()}">',
         f'    <meta name="{SCRIPT_HASH}" content="{hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}">',
         f'    <meta name="{PAGE_HASH}" content="">',
-        "    <title>PlowR Help — Tips &amp; Tricks</title>",
+        "    <title>Help | PlowR</title>",
         '    <meta name="apple-itunes-app" content="app-id=6796051098">',
+        '    <link rel="canonical" href="https://getplowr.app/help.html">',
+        '    <link rel="icon" href="assets/favicon-64.png" type="image/png">',
+        '    <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">',
+        '    <meta property="og:type" content="website">',
+        '    <meta property="og:site_name" content="PlowR">',
+        '    <meta property="og:url" content="https://getplowr.app/help.html">',
+        '    <meta property="og:title" content="Help | PlowR">',
+        f'    <meta property="og:description" content="{attr(guide["description"])}">',
+        '    <meta property="og:image" content="https://getplowr.app/assets/share-card.png">',
+        '    <meta property="og:image:width" content="1200">',
+        '    <meta property="og:image:height" content="630">',
+        '    <meta property="og:image:alt" content="The PlowR app icon: a P with a mountain and a winding road.">',
+        '    <meta name="twitter:card" content="summary_large_image">',
+        '    <link rel="stylesheet" href="assets/site.css">',
+        '    <link rel="stylesheet" href="assets/home.css">',
         "    <style>",
         CSS,
         "    </style>",
         "</head>",
-        "<body>",
+        '<body class="plowr-home">',
+        HEADER,
         "",
+        '<main id="main" tabindex="-1" class="home-shell page">',
         f"<h1>{inline(guide['title'])}</h1>",
         f'<p class="lede">{inline(guide["lede"])}</p>',
         "",
@@ -188,14 +245,10 @@ def render(source_bytes):
     for sec in guide["sections"]:
         section(sec, lines)
     lines += [
+        "</main>",
         "",
-        "<footer>",
-        '    <a href="index.html">Home</a>',
-        '    <a href="support.html">Support</a>',
-        '    <a href="privacy-policy.html">Privacy Policy</a>',
-        '    <a href="terms-of-service.html">Terms of Service</a>',
-        "</footer>",
-        "",
+        FOOTER,
+        OPEN_FAQ,
         "</body>",
         "</html>",
         "",

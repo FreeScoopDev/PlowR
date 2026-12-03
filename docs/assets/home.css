@@ -7,6 +7,8 @@
     --link: #285640;
     --accent: #9b4d1e;
     --on-accent: #fffaf0;
+    --accent-soft: #f4e1d2;
+    --accent-text: #7e4318;
     --evergreen: #214f3e;
     --paper: #fff9eb;
     --soft-paper: #dfebdf;
@@ -25,6 +27,8 @@
         --link: #bbe3cb;
         --accent: #f3b277;
         --on-accent: #2b180b;
+        --accent-soft: #3a2715;
+        --accent-text: #f3b277;
     }
 }
 
@@ -209,8 +213,60 @@
 .help-panel h2 { font-size: clamp(1.65rem, 3vw, 2.3rem); }
 .help-panel p { margin-top: .45rem; color: var(--muted); }
 .help-panel .actions { margin: 0; }
-.home-footer { margin: 0; padding-block: 1.5rem; border-color: var(--line); }
-.home-footer a { margin: 0; }
+.site-footer { margin: clamp(2.2rem, 6vw, 4rem) 0 0; padding-block: 1.5rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
+.site-footer .footer-inner { flex-direction: column; align-items: flex-start; gap: .45rem; }
+.site-footer nav { align-items: center; gap: .3rem .55rem; }
+.site-footer a { margin: 0; color: var(--link); }
+.site-footer [aria-hidden] { color: var(--muted); }
+
+/* Inner pages (help, support, legal, snow removal): the home page's tokens and type at reading width. */
+.page { padding-block: clamp(2rem, 5vw, 3.5rem) 0; }
+.page > * { max-width: 48rem; }
+.plowr-home .page h1 {
+    margin: .4rem 0 .6rem;
+    font-size: clamp(2.3rem, 5vw, 3.6rem);
+    letter-spacing: -.055em;
+    line-height: 1.04;
+}
+.plowr-home .page h2 {
+    margin: 2.1em 0 .5em;
+    font-size: clamp(1.45rem, 2.8vw, 1.95rem);
+    letter-spacing: -.035em;
+    line-height: 1.15;
+}
+.plowr-home .page h3 { margin: 1.4em 0 .25em; font-size: 1.15rem; }
+.plowr-home .page p { margin-block: .75em; }
+.plowr-home .page h3 + p { margin-top: 0; }
+.page ul, .page ol { padding-left: 1.4em; }
+.page li { margin-bottom: .4em; }
+.page a { color: var(--link); }
+.plowr-home .page .lede { margin-top: .4rem; color: var(--muted); font-size: clamp(1.05rem, 2vw, 1.23rem); }
+.plowr-home .page .updated { margin-top: 0; color: var(--muted); }
+.page .muted { color: var(--muted); font-size: .93rem; }
+.page table { width: 100%; margin: 1em 0; border-collapse: collapse; }
+.page th, .page td { padding: .6rem .8rem; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.page th { background: var(--card); }
+.box {
+    margin-top: .9rem;
+    padding: clamp(.9rem, 2.2vw, 1.25rem) clamp(1rem, 2.5vw, 1.4rem);
+    border: 1px solid var(--line);
+    border-radius: .85rem;
+    background: var(--card);
+}
+.plowr-home .box p { margin-block: .4em; }
+.box ul { margin: .4em 0; }
+.pro {
+    display: inline-block;
+    margin-left: .25rem;
+    padding: .05rem .45rem;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-size: .7em;
+    font-weight: 750;
+    letter-spacing: .03em;
+    vertical-align: middle;
+}
 
 @media (max-width: 47rem) {
     .home-hero, .report-section, .workflow-steps { grid-template-columns: 1fr; }
@@ -224,4 +280,5 @@
     .field-grid, .plan-grid { grid-template-columns: 1fr; }
     .plowr-home nav { gap: .4rem .8rem; }
     .site-header nav a { font-size: .88rem; }
+    .page th, .page td { padding: .5rem; }
 }
