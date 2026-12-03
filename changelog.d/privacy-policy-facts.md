@@ -1,0 +1,3 @@
+### Internal
+- The privacy policy's photo library row now says PlowR can also save a business's Request Link QR code to the photo library (Save QR Code, then Save Image in the share sheet). The app already did this, and its photo permission text already said so; the policy only mentioned job photos. Its "Last updated" date is December 3, 2026, and the sitemap's date for the page matches.
+- The Support page's Export Data answer now lists the spreadsheets Export Data actually makes in the version on the App Store: clients, invoices, invoice lines, proposals, payments, contracts, schedule, service history, expenses and mileage. It had said "quotes" and "jobs", which aren't the names of 1.10's files, and left out expenses and mileage.
