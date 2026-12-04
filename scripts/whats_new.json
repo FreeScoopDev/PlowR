@@ -3,20 +3,21 @@
     "This file makes docs/whats-new.html (getplowr.app/whats-new.html). Never edit the page; edit this file, then run: python3 scripts/whats_new.py",
     "Add a release at the TOP of \"releases\" (newest first): version as customers see it (1.11, 2.0.1), status, date (YYYY-MM-DD, the day it went live on the App Store), a short headline, and 2 to 6 plain bullets.",
     "Write for customers, not commits: what they can now do, in the app's own words (client, quote, job). Plain text only: no markup, no links, no prices, no promises of dates.",
-    "status \"held\" keeps an entry off the page (use it while a version is in review, date null). When the version is live on the App Store: set status to \"live\", set date, run the script, and commit the JSON and the page together.",
+    "status \"held\" keeps an entry off the page (use it while a version is in review, date null). The release PR adds the new version here as held, from its What's New copy.",
+    "When the version is live, python3 scripts/whats_new.py --go-live publishes it: it checks the App Store, sets status \"live\" and the date, and writes the page (with no held entry it makes one from the App Store notes). scripts/whats_new_autorelease.sh does that on a schedule and opens the PR. By hand: set status and date, run the script, commit the JSON and the page together.",
     "Each version gets the anchor whats-new.html#v<version with dots as dashes>, e.g. #v1-10. python3 scripts/whats_new.py --check exits 1 if the page is out of date."
   ],
   "releases": [
     {
       "version": "2.0",
-      "status": "held",
-      "date": null,
+      "status": "live",
+      "date": "2026-12-03",
       "headline": "Your data kept safe, and getting paid made simpler",
       "bullets": [
         "Back Up to a File and Restore from a File in Settings: your whole business in one file, kept wherever you like.",
         "A warning on Home when changes stop reaching iCloud, and Check PlowR in Settings to see that everything PlowR needs is working.",
         "Email and Text on an invoice or quote open Mail or Messages addressed to the client, with the PDF attached.",
-        "Money received above the balance can be a tip or client credit, which comes off that client's next invoice.",
+        "Paid more than was owed? Record the extra as a tip, or as client credit to apply to a later invoice.",
         "Complete Stop completes at once, and the text to the next client comes after.",
         "One word for each thing everywhere: client, quote and job."
       ]

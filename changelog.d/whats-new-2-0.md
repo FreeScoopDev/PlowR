@@ -1,0 +1,3 @@
+### Internal
+- getplowr.app's What's new page lists PlowR 2.0, which went on the App Store on 2026-12-03.
+- What's new now follows the App Store by itself. `python3 scripts/whats_new.py --go-live` asks the App Store's public lookup which version is on sale and, if the page doesn't list it, marks its held entry live with the day it went on sale (with no held entry, it makes one from the App Store's release notes). `scripts/whats_new_autorelease.sh` runs that on a fresh copy of main and opens the pull request, so a daily schedule publishes each release without anyone remembering to; merging stays a person's click. Before, the page waited for someone to notice the release and edit the JSON by hand.
