@@ -163,6 +163,11 @@ private struct AddPaymentMethodSheet: View {
     @State private var label = "Venmo"
     @State private var value = ""
 
+    /// What Save keeps, and what decides whether there's anything to save.
+    private var tidiedValue: String {
+        PayLink.tidied(value, prefix: preset.urlPrefix)
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -220,14 +225,14 @@ private struct AddPaymentMethodSheet: View {
                         let method = PaymentMethod(
                             operatorID: "",
                             label: label.isEmpty ? preset.rawValue : label,
-                            value: value,
+                            value: tidiedValue,
                             methodType: preset.methodType,
                             sortOrder: nextSortOrder
                         )
                         onSave(method)
                         dismiss()
                     }
-                    .disabled(label.isEmpty || (preset.requiresValue && value.isEmpty))
+                    .disabled(label.isEmpty || (preset.requiresValue && tidiedValue.isEmpty))
                 }
             }
         }
