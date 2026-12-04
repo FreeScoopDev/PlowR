@@ -58,13 +58,13 @@
         <td>Apple gives PlowR an anonymized account identifier. It's kept in your device's Keychain and tags the records you create, so it's also in your private iCloud with them. Your name is kept in the app's settings on your device, to greet you in Settings. We never receive your Apple ID or password.</td>
     </tr>
     <tr>
-        <td>Business &amp; client data: clients and their properties (names, phones, emails, addresses, map pins, notes), routes and stops, scheduled visits, each job's record (services, prices, notes, start and completion times, GPS arrival and departure times), days marked below a contract's snow trigger, proposals, invoices, payments you record, contracts, job photos (with when they were taken), texts sent to clients from the app, expenses and mileage you log, receipt photos, and your business profile (company name, phone, email, licence number, logo) and payment details (handles or links shown on your invoices)</td>
+        <td>Business &amp; client data: clients and their properties (names, phones, emails, addresses, map pins, notes), routes and stops, scheduled visits, each job's record (services, prices, notes, start and completion times, GPS arrival and departure times), days marked below a contract's snow trigger, quotes, invoices, payments you record, credits you hold for clients, a note of each quote or invoice you send (when, how, and the email address or phone number it went to), contracts, job photos (with when they were taken), texts sent to clients from the app, expenses and mileage you log, receipt photos, and your business profile (company name, phone, email, licence number, logo) and payment details (handles or links shown on your invoices)</td>
         <td>Core app functionality</td>
         <td>Stored on your device and synced to your own <strong>private iCloud account</strong> via Apple CloudKit, so your other devices signed in to the same Apple ID see it. After <em>Remove from This Device</em> (below), sync is off for PlowR on that device: what's made there stays there and your iCloud data doesn't come to it, until you turn sync back on in Settings → Data &amp; Backup. The developer cannot access it, and it isn't sent to any server except iCloud and the services listed below, which get the parts PlowR needs from them (addresses and locations), and to the people you choose to send documents or texts to.</td>
     </tr>
     <tr>
         <td>Location — While Using the App</td>
-        <td>Show where you are on the map (during a route, and when you set a client's location), following your location while a route's screen is open with PlowR on screen (not in the background); estimate when you'll reach each stop; find your local weather; and, when the "include my location" option is on in the text to your next client, add a map link with your current location to that text</td>
+        <td>Show where you are on the map (during a route, and when you set a client's location), following your location while a route's screen is open with PlowR on screen (not in the background); estimate when you'll reach each stop; find weather where you are, only when PlowR has nothing else to go on (see Approximate location); and, when the "include my location" option is on in the text to your next client, add a map link with your current location to that text</td>
         <td>Your current position is sent to Apple Maps to work out the arrival estimate for each stop. It isn't stored. The map link goes only to the client you text, through Messages; the option is remembered for next time and shown in each text, and the copy of the text kept on the client's Timeline leaves the link out.</td>
     </tr>
     <tr>
@@ -75,7 +75,7 @@
     <tr>
         <td>Approximate location (about 1 km)</td>
         <td>Local weather for the Dashboard, the Schedule and the route screen, the evening weather alert, and the estimated past weather at a client's property on the days of a Service Report</td>
-        <td>Your or the property's coordinates, rounded to about 1 km, and for a Service Report the dates, are sent to Apple Weather (Apple's WeatherKit), governed by <a href="https://www.apple.com/legal/privacy/" target="_blank">Apple's Privacy Policy</a>. Versions of PlowR before 1.6 sent them to <a href="https://open-meteo.com" target="_blank">Open-Meteo</a> instead. No account information is included.</td>
+        <td>Weather is for your service area: the middle of your active clients' map pins, or your business address if none has a pin, or, if you've already allowed location, where your phone is. PlowR never asks for location for this. Those coordinates, rounded to about 1 km (for a Service Report, the property's, with the dates), are sent to Apple Weather (Apple's WeatherKit), governed by <a href="https://www.apple.com/legal/privacy/" target="_blank">Apple's Privacy Policy</a>. Versions of PlowR before 1.6 sent them to <a href="https://open-meteo.com" target="_blank">Open-Meteo</a> instead. No account information is included. PlowR also refreshes this weather in the background when iOS allows, so the evening alert works while PlowR is closed.</td>
     </tr>
     <tr>
         <td>Property coordinates (precise)</td>
@@ -135,7 +135,12 @@
     <tr>
         <td>Documents, exports and photos you share</td>
         <td>Proposals, invoices, contracts, Service Reports and business reports as PDFs, Export Data's CSV files, and job photos</td>
-        <td>Made on your device. They go only where you send or save them (Messages, Mail, Files and the like), through the share sheet. Copies left in the app's temporary folder are removed the next time PlowR opens, and by Delete Account &amp; Data.</td>
+        <td>Made on your device. They go only where you send or save them: with Email or Text on a quote's or invoice's page, which opens Mail or Messages addressed to your client, or through the share sheet (Messages, Mail, Files and the like). When one is sent, PlowR notes on it when, how (email, text or share) and the address or number it went to. The note is kept on your device and in your private iCloud. Copies left in the app's temporary folder are removed the next time PlowR opens, and by Delete Account &amp; Data.</td>
+    </tr>
+    <tr>
+        <td>Backups</td>
+        <td>Back Up to a File: every record PlowR keeps, with job photos, receipt photos and your logo. A copy you can bring back with Restore from a File (Settings → Tools).</td>
+        <td>Made on your device as one .plowrbackup file, saved wherever you choose (Files, iCloud Drive, a USB drive, or through the share sheet). The file is not encrypted: anyone who has it can read your client list, so keep it somewhere safe. It holds no settings, sign-in or subscription. PlowR's own working copies are removed when it next opens, and by Delete Account &amp; Data. When you restore, PlowR leaves a small marker in your iCloud key-value storage (a random identifier for this install and when it restored, no client data), so your devices don't keep two copies of what came back. Delete Everything removes the markers; Remove from This Device removes this device's.</td>
     </tr>
 </table>
 <p>You can turn off any of these permissions at any time in <strong>iOS Settings → PlowR</strong>.</p>
@@ -158,14 +163,14 @@
     <li>We do not use advertising or tracking frameworks, and nothing in PlowR tracks you across other companies' apps or websites.</li>
     <li>We do not process payments. PlowR records payments you tell it you've received, and an invoice PDF can show your own payment details (a payment handle or QR code) for your client to pay you directly; no money moves through PlowR.</li>
     <li>A PlowR Pro subscription is bought and billed by Apple through the App Store. We never see your payment details, name or Apple ID; PlowR only asks the App Store on your device whether a subscription is active, and keeps the answer on the device.</li>
-    <li>We do not operate any servers, and none of your data is sent to us.</li>
+    <li>We do not operate any servers, and none of your data is sent to us. The one exception is yours to make: Settings → Help → Check PlowR → Send Diagnostics opens an email to <a href="mailto:support@getplowr.app">support@getplowr.app</a> that you read and send yourself. It holds PlowR's version, your device's model (never its name), how many records of each kind you have, the state of iCloud sync, location, calendar, subscription and weather, and PlowR's last few problems in its own fixed words. It holds no client's name, phone, email, address, amount, note or location.</li>
     <li>We do not sell your data, or share it with anyone for advertising or any purpose of theirs. It goes to the services below only so they can answer PlowR's request.</li>
 </ul>
 
 <h2 id="third-parties">Third-Party Services</h2>
 <p>PlowR uses the following services. None receives your account information, and none is told who you are; like any internet request, each sees your device's IP address, and may keep it in its own logs under its own policy.</p>
 <ul>
-    <li><strong>Apple</strong> — Sign in with Apple, iCloud sync (CloudKit), App Store purchases (the PlowR Pro subscription), Apple Weather, Apple Maps (address suggestions and lookups, directions and arrival estimates, Look Around, business search) and Siri, governed by <a href="https://www.apple.com/legal/privacy/" target="_blank">Apple's Privacy Policy</a>.</li>
+    <li><strong>Apple</strong> — Sign in with Apple, iCloud sync (CloudKit, and iCloud key-value storage for restore markers), App Store purchases (the PlowR Pro subscription), Apple Weather, Apple Maps (address suggestions and lookups, directions and arrival estimates, Look Around, business search) and Siri, governed by <a href="https://www.apple.com/legal/privacy/" target="_blank">Apple's Privacy Policy</a>.</li>
     <li><strong>Apple Weather</strong> (from PlowR 1.6) — weather conditions, the forecast, and past weather for a Service Report, based on coordinates rounded to about 1 km. Weather shown in PlowR carries Apple's attribution and a link to its <a href="https://weatherkit.apple.com/legal-attribution.html" target="_blank">data sources</a>.</li>
     <li><strong>Open-Meteo</strong> (<a href="https://open-meteo.com" target="_blank">open-meteo.com</a>) — used for the same weather, from the same rounded coordinates, by versions of PlowR before 1.6 only.</li>
     <li><strong>Open Topo Data</strong> (<a href="https://www.opentopodata.org" target="_blank">opentopodata.org</a>) — terrain elevation for the areas you measure on a property. Free and keyless.</li>
@@ -187,7 +192,7 @@
 </ul>
 
 <h2>Who We Are and Your Rights</h2>
-<p>PlowR is made by Scoops Dev LLC, a Vermont limited liability company, in the United States. Because your PlowR data is on your device and in your own iCloud, not with us, you can see, export, correct and delete it yourself in the App at any time (Export Data in Settings, and Delete Account &amp; Data above). We hold no copy to give you or delete. If you have a question or a request about your data or this policy, email <a href="mailto:support@getplowr.app">support@getplowr.app</a>.</p>
+<p>PlowR is made by Scoops Dev LLC, a Vermont limited liability company, in the United States. Because your PlowR data is on your device and in your own iCloud, not with us, you can see, export, correct and delete it yourself in the App at any time (Export Data and Back Up to a File in Settings, and Delete Account &amp; Data above). We hold no copy to give you or delete. If you have a question or a request about your data or this policy, email <a href="mailto:support@getplowr.app">support@getplowr.app</a>.</p>
 <p><strong>Businesses and their clients.</strong> A business using PlowR decides what it records about its clients, how long it keeps it, and what it sends them; PlowR keeps a record until the business deletes it. If you're a client of a business that uses PlowR, ask that business about the information it holds about you: it's in their records, not ours.</p>
 
 <h2>Children's Privacy</h2>

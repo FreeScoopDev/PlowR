@@ -7,9 +7,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="How to use PlowR: setting up your business, adding clients, building routes with expected services, running a route and texting clients, tips and common questions.">
     <meta name="plowr-help-version" content="2.0.0">
-    <meta name="plowr-help-source" content="1843cadf8ad1f71cd7ef39cd8524480f5cff190fae0dc48818915f3140cfd9a2">
+    <meta name="plowr-help-source" content="52cfd49dcb89c08fb380a2a4cf94650fec7b1017a10f09dcb923088f6db5e182">
     <meta name="plowr-help-script" content="5e7c57d8943582b604efc81bc5098fc725fbaaa6243cbe83c80da2ce05682740">
-    <meta name="plowr-help-page" content="2a4d9ade10694fe389ab5b40eaf78dce007158bded60a2888454c2d20aaaef39">
+    <meta name="plowr-help-page" content="b0afe06018e9d4cea8f6b144c56bdd1eaadc4d62777dbea395e1c9d387044732">
     <title>Help | PlowR</title>
     <meta name="apple-itunes-app" content="app-id=6796051098">
     <link rel="canonical" href="https://getplowr.app/help.html">
@@ -79,6 +79,22 @@
                 },
                 {
                     "@type": "Question",
+                    "name": "Location is off during a route",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "PlowR shows Location Is Off with Open Settings and Continue Without Location. Continue and the route carries on, without ETAs or arrival and departure times: complete each stop by hand. The route screen says so, with a link to turn Location back on. To turn it on: Settings → Privacy & Security → Location Services → PlowR."
+                    }
+                },
+                {
+                    "@type": "Question",
+                    "name": "Can I call a client from the route?",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "Yes. The current stop has a Call button when the client has a phone number, so you can ring about a locked gate without leaving the route. It calls and changes nothing on the route. It doesn't show on a device that can't make calls, such as a Mac. A number saved with an extension (555-010-0123 ext. 45) calls the number only, not the extension."
+                    }
+                },
+                {
+                    "@type": "Question",
                     "name": "What happens if my Pro subscription ends?",
                     "acceptedAnswer": {
                         "@type": "Answer",
@@ -111,6 +127,30 @@
                 },
                 {
                     "@type": "Question",
+                    "name": "Home shows a red iCloud card",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "Your changes aren't reaching iCloud. iCloud is full means your iCloud storage has run out; Changes aren't reaching iCloud means uploads keep failing. Either way your changes are safe on this device and upload once it's fixed. Free up or add iCloud storage, or check that you're online and iCloud is on for PlowR, in the iPhone's Settings → your name → iCloud (Open Settings opens Settings). The card can't be closed: it goes by itself after the next upload that works. Settings → Data & Backup says the same. Until then your other devices won't get these changes, so keep a backup file too."
+                    }
+                },
+                {
+                    "@type": "Question",
+                    "name": "What does \"as of\" mean on the weather?",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "It's when the weather was last updated, so you know how fresh it is. If PlowR couldn't update it, it says Couldn't update with the time of the last good one, or Weather unavailable: tap it to try again. Tap the weather on Home to open the Weather app. The same line shows on the route screen and the Schedule. Check PlowR in Settings shows when the weather last updated, with Refresh."
+                    }
+                },
+                {
+                    "@type": "Question",
+                    "name": "What notifications does PlowR send?",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "Three kinds. Follow Up with a client, at 9 AM when a quote has had no reply for 5 days. Overdue Invoices, at 9 AM on mornings when any invoice is past due. A Weather Alert, at 6 PM the evening before bad weather in the next two days. Tapping one opens that client's page, the overdue invoices in Documents, or Home. They need notifications allowed for PlowR: Check PlowR in Settings shows whether they are and turns them on. To stop them, turn off PlowR's notifications in the iPhone's Settings. Signing out clears reminders that name clients."
+                    }
+                },
+                {
+                    "@type": "Question",
                     "name": "Back up and restore",
                     "acceptedAnswer": {
                         "@type": "Answer",
@@ -135,10 +175,26 @@
                 },
                 {
                     "@type": "Question",
+                    "name": "Should I delete a service or turn it off?",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "Usually turn it off. In Settings → Service Catalog, swipe a service to delete it. If anything still uses it, PlowR says what (signed contracts, clients, route stops or coming visits) and offers Turn Off Instead, which keeps the service but stops offering it; the switch beside it turns it back on. A deleted service can't be recorded any more, so new jobs under a contract that covered it no longer count as covered. Delete Anyway deletes it all the same."
+                    }
+                },
+                {
+                    "@type": "Question",
                     "name": "How do I delete my data?",
                     "acceptedAnswer": {
                         "@type": "Answer",
                         "text": "Settings → Delete Account & Data, at the bottom. Its screen says what each choice does: Export My Data First keeps spreadsheets; Remove from This Device takes PlowR's data off this device only and turns iCloud sync off here; Delete Everything removes it from this device, iCloud and your other devices. Remove and Delete Everything each ask once more before they run. Removing or deleting your data doesn't cancel PlowR Pro: do that in Settings → PlowR Pro → Manage Subscription."
+                    }
+                },
+                {
+                    "@type": "Question",
+                    "name": "What happens when I sign out?",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "Settings → Account → Sign Out asks first. Your data stays on this device, and in iCloud if it's on, and comes back when you sign in with the same Apple ID; you need a connection to sign back in. Signing out clears PlowR's reminders, since they name clients. It doesn't delete anything or cancel PlowR Pro: to remove your data, use Settings → Delete Account & Data."
                     }
                 }
             ]
@@ -493,6 +549,16 @@
         <p>So it can record when you arrive at and leave each stop, and offer the next client's text, even with the app closed. With While Using, times are only recorded while PlowR is on screen.</p>
         <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Why%20does%20PlowR%20ask%20for%20Always%20location%3F" aria-label="Email support about Why does PlowR ask for Always location?">Email support</a></p>
     </details>
+    <details id="location-off-route">
+        <summary>Location is off during a route</summary>
+        <p>PlowR shows <span class="ui">Location Is Off</span> with <span class="ui">Open Settings</span> and <span class="ui">Continue Without Location</span>. Continue and the route carries on, without ETAs or arrival and departure times: complete each stop by hand. The route screen says so, with a link to turn Location back on. To turn it on: Settings → Privacy &amp; Security → Location Services → PlowR.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Location%20is%20off%20during%20a%20route" aria-label="Email support about Location is off during a route">Email support</a></p>
+    </details>
+    <details id="call-from-route">
+        <summary>Can I call a client from the route?</summary>
+        <p>Yes. The current stop has a <span class="ui">Call</span> button when the client has a phone number, so you can ring about a locked gate without leaving the route. It calls and changes nothing on the route. It doesn't show on a device that can't make calls, such as a Mac. A number saved with an extension (555-010-0123 ext. 45) calls the number only, not the extension.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Can%20I%20call%20a%20client%20from%20the%20route%3F" aria-label="Email support about Can I call a client from the route?">Email support</a></p>
+    </details>
     <details id="pro-ends">
         <summary>What happens if my Pro subscription ends?</summary>
         <p>Nothing is deleted. With 10 or fewer active clients you're back on the free tier. With more, PlowR is read only: you can still view, export and record payments, and subscribing again unlocks everything.</p>
@@ -513,6 +579,21 @@
         <p>Check both devices are signed in to the same Apple ID with iCloud on for PlowR. Settings → Data &amp; Backup shows whether iCloud is working.</p>
         <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20My%20data%20isn%27t%20on%20my%20other%20device" aria-label="Email support about My data isn&#x27;t on my other device">Email support</a></p>
     </details>
+    <details id="icloud-card">
+        <summary>Home shows a red iCloud card</summary>
+        <p>Your changes aren't reaching iCloud. <span class="ui">iCloud is full</span> means your iCloud storage has run out; <span class="ui">Changes aren't reaching iCloud</span> means uploads keep failing. Either way your changes are safe on this device and upload once it's fixed. Free up or add iCloud storage, or check that you're online and iCloud is on for PlowR, in the iPhone's Settings → your name → iCloud (<span class="ui">Open Settings</span> opens Settings). The card can't be closed: it goes by itself after the next upload that works. <span class="ui">Settings → Data &amp; Backup</span> says the same. Until then your other devices won't get these changes, so keep a backup file too.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Home%20shows%20a%20red%20iCloud%20card" aria-label="Email support about Home shows a red iCloud card">Email support</a></p>
+    </details>
+    <details id="weather-as-of">
+        <summary>What does "as of" mean on the weather?</summary>
+        <p>It's when the weather was last updated, so you know how fresh it is. If PlowR couldn't update it, it says <span class="ui">Couldn't update</span> with the time of the last good one, or <span class="ui">Weather unavailable</span>: tap it to try again. Tap the weather on <span class="ui">Home</span> to open the Weather app. The same line shows on the route screen and the <span class="ui">Schedule</span>. <span class="ui">Check PlowR</span> in <span class="ui">Settings</span> shows when the weather last updated, with <span class="ui">Refresh</span>.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20What%20does%20%22as%20of%22%20mean%20on%20the%20weather%3F" aria-label="Email support about What does &quot;as of&quot; mean on the weather?">Email support</a></p>
+    </details>
+    <details id="notifications">
+        <summary>What notifications does PlowR send?</summary>
+        <p>Three kinds. <span class="ui">Follow Up with</span> a client, at 9 AM when a quote has had no reply for 5 days. <span class="ui">Overdue Invoices</span>, at 9 AM on mornings when any invoice is past due. A <span class="ui">Weather Alert</span>, at 6 PM the evening before bad weather in the next two days. Tapping one opens that client's page, the overdue invoices in <span class="ui">Documents</span>, or <span class="ui">Home</span>. They need notifications allowed for PlowR: <span class="ui">Check PlowR</span> in <span class="ui">Settings</span> shows whether they are and turns them on. To stop them, turn off PlowR's notifications in the iPhone's Settings. Signing out clears reminders that name clients.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20What%20notifications%20does%20PlowR%20send%3F" aria-label="Email support about What notifications does PlowR send?">Email support</a></p>
+    </details>
     <details id="backup">
         <summary>Back up and restore</summary>
         <p><span class="ui">Settings → Tools → Back Up to a File</span> makes one PlowR backup file you keep where you like; <span class="ui">Restore from a File</span> loads it back, on this phone or a new one.</p>
@@ -528,10 +609,20 @@
         <p>Tap the gear at the top of any tab. <span class="ui">Your Business</span> has your profile, service catalog, payment methods and Request Link; <span class="ui">Tools</span> has Import from Spreadsheet, Export Data, Back Up to a File and Restore from a File, followed by <span class="ui">Calendar</span> and <span class="ui">Data &amp; Backup</span> (iCloud) in their own sections; then <span class="ui">Help</span>, <span class="ui">Account</span> and <span class="ui">Legal</span>. <span class="ui">Delete Account &amp; Data</span> is last, on its own.</p>
         <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Where%20is%20everything%20in%20Settings%3F" aria-label="Email support about Where is everything in Settings?">Email support</a></p>
     </details>
+    <details id="delete-or-turn-off-service">
+        <summary>Should I delete a service or turn it off?</summary>
+        <p>Usually turn it off. In <span class="ui">Settings → Service Catalog</span>, swipe a service to delete it. If anything still uses it, PlowR says what (signed contracts, clients, route stops or coming visits) and offers <span class="ui">Turn Off Instead</span>, which keeps the service but stops offering it; the switch beside it turns it back on. A deleted service can't be recorded any more, so new jobs under a contract that covered it no longer count as covered. <span class="ui">Delete Anyway</span> deletes it all the same.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Should%20I%20delete%20a%20service%20or%20turn%20it%20off%3F" aria-label="Email support about Should I delete a service or turn it off?">Email support</a></p>
+    </details>
     <details id="delete-data">
         <summary>How do I delete my data?</summary>
         <p><span class="ui">Settings → Delete Account &amp; Data</span>, at the bottom. Its screen says what each choice does: <span class="ui">Export My Data First</span> keeps spreadsheets; <span class="ui">Remove from This Device</span> takes PlowR's data off this device only and turns iCloud sync off here; <span class="ui">Delete Everything</span> removes it from this device, iCloud and your other devices. Remove and Delete Everything each ask once more before they run. Removing or deleting your data doesn't cancel PlowR Pro: do that in <span class="ui">Settings → PlowR Pro → Manage Subscription</span>.</p>
         <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20How%20do%20I%20delete%20my%20data%3F" aria-label="Email support about How do I delete my data?">Email support</a></p>
+    </details>
+    <details id="sign-out">
+        <summary>What happens when I sign out?</summary>
+        <p><span class="ui">Settings → Account → Sign Out</span> asks first. Your data stays on this device, and in iCloud if it's on, and comes back when you sign in with the same Apple ID; you need a connection to sign back in. Signing out clears PlowR's reminders, since they name clients. It doesn't delete anything or cancel PlowR Pro: to remove your data, use <span class="ui">Settings → Delete Account &amp; Data</span>.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20What%20happens%20when%20I%20sign%20out%3F" aria-label="Email support about What happens when I sign out?">Email support</a></p>
     </details>
     <p>More answers on the <a href="https://getplowr.app/support.html">Support</a> page, or write to <a href="mailto:support@getplowr.app">support@getplowr.app</a>.</p>
 </section>
