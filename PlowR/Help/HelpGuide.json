@@ -462,6 +462,18 @@
           "screens": ["routeDetail", "settings"]
         },
         {
+          "id": "location-off-route",
+          "title": "Location is off during a route",
+          "summary": "PlowR shows **Location Is Off** with **Open Settings** and **Continue Without Location**. Continue and the route carries on, without ETAs or arrival and departure times: complete each stop by hand. The route screen says so, with a link to turn Location back on. To turn it on: Settings → Privacy & Security → Location Services → PlowR.",
+          "screens": ["routeDetail"]
+        },
+        {
+          "id": "call-from-route",
+          "title": "Can I call a client from the route?",
+          "summary": "Yes. The current stop has a **Call** button when the client has a phone number, so you can ring about a locked gate without leaving the route. It calls and changes nothing on the route. It doesn't show on a device that can't make calls, such as a Mac. A number saved with an extension (555-010-0123 ext. 45) calls the number only, not the extension.",
+          "screens": ["routeDetail"]
+        },
+        {
           "id": "pro-ends",
           "title": "What happens if my Pro subscription ends?",
           "summary": "Nothing is deleted. With 10 or fewer active clients you're back on the free tier. With more, PlowR is read only: you can still view, export and record payments, and subscribing again unlocks everything.",
@@ -484,6 +496,24 @@
           "title": "My data isn't on my other device",
           "summary": "Check both devices are signed in to the same Apple ID with iCloud on for PlowR. Settings → Data & Backup shows whether iCloud is working.",
           "screens": ["settings"]
+        },
+        {
+          "id": "icloud-card",
+          "title": "Home shows a red iCloud card",
+          "summary": "Your changes aren't reaching iCloud. **iCloud is full** means your iCloud storage has run out; **Changes aren't reaching iCloud** means uploads keep failing. Either way your changes are safe on this device and upload once it's fixed. Free up or add iCloud storage, or check that you're online and iCloud is on for PlowR, in the iPhone's Settings → your name → iCloud (**Open Settings** opens Settings). The card can't be closed: it goes by itself after the next upload that works. **Settings → Data & Backup** says the same. Until then your other devices won't get these changes, so keep a backup file too.",
+          "screens": ["home", "settings"]
+        },
+        {
+          "id": "weather-as-of",
+          "title": "What does \"as of\" mean on the weather?",
+          "summary": "It's when the weather was last updated, so you know how fresh it is. If PlowR couldn't update it, it says **Couldn't update** with the time of the last good one, or **Weather unavailable**: tap it to try again. Tap the weather on **Home** to open the Weather app. The same line shows on the route screen and the **Schedule**. **Check PlowR** in **Settings** shows when the weather last updated, with **Refresh**.",
+          "screens": ["home", "schedule"]
+        },
+        {
+          "id": "notifications",
+          "title": "What notifications does PlowR send?",
+          "summary": "Three kinds. **Follow Up with** a client, at 9 AM when a quote has had no reply for 5 days. **Overdue Invoices**, at 9 AM on mornings when any invoice is past due. A **Weather Alert**, at 6 PM the evening before bad weather in the next two days. Tapping one opens that client's page, the overdue invoices in **Documents**, or **Home**. They need notifications allowed for PlowR: **Check PlowR** in **Settings** shows whether they are and turns them on. To stop them, turn off PlowR's notifications in the iPhone's Settings. Signing out clears reminders that name clients.",
+          "screens": ["settings", "home"]
         },
         {
           "id": "backup",
@@ -526,9 +556,21 @@
           "screens": ["settings"]
         },
         {
+          "id": "delete-or-turn-off-service",
+          "title": "Should I delete a service or turn it off?",
+          "summary": "Usually turn it off. In **Settings → Service Catalog**, swipe a service to delete it. If anything still uses it, PlowR says what (signed contracts, clients, route stops or coming visits) and offers **Turn Off Instead**, which keeps the service but stops offering it; the switch beside it turns it back on. A deleted service can't be recorded any more, so new jobs under a contract that covered it no longer count as covered. **Delete Anyway** deletes it all the same.",
+          "screens": ["settings"]
+        },
+        {
           "id": "delete-data",
           "title": "How do I delete my data?",
           "summary": "**Settings → Delete Account & Data**, at the bottom. Its screen says what each choice does: **Export My Data First** keeps spreadsheets; **Remove from This Device** takes PlowR's data off this device only and turns iCloud sync off here; **Delete Everything** removes it from this device, iCloud and your other devices. Remove and Delete Everything each ask once more before they run. Removing or deleting your data doesn't cancel PlowR Pro: do that in **Settings → PlowR Pro → Manage Subscription**.",
+          "screens": ["settings"]
+        },
+        {
+          "id": "sign-out",
+          "title": "What happens when I sign out?",
+          "summary": "**Settings → Account → Sign Out** asks first. Your data stays on this device, and in iCloud if it's on, and comes back when you sign in with the same Apple ID; you need a connection to sign back in. Signing out clears PlowR's reminders, since they name clients. It doesn't delete anything or cancel PlowR Pro: to remove your data, use **Settings → Delete Account & Data**.",
           "screens": ["settings"]
         }
       ]
