@@ -427,6 +427,14 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   wrong. Never edit the page. Both files are held to the service-language
   rule outside `snowOnly` topics (the guard reads only Swift). Markup:
   `**UI label**`, `[text](https://…)`, `[PRO]`.
+- **The site's What's new page follows the App Store, by itself.**
+  `scripts/whats_new.py` makes `docs/whats-new.html` from
+  `scripts/whats_new.json` (never edit the page). The release PR adds the
+  new version there with `"status": "held"`, from the Ship Card's What's
+  New; a held entry isn't shown. `scripts/whats_new_autorelease.sh`, run on
+  a schedule, asks the App Store which version is on sale and, once it's
+  the held one, opens a PR marking it live with its date (no held entry:
+  it makes one from the App Store's notes). Merging that PR publishes it.
 - **Tips (TipKit, since 1.8) live in `Services/Tips`**: `PlowRTips` sets
   TipKit up in `PlowRApp.init` (never under tests; `.applicationDefault`
   store; demo launches hide tips, Debug `-PlowRShowTips YES` shows all) and

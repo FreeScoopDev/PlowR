@@ -6,17 +6,29 @@ the top of the JSON. Never edit the page.
 
   python3 scripts/whats_new.py           # writes docs/whats-new.html
   python3 scripts/whats_new.py --check   # exits 1 if the page is out of date
+  python3 scripts/whats_new.py --go-live # asks the App Store what's live and
+                                         # publishes it (below), then writes
 
 An entry with "status": "held" (a version in review) stays in the JSON and
 off the page, so its notes can be written ahead and published by changing
 one word when the version goes live.
 
+--go-live does that change by itself. It reads the App Store's public lookup
+for PlowR (the only network request any of the site's scripts make; the
+pages make none) and, if the version on sale isn't on the page yet, marks its
+held entry live with the day it went on sale (US Eastern). With no held
+entry, it makes one from the App Store's own release notes: their first line
+as the headline and their first six bullets. scripts/whats_new_autorelease.sh
+runs it on a fresh copy of main and opens the pull request, so a schedule can
+publish each release with no one at the keyboard.
+
 The header and footer come from help_guide.py, so the two generated pages
 can't drift apart. Standard library only."""
 
-import html, json, sys
-from datetime import date
+import html, json, sys, time, urllib.request
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 sys.dont_write_bytecode = True  # no __pycache__ beside the scripts
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -25,6 +37,9 @@ from help_guide import APP_STORE, FOOTER, HEADER  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "scripts/whats_new.json"
 PAGE = ROOT / "docs/whats-new.html"
+LOOKUP = "https://itunes.apple.com/lookup?id=6796051098&country=us"
+# The date a release went on sale, as a customer in the US saw it.
+RELEASE_ZONE = ZoneInfo("America/New_York")
 DESCRIPTION = "What's new in PlowR: every version on the App Store, newest first."
 
 CSS = """\
@@ -162,7 +177,68 @@ def render(source_bytes):
     return "\n".join(lines)
 
 
+def short_version(version):
+    """The App Store's 2.0.0 as the page writes it, 2.0; 2.0.1 stays."""
+    parts = version.split(".")
+    return ".".join(parts[:2]) if len(parts) == 3 and parts[2] == "0" else version
+
+
+def store_release():
+    """(version, YYYY-MM-DD it went on sale, release notes) from the App Store."""
+    # The lookup is cached and can lag a release by hours; a throwaway
+    # parameter asks for a fresh answer.
+    url = f"{LOOKUP}&nocache={int(time.time())}"
+    with urllib.request.urlopen(url, timeout=30) as response:
+        results = json.load(response).get("results", [])
+    if not results:
+        sys.exit("The App Store lookup found no PlowR; nothing changed.")
+    app = results[0]
+    released = datetime.fromisoformat(app["currentVersionReleaseDate"].replace("Z", "+00:00"))
+    return (short_version(app["version"]),
+            released.astimezone(RELEASE_ZONE).date().isoformat(),
+            app.get("releaseNotes", ""))
+
+
+def entry_from_notes(version, when, notes):
+    """An entry made from the App Store's release notes, for a release with no held entry."""
+    lines = [line.strip() for line in notes.splitlines() if line.strip()]
+    bullets = [line.lstrip("•-* ").strip() for line in lines if line[0] in "•-*"]
+    headline = next((line for line in lines if line[0] not in "•-*"), "")
+    if not headline or len(bullets) < 2:
+        sys.exit(f"PlowR {version} is live but has no held entry, and its App Store notes "
+                 "don't have a first line and two bullets to make one from. Add it by hand.")
+    return {"version": version, "status": "live", "date": when,
+            "headline": headline.rstrip("."), "bullets": bullets[:6]}
+
+
+def go_live(data, version, when, notes):
+    """Publishes the version on sale. Returns a line saying what changed, or None."""
+    releases = data["releases"]
+    for r in releases:
+        if r["version"] == version:
+            if r["status"] == "live":
+                return None
+            r["status"], r["date"] = "live", when
+            return f"PlowR {version}: its held entry is now live, dated {when}."
+    newest = max((version_key(r["version"]) for r in releases if r["status"] == "live"), default=())
+    if version_key(version) < newest:
+        sys.exit(f"The App Store has {version}, older than the page's newest; nothing changed.")
+    releases.append(entry_from_notes(version, when, notes))
+    releases.sort(key=lambda r: version_key(r["version"]), reverse=True)
+    return (f"PlowR {version}: no held entry, so one was made from the App Store's "
+            f"release notes (first line and up to six bullets), dated {when}. Check its wording.")
+
+
 def main():
+    if "--go-live" in sys.argv[1:]:
+        data = json.loads(SOURCE.read_bytes())
+        validate(data)
+        change = go_live(data, *store_release())
+        if change is None:
+            print("The App Store's version is already on the page; nothing changed.")
+            return 0
+        SOURCE.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(change)
     page = render(SOURCE.read_bytes())
     if "--check" in sys.argv[1:]:
         if not PAGE.exists() or PAGE.read_text(encoding="utf-8") != page:
