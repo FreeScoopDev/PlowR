@@ -1,0 +1,2 @@
+### Changed
+- Website: the support page says support is free and that a real person reads every message, and promises no reply time, so it never sets a wait it can't keep. The home page, the snow removal page and the press kit use Apple's official "Download on the App Store" badge (unmodified, linking to the plain App Store address) as their download button, so the link looks like the App Store link readers know. The terms use American spelling ("license").

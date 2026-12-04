@@ -101,6 +101,9 @@
 .hero-copy > p:not(.eyebrow, .availability) { font-size: clamp(1.02rem, 2vw, 1.23rem); }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem 1.25rem; margin-top: 1.3rem; }
 .actions a { font-weight: 700; }
+/* Apple's badge, unmodified: at least 40px tall, with clear space of a quarter of its height on every side. */
+.store-badge { display: inline-block; margin: .75rem 0; line-height: 0; border-radius: .5rem; }
+.store-badge img { display: block; width: auto; height: 3rem; }
 .plowr-home .button {
     display: inline-flex;
     align-items: center;
