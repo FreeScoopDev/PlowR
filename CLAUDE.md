@@ -24,6 +24,7 @@ and asks for the reasoning, not just the command.
 | App target / scheme | `PlowR` |
 | Widget + Live Activity + Control Center | `PlowRWidgets` (scheme `PlowRWidgetsExtension`) |
 | Unit tests | `PlowRTests` (Swift Testing, `@Test`, not XCTest) |
+| UI tests | `PlowRUITests` (XCTest; scheme `PlowRUITests`; `scripts/test.sh --ui`; never on CI) |
 | Bundle IDs | `Scoops.PlowR`, `Scoops.PlowR.PlowRWidgets` |
 | App group | `group.com.Scoops.PlowR` |
 | CloudKit container | `iCloud.com.Scoops.PlowR` |
@@ -95,6 +96,23 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   after a test had let its store go and trapped in `ModelContext.autosave`,
   intermittently crashing the test host mid-run and taking the remaining
   tests with it (#99). A new test container needs that line too.
+- **UI tests (`PlowRUITests`, since 2026-12) have a scheme of their own**, so
+  the `PlowR` scheme, CI and Xcode Cloud don't build or run them: only
+  `scripts/test.sh --ui [Class[/test]]` does (`scripts/ui_tests.sh`, on the
+  unit tests' simulator, taking turns with a unit run). Putting the target
+  in the `PlowR` scheme would add it to every PR's run and is Joe's call. A
+  UI test's app is its own process, so `isRunningUnderTests` is false in it
+  and an unsigned build would trap on CloudKit: every UI test launches
+  through `DemoApp.launch()`, which adds `-PlowRDemoOffline YES` (Debug
+  only: `PlowRApp.isOfflineDemo`, a store in memory, new at every launch,
+  the plan fixed at free, or Pro with `-PlowRDemoPro YES`).
+  Anything new that opens or asks iCloud must check `skipsCloudKit`, not
+  `isRunningUnderTests`; anything new that reaches the App Store,
+  WeatherKit or the calendar by itself must also stand down for
+  `isOfflineDemo`. What a tap opens (the paywall, Restore Purchases, Manage
+  Subscription) still asks StoreKit. `SmokeTests` fails if the app is ended (shown by
+  launching without the argument, 2026-12-09). Preferences and the Keychain
+  sign-in are not reset between launches: only the store is.
 - **`ICloudStatus` asks CloudKit for the account's status** (the Dashboard
   card, Settings > Data & Backup). `PlowRApp.isCloudKitAvailable` only says
   whether the iCloud database opened, and it opens fine for a user who isn't
@@ -503,6 +521,7 @@ Run the tests locally before pushing:
 
     scripts/test.sh              # full scheme, same as CI
     scripts/test.sh --unit-only  # faster; NOT what CI runs
+    scripts/test.sh --ui         # the UI tests only (PlowRUITests); CI never runs them
     scripts/lint.sh              # SwiftLint with the exclusions proved in effect
 
 These are thin wrappers around the toolkit's `bin/`, configured by

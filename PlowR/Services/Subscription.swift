@@ -89,8 +89,10 @@ final class Subscription {
         // `-PlowRDemoPro YES`: screenshots of the Pro screens, with no purchase.
         if DemoLaunch.isPro { return Entitlements(active: true, everSubscribed: true, renewal: .subscribed) }
         #endif
+        // An offline demo launch (the UI tests) never asks the App Store: free.
+        if PlowRApp.isOfflineDemo { return Entitlements(active: false, everSubscribed: false, renewal: .none) }
         return await readStoreKit()
-    }, probe: PlowRApp.isRunningUnderTests ? nil : { await appStoreAnswers() })
+    }, probe: PlowRApp.isRunningUnderTests || PlowRApp.isOfflineDemo ? nil : { await appStoreAnswers() })
 
     private(set) var plan: Access.Plan
     /// Pro, but a renewal charge is failing: `Access.needsPaymentFix`.
@@ -242,6 +244,8 @@ final class Subscription {
     func start() {
         guard updates == nil, !PlowRApp.isRunningUnderTests else { return }
         Task { await refresh() }
+        // An offline demo launch reads its fixed plan once and follows nothing.
+        guard !PlowRApp.isOfflineDemo else { return }
         updates = Task { [weak self] in
             for await result in Transaction.updates {
                 if case .verified(let transaction) = result {
@@ -344,7 +348,7 @@ final class Subscription {
     /// free trial, the account has used it, or the App Store can't say
     /// (offline, under tests). Nothing promises a free month that may not come.
     nonisolated static func freeTrialLength() async -> String? {
-        if PlowRApp.isRunningUnderTests { return nil }
+        if PlowRApp.isRunningUnderTests || PlowRApp.isOfflineDemo { return nil }
         guard let product = try? await Product.products(for: [productID]).first,
               let subscription = product.subscription,
               let offer = subscription.introductoryOffer, offer.paymentMode == .freeTrial,

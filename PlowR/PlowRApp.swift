@@ -44,7 +44,7 @@ struct PlowRApp: App {
         // iCloud sync's events, watched from before the store opens (first-run
         // setup waits for the first import, CloudImportWait; SyncHealth keeps
         // whether uploads get through).
-        if !Self.isRunningUnderTests { CloudImportWatch.shared.start() }
+        if !Self.skipsCloudKit { CloudImportWatch.shared.start() }
         // PlowR Pro: the plan kept from last time until StoreKit answers.
         Subscription.shared.start()
         let store = OpenedStore(open: { Self.makeContainer(schema: schema) },
@@ -78,7 +78,7 @@ struct PlowRApp: App {
             // A restored record iCloud brought too (only after a restore).
             BackupDuplicates.sweep(in: container.mainContext)
             // Other devices' restore markers as iCloud brings them (BackupMarkers).
-            BackupMarkerWatch.start(container: container)
+            if !Self.skipsCloudKit { BackupMarkerWatch.start(container: container) }
             // One profile per business (two devices may each have made one).
             BusinessProfiles.mergeDuplicates(in: container.mainContext)
             // Invoices and spreadsheets shared last time, off the device.
@@ -99,7 +99,9 @@ struct PlowRApp: App {
             completedRoutes: UserDefaults.standard.integer(forKey: "completedRoutesCount"), serviceRecords: records))
         // Not under tests: the test host is the app, with the app's
         // preferences, and must leave the simulator's calendar alone.
-        if !Self.isRunningUnderTests {
+        // Nor in an offline demo launch: the sample visits stay out of the
+        // simulator's calendar, and WeatherKit isn't asked.
+        if !Self.isRunningUnderTests && !Self.isOfflineDemo {
             CalendarSync.shared.configure(context: container.mainContext)
             // Here, not with the route screen: iOS relaunches the app in the
             // background when the crew reaches or leaves a job site, and holds
@@ -112,6 +114,11 @@ struct PlowRApp: App {
             // front and in a background refresh (its handler must be in place
             // before launch ends).
             WeatherRefresh.shared.start(container: container)
+        } else if !Self.isRunningUnderTests {
+            // An offline demo launch keeps what is the app's own: job-site
+            // areas and reminders.
+            SiteMonitor.shared.start()
+            AppNotifications.shared.start(context: container.mainContext)
         }
     }
 
@@ -141,6 +148,23 @@ struct PlowRApp: App {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
             || NSClassFromString("XCTestCase") != nil
     }
+
+    /// A Debug build launched with `-PlowRDemoOffline YES` (DemoLaunch), which
+    /// is how the UI tests launch the app: nothing outside the app is opened
+    /// or asked (iCloud, the App Store, WeatherKit, the calendar). A UI
+    /// test's app is its own process, so `isRunningUnderTests` is false in
+    /// it. Always false in a Release build, which has no DemoLaunch.
+    nonisolated static var isOfflineDemo: Bool {
+        #if DEBUG
+        return DemoLaunch.isOffline
+        #else
+        return false
+        #endif
+    }
+
+    /// iCloud is never opened or asked: under tests (above) and in an
+    /// offline demo launch. In a Release build this is `isRunningUnderTests`.
+    nonisolated static var skipsCloudKit: Bool { isRunningUnderTests || isOfflineDemo }
 
     static let iCloudContainer = "iCloud.com.Scoops.PlowR"
 
@@ -181,9 +205,13 @@ struct PlowRApp: App {
             DeviceSync.removeDatabaseIfAsked(storeAt: localConfiguration(for: schema).url)
             isSyncTurnedOff = DeviceSync.isOff()
         }
-        let local = fallbackConfiguration(for: schema, syncOff: isSyncTurnedOff)
+        var local = fallbackConfiguration(for: schema, syncOff: isSyncTurnedOff)
+        // `-PlowRDemoOffline YES` (DemoLaunch): a store in memory, iCloud said off.
+        if isOfflineDemo {
+            local = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        }
         // 1. The CloudKit-backed store (skipped under test, see above).
-        let cloud: (() throws -> ModelContainer)? = isRunningUnderTests || isSyncTurnedOff ? nil : {
+        let cloud: (() throws -> ModelContainer)? = skipsCloudKit || isSyncTurnedOff ? nil : {
             let c = try ModelContainer(for: schema, configurations: [cloudConfiguration(for: schema)])
             isCloudKitAvailable = true
             return c

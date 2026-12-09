@@ -12,4 +12,11 @@ fi
 # it finds no products: SubscriptionStoreKitTests run only when this is set.
 # xcodebuild hands TEST_RUNNER_-prefixed variables to the tests, unprefixed.
 export TEST_RUNNER_PLOWR_STOREKIT_TESTS=1
+# The UI tests are a set of their own (scripts/ui_tests.sh says why): they run
+# only when asked for, never with the unit tests and never on CI.
+#   scripts/test.sh --ui [Class[/test] ...]
+if [[ "${1:-}" == "--ui" || "${1:-}" == "--ui-only" ]]; then
+  shift
+  exec "$(dirname "${BASH_SOURCE[0]}")/ui_tests.sh" "$@"
+fi
 exec "$TOOLKIT/bin/test.sh" "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" "$@"

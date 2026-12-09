@@ -26,6 +26,15 @@ because GitHub Pages publishes everything else in `docs/`.
 
 Update this table as each row changes.
 
+## UI tests: not on CI
+
+`PlowRUITests` (since 2026-12) has a scheme of its own, `PlowRUITests`. The
+`PlowR` scheme, which `tests.yml` tests and Release Flow archives, doesn't
+name the target, so no CI run builds or runs it and it uses no Xcode Cloud
+hours. Run it on a Mac with `scripts/test.sh --ui`. Adding it to CI (a job in
+`tests.yml` on the free GitHub runner, or the `PlowR` scheme) is a decision
+for Joe: it would add minutes to every pull request.
+
 ## When the macOS tests run
 
 Added 2026-10-25. The `Tests` workflow always starts, because `Unit tests

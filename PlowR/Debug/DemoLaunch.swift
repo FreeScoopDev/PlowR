@@ -8,6 +8,8 @@ import SwiftData
 /// with clients, a route, today's visits and invoices in every state.
 /// `-PlowRDemoTab 2` opens a tab (0 Home … 4 Schedule); `-PlowRDemoRoute YES`
 /// starts the sample route; `-PlowRDemoPro YES` shows PlowR Pro. Debug builds only.
+/// `-PlowRDemoOffline YES` keeps the launch off iCloud, with a store in memory
+/// (`isOffline`): what the UI tests add.
 ///
 ///     xcrun simctl launch <device> Scoops.PlowR -PlowRDemo YES -PlowRDemoTab 1
 enum DemoLaunch {
@@ -23,6 +25,13 @@ enum DemoLaunch {
     /// for screenshots of the Pro screens (see `Subscription.shared`).
     static var isPro: Bool { isOn && UserDefaults.standard.bool(forKey: "PlowRDemoPro") }
     static var isOn: Bool { UserDefaults.standard.bool(forKey: "PlowRDemo") }
+    /// `-PlowRDemoOffline YES` (`PlowRApp.isOfflineDemo`): iCloud, the App
+    /// Store, WeatherKit and the calendar are never opened or asked, the plan
+    /// is free (Pro with `-PlowRDemoPro YES`), and the store is in memory,
+    /// new at every launch. So a UI test starts from the same business each
+    /// time, and an unsigned build (no iCloud entitlement, as
+    /// `scripts/test.sh` builds) doesn't trap. Nothing the launch adds is kept.
+    nonisolated static var isOffline: Bool { UserDefaults.standard.bool(forKey: "PlowRDemoOffline") }
     /// `-PlowRDemoNew YES`: a brand-new business instead (its own user, no
     /// data, setup not done), to see first-run setup.
     static var isNew: Bool { UserDefaults.standard.bool(forKey: "PlowRDemoNew") }
