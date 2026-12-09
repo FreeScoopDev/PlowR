@@ -20,22 +20,23 @@ final class SmokeTests: XCTestCase {
         // Home is where the app opens.
         let home = app.navigationBars["Home"]
         XCTAssertTrue(home.waitForExistence(timeout: 30), "Home never showed: \(app.debugDescription)")
+        XCTAssertTrue(DemoApp.shows(DemoApp.businessName, in: app), "Home doesn't name the demo business")
 
         DemoApp.openTab("Clients", in: app)
         XCTAssertTrue(app.navigationBars["Clients"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts[DemoApp.aClient].firstMatch.waitForExistence(timeout: 10),
-                      "The demo business's clients aren't listed")
+        XCTAssertTrue(DemoApp.shows(DemoApp.aClient, in: app), "The demo business's clients aren't listed")
 
         DemoApp.openTab("Routes", in: app)
         XCTAssertTrue(app.navigationBars["Routes"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts[DemoApp.routeName].firstMatch.waitForExistence(timeout: 10),
-                      "The demo business's route isn't listed")
+        XCTAssertTrue(DemoApp.shows(DemoApp.routeName, in: app), "The demo business's route isn't listed")
 
         DemoApp.openTab("Documents", in: app)
         XCTAssertTrue(app.navigationBars["Documents"].waitForExistence(timeout: 10))
+        XCTAssertTrue(DemoApp.shows(DemoApp.invoicedClient, in: app), "The demo business's invoices aren't listed")
 
         DemoApp.openTab("Schedule", in: app)
         XCTAssertTrue(app.navigationBars["Schedule"].waitForExistence(timeout: 10))
+        XCTAssertTrue(DemoApp.shows(DemoApp.todaysVisit, in: app), "Today's demo visits aren't on the Schedule")
 
         DemoApp.openTab("Home", in: app)
         XCTAssertTrue(home.waitForExistence(timeout: 10))

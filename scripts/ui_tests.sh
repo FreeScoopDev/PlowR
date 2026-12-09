@@ -24,7 +24,7 @@
 #     iCloud with no entitlement.
 #
 # PLOWR_UI_TEST_ENV="NAME=value ..." hands variables to the tests (xcodebuild
-# passes TEST_RUNNER_NAME on as NAME); scripts/help_screenshots.sh uses it.
+# passes TEST_RUNNER_NAME on as NAME), for scripted runs that need a setting.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -32,7 +32,9 @@ cd "$ROOT"
 
 ONLY=()
 for name in "$@"; do ONLY+=("-only-testing:PlowRUITests/$name"); done
+set -f   # split on spaces only: a * in a value is not a file pattern
 for pair in ${PLOWR_UI_TEST_ENV:-}; do export "TEST_RUNNER_$pair"; done
+set +f
 
 SIM="${PLOWR_UI_TEST_SIM:-$(scripts/ci_pick_simulator.sh | tail -1)}"
 

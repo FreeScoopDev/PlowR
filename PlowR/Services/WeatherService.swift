@@ -102,7 +102,7 @@ actor WeatherService {
     private init() {}
 
     /// Never under tests: there's no WeatherKit entitlement or network there.
-    nonisolated static var unavailable: Bool { PlowRApp.isRunningUnderTests }
+    nonisolated static var unavailable: Bool { PlowRApp.isRunningUnderTests || PlowRApp.isOfflineDemo }
 
     nonisolated static func location(latitude: Double, longitude: Double) -> CLLocation {
         CLLocation(latitude: RoundedCoordinates.round(latitude), longitude: RoundedCoordinates.round(longitude))

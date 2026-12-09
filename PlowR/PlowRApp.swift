@@ -99,7 +99,9 @@ struct PlowRApp: App {
             completedRoutes: UserDefaults.standard.integer(forKey: "completedRoutesCount"), serviceRecords: records))
         // Not under tests: the test host is the app, with the app's
         // preferences, and must leave the simulator's calendar alone.
-        if !Self.isRunningUnderTests {
+        // Nor in an offline demo launch: the sample visits stay out of the
+        // simulator's calendar, and WeatherKit isn't asked.
+        if !Self.isRunningUnderTests && !Self.isOfflineDemo {
             CalendarSync.shared.configure(context: container.mainContext)
             // Here, not with the route screen: iOS relaunches the app in the
             // background when the crew reaches or leaves a job site, and holds
@@ -112,6 +114,11 @@ struct PlowRApp: App {
             // front and in a background refresh (its handler must be in place
             // before launch ends).
             WeatherRefresh.shared.start(container: container)
+        } else if !Self.isRunningUnderTests {
+            // An offline demo launch keeps what is the app's own: job-site
+            // areas and reminders.
+            SiteMonitor.shared.start()
+            AppNotifications.shared.start(context: container.mainContext)
         }
     }
 
@@ -142,17 +149,22 @@ struct PlowRApp: App {
             || NSClassFromString("XCTestCase") != nil
     }
 
-    /// iCloud is never opened or asked: under tests (above), and in a Debug
-    /// build launched with `-PlowRDemoOffline YES` (DemoLaunch), which is how
-    /// the UI tests launch the app. A UI test's app is its own process, so
-    /// `isRunningUnderTests` is false in it. A Release build has no
-    /// DemoLaunch: there this is `isRunningUnderTests`.
-    nonisolated static var skipsCloudKit: Bool {
+    /// A Debug build launched with `-PlowRDemoOffline YES` (DemoLaunch), which
+    /// is how the UI tests launch the app: nothing outside the app is opened
+    /// or asked (iCloud, the App Store, WeatherKit, the calendar). A UI
+    /// test's app is its own process, so `isRunningUnderTests` is false in
+    /// it. Always false in a Release build, which has no DemoLaunch.
+    nonisolated static var isOfflineDemo: Bool {
         #if DEBUG
-        if DemoLaunch.isOffline { return true }
+        return DemoLaunch.isOffline
+        #else
+        return false
         #endif
-        return isRunningUnderTests
     }
+
+    /// iCloud is never opened or asked: under tests (above) and in an
+    /// offline demo launch. In a Release build this is `isRunningUnderTests`.
+    nonisolated static var skipsCloudKit: Bool { isRunningUnderTests || isOfflineDemo }
 
     static let iCloudContainer = "iCloud.com.Scoops.PlowR"
 
@@ -194,12 +206,10 @@ struct PlowRApp: App {
             isSyncTurnedOff = DeviceSync.isOff()
         }
         var local = fallbackConfiguration(for: schema, syncOff: isSyncTurnedOff)
-        #if DEBUG
         // `-PlowRDemoOffline YES` (DemoLaunch): a store in memory, iCloud said off.
-        if DemoLaunch.isOffline {
+        if isOfflineDemo {
             local = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         }
-        #endif
         // 1. The CloudKit-backed store (skipped under test, see above).
         let cloud: (() throws -> ModelContainer)? = skipsCloudKit || isSyncTurnedOff ? nil : {
             let c = try ModelContainer(for: schema, configurations: [cloudConfiguration(for: schema)])
