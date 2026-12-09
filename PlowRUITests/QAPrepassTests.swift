@@ -145,6 +145,12 @@ final class QAPrepassTests: XCTestCase {
         step("recap") {
             completeStop(in: app, label: "Complete Route")
             Shots.wait(for: app.navigationBars["Route Recap"])
+            // iOS's "Enjoying PlowR?" rating question comes over the recap a
+            // moment later once a second route has been completed on this
+            // simulator (not in a run by the script, which starts from no
+            // preferences): answered Not Now, or it takes the taps below.
+            let notNow = app.buttons["Not Now"]
+            if notNow.waitForExistence(timeout: 5) { notNow.tap() }
             XCTAssertTrue(DemoApp.shows("Serviced: \(stops.count)", in: app), "The recap doesn't count every stop")
         }
         step("jobs-today") {
@@ -161,15 +167,15 @@ final class QAPrepassTests: XCTestCase {
     /// came in move by the invoice's total, the same in Documents and on Home.
     @MainActor func test_invoice_totals() {
         let app = launch()
-        var owedBefore = 0, inBefore = 0
+        var owedBefore = 0, inBefore = 0, draftsBefore = 0
         step("documents-before") {
             Shots.wait(for: app.navigationBars["Home"], timeout: 30)
             owedBefore = dollars("Owed", in: app)
             inBefore = dollars("In this month", in: app)
             DemoApp.openTab("Documents", in: app)
             XCTAssertEqual(dollars("Outstanding", in: app), owedBefore, "Documents and Home disagree on what is owed")
+            draftsBefore = dollars("Drafts", in: app)
         }
-        let draftsBefore = dollars("Drafts", in: app)
         step("invoice-built") {
             Shots.tap("New Document", in: app)
             Shots.tap("New Invoice", in: app)
@@ -369,6 +375,9 @@ final class QAPrepassTests: XCTestCase {
             XCTAssertTrue(DemoApp.shows(QASignIn.text, in: app, timeout: 30), "Not back at sign-in after Delete Everything")
         }
         step("relaunch-signed-out") {
+            // For the record only: launched without the sample sign-in, a
+            // simulator build shows sign-in whether or not the saved sign-in
+            // was removed, so this can't tell (docs/qa-prepass.md).
             app.terminate()
             app = launch(kept: .asLeft, signedIn: false)
             XCTAssertTrue(DemoApp.shows(QASignIn.text, in: app, timeout: 30), "Signed in again after a relaunch")
@@ -484,13 +493,23 @@ final class QAPrepassTests: XCTestCase {
         DemoApp.routeStops.filter { DemoApp.shows($0, in: app, timeout: 2) }.sorted()
     }
 
-    /// Whether the Jobs screen's summary counts this many jobs (its "Jobs"
-    /// row, read as one element or as a label and a figure).
+    /// Whether the Jobs screen's summary counts this many jobs: its "Jobs"
+    /// row, read as one element ("Jobs, 5", or "Jobs" with the value 5) or
+    /// as the text "Jobs" with the figure as the very next text.
     @MainActor
     private func jobCount(_ count: Int, in app: XCUIApplication) -> Bool {
-        let row = NSPredicate(format: "(label == 'Jobs' AND value == %@) OR label == %@ OR (elementType == %d AND label == %@)",
-                              "\(count)", "Jobs, \(count)", XCUIElement.ElementType.staticText.rawValue, "\(count)")
-        return app.descendants(matching: .any).matching(row).firstMatch.waitForExistence(timeout: 5)
+        guard let snapshot = try? app.snapshot() else { return false }
+        var texts: [(label: String, value: String)] = []
+        func gather(_ element: any XCUIElementSnapshot) {
+            if !element.label.isEmpty { texts.append((element.label, element.value as? String ?? "")) }
+            element.children.forEach { gather($0) }
+        }
+        gather(snapshot)
+        return texts.indices.contains { index in
+            let text = texts[index]
+            if text.label == "Jobs, \(count)" || (text.label == "Jobs" && text.value == "\(count)") { return true }
+            return text.label == "Jobs" && index + 1 < texts.count && texts[index + 1].label == "\(count)"
+        }
     }
 
     // MARK: Money

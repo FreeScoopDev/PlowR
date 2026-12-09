@@ -38,7 +38,8 @@ release PR's merge commit. The script:
 
 It exits non-zero unless every selected check passed. It refuses to start
 while another `xcodebuild` is running: one build and one simulator at a
-time. Run folders are not cleaned up by the script; delete old ones when
+time. That is looked at once, at the start: don't start a unit test run or
+another build while a pre-pass is going. Run folders are not cleaned up by the script; delete old ones when
 the release is out.
 
 The commit must already hold the pre-pass (it runs the commit's own tests),
@@ -55,10 +56,11 @@ but that each screen opened.
 A pass is also about this build only in this setting:
 
 - a **Debug** build, unsigned, where the release is a signed Release build;
-- **iCloud off**, a store in a file of its own that the check wipes first
-  (`-PlowRDemoKeepStore YES`, `-PlowRDemoWipeStore YES`; Debug only), so
-  nothing about sync, the shared app-group store or migration from an older
-  version's data is exercised;
+- **iCloud off**, the store in memory, or for the two checks that open the
+  app again (`route-resume`, `delete-account`) in a file of its own that the
+  check wipes first (`-PlowRDemoKeepStore YES`, `-PlowRDemoWipeStore YES`;
+  Debug only), so nothing about sync, the shared app-group store or
+  migration from an older version's data is exercised;
 - the **sample business**, on the free plan, not a real account's data;
 - a **simulator**: no camera, no Messages, no Mail account, no purchases,
   no lock screen worth judging.
@@ -70,14 +72,20 @@ says so too.
 
 | Check | What it does | What it asserts |
 | --- | --- | --- |
-| `route-resume` | Starts the sample route, completes the first stop, ends the app, opens it again | The route screen comes back on the second stop, and the first stop's job is in the record |
-| `undo-stop` | Completes a stop, taps Undo | The completed stop is the current stop again |
-| `route-recap` | Completes every stop | The recap shows, with one job record per stop |
-| `invoice-totals` | Makes an invoice, Mark Sent, Mark Paid | The same amounts on the invoice, in Documents and on Home at each stage |
-| `dark-mode` | Opens the main screens in dark appearance | Each screen opened (screenshots are for reading) |
-| `large-text` | Opens the main screens at the largest accessibility text size | Each screen opened (screenshots are for reading) |
-| `service-wording` | Sets up a new lawn-only business and opens the shared screens | No snow or plow wording in any label on them |
-| `delete-account` | Delete Account & Data → Delete Everything, then opens the app again | Back at sign-in; after a relaunch the store holds nothing of the business |
+| `route-resume` | Starts the sample route, completes the first stop, ends the app, opens it again | The route screen comes back on the second stop with one done; the recap counts one stop serviced; today's Jobs are that one stop |
+| `undo-stop` | Completes a stop, taps Undo | The completed stop is the current stop again, none done; the recap counts none serviced and no job is on record for today |
+| `route-recap` | Completes every stop | The recap opens by itself and counts all five; today's Jobs are one for each stop, five in all |
+| `invoice-totals` | Makes a $53.00 invoice (one service and tax), Mark Sent, Mark Paid | The total while building it and in Mark Paid's question; Outstanding (Documents) and Owed (Home) agree, rise by 53 when sent and fall back when paid; Drafts counts it only as a draft; In this month (Home) rises by 53 once paid |
+| `dark-mode` | Opens Home, each tab, a client, the route, an invoice, Settings and the route screen in dark appearance | Each screen opened (screenshots are for reading) |
+| `large-text` | The same screens at the largest accessibility text size | Each screen opened (screenshots are for reading) |
+| `service-wording` | Sets up a new business choosing Lawn Care only, adds the app's own sample data, opens Home, Clients, a client, New Client, Routes, Documents, Schedule, Schedule Visit, Settings, the route's page and the route screen | No snow-only word (snow, plow, salt, shovel, ice melt, de-ice, storm, blizzard) in any label, value or placeholder on them |
+| `delete-account` | Delete Account & Data → Delete Everything, then opens the app twice more | Asked to confirm first; back at sign-in; signed in again as the same business, first-run setup starts, which it only does with no business profile and no clients in the store. (The relaunch that shows sign-in again is a screenshot, not proof: see the table below) |
+
+Two limits worth knowing: the invoice check
+sends and pays from the invoice's row in Documents, not from the invoice's
+own page (queries there time out while its PDF draws; the page is saved as
+the last screenshot, for reading), and Delete Everything is judged by what
+the app shows, not by reading the store's file.
 
 ## From a release's QA cards to checks
 
@@ -103,12 +111,14 @@ card, and a check if a simulator can make it.
 | Start the route, complete a stop, force-quit, reopen: the route resumes on the next stop | simulator (`route-resume`) | The checkpoint and the store are the app's own; ending the process from the test is the same as a force-quit to them |
 | Undo Complete Stop restores the stop | simulator (`undo-stop`) | All in the app |
 | Complete the route: the recap shows, one job record per stop | simulator (`route-recap`) | All in the app |
-| Invoice: make, Mark Sent, Mark Paid; totals agree on the invoice, Documents and Home | simulator (`invoice-totals`) | The money is worked out in the app; no account or network is involved |
+| Invoice: make, Mark Sent, Mark Paid from Documents; what is owed and what came in agree in Documents and on Home | simulator (`invoice-totals`) | The money is worked out in the app; no account or network is involved |
+| The invoice's own page: its total and balance, its Mark Sent and Payments buttons | simulator for the first look (`invoice-totals`, last screenshot), device to act | The check saves the paid invoice's page for reading but taps nothing on it: queries there time out while its PDF draws |
 | Sharing an invoice's PDF (Mail, Messages, AirDrop) | device only | The share sheet's targets need a Mail account, Messages and other devices |
 | Main screens in dark mode | simulator for the first look (`dark-mode`), device for the final read | A simulator shows layout and gross contrast mistakes; how colours read on a real display, outdoors, is a device judgement |
 | Main screens at the largest text sizes | simulator for the first look (`large-text`), device for the final read | A simulator shows clipping and overlap; whether it is usable by thumb at that size is a device judgement |
 | Service wording on a lawn-only business | simulator (`service-wording`) | Labels are the same on any device |
-| Delete Account & Data → Delete Everything, on this device | simulator (`delete-account`) | Local records, preferences and sign-in are the app's own |
+| Delete Account & Data → Delete Everything, on this device: back at sign-in, no business left in the store | simulator (`delete-account`) | The records and the return to sign-in are the app's own |
+| Delete Everything removes the saved sign-in (Keychain), so a relaunch stays signed out | device only | An unsigned simulator build shows sign-in at a relaunch whether or not the saved sign-in was removed, so the check's relaunch screenshot can't tell |
 | Delete Everything reaches iCloud and the other devices | device only | Needs a signed build, an iCloud account and a second device |
 | Remove from This Device leaves iCloud's copy alone | device only | Its whole point is what iCloud keeps; the pre-pass runs with iCloud off |
 | Updating over the App Store build's data from TestFlight | device only | Needs the live version's signed build and its real store, then the new build installed over it; a simulator build shares neither the signature nor the app-group store |

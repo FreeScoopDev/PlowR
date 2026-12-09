@@ -75,6 +75,8 @@ cleanup() {
     trap - EXIT INT TERM
     if [[ -n "$udid" ]]; then
         xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true
+        # PlowR and the store its checks kept don't stay on the simulator.
+        xcrun simctl uninstall "$udid" "$BUNDLE_ID" 2>/dev/null || true
         xcrun simctl status_bar "$udid" clear 2>/dev/null || true
         xcrun simctl ui "$udid" appearance light 2>/dev/null || true
         xcrun simctl shutdown "$udid" 2>/dev/null || true

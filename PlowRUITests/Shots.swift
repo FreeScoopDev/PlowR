@@ -52,12 +52,10 @@ enum Shots {
     /// tap in its middle lands on the label: the control is at the trailing end.
     @MainActor
     static func flip(_ label: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        var toggle = app.switches[label].firstMatch
-        if !toggle.waitForExistence(timeout: 5) {
-            // A row whose switch reads its other texts too ("Snow Plowing, $50.00").
-            toggle = app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", label + ",")).firstMatch
-        }
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "No switch named \(label)", file: file, line: line)
+        // By its label, or as a row whose switch reads its other texts too
+        // ("Snow Plowing, $50.00").
+        let toggle = app.switches.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", label, label + ",")).firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "No switch named \(label)", file: file, line: line)
         let before = toggle.value as? String
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         if (toggle.value as? String) == before { toggle.tap() }
