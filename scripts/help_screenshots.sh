@@ -1,28 +1,28 @@
 #!/bin/bash
-# Retakes the help page's screenshots that the Debug demo launch arguments
-# reach on their own, with no tapping.
+# Retakes the help page's screenshots by driving the app through the UI tests
+# (PlowRUITests/HelpScreenshotTests.swift: one test per screenshot).
 #
 #   scripts/help_screenshots.sh              # every scripted screenshot
-#   scripts/help_screenshots.sh routes       # one section (file-name prefix: start, routes, run)
+#   scripts/help_screenshots.sh routes       # one section (file-name prefix: start, clients, routes, run)
 #   scripts/help_screenshots.sh routes-schedule-tab   # one screenshot (file name without .jpg)
-#   scripts/help_screenshots.sh --list       # what is scripted, and how it is launched
+#   scripts/help_screenshots.sh --list       # what is scripted
 #
-# There is no UI test target, so only screens a launch argument opens are
-# scripted; the rest are listed under "Still manual" in docs/help/SCREENSHOTS.md.
-# What it does (SCREENSHOTS.md has the manual recipe):
+# The screens that still can't be scripted are listed under "Still manual" in
+# docs/help/SCREENSHOTS.md. What it does:
 #
 #   1. Boots its own simulator, "$HELP_SIM" (default "PlowR Help iPhone 17", an
 #      iPhone 17 on the newest iOS, created the first time), so it never drives
 #      a simulator another run is using. Light appearance, the 9:41 status bar.
-#   2. Builds a signed Debug build into a scratch folder (never
-#      CODE_SIGNING_ALLOWED=NO: that build traps on CloudKit at launch).
-#   3. For each screenshot: a fresh install where it needs one, launch with
-#      its arguments, wait until the screen stops changing, capture, shrink
-#      (sips -Z 1300, JPEG quality 80) into docs/help/<file>.jpg.
+#   2. Runs the selected HelpScreenshotTests there through scripts/ui_tests.sh
+#      (the same build as the unit tests; the app is launched as the sample
+#      business, off iCloud, by DemoApp). Each test saves a PNG once the
+#      screen has stopped changing.
+#   3. Shrinks each PNG (sips -Z 1300, JPEG quality 80) into docs/help/<file>.jpg.
 #   4. Runs scripts/help_guide.py and --check.
 #
-# Deletes the scratch build at the end (KEEP_BUILD=1 keeps it). Exits non-zero
-# if any selected screenshot was not taken; that file is left as it was.
+# Exits non-zero if any selected screenshot was not taken; that file is left
+# as it was. It checks that each test reached its screen, not how the screen
+# looks: look at every image it replaced before committing.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -32,34 +32,27 @@ HELP_SIM="${HELP_SIM:-PlowR Help iPhone 17}"
 DEVICE_TYPE="com.apple.CoreSimulator.SimDeviceType.iPhone-17"
 BUNDLE_ID="Scoops.PlowR"
 
-# file (without .jpg) | install (fresh = uninstall first, keep = as it is) | launch arguments
-# In this order: a -PlowRDemoNew launch signs in a new business, so the
-# -PlowRDemo shots after it start from a fresh install. Home (tab 0) is not
-# here: on a simulator with no iCloud account it shows a "Not backed up to
-# iCloud" card that only a tap dismisses (SCREENSHOTS.md, "Still manual").
-SHOTS="
-start-welcome-to-plowr-setup|fresh|-PlowRDemoNew YES
-routes-schedule-tab|fresh|-PlowRDemo YES -PlowRDemoTab 4
-run-route-screen-current-stop|keep|-PlowRDemo YES -PlowRDemoRoute YES
-"
+# Every scripted screenshot: the file name without .jpg. Its test is the same
+# name with underscores, after "test_".
+SHOTS="$(sed -n 's/.*func test_\([a-z_]*\)().*/\1/p' PlowRUITests/HelpScreenshotTests.swift | tr '_' '-')"
 
 if [[ "${1:-}" == "--list" ]]; then
-    echo "$SHOTS" | sed '/^$/d' | awk -F'|' '{printf "%-32s %-5s %s\n", $1, $2, ($3 == "" ? "(no arguments)" : $3)}'
+    echo "$SHOTS"
     exit 0
 fi
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
 fi
 
 # --- Select ---------------------------------------------------------------
 selected=()
-while IFS='|' read -r file install args; do
+while read -r file; do
     [[ -z "$file" ]] && continue
     keep=0
     [[ $# -eq 0 ]] && keep=1
     for f in "$@"; do [[ "$file" == "$f"* ]] && keep=1; done
-    [[ $keep -eq 1 ]] && selected+=("$file|$install|$args")
+    [[ $keep -eq 1 ]] && selected+=("$file")
 done <<< "$SHOTS"
 if [[ ${#selected[@]} -eq 0 ]]; then
     echo "No scripted screenshot matches: $*  (see --list; the rest are manual, SCREENSHOTS.md)" >&2
@@ -99,62 +92,30 @@ cleanup() {
     xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true
     xcrun simctl status_bar "$udid" clear 2>/dev/null || true
     xcrun simctl shutdown "$udid" 2>/dev/null || true
-    if [[ "${KEEP_BUILD:-0}" == "1" ]]; then echo "Kept $SCRATCH"; else rm -rf "$SCRATCH"; fi
+    rm -rf "$SCRATCH"
 }
 trap cleanup EXIT
-
-# --- Build ----------------------------------------------------------------
-started=$SECONDS
-if ! xcodebuild build -project PlowR.xcodeproj -scheme PlowR -configuration Debug \
-        -destination "id=$udid" -derivedDataPath "$SCRATCH/DerivedData" > "$SCRATCH/build.log" 2>&1; then
-    grep -E "error:" "$SCRATCH/build.log" | head -20 >&2 || true
-    echo "Build failed; log kept in $SCRATCH" >&2
-    KEEP_BUILD=1
-    exit 1
-fi
-APP="$SCRATCH/DerivedData/Build/Products/Debug-iphonesimulator/PlowR.app"
-echo "Built in $(( (SECONDS - started) / 60 )) min"
-
-install_fresh() {
-    xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true
-    xcrun simctl uninstall "$udid" "$BUNDLE_ID" 2>/dev/null || true
-    xcrun simctl install "$udid" "$APP"
-    # Always, not While Using: the route screen asks to upgrade to Always, and
-    # notes that arrival times need it, so either would land in a capture.
-    xcrun simctl privacy "$udid" grant location-always "$BUNDLE_ID"
-}
-
-# Captures once the screen has stopped changing: two captures 2 s apart that
-# match, after at least $1 seconds (launch, CloudKit import wait, map tiles).
-# Gives up after 60 s and keeps nothing.
-capture_settled() {
-    local out="$1" min_wait="$2" prev="" cur waited=0
-    sleep "$min_wait"
-    while (( waited < 60 )); do
-        xcrun simctl io "$udid" screenshot --type=png "$SCRATCH/try.png" >/dev/null 2>&1
-        cur="$(md5 -q "$SCRATCH/try.png")"
-        if [[ "$cur" == "$prev" ]]; then mv "$SCRATCH/try.png" "$out"; return 0; fi
-        prev="$cur"
-        sleep 2
-        waited=$((waited + 2))
-    done
-    return 1
-}
+# Always, not While Using: the route screen asks to upgrade to Always, and
+# notes that arrival times need it, so either would land in a capture.
+xcrun simctl privacy "$udid" grant location-always "$BUNDLE_ID" 2>/dev/null || true
 
 # --- Take -----------------------------------------------------------------
-installed=0
+started=$SECONDS
+tests=()
+for file in "${selected[@]}"; do tests+=("HelpScreenshotTests/test_${file//-/_}"); done
+mkdir -p "$SCRATCH/raw"
+# Judged below by which images exist, not by the run's exit code: one test
+# that fails mustn't lose the screenshots the others took.
+PLOWR_UI_TEST_SIM="$udid" PLOWR_UI_TEST_ENV="PLOWR_SHOT_DIR=$SCRATCH/raw" \
+    scripts/ui_tests.sh "${tests[@]}" || true
+
 missing=0
-for entry in "${selected[@]}"; do
-    IFS='|' read -r file install args <<< "$entry"
-    if [[ "$install" == "fresh" || $installed -eq 0 ]]; then install_fresh; installed=1; fi
-    xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true
-    # shellcheck disable=SC2086  # the arguments are meant to split
-    xcrun simctl launch "$udid" "$BUNDLE_ID" $args >/dev/null
-    if capture_settled "$SCRATCH/$file.png" 8; then
-        sips -Z 1300 -s format jpeg -s formatOptions 80 "$SCRATCH/$file.png" --out "docs/help/$file.jpg" >/dev/null
+for file in "${selected[@]}"; do
+    if [[ -s "$SCRATCH/raw/$file.png" ]]; then
+        sips -Z 1300 -s format jpeg -s formatOptions 80 "$SCRATCH/raw/$file.png" --out "docs/help/$file.jpg" >/dev/null
         echo "Placed docs/help/$file.jpg ($(sips -g pixelWidth -g pixelHeight "docs/help/$file.jpg" | awk '/pixel/ {printf "%s ", $2}'))"
     else
-        echo "NOT TAKEN: $file (the screen never stopped changing within 60 s)" >&2
+        echo "NOT TAKEN: $file (its test failed: see the failures above)" >&2
         missing=$((missing + 1))
     fi
 done

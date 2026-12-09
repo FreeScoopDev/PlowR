@@ -8,39 +8,26 @@
 scripts/help_screenshots.sh
 ```
 
-It retakes every screenshot the Debug demo launch arguments reach on their own, with no tapping: it boots a simulator of its own ("PlowR Help iPhone 17", an iPhone 17 created the first time), sets light appearance and the 9:41 status bar, makes a signed Debug build in a scratch folder (never `CODE_SIGNING_ALLOWED=NO`, which traps on CloudKit at launch), grants Location Always, then for each screenshot launches with its arguments, waits until the screen stops changing, captures and shrinks it into `docs/help/`, and finishes with `python3 scripts/help_guide.py` and `--check`. A full run takes about 3 minutes, most of it the build.
+It retakes every scripted screenshot by driving the app through the UI tests (`PlowRUITests/HelpScreenshotTests.swift`, one test per screenshot: `test_clients_client_page` takes `clients-client-page`). It boots a simulator of its own ("PlowR Help iPhone 17", an iPhone 17 created the first time), sets light appearance and the 9:41 status bar, grants Location Always, runs the tests there through `scripts/ui_tests.sh` (the sample business, off iCloud, a new store for every screenshot), shrinks each capture into `docs/help/`, and finishes with `python3 scripts/help_guide.py` and `--check`. A full run takes about 9 minutes with a cold build.
 
-- **One section or one screenshot:** `scripts/help_screenshots.sh routes`, or `scripts/help_screenshots.sh routes-schedule-tab` (a file name without `.jpg`). Any file-name prefix works. `--list` shows what is scripted and with which arguments.
-- **Before committing,** look at every image it replaced. It checks that the screen stopped changing, not that it is the right screen.
-- It refuses to start while another `xcodebuild` is running, deletes its scratch build, and exits non-zero if a screenshot was not taken (the file is then left as it was).
-- PlowR has no UI test target, so a screen that needs a tap stays manual. The site shows the version in `scripts/help_guide_published.json`: retake in the release PR, after the pin moves.
+- **One section or one screenshot:** `scripts/help_screenshots.sh routes`, or `scripts/help_screenshots.sh routes-schedule-tab` (a file name without `.jpg`). Any file-name prefix works. `--list` shows what is scripted.
+- **Before committing,** look at every image it replaced. Each test checks that it reached its screen and that the screen stopped changing, not how it looks.
+- It refuses to start while another `xcodebuild` is running, and exits non-zero if a screenshot was not taken (the file is then left as it was, and the failing test is named).
+- The launch is off iCloud and WeatherKit (`-PlowRDemoOffline YES`), so Home shows no weather. Dates and a few times on the screens follow the day of the run.
+- The site shows the version in `scripts/help_guide_published.json`: retake in the release PR, after the pin moves.
+- **A new screenshot:** add a `test_<file name with underscores>` to `HelpScreenshotTests` that ends in `Shots.save("<file-name>")`. The script finds it by name.
 
-**Scripted (3):** `start-welcome-to-plowr-setup` (`-PlowRDemoNew YES`), `routes-schedule-tab` (`-PlowRDemo YES -PlowRDemoTab 4`), `run-route-screen-current-stop` (`-PlowRDemo YES -PlowRDemoRoute YES`).
+**Scripted (19 of the guide's 22):** everything in the list below except the three under "Still manual".
 
 ### Still manual
 
 | File | Why |
 | --- | --- |
-| `help/start-how-will-you-be-using.jpg` | a fresh launch opens Sign in with Apple; the role screen comes after a tap (`-PlowRDemoNew` skips it) |
-| `help/start-what-do-you-do.jpg` | setup's second page: a tap on Continue |
-| `help/start-home-get-started-card.jpg` | Home after setup is finished or skipped: taps |
-| `help/run-start-route-on-home.jpg` | `-PlowRDemoTab 0` reaches it, but a simulator with no iCloud account shows a "Not backed up to iCloud" card on Home that only a tap dismisses |
-| `help/clients-clients-tab-menu.jpg` | a tap on + |
-| `help/clients-new-client-form.jpg` | taps, and typing |
-| `help/clients-client-page.jpg` | a tap on a client |
-| `help/clients-import-from-spreadsheet.jpg` | taps |
-| `help/clients-import-preview.jpg` | taps, and a sample CSV in the simulator's Files |
-| `help/clients-request-link-screen.jpg` | taps |
-| `help/clients-new-lead-from-a-request.jpg` | taps through a request |
-| `help/routes-new-route-sheet.jpg` | taps |
-| `help/routes-add-stops-client-picker.jpg` | taps |
-| `help/routes-route-page.jpg` | a tap on a route |
-| `help/routes-stop-sheet-expected-services.jpg` | taps |
-| `help/routes-only-on-this-route-choice.jpg` | taps |
-| `help/routes-add-visit-recurrence.jpg` | taps |
-| `help/run-record-services.jpg` | a tap on Record Services during the route |
-| `help/run-notify-next-client.jpg` | completing a stop: taps |
-| `help/run-messages-compose.jpg` | taps, then the system's Messages sheet |
+| `help/clients-import-preview.jpg` | needs a CSV chosen in the system's file picker, which runs outside the app; there is no way to hand the import a file from a test |
+| `help/run-notify-next-client.jpg` | the prompt shows only on a device that can send texts; a simulator can't, so PlowR never offers it there |
+| `help/run-messages-compose.jpg` | the system's Messages sheet: a real device only, for the same reason |
+
+`help/start-how-will-you-be-using.jpg` is no longer a screen in the app (Client Mode is hidden, so nothing shows the role question) and the guide doesn't use it: the file is left over.
 
 ## By hand (fallback)
 
@@ -60,7 +47,6 @@ It retakes every screenshot the Debug demo launch arguments reach on their own, 
 
 | File | Screen |
 | --- | --- |
-| `help/start-how-will-you-be-using.jpg` | "How will you be using PlowR?" |
 | `help/start-welcome-to-plowr-setup.jpg` | "Welcome to PlowR" setup |
 | `help/start-what-do-you-do.jpg` | "What do you do?" |
 | `help/start-home-get-started-card.jpg` | Home, Get Started card |

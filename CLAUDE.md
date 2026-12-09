@@ -113,6 +113,9 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   Subscription) still asks StoreKit. `SmokeTests` fails if the app is ended (shown by
   launching without the argument, 2026-12-09). Preferences and the Keychain
   sign-in are not reset between launches: only the store is.
+  The help page's screenshots are UI tests too (`HelpScreenshotTests`,
+  skipped unless `scripts/help_screenshots.sh` runs them): a screen that
+  changes may need its test's taps updated, and the failing test says which.
 - **`ICloudStatus` asks CloudKit for the account's status** (the Dashboard
   card, Settings > Data & Backup). `PlowRApp.isCloudKitAvailable` only says
   whether the iCloud database opened, and it opens fine for a user who isn't
