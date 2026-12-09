@@ -162,6 +162,18 @@ struct PlowRApp: App {
         #endif
     }
 
+    /// Where an offline demo launch keeps its store when asked to keep one
+    /// between launches (`-PlowRDemoKeepStore YES`, DemoLaunch): a file in a
+    /// folder of its own, never the app's store. Nil otherwise (the store is
+    /// in memory), and always nil in a Release build.
+    nonisolated static var offlineDemoStoreURL: URL? {
+        #if DEBUG
+        return DemoLaunch.keptStoreURL
+        #else
+        return nil
+        #endif
+    }
+
     /// iCloud is never opened or asked: under tests (above) and in an
     /// offline demo launch. In a Release build this is `isRunningUnderTests`.
     nonisolated static var skipsCloudKit: Bool { isRunningUnderTests || isOfflineDemo }
@@ -206,9 +218,14 @@ struct PlowRApp: App {
             isSyncTurnedOff = DeviceSync.isOff()
         }
         var local = fallbackConfiguration(for: schema, syncOff: isSyncTurnedOff)
-        // `-PlowRDemoOffline YES` (DemoLaunch): a store in memory, iCloud said off.
+        // `-PlowRDemoOffline YES` (DemoLaunch): a store in memory, iCloud said
+        // off; or, asked to keep it between launches, a file of its own.
         if isOfflineDemo {
-            local = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+            if let kept = offlineDemoStoreURL {
+                local = ModelConfiguration(schema: schema, url: kept, cloudKitDatabase: .none)
+            } else {
+                local = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+            }
         }
         // 1. The CloudKit-backed store (skipped under test, see above).
         let cloud: (() throws -> ModelContainer)? = skipsCloudKit || isSyncTurnedOff ? nil : {

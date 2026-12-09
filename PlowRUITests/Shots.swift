@@ -52,8 +52,12 @@ enum Shots {
     /// tap in its middle lands on the label: the control is at the trailing end.
     @MainActor
     static func flip(_ label: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let toggle = app.switches[label].firstMatch
-        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "No switch named \(label)", file: file, line: line)
+        var toggle = app.switches[label].firstMatch
+        if !toggle.waitForExistence(timeout: 5) {
+            // A row whose switch reads its other texts too ("Snow Plowing, $50.00").
+            toggle = app.switches.matching(NSPredicate(format: "label BEGINSWITH %@", label + ",")).firstMatch
+        }
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "No switch named \(label)", file: file, line: line)
         let before = toggle.value as? String
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         if (toggle.value as? String) == before { toggle.tap() }
@@ -77,12 +81,14 @@ enum Shots {
 
     /// Saves the screen as `<name>.png` once two captures a second apart
     /// match (animations done, map tiles in); fails after 30 s of change.
+    /// `settled: false` saves it as it is after a moment, for a screen that
+    /// never stops changing (the route screen's stop timer).
     @MainActor
-    static func save(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+    static func save(_ name: String, settled: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
         guard let directory else { return XCTFail("PLOWR_SHOT_DIR is not set", file: file, line: line) }
         Thread.sleep(forTimeInterval: 1.5)
         var last = XCUIScreen.main.screenshot().pngRepresentation
-        for _ in 0..<30 {
+        for _ in 0..<(settled ? 30 : 0) {
             Thread.sleep(forTimeInterval: 1)
             let now = XCUIScreen.main.screenshot().pngRepresentation
             if now == last {
@@ -94,6 +100,14 @@ enum Shots {
                 return
             }
             last = now
+        }
+        guard settled else {
+            do {
+                try last.write(to: directory.appendingPathComponent("\(name).png"))
+            } catch {
+                XCTFail("Couldn't save \(name): \(error)", file: file, line: line)
+            }
+            return
         }
         XCTFail("\(name): the screen never stopped changing", file: file, line: line)
     }

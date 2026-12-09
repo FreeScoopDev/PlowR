@@ -9,7 +9,8 @@ import SwiftData
 /// `-PlowRDemoTab 2` opens a tab (0 Home … 4 Schedule); `-PlowRDemoRoute YES`
 /// starts the sample route; `-PlowRDemoPro YES` shows PlowR Pro. Debug builds only.
 /// `-PlowRDemoOffline YES` keeps the launch off iCloud, with a store in memory
-/// (`isOffline`): what the UI tests add.
+/// (`isOffline`): what the UI tests add. `-PlowRDemoKeepStore YES` makes that
+/// store a file that lasts between launches (`keptStoreURL`).
 ///
 ///     xcrun simctl launch <device> Scoops.PlowR -PlowRDemo YES -PlowRDemoTab 1
 enum DemoLaunch {
@@ -34,6 +35,33 @@ enum DemoLaunch {
     /// time, and an unsigned build (no iCloud entitlement, as
     /// `scripts/test.sh` builds) doesn't trap. Nothing the launch adds is kept.
     nonisolated static var isOffline: Bool { UserDefaults.standard.bool(forKey: "PlowRDemoOffline") }
+    /// `-PlowRDemoKeepStore YES` (with `-PlowRDemoOffline YES`): the offline
+    /// store is a file instead, in a folder of its own beside nothing else
+    /// (`keptStoreFolder`, never the app's real store), still with iCloud
+    /// said off, so what one launch did is there at the next: the QA
+    /// pre-pass ends the app mid-route and opens it again
+    /// (`docs/qa-prepass.md`). `-PlowRDemoWipeStore YES` on the same launch
+    /// removes that folder first, so a check starts from a new store; a launch
+    /// without it opens what the last one left.
+    nonisolated static var keptStoreURL: URL? {
+        guard isOffline, UserDefaults.standard.bool(forKey: "PlowRDemoKeepStore") else { return nil }
+        let folder = keptStoreFolder
+        if UserDefaults.standard.bool(forKey: "PlowRDemoWipeStore"), !wipedThisLaunch {
+            // Once a launch: Try Again (a store that wouldn't open) asks again.
+            wipedThisLaunch = true
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent("demo.store")
+    }
+    nonisolated static var keptStoreFolder: URL {
+        URL.applicationSupportDirectory.appendingPathComponent("PlowRDemoStore", isDirectory: true)
+    }
+    nonisolated(unsafe) private static var wipedThisLaunch = false
+    /// `-PlowRDemoNoSeed YES` (with `-PlowRDemo YES`): signed in as the dev
+    /// user, but the sample business is not added. For looking at a kept
+    /// store as it is: after Delete Account & Data it must hold nothing.
+    static var skipsSeed: Bool { UserDefaults.standard.bool(forKey: "PlowRDemoNoSeed") }
     /// `-PlowRDemoNew YES`: a brand-new business instead (its own user, no
     /// data, setup not done), to see first-run setup.
     static var isNew: Bool { UserDefaults.standard.bool(forKey: "PlowRDemoNew") }
@@ -61,7 +89,7 @@ enum DemoLaunch {
         // build (whose data syncs to iCloud) gets nothing added.
         guard auth.userID == operatorID else { return }
         let mine = FetchDescriptor<Client>(predicate: #Predicate { $0.operatorID == "dev-user" })
-        if ((try? context.fetchCount(mine)) ?? 0) == 0 { seed(in: context, now: .now) }
+        if !skipsSeed, ((try? context.fetchCount(mine)) ?? 0) == 0 { seed(in: context, now: .now) }
         // `-PlowRDemoRoute YES`: the sample route running, for the route
         // screen, Live Activity and widget.
         if UserDefaults.standard.bool(forKey: "PlowRDemoRoute"), !ActiveRouteStore.shared.isActive,
