@@ -116,6 +116,14 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   The help page's screenshots are UI tests too (`HelpScreenshotTests`,
   skipped unless `scripts/help_screenshots.sh` runs them): a screen that
   changes may need its test's taps updated, and the failing test says which.
+  So is the **QA pre-pass** (`QAPrepassTests`, run on one commit by
+  `scripts/qa_prepass.sh <commit>`, screenshots and `report.md` in a run
+  folder outside the repo): the standing regression steps a simulator can
+  make. `docs/qa-prepass.md` lists every step as simulator or device only;
+  a pass never covers a device-only step. Its relaunch checks keep the
+  offline store in a file (`-PlowRDemoKeepStore YES`, wiped by
+  `-PlowRDemoWipeStore YES`; Debug only, `PlowRApp.offlineDemoStoreURL` is
+  nil in a Release build).
 - **`ICloudStatus` asks CloudKit for the account's status** (the Dashboard
   card, Settings > Data & Backup). `PlowRApp.isCloudKitAvailable` only says
   whether the iCloud database opened, and it opens fine for a user who isn't
@@ -518,7 +526,7 @@ PlowR's specifics:
   shared by every app on the membership and ran out on 2026-10-10 with PR
   runs. `docs/ci.md` has the workflow settings and setup steps.
 - **GitHub Pages** deploys `docs/` to getplowr.app on every push to `main`;
-  `docs/_config.yml` keeps `ci.md` off the site.
+  `docs/_config.yml` keeps `ci.md` and `qa-prepass.md` off the site.
 
 Run the tests locally before pushing:
 

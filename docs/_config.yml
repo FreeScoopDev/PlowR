@@ -1,7 +1,8 @@
-# GitHub Pages (getplowr.app) serves this folder. ci.md is internal
-# documentation for the repo, not a page for the website.
+# GitHub Pages (getplowr.app) serves this folder. ci.md and qa-prepass.md are
+# internal documentation for the repo, not pages for the website.
 exclude:
   - ci.md
+  - qa-prepass.md
   - help/SCREENSHOTS.md
 # Jekyll skips folders that start with a dot; this one has the file that
 # lets getplowr.app/lead/ links open PlowR (Universal Links).

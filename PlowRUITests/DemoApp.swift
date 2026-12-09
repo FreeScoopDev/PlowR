@@ -10,6 +10,8 @@ enum DemoApp {
     static let businessName = "Summit Ridge Grounds"
     static let aClient = "Dana Whitfield"
     static let routeName = "Monday North Side"
+    /// The route's stops, in order.
+    static let routeStops = ["Dana Whitfield", "Marcus Hale", "Ellen Park", "Sam Ortega", "Tom Brewer"]
     /// The client whose invoice is overdue.
     static let invoicedClient = "Marcus Hale"
     /// A client with a visit today who is not on the route.
