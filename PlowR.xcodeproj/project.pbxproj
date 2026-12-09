@@ -27,6 +27,13 @@
 			remoteGlobalIDString = 60E594693017F85100347251;
 			remoteInfo = PlowR;
 		};
+		60D1A0013099AAAA00C0FFEE /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 60E594623017F85100347251 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 60E594693017F85100347251;
+			remoteInfo = PlowR;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -51,6 +58,7 @@
 		60764F30303A02B500470FA3 /* PlowRWidgetsExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = PlowRWidgetsExtension.entitlements; sourceTree = "<group>"; };
 		60E5946A3017F85100347251 /* PlowR.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PlowR.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1B2C3D4E5F60718293A4B5C /* Versions.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Versions.xcconfig; sourceTree = "<group>"; };
+		60D1A0023099AAAA00C0FFEE /* PlowRUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PlowRUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -104,6 +112,11 @@
 			path = PlowR;
 			sourceTree = "<group>";
 		};
+		60D1A0033099AAAA00C0FFEE /* PlowRUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = PlowRUITests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -130,6 +143,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		60D1A0043099AAAA00C0FFEE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -150,6 +170,7 @@
 				60E5946C3017F85100347251 /* PlowR */,
 				602AA0163018663F00841B7B /* PlowRWidgets */,
 				606443C5303FCBBB004C8A82 /* PlowRTests */,
+				60D1A0033099AAAA00C0FFEE /* PlowRUITests */,
 				602AA0113018663F00841B7B /* Frameworks */,
 				60E5946B3017F85100347251 /* Products */,
 			);
@@ -161,6 +182,7 @@
 				60E5946A3017F85100347251 /* PlowR.app */,
 				602AA0103018663F00841B7B /* PlowRWidgetsExtension.appex */,
 				606443C4303FCBBB004C8A82 /* PlowRTests.xctest */,
+				60D1A0023099AAAA00C0FFEE /* PlowRUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -237,6 +259,29 @@
 			productReference = 60E5946A3017F85100347251 /* PlowR.app */;
 			productType = "com.apple.product-type.application";
 		};
+		60D1A0053099AAAA00C0FFEE /* PlowRUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 60D1A00B3099AAAA00C0FFEE /* Build configuration list for PBXNativeTarget "PlowRUITests" */;
+			buildPhases = (
+				60D1A0073099AAAA00C0FFEE /* Sources */,
+				60D1A0043099AAAA00C0FFEE /* Frameworks */,
+				60D1A0063099AAAA00C0FFEE /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				60D1A0083099AAAA00C0FFEE /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				60D1A0033099AAAA00C0FFEE /* PlowRUITests */,
+			);
+			name = PlowRUITests;
+			packageProductDependencies = (
+			);
+			productName = PlowRUITests;
+			productReference = 60D1A0023099AAAA00C0FFEE /* PlowRUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -252,6 +297,10 @@
 					};
 					606443C3303FCBBB004C8A82 = {
 						CreatedOnToolsVersion = 26.6;
+						TestTargetID = 60E594693017F85100347251;
+					};
+					60D1A0053099AAAA00C0FFEE = {
+						CreatedOnToolsVersion = 27.2;
 						TestTargetID = 60E594693017F85100347251;
 					};
 					60E594693017F85100347251 = {
@@ -276,6 +325,7 @@
 				60E594693017F85100347251 /* PlowR */,
 				602AA00F3018663F00841B7B /* PlowRWidgetsExtension */,
 				606443C3303FCBBB004C8A82 /* PlowRTests */,
+				60D1A0053099AAAA00C0FFEE /* PlowRUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -296,6 +346,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		60E594683017F85100347251 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		60D1A0063099AAAA00C0FFEE /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -326,6 +383,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		60D1A0073099AAAA00C0FFEE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -338,6 +402,11 @@
 			isa = PBXTargetDependency;
 			target = 60E594693017F85100347251 /* PlowR */;
 			targetProxy = 606443C8303FCBBB004C8A82 /* PBXContainerItemProxy */;
+		};
+		60D1A0083099AAAA00C0FFEE /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 60E594693017F85100347251 /* PlowR */;
+			targetProxy = 60D1A0013099AAAA00C0FFEE /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -657,6 +726,42 @@
 			};
 			name = Release;
 		};
+		60D1A0093099AAAA00C0FFEE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 7U83DJ2F97;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = Scoops.PlowRUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = PlowR;
+			};
+			name = Debug;
+		};
+		60D1A00A3099AAAA00C0FFEE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 7U83DJ2F97;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = Scoops.PlowRUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = PlowR;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -692,6 +797,15 @@
 			buildConfigurations = (
 				60E594763017F85300347251 /* Debug */,
 				60E594773017F85300347251 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		60D1A00B3099AAAA00C0FFEE /* Build configuration list for PBXNativeTarget "PlowRUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				60D1A0093099AAAA00C0FFEE /* Debug */,
+				60D1A00A3099AAAA00C0FFEE /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

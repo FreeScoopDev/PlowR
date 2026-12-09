@@ -55,7 +55,7 @@ final class ICloudStatus {
     /// from an unsigned test build, with no iCloud entitlement or account, is
     /// what the "Tests must never touch real CloudKit" note in CLAUDE.md is about.
     static func accountStatus() async throws -> CKAccountStatus {
-        guard !PlowRApp.isRunningUnderTests else { return .couldNotDetermine }
+        guard !PlowRApp.skipsCloudKit else { return .couldNotDetermine }
         return try await CKContainer(identifier: PlowRApp.iCloudContainer).accountStatus()
     }
 

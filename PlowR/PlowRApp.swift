@@ -44,7 +44,7 @@ struct PlowRApp: App {
         // iCloud sync's events, watched from before the store opens (first-run
         // setup waits for the first import, CloudImportWait; SyncHealth keeps
         // whether uploads get through).
-        if !Self.isRunningUnderTests { CloudImportWatch.shared.start() }
+        if !Self.skipsCloudKit { CloudImportWatch.shared.start() }
         // PlowR Pro: the plan kept from last time until StoreKit answers.
         Subscription.shared.start()
         let store = OpenedStore(open: { Self.makeContainer(schema: schema) },
@@ -78,7 +78,7 @@ struct PlowRApp: App {
             // A restored record iCloud brought too (only after a restore).
             BackupDuplicates.sweep(in: container.mainContext)
             // Other devices' restore markers as iCloud brings them (BackupMarkers).
-            BackupMarkerWatch.start(container: container)
+            if !Self.skipsCloudKit { BackupMarkerWatch.start(container: container) }
             // One profile per business (two devices may each have made one).
             BusinessProfiles.mergeDuplicates(in: container.mainContext)
             // Invoices and spreadsheets shared last time, off the device.
@@ -142,6 +142,18 @@ struct PlowRApp: App {
             || NSClassFromString("XCTestCase") != nil
     }
 
+    /// iCloud is never opened or asked: under tests (above), and in a Debug
+    /// build launched with `-PlowRDemoOffline YES` (DemoLaunch), which is how
+    /// the UI tests launch the app. A UI test's app is its own process, so
+    /// `isRunningUnderTests` is false in it. A Release build has no
+    /// DemoLaunch: there this is `isRunningUnderTests`.
+    nonisolated static var skipsCloudKit: Bool {
+        #if DEBUG
+        if DemoLaunch.isOffline { return true }
+        #endif
+        return isRunningUnderTests
+    }
+
     static let iCloudContainer = "iCloud.com.Scoops.PlowR"
 
     /// The store, synced to iCloud. Unnamed like the local one, so both open
@@ -181,9 +193,15 @@ struct PlowRApp: App {
             DeviceSync.removeDatabaseIfAsked(storeAt: localConfiguration(for: schema).url)
             isSyncTurnedOff = DeviceSync.isOff()
         }
-        let local = fallbackConfiguration(for: schema, syncOff: isSyncTurnedOff)
+        var local = fallbackConfiguration(for: schema, syncOff: isSyncTurnedOff)
+        #if DEBUG
+        // `-PlowRDemoOffline YES` (DemoLaunch): a store in memory, iCloud said off.
+        if DemoLaunch.isOffline {
+            local = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        }
+        #endif
         // 1. The CloudKit-backed store (skipped under test, see above).
-        let cloud: (() throws -> ModelContainer)? = isRunningUnderTests || isSyncTurnedOff ? nil : {
+        let cloud: (() throws -> ModelContainer)? = skipsCloudKit || isSyncTurnedOff ? nil : {
             let c = try ModelContainer(for: schema, configurations: [cloudConfiguration(for: schema)])
             isCloudKitAvailable = true
             return c

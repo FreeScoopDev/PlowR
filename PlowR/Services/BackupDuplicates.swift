@@ -302,8 +302,8 @@ nonisolated enum BackupMarkers {
     /// deletes, and how long a blind delete holds the first restorer back.
     static let settleTime: TimeInterval = 24 * 60 * 60
 
-    /// iCloud's store in the app; under tests, memory only.
-    static let appStore: any BackupMarkerStore = PlowRApp.isRunningUnderTests ? MemoryMarkerStore() : ICloudMarkerStore()
+    /// iCloud's store in the app; under tests (and a launch kept off iCloud), memory only.
+    static let appStore: any BackupMarkerStore = PlowRApp.skipsCloudKit ? MemoryMarkerStore() : ICloudMarkerStore()
     /// The Keychain in the app; under tests, memory only.
     static let appTokens: any BackupTokenStore = PlowRApp.isRunningUnderTests ? MemoryTokenStore() : KeychainTokenStore()
 
