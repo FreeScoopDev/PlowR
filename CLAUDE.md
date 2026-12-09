@@ -104,9 +104,13 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   UI test's app is its own process, so `isRunningUnderTests` is false in it
   and an unsigned build would trap on CloudKit: every UI test launches
   through `DemoApp.launch()`, which adds `-PlowRDemoOffline YES` (Debug
-  only: `PlowRApp.skipsCloudKit`, a store in memory, new at every launch).
+  only: `PlowRApp.isOfflineDemo`, a store in memory, new at every launch,
+  the plan fixed at free, or Pro with `-PlowRDemoPro YES`).
   Anything new that opens or asks iCloud must check `skipsCloudKit`, not
-  `isRunningUnderTests`. `SmokeTests` fails if the app is ended (shown by
+  `isRunningUnderTests`; anything new that reaches the App Store,
+  WeatherKit or the calendar by itself must also stand down for
+  `isOfflineDemo`. What a tap opens (the paywall, Restore Purchases, Manage
+  Subscription) still asks StoreKit. `SmokeTests` fails if the app is ended (shown by
   launching without the argument, 2026-12-09). Preferences and the Keychain
   sign-in are not reset between launches: only the store is.
 - **`ICloudStatus` asks CloudKit for the account's status** (the Dashboard
