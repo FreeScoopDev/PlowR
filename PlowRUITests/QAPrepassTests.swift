@@ -84,16 +84,23 @@ final class QAPrepassTests: XCTestCase {
             app = launch(kept: .asLeft)
             expectCurrentStop(2, DemoApp.routeStops[1], done: 1, in: app)
         }
+        step("second-stop-completed", settled: false) {
+            // The resumed route goes on as the same run: a stop completed
+            // after the relaunch joins the one completed before it.
+            completeStop(in: app)
+            expectCurrentStop(3, DemoApp.routeStops[2], done: 2, in: app)
+        }
         step("recap-after-resume") {
             Shots.tap("End Route", in: app)
             Shots.wait(for: app.navigationBars["Route Recap"])
-            XCTAssertTrue(DemoApp.shows("Serviced: 1", in: app), "The recap doesn't count the stop completed before the relaunch")
+            XCTAssertTrue(DemoApp.shows("Serviced: 2", in: app), "The recap doesn't count the stops completed before and after the relaunch")
         }
         step("jobs-today") {
             endRouteFromRecap(in: app, stopsLeft: true)
             openTodaysJobs(in: app)
-            XCTAssertEqual(jobsListed(in: app), [DemoApp.routeStops[0]], "Today's jobs aren't exactly the one completed stop")
-            XCTAssertTrue(jobCount(1, in: app), "The Jobs count for today isn't 1")
+            XCTAssertEqual(jobsListed(in: app), Array(DemoApp.routeStops[0...1]).sorted(),
+                           "Today's jobs aren't exactly the two completed stops, once each")
+            XCTAssertTrue(jobCount(2, in: app), "The Jobs count for today isn't 2")
         }
     }
 
@@ -193,6 +200,13 @@ final class QAPrepassTests: XCTestCase {
             XCTAssertEqual(dollars("Drafts", in: app), draftsBefore + 1, "The draft isn't counted")
             XCTAssertEqual(dollars("Outstanding", in: app), owedBefore, "A draft counts as owed")
         }
+        step("home-draft") {
+            DemoApp.openTab("Home", in: app)
+            XCTAssertEqual(dollars("Owed", in: app), owedBefore, "Home counts a draft as owed")
+            XCTAssertEqual(dollars("In this month", in: app), inBefore, "Home counts a draft as money in")
+            DemoApp.openTab("Documents", in: app)
+            Shots.wait(for: app.navigationBars["Documents"])
+        }
         // Sent and paid from the row's own menu in Documents: the invoice's
         // page holds its PDF, and a query there can time out while it draws.
         step("marked-sent") {
@@ -270,13 +284,7 @@ final class QAPrepassTests: XCTestCase {
             Shots.tap("Lawn Care", in: app)
         }
         step("home") {
-            Shots.tap("Continue", in: app)
-            Shots.wait(for: app.staticTexts["Sales tax"])
-            Shots.tap("Skip", in: app)
-            Shots.tap("Continue", in: app)
-            Shots.answerSystemPrompts()
-            Shots.tap("Not Now", in: app)
-            Shots.wait(for: app.navigationBars["Home"])
+            finishSetup(in: app, fromServices: true)
             expectNoSnowWording(in: app, on: "Home")
         }
         step("sample-data") {
@@ -302,7 +310,7 @@ final class QAPrepassTests: XCTestCase {
             Shots.tap("Add Clients", in: app)
             Shots.tap("New Client", in: app)
             Shots.wait(for: app.navigationBars["New Client"])
-            expectNoSnowWording(in: app, on: "New Client")
+            expectNoSnowWording(in: app, on: "New Client", backToTop: false)
             Shots.tap("Cancel", in: app)
         }
         step("routes") {
@@ -322,14 +330,14 @@ final class QAPrepassTests: XCTestCase {
         }
         step("schedule-visit") {
             Shots.tap("Schedule Visit", in: app)
-            expectNoSnowWording(in: app, on: "Schedule Visit")
+            expectNoSnowWording(in: app, on: "Schedule Visit", backToTop: false)
             Shots.tap("Cancel", in: app)
         }
         step("settings") {
             DemoApp.openTab("Home", in: app)
             Shots.tap("Settings", in: app)
             Shots.wait(for: app.navigationBars["Settings"])
-            expectNoSnowWording(in: app, on: "Settings")
+            expectNoSnowWording(in: app, on: "Settings", backToTop: false)
         }
         step("route-page") {
             Shots.tap("Done", in: app)
@@ -342,14 +350,15 @@ final class QAPrepassTests: XCTestCase {
             Shots.tap("Start Route", in: app)
             Shots.answerSystemPrompts()
             XCTAssertTrue(DemoApp.shows("Stop 1 of \(DemoApp.routeStops.count)", in: app, timeout: 30), "The route didn't start")
-            expectNoSnowWording(in: app, on: "the route screen")
+            expectNoSnowWording(in: app, on: "the route screen", scrolls: false)
         }
     }
 
     // MARK: Delete Account & Data
 
     /// Delete Everything: back at sign-in, still signed out after a
-    /// relaunch, and signed in again the store holds no business.
+    /// relaunch, and signed in again the store holds no business: setup
+    /// starts, and through it no client, route, document, visit or job.
     @MainActor func test_delete_account() {
         var app = launch(kept: .wiped)
         step("business-before") {
@@ -391,6 +400,48 @@ final class QAPrepassTests: XCTestCase {
                           "The store still holds the business: first-run setup didn't start")
             XCTAssertFalse(DemoApp.shows(DemoApp.businessName, in: app, timeout: 2), "The business's name is still shown")
         }
+        // Setup starting proves only that the profile and the clients went.
+        // Through setup, the rest of the sample business must be gone too.
+        step("setup-again") {
+            finishSetup(in: app)
+            XCTAssertFalse(DemoApp.shows(DemoApp.routeName, in: app, timeout: 2), "Home still shows the deleted business's route")
+        }
+        let leftovers = [("Clients", DemoApp.aClient, "a client"), ("Routes", DemoApp.routeName, "the route"),
+                         ("Documents", DemoApp.invoicedClient, "a document"), ("Schedule", DemoApp.todaysVisit, "a visit")]
+        for (tab, text, what) in leftovers {
+            step("no-\(tab.lowercased())-left") {
+                DemoApp.openTab(tab, in: app)
+                Shots.wait(for: app.navigationBars[tab])
+                XCTAssertFalse(DemoApp.shows(text, in: app, timeout: 3), "\(tab) still shows \(what) of the deleted business")
+            }
+        }
+        step("no-jobs-left") {
+            DemoApp.openTab("Home", in: app)
+            let jobs = app.buttons["Jobs"].firstMatch
+            for _ in 0..<6 where !jobs.exists || !jobs.isHittable { app.swipeUp() }
+            jobs.tap()
+            Shots.wait(for: app.navigationBars["Jobs"])
+            let left = DemoApp.routeStops.filter { DemoApp.shows($0, in: app, timeout: 1) }
+            XCTAssertEqual(left, [], "Jobs still lists work of the deleted business")
+        }
+    }
+
+    /// First-run setup from its welcome screen to Home, as a business that
+    /// does lawn care only. `fromServices`: Lawn Care is already chosen.
+    @MainActor
+    private func finishSetup(in app: XCUIApplication, fromServices: Bool = false) {
+        if !fromServices {
+            Shots.tap("Skip", in: app)
+            Shots.wait(for: app.staticTexts["What do you do?"])
+            Shots.tap("Lawn Care", in: app)
+        }
+        Shots.tap("Continue", in: app)
+        Shots.wait(for: app.staticTexts["Sales tax"])
+        Shots.tap("Skip", in: app)
+        Shots.tap("Continue", in: app)
+        Shots.answerSystemPrompts()
+        Shots.tap("Not Now", in: app)
+        Shots.wait(for: app.navigationBars["Home"])
     }
 
     // MARK: Steps
@@ -487,10 +538,16 @@ final class QAPrepassTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
     }
 
-    /// The route's clients that have a job listed on the Jobs screen, sorted.
+    /// The route's clients that have a job listed on the Jobs screen,
+    /// sorted, each as many times as it has a row: two jobs for one client
+    /// are two entries.
     @MainActor
     private func jobsListed(in app: XCUIApplication) -> [String] {
-        DemoApp.routeStops.filter { DemoApp.shows($0, in: app, timeout: 2) }.sorted()
+        DemoApp.routeStops.flatMap { client -> [String] in
+            guard DemoApp.shows(client, in: app, timeout: 2) else { return [] }
+            let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", client)).count
+            return Array(repeating: client, count: max(rows, 1))
+        }.sorted()
     }
 
     /// Whether the Jobs screen's summary counts this many jobs: its "Jobs"
@@ -583,20 +640,36 @@ final class QAPrepassTests: XCTestCase {
 
     // MARK: Wording
 
-    /// Fails if any label, value or placeholder on screen has snow-only
-    /// wording. "PlowR" itself is not a match.
+    /// Fails if any label, value or placeholder on the screen has snow-only
+    /// wording. "PlowR" itself is not a match. A list holds only the rows
+    /// on screen, so the screen is read, scrolled and read again until a
+    /// swipe brings nothing new. `backToTop: false` for a sheet, where a
+    /// pull at the top would close it; `scrolls: false` for the route
+    /// screen, whose timer never reads the same twice.
     @MainActor
-    private func expectNoSnowWording(in app: XCUIApplication, on screen: String, file: StaticString = #filePath, line: UInt = #line) {
+    private func expectNoSnowWording(in app: XCUIApplication, on screen: String, scrolls: Bool = true, backToTop: Bool = true,
+                                     file: StaticString = #filePath, line: UInt = #line) {
         Thread.sleep(forTimeInterval: 1)
-        guard let snapshot = try? app.snapshot() else { return XCTFail("Couldn't read the \(screen) screen", file: file, line: line) }
-        var texts: [String] = []
-        func gather(_ element: any XCUIElementSnapshot) {
-            texts += [element.label, element.title, element.placeholderValue ?? "", element.value as? String ?? ""]
-            element.children.forEach { gather($0) }
+        var all: Set<String> = []
+        var swipes = 0
+        while true {
+            guard let snapshot = try? app.snapshot() else { return XCTFail("Couldn't read the \(screen) screen", file: file, line: line) }
+            var texts: [String] = []
+            func gather(_ element: any XCUIElementSnapshot) {
+                texts += [element.label, element.title, element.placeholderValue ?? "", element.value as? String ?? ""]
+                element.children.forEach { gather($0) }
+            }
+            gather(snapshot)
+            let new = Set(texts.filter { !$0.isEmpty }).subtracting(all)
+            all.formUnion(new)
+            guard scrolls, !new.isEmpty, swipes < 10 else { break }
+            app.swipeUp()
+            swipes += 1
+            Thread.sleep(forTimeInterval: 0.7)
         }
-        gather(snapshot)
-        XCTAssertGreaterThan(texts.filter { !$0.isEmpty }.count, 5, "Hardly anything was read from the \(screen) screen", file: file, line: line)
-        let found = Set(texts.filter { QAWording.isSnowOnly($0) })
+        if backToTop { for _ in 0..<swipes { app.swipeDown() } }
+        XCTAssertGreaterThan(all.count, 5, "Hardly anything was read from the \(screen) screen", file: file, line: line)
+        let found = all.filter { QAWording.isSnowOnly($0) }
         XCTAssertTrue(found.isEmpty, "Snow wording on \(screen) for a lawn-only business: \(found.sorted())", file: file, line: line)
     }
 }
