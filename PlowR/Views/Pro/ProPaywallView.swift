@@ -45,6 +45,10 @@ struct ProPaywallView: View {
             ProPitch()
         }
         .storeButton(.visible, for: .restorePurchases)
+        // An offer code could otherwise only be redeemed in the App Store app.
+        // The redemption arrives through `Transaction.updates` and the
+        // entitlement task below, not through the purchase completion.
+        .storeButton(.visible, for: .redeemCode)
         .storeButton(.visible, for: .policies)
         .storeButton(typeSize.isAccessibilitySize ? .hidden : .visible, for: .cancellation)
         .modifier(PolicyLinks())
