@@ -1,0 +1,100 @@
+import XCTest
+
+/// What the help screenshots share: how the app is launched for them, taps
+/// by visible label (the app has no accessibility identifiers), and saving
+/// the screen once it has stopped changing.
+enum Shots {
+    /// Where the images go: `PLOWR_SHOT_DIR`, a folder on the Mac (a
+    /// simulator's test runner can write there). Nil when not taking any.
+    static var directory: URL? {
+        ProcessInfo.processInfo.environment["PLOWR_SHOT_DIR"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+    }
+
+    /// The sample business, with Home's "iCloud sync may be off" card
+    /// (an offline launch always has it) already hidden.
+    @MainActor
+    static func launch(pro: Bool = false, extra: [String] = []) -> XCUIApplication {
+        let app = DemoApp.launch(extra: ["-iCloudWarningDismissed", "localOnly"] + (pro ? ["-PlowRDemoPro", "YES"] : []) + extra)
+        // The plan is read just after launch: a Pro screen tapped before that is still locked.
+        if pro { Thread.sleep(forTimeInterval: 2) }
+        return app
+    }
+
+    /// A brand-new business, in first-run setup.
+    @MainActor
+    static func launchNewBusiness() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-PlowRDemoNew", "YES", "-PlowRDemoOffline", "YES", "-iCloudWarningDismissed", "localOnly"]
+        app.launch()
+        return app
+    }
+
+    @MainActor
+    static func wait(for element: XCUIElement, timeout: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(element.firstMatch.waitForExistence(timeout: timeout), "Never showed: \(element)", file: file, line: line)
+    }
+
+    /// Taps the button with this label, or failing that the text that reads so,
+    /// or the row whose label holds it.
+    @MainActor
+    static func tap(_ label: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let button = app.buttons[label].firstMatch
+        if button.waitForExistence(timeout: 10) { return button.tap() }
+        let text = app.staticTexts[label].firstMatch
+        if text.waitForExistence(timeout: 3) { return text.tap() }
+        // A row that is one button, its texts joined into the label.
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 3), "Nothing to tap named \(label)", file: file, line: line)
+        row.tap()
+    }
+
+    /// Flips a switch. In a form the switch's element is the whole row, and a
+    /// tap in its middle lands on the label: the control is at the trailing end.
+    @MainActor
+    static func flip(_ label: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let toggle = app.switches[label].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "No switch named \(label)", file: file, line: line)
+        let before = toggle.value as? String
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        if (toggle.value as? String) == before { toggle.tap() }
+    }
+
+    /// iOS's own permission alerts (notifications, location, opening a link),
+    /// allowed, for as long as they keep coming.
+    @MainActor
+    static func answerSystemPrompts() {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for _ in 0..<4 {
+            let alert = springboard.alerts.firstMatch
+            guard alert.waitForExistence(timeout: 3) else { return }
+            let wanted = ["Allow While Using App", "Allow", "Open", "Change to Always Allow", "OK"]
+            guard let button = wanted.map({ alert.buttons[$0] }).first(where: { $0.exists }) else {
+                return XCTFail("An alert nobody expected: \(alert.debugDescription)")
+            }
+            button.tap()
+        }
+    }
+
+    /// Saves the screen as `<name>.png` once two captures a second apart
+    /// match (animations done, map tiles in); fails after 30 s of change.
+    @MainActor
+    static func save(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        guard let directory else { return XCTFail("PLOWR_SHOT_DIR is not set", file: file, line: line) }
+        Thread.sleep(forTimeInterval: 1.5)
+        var last = XCUIScreen.main.screenshot().pngRepresentation
+        for _ in 0..<30 {
+            Thread.sleep(forTimeInterval: 1)
+            let now = XCUIScreen.main.screenshot().pngRepresentation
+            if now == last {
+                do {
+                    try now.write(to: directory.appendingPathComponent("\(name).png"))
+                } catch {
+                    XCTFail("Couldn't save \(name): \(error)", file: file, line: line)
+                }
+                return
+            }
+            last = now
+        }
+        XCTFail("\(name): the screen never stopped changing", file: file, line: line)
+    }
+}

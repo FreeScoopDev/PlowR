@@ -26,7 +26,9 @@ enum DemoLaunch {
     static var isPro: Bool { isOn && UserDefaults.standard.bool(forKey: "PlowRDemoPro") }
     static var isOn: Bool { UserDefaults.standard.bool(forKey: "PlowRDemo") }
     /// `-PlowRDemoOffline YES` (`PlowRApp.isOfflineDemo`): iCloud, the App
-    /// Store, WeatherKit and the calendar are never opened or asked, the plan
+    /// Store, WeatherKit and the calendar are never opened or asked by the
+    /// launch itself (the paywall, Restore Purchases and Manage Subscription
+    /// still ask StoreKit when tapped), the plan
     /// is free (Pro with `-PlowRDemoPro YES`), and the store is in memory,
     /// new at every launch. So a UI test starts from the same business each
     /// time, and an unsigned build (no iCloud entitlement, as
@@ -74,6 +76,7 @@ enum DemoLaunch {
         profile.companyName = "Summit Ridge Grounds"
         profile.tagline = "Snow · Lawn · Landscaping"
         profile.address = "PO Box 120\nSummit Ridge"   // invented, for screenshots
+        profile.phone = "603-555-0100"                  // the Request Link needs one
         profile.defaultTaxRate = 6
         context.insert(profile)
         ServiceCatalog.addStandard(ServiceCatalog.standardCategories[0], operatorID: operatorID, existing: [], to: context)

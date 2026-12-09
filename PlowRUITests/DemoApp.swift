@@ -26,10 +26,11 @@ enum DemoApp {
     }
 
     /// Whether anything on screen is labelled with `text` (a row often reads
-    /// as one element, its texts joined), waiting up to `timeout`.
+    /// as one element, its texts joined; a heading may be drawn in capitals),
+    /// waiting up to `timeout`.
     @MainActor
     static func shows(_ text: String, in app: XCUIApplication, timeout: TimeInterval = 10) -> Bool {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text))
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", text))
             .firstMatch.waitForExistence(timeout: timeout)
     }
 
