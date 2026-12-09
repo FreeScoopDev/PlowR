@@ -72,20 +72,24 @@ says so too.
 
 | Check | What it does | What it asserts |
 | --- | --- | --- |
-| `route-resume` | Starts the sample route, completes the first stop, ends the app, opens it again | The route screen comes back on the second stop with one done; the recap counts one stop serviced; today's Jobs are that one stop |
+| `route-resume` | Starts the sample route, completes the first stop, ends the app, opens it again, completes the second stop | The route screen comes back on the second stop with one done, and goes on to the third with two done; the recap counts two stops serviced; today's Jobs are those two stops, once each |
 | `undo-stop` | Completes a stop, taps Undo | The completed stop is the current stop again, none done; the recap counts none serviced and no job is on record for today |
-| `route-recap` | Completes every stop | The recap opens by itself and counts all five; today's Jobs are one for each stop, five in all |
-| `invoice-totals` | Makes a $53.00 invoice (one service and tax), Mark Sent, Mark Paid | The total while building it and in Mark Paid's question; Outstanding (Documents) and Owed (Home) agree, rise by 53 when sent and fall back when paid; Drafts counts it only as a draft; In this month (Home) rises by 53 once paid |
+| `route-recap` | Completes every stop | The recap opens by itself and counts all five (a count of stops, which says nothing about records); today's Jobs are one for each stop, five in all, which is what shows the job records |
+| `invoice-totals` | Makes a $53.00 invoice (one service and tax), Mark Sent, Mark Paid | The total while building it and in Mark Paid's question; Outstanding (Documents) and Owed (Home) agree, don't move for a draft, rise by 53 when sent and fall back when paid; Drafts counts it only as a draft; In this month (Home) rises by 53 once paid and not before |
 | `dark-mode` | Opens Home, each tab, a client, the route, an invoice, Settings and the route screen in dark appearance | Each screen opened (screenshots are for reading) |
 | `large-text` | The same screens at the largest accessibility text size | Each screen opened (screenshots are for reading) |
-| `service-wording` | Sets up a new business choosing Lawn Care only, adds the app's own sample data, opens Home, Clients, a client, New Client, Routes, Documents, Schedule, Schedule Visit, Settings, the route's page and the route screen | No snow-only word (snow, plow, salt, shovel, ice melt, de-ice, storm, blizzard) in any label, value or placeholder on them |
-| `delete-account` | Delete Account & Data → Delete Everything, then opens the app twice more | Asked to confirm first; back at sign-in; signed in again as the same business, first-run setup starts, which it only does with no business profile and no clients in the store. (The relaunch that shows sign-in again is a screenshot, not proof: see the table below) |
+| `service-wording` | Sets up a new business choosing Lawn Care only, adds the app's own sample data, opens Home, Clients, a client, New Client, Routes, Documents, Schedule, Schedule Visit, Settings, the route's page and the route screen | No snow-only word (snow, plow, salt, shovel, ice melt, de-ice, storm, blizzard) in any label, value or placeholder on them, each screen scrolled to its end (the route screen is read as it opens, unscrolled) |
+| `delete-account` | Delete Account & Data → Delete Everything, then opens the app twice more and sets the business up again | Asked to confirm first; back at sign-in; signed in again as the same business, first-run setup starts, which it only does with no business profile and no clients in the store; after setup, none of the sample business's clients, route, documents, visits or jobs is on Clients, Routes, Documents, Schedule or Jobs. (The relaunch that shows sign-in again is a screenshot, not proof: see the table below) |
 
 Two limits worth knowing: the invoice check
 sends and pays from the invoice's row in Documents, not from the invoice's
 own page (queries there time out while its PDF draws; the page is saved as
 the last screenshot, for reading), and Delete Everything is judged by what
-the app shows, not by reading the store's file.
+the app shows, not by reading the store's file: that every kind of record
+is deleted is a unit test's claim (`AccountEraserTests`), and the route
+checkpoint's removal isn't exercised here, since no route is running when
+the check deletes. The wording check scrolls with a swipe at the middle of
+the screen, so a screen whose middle is a map may not move.
 
 ## From a release's QA cards to checks
 
