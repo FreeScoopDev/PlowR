@@ -8,6 +8,7 @@ import SwiftUI
 struct SendRemindersView: View {
     @Environment(AuthManager.self) private var authManager
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Query private var allProposals: [Proposal]
     @Query private var allClients: [Client]
     @Query private var allProfiles: [BusinessProfile]
@@ -72,10 +73,14 @@ struct SendRemindersView: View {
         } else {
             VStack(alignment: .leading, spacing: PlowRLayout.space2) {
                 details(row, missing: false)
-                HStack(spacing: PlowRLayout.space2) {
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(spacing: PlowRLayout.space2))
+                    : AnyLayout(HStackLayout(spacing: PlowRLayout.space2))
+                layout {
                     ForEach(channels) { channel in
                         Button { remind(row, by: channel) } label: {
                             Label(channel.title, systemImage: channel.symbol.name)
+                                .labelStyle(.titleAndIcon)
                         }
                         .buttonStyle(.plowRSecondary)
                         .accessibilityLabel("\(channel.title) \(row.name) a Reminder")
@@ -88,17 +93,18 @@ struct SendRemindersView: View {
 
     private func details(_ row: InvoiceReminders.Row, missing: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            // Side by side, or the amount under the name at large text.
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(row.name).fontWeight(.semibold).lineLimit(1)
-                    Spacer(minLength: PlowRLayout.space2)
-                    Text(Money.text(row.owed)).fontWeight(.semibold)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.name).fontWeight(.semibold)
-                    Text(Money.text(row.owed)).fontWeight(.semibold)
-                }
+            // Side by side, or the amount under the name at the largest sizes.
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: PlowRLayout.space2))
+            layout {
+                Text(row.name)
+                    .fontWeight(.semibold)
+                    .fixedSize(horizontal: false, vertical: true)   // wraps, never cut off
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(Money.text(row.owed))
+                    .fontWeight(.semibold)
+                    .layoutPriority(1)
             }
             Text(lateness(row))
                 .font(.caption)
@@ -110,12 +116,15 @@ struct SendRemindersView: View {
             }
             if missing {
                 Label(InvoiceReminders.missing(for: row.client), systemImage: PlowRSymbol.warning.name)
+                    .labelStyle(.titleAndIcon)
                     .font(.caption)
                     .foregroundStyle(PlowRColor.Status.owed.text)
                     .padding(.top, 2)
             }
         }
         .accessibilityElement(children: .combine)
+        // The line between rows starts at the name, not at a button's label.
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
 
     /// "1 invoice, 15 days late" or "3 invoices, oldest 45 days late".
