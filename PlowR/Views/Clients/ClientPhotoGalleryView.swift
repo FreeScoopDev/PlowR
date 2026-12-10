@@ -239,6 +239,7 @@ struct ClientPhotoGalleryView: View {
 private struct PhotoDetailView: View {
     let photo: StopPhoto
     @Environment(\.access) private var access
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.modelContext) private var modelContext
     @Environment(UndoCenter.self) private var undoCenter
     @Environment(\.dismiss) private var dismiss
@@ -316,15 +317,38 @@ private struct PhotoDetailView: View {
     /// What the photo shows, on top of Before or After (PhotoLabel). Saved as
     /// it's picked.
     private var labelRow: some View {
-        LabeledContent("Label") {
-            Picker("Label", selection: Binding(get: { photo.label }, set: { setLabel($0) })) {
-                Text("None").tag(String?.none)
-                ForEach(PhotoLabel.choices(keeping: photo.label), id: \.self) { label in
-                    Text(label).tag(String?.some(label))
+        // Large text: the label under its name, at the full width. Beside it,
+        // its words broke in the middle.
+        let row = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: PlowRLayout.space1))
+            : AnyLayout(HStackLayout())
+        return row {
+            Text("Label")
+                .accessibilityHidden(true)
+            if !typeSize.isAccessibilitySize { Spacer() }
+            // A Menu, not a menu-style Picker: that one's value is cut off
+            // when it needs a second line.
+            Menu {
+                Picker("Label", selection: Binding(get: { photo.label }, set: { setLabel($0) })) {
+                    Text("None").tag(String?.none)
+                    ForEach(PhotoLabel.choices(keeping: photo.label), id: \.self) { label in
+                        Text(label).tag(String?.some(label))
+                    }
                 }
+                .pickerStyle(.inline)
+            } label: {
+                HStack(spacing: PlowRLayout.space1) {
+                    Text(photo.label ?? "None")
+                        .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .imageScale(.small)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: PlowRLayout.minTapTarget)
+                .contentShape(Rectangle())
             }
-            .pickerStyle(.menu)
-            .labelsHidden()
+            .accessibilityLabel("Label")
+            .accessibilityValue(photo.label ?? "None")
         }
     }
 

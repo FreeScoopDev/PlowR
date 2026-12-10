@@ -42,6 +42,11 @@ struct AddedPhotoThumbnail: View {
 
             Button(action: remove) {
                 Image(systemName: "xmark.circle.fill")
+                    // At the largest text sizes it would cover the label;
+                    // what takes the tap stays the same size.
+                    // (A Form's own font is already scaled, so it's set here.)
+                    .font(.body)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .foregroundStyle(.white)
                     .background(Color.black.opacity(0.4))
                     .clipShape(Circle())
