@@ -240,10 +240,21 @@ final class QAPrepassTests: XCTestCase {
             XCTAssertEqual(dollars("In this month", in: app), inBefore + QAInvoice.wholeDollars, "The payment isn't in this month's money in")
         }
         step("invoice-page") {
-            // For reading only: the paid invoice as the client gets it.
+            // For reading: the paid invoice as the client gets it.
             DemoApp.openTab("Documents", in: app)
             invoiceRow(in: app, status: "Paid").tap()
             Thread.sleep(forTimeInterval: 3)
+            XCTAssertTrue(DemoApp.shows("Payments", in: app, timeout: 20), "The invoice didn't open")
+        }
+        step("invoice-payments") {
+            // The invoice's own figures: the page is a drawn PDF, so they
+            // are read from its Payments sheet.
+            let payments = app.buttons.matching(NSPredicate(format: "label == %@", "Payments"))
+            payments.element(boundBy: payments.count - 1).tap()
+            XCTAssertTrue(DemoApp.shows("Balance Due", in: app, timeout: 20), "The invoice's Payments didn't open")
+            XCTAssertEqual(sheetFigure("Invoice Total", in: app), QAInvoice.total, "The invoice's own total is wrong")
+            XCTAssertEqual(sheetFigure("Paid", in: app), QAInvoice.total, "The invoice doesn't show its payment")
+            XCTAssertEqual(sheetFigure("Balance Due", in: app), "$0.00", "The paid invoice still has a balance")
         }
     }
 
@@ -384,12 +395,13 @@ final class QAPrepassTests: XCTestCase {
             XCTAssertTrue(DemoApp.shows(QASignIn.text, in: app, timeout: 30), "Not back at sign-in after Delete Everything")
         }
         step("relaunch-signed-out") {
-            // For the record only: launched without the sample sign-in, a
-            // simulator build shows sign-in whether or not the saved sign-in
-            // was removed, so this can't tell (docs/qa-prepass.md).
+            // A screenshot, not a check: launched without the sample sign-in,
+            // a simulator build shows sign-in whether or not the saved sign-in
+            // was removed. AccountEraserTests' deleteEverythingRemovesTheSavedSignIn
+            // is what proves that; the Keychain itself is for the device.
             app.terminate()
             app = launch(kept: .asLeft, signedIn: false)
-            XCTAssertTrue(DemoApp.shows(QASignIn.text, in: app, timeout: 30), "Signed in again after a relaunch")
+            _ = DemoApp.shows(QASignIn.text, in: app, timeout: 30)
         }
         step("relaunch-nothing-left") {
             // Signed in as the same business without adding the sample: with
@@ -571,6 +583,25 @@ final class QAPrepassTests: XCTestCase {
 
     // MARK: Money
 
+    /// The money in a form's row named so: in the row's own label
+    /// ("Paid, $53.00") or the first figure after its title.
+    @MainActor
+    private func sheetFigure(_ name: String, in app: XCUIApplication) -> String? {
+        var labels: [String] = []
+        func gather(_ element: any XCUIElementSnapshot) {
+            if !element.label.isEmpty { labels.append(element.label) }
+            element.children.forEach(gather)
+        }
+        guard let snapshot = try? app.snapshot() else { return nil }
+        gather(snapshot)
+        func money(in text: String) -> String? {
+            text.range(of: #"\$[0-9,]+\.[0-9]{2}"#, options: .regularExpression).map { String(text[$0]) }
+        }
+        if let joined = labels.first(where: { $0.hasPrefix(name + ",") }), let figure = money(in: joined) { return figure }
+        guard let title = labels.firstIndex(of: name) else { return nil }
+        return labels[(title + 1)...].prefix(3).compactMap { money(in: $0) }.first
+    }
+
     /// The whole-dollar figure of the tile or row labelled "<name>: $1,234".
     @MainActor
     private func dollars(_ name: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> Int {
@@ -606,6 +637,7 @@ final class QAPrepassTests: XCTestCase {
             Shots.tap(DemoApp.routeName, in: app)
             // Not its navigation bar: at the largest text sizes the title is in the page.
             Shots.wait(for: app.buttons["Start Route"])
+            expectReachable("Start Route", in: app)
         }
         step("documents") {
             DemoApp.openTab("Documents", in: app)
@@ -635,7 +667,20 @@ final class QAPrepassTests: XCTestCase {
             Shots.tap("Start Route", in: app)
             Shots.answerSystemPrompts()
             XCTAssertTrue(DemoApp.shows("Stop 1 of \(DemoApp.routeStops.count)", in: app, timeout: 30), "The route didn't start")
+            expectReachable("Complete Stop", in: app)
         }
+    }
+
+    /// The button named so is on screen, uncovered and big enough to tap
+    /// (44 points each way), in whatever appearance and text size this is.
+    /// Colour and legibility are still for the screenshot's reader.
+    @MainActor
+    private func expectReachable(_ label: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let button = app.buttons[label].firstMatch
+        guard button.waitForExistence(timeout: 10) else { return XCTFail("No \(label) button", file: file, line: line) }
+        XCTAssertTrue(button.isHittable, "\(label) is off screen or covered", file: file, line: line)
+        XCTAssertTrue(button.frame.width >= 44 && button.frame.height >= 44, "\(label) is smaller than a tap: \(button.frame.size)", file: file, line: line)
+        XCTAssertTrue(app.frame.contains(button.frame), "\(label) runs off the screen: \(button.frame)", file: file, line: line)
     }
 
     // MARK: Wording
