@@ -195,9 +195,12 @@ struct ServiceRecordDetailView: View {
                             // A small copy, made off the main thread (PhotoThumbnails).
                             PhotoThumbnail(photo: photo, side: 88)
                                 .frame(width: 88, height: 88)
-                                .accessibilityLabel(photo.isBefore ? "Before photo" : "After photo")
                                 .clipShape(RoundedRectangle(cornerRadius: PlowRLayout.cornerSmall, style: .continuous))
                                 .overlay(alignment: .bottomLeading) { PhotoTag(photo: photo) }
+                                // One element: "Before photo, Damage".
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(photo.spokenName)
+                                .accessibilityAddTraits(.isImage)
                         }
                     }
                 }

@@ -440,31 +440,13 @@ struct StopServiceRecorderView: View {
             if !images.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(images.indices, id: \.self) { idx in
-                            ZStack(alignment: .topTrailing) {
-                                Image(uiImage: images[idx].image)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: 80, height: 80)
-                                    .clipShape(RoundedRectangle(cornerRadius: PlowRLayout.cornerSmall, style: .continuous))
-                                Button {
-                                    if isBefore { beforeImages.remove(at: idx) }
-                                    else { afterImages.remove(at: idx) }
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .foregroundStyle(.white)
-                                        .background(Color.black.opacity(0.4))
-                                        .clipShape(Circle())
-                                        // Looks as before, in the corner of
-                                        // a 44 pt square that takes the tap
-                                        // (gloves).
-                                        .frame(width: PlowRLayout.minTapTarget, height: PlowRLayout.minTapTarget,
-                                               alignment: .topTrailing)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .offset(x: 4, y: -4)
-                                .accessibilityLabel(isBefore ? "Remove Before Photo" : "Remove After Photo")
+                        ForEach(images) { photo in
+                            AddedPhotoThumbnail(photo: photo, isBefore: isBefore) { label in
+                                if isBefore { beforeImages.setLabel(label, of: photo.id) }
+                                else { afterImages.setLabel(label, of: photo.id) }
+                            } remove: {
+                                if isBefore { beforeImages.removeAll { $0.id == photo.id } }
+                                else { afterImages.removeAll { $0.id == photo.id } }
                             }
                         }
                     }

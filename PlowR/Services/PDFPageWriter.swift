@@ -110,7 +110,6 @@ final class PDFPageWriter {
     /// each.
     func photos(_ items: [(image: UIImage, caption: String)], height: CGFloat = 110) {
         guard !items.isEmpty else { return }
-        let captionFont = UIFont.systemFont(ofSize: 8)
         let gap: CGFloat = 8
         for row in stride(from: 0, to: items.count, by: 4).map({ Array(items[$0..<min($0 + 4, items.count)]) }) {
             let slot = (width - gap * 3) / 4
@@ -123,18 +122,34 @@ final class PDFPageWriter {
                 return CGSize(width: size.width * scale, height: size.height * scale)
             }
             let rowHeight = sizes.map(\.height).max() ?? 0
-            keep(rowHeight + 28)
+            // Two lines, as ever, or what a longer caption needs (a labeled
+            // photo from another day): cut off, it would lose its time.
+            let captionHeight = Self.captionHeight(row.map(\.caption), width: slot)
+            keep(rowHeight + captionHeight + 6)
             for (index, item) in row.enumerated() where sizes[index] != .zero {
                 let rect = CGRect(x: margin + CGFloat(index) * (slot + gap), y: y,
                                   width: sizes[index].width, height: sizes[index].height)
                 Self.shrunk(item.image, to: sizes[index]).draw(in: rect)
-                (item.caption as NSString).draw(with: CGRect(x: rect.minX, y: rect.maxY + 2, width: slot, height: 22),
-                                                options: .usesLineFragmentOrigin,
-                                                attributes: [.font: captionFont, .foregroundColor: PDFGenerator.inkMid],
+                (item.caption as NSString).draw(with: CGRect(x: rect.minX, y: rect.maxY + 2, width: slot, height: captionHeight),
+                                                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                                attributes: [.font: Self.captionFont, .foregroundColor: PDFGenerator.inkMid],
                                                 context: nil)
             }
-            y += rowHeight + 28
+            y += rowHeight + captionHeight + 6
         }
+    }
+
+    private static let captionFont = UIFont.systemFont(ofSize: 8)
+    /// The most room a photo's caption takes: about six lines.
+    private static let longestCaption: CGFloat = 60
+
+    /// The room a row of photos leaves under them for `captions`, each `width` wide.
+    static func captionHeight(_ captions: [String], width: CGFloat) -> CGFloat {
+        captions.map { caption in
+            (caption as NSString).boundingRect(
+                with: CGSize(width: width, height: longestCaption), options: .usesLineFragmentOrigin,
+                attributes: [.font: captionFont], context: nil).height.rounded(.up)
+        }.reduce(22) { max($0, min($1, longestCaption)) }
     }
 
     /// `image` at twice the drawn size, re-encoded as JPEG: a phone photo

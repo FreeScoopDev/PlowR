@@ -13,7 +13,7 @@ struct ClientPhotoGalleryView: View {
     @Query private var photos: [StopPhoto]
 
     @State private var selectedPhoto: StopPhoto?
-    @State private var filterBefore: Bool? = nil
+    @State private var filter = PhotoFilter.all
 
     // Import state
     @State private var selectedPickerItem: PhotosPickerItem? = nil
@@ -35,12 +35,17 @@ struct ClientPhotoGalleryView: View {
         FetchDescriptor(predicate: #Predicate { $0.clientID == clientID })
     }
 
-    private var clientPhotos: [StopPhoto] {
+    /// Every photo of the client's, whatever the filter.
+    private var allPhotos: [StopPhoto] {
         // A delete held back for its Undo (UndoCenter) is already gone here.
         ClientPageRules.shown(photos, undo: undoCenter)
-            // Before and After are work photos; a below-trigger check's is neither.
-            .filter { filterBefore == nil || (!$0.isCheckPhoto && $0.isBefore == filterBefore) }
-            .sorted { $0.displayTime > $1.displayTime }
+    }
+
+    private var activeFilter: PhotoFilter { filter.available(in: allPhotos) }
+
+    private var clientPhotos: [StopPhoto] {
+        let filter = activeFilter
+        return allPhotos.filter { filter.includes($0) }.sorted { $0.displayTime > $1.displayTime }
     }
 
     private let columns = [GridItem(.adaptive(minimum: 110, maximum: 160), spacing: 3)]
@@ -141,32 +146,41 @@ struct ClientPhotoGalleryView: View {
         }
         .clipped()
         .contentShape(Rectangle())
+        // One element: "Before photo, Damage".
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(photo.spokenName)
+        .accessibilityAddTraits([.isImage, .isButton])
     }
 
     // MARK: - Filter Menu
 
     private var filterMenu: some View {
         Menu {
-            Button {
-                filterBefore = nil
-            } label: {
-                Label("All Photos", systemImage: filterBefore == nil ? "checkmark" : "photo.on.rectangle")
-            }
-            Button {
-                filterBefore = true
-            } label: {
-                Label("Before Only", systemImage: filterBefore == true ? "checkmark" : "clock")
-            }
-            Button {
-                filterBefore = false
-            } label: {
-                Label("After Only", systemImage: filterBefore == false ? "checkmark" : "checkmark.circle")
+            filterButton(.all, systemImage: "photo.on.rectangle")
+            filterButton(.before, systemImage: "clock")
+            filterButton(.after, systemImage: "checkmark.circle")
+            // Only the labels this client's photos have.
+            let labels = PhotoFilter.labels(in: allPhotos)
+            if !labels.isEmpty {
+                Section("Labels") {
+                    ForEach(labels, id: \.self) { label in
+                        filterButton(.label(label), systemImage: PlowRSymbol.photoLabel.name)
+                    }
+                }
             }
         } label: {
             Image(systemName: "line.3.horizontal.decrease.circle")
         }
         .accessibilityLabel("Filter Photos")
-        .accessibilityValue(filterBefore == nil ? "All Photos" : (filterBefore == true ? "Before Only" : "After Only"))
+        .accessibilityValue(activeFilter.title)
+    }
+
+    private func filterButton(_ choice: PhotoFilter, systemImage: String) -> some View {
+        Button {
+            filter = choice
+        } label: {
+            Label(choice.title, systemImage: activeFilter == choice ? "checkmark" : systemImage)
+        }
     }
 
     // MARK: - Empty State
@@ -224,9 +238,14 @@ struct ClientPhotoGalleryView: View {
 
 private struct PhotoDetailView: View {
     let photo: StopPhoto
+    @Environment(\.access) private var access
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.modelContext) private var modelContext
     @Environment(UndoCenter.self) private var undoCenter
     @Environment(\.dismiss) private var dismiss
     @State private var showingShareSheet = false
+    @State private var gate: ProGate?
+    @State private var saveFailure: SaveOrAlert.Failure?
     /// Decoded once, off the main thread: not on every render.
     @State private var image: UIImage?
 
@@ -245,7 +264,9 @@ private struct PhotoDetailView: View {
                         LabeledContent(photo.displayTimeLabel) {
                             Text(photo.displayTime, format: .dateTime.month(.abbreviated).day().year().hour().minute())
                         }
-                        if !photo.caption.isEmpty {
+                        if !photo.isCheckPhoto {
+                            labelRow
+                        } else if !photo.caption.isEmpty {
                             LabeledContent("Caption", value: photo.caption)
                         }
                     }
@@ -288,6 +309,52 @@ private struct PhotoDetailView: View {
             .sheet(isPresented: $showingShareSheet) {
                 if let img = image { PhotoShareSheet(image: img) }
             }
+            .proGateSheet($gate)
+            .saveFailureAlert($saveFailure)
+        }
+    }
+
+    /// What the photo shows, on top of Before or After (PhotoLabel). Saved as
+    /// it's picked.
+    private var labelRow: some View {
+        // Large text: the label under its name, at the full width. Beside it,
+        // its words broke in the middle.
+        let row = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: PlowRLayout.space1))
+            : AnyLayout(HStackLayout())
+        return row {
+            Text("Label")
+                .accessibilityHidden(true)
+            if !typeSize.isAccessibilitySize { Spacer() }
+            // A Menu, not a menu-style Picker: that one's value is cut off
+            // when it needs a second line.
+            Menu {
+                Picker("Label", selection: Binding(get: { photo.label }, set: { setLabel($0) })) {
+                    Text("None").tag(String?.none)
+                    ForEach(PhotoLabel.choices(keeping: photo.label), id: \.self) { label in
+                        Text(label).tag(String?.some(label))
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                HStack(spacing: PlowRLayout.space1) {
+                    Text(photo.label ?? "None")
+                        .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
+                    Image(systemName: PlowRSymbol.menuChoice.name)
+                        .imageScale(.small)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: PlowRLayout.minTapTarget)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Label")
+            .accessibilityValue(photo.label ?? "None")
+        }
+    }
+
+    private func setLabel(_ label: String?) {
+        $gate.unless(ProGate.edit(access)) {
+            saveFailure = photo.setLabel(label, in: modelContext)
         }
     }
 }

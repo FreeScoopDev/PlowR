@@ -22,6 +22,8 @@ struct CapturedPhoto: Identifiable {
     /// When it was taken; nil when that isn't known.
     let capturedAt: Date?
     let source: CaptureSource?
+    /// Picked in Record Services after it was added; none unless the user does.
+    var label: PhotoLabel?
 }
 
 /// When a job photo was taken. PlowR used to stamp every photo with the
@@ -186,7 +188,10 @@ extension StopPhoto {
 
     /// What it shows: before or after the work, or the ground at a stop found
     /// below its contract's trigger. The one source, for the app and the report.
-    var kindLabel: String { isCheckPhoto ? "Below Trigger" : isBefore ? "Before" : "After" }
+    var kindLabel: String { isCheckPhoto ? "Below Trigger" : Self.kindLabel(isBefore: isBefore) }
+
+    /// A work photo's word, also before it's saved (Record Services).
+    static func kindLabel(isBefore: Bool) -> String { isBefore ? "Before" : "After" }
 
     /// A visit's photos in one order, in the app and the report: before,
     /// then after, each by its time.
@@ -196,7 +201,7 @@ extension StopPhoto {
 
     /// The photo to save from `captured` (Record Services, Below Trigger):
     /// a JPEG at most PhotoSize's photo size; its capture time and where
-    /// that came from go with it.
+    /// that came from, and its label, go with it.
     static func make(from captured: CapturedPhoto, isBefore: Bool, operatorID: String, clientID: String,
                      routeID: String, recordID: String) -> StopPhoto? {
         guard let full = captured.image.jpegData(compressionQuality: 0.8) else { return nil }
@@ -206,6 +211,7 @@ extension StopPhoto {
         photo.recordID = recordID
         photo.capturedAt = captured.capturedAt
         photo.captureSourceRaw = captured.source?.rawValue ?? ""
+        photo.caption = captured.label?.rawValue ?? ""
         return photo
     }
 }
