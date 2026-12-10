@@ -48,8 +48,8 @@ nonisolated struct BillWorkTip: PlowRTip {
     var options: [any TipOption] { [MaxDisplayCount(1)] }
 }
 
-/// Documents: an overdue invoice, and the reminder text for it. Not on a
-/// Mac (no texting).
+/// Documents: an overdue invoice, and the reminder for it. Not on a Mac (no
+/// texting).
 nonisolated struct ReminderTip: PlowRTip {
     static let helpID = "tip-reminder"
     static let reminderOpened = Tips.Event(id: "reminderOpened")
@@ -86,13 +86,14 @@ extension PlowRTips {
         var needsPaymentMethod: Bool
     }
 
-    /// `hasOverdue`: an overdue invoice there's a Send Reminder for, on this
-    /// device (`canText`) to a client with a phone (`textable`: their IDs),
-    /// the button's own condition. `needsPaymentMethod`: an invoice went out
+    /// `hasOverdue`: an overdue invoice there's a reminder button for: its
+    /// client is one of `remindable` (their IDs), who can be texted or
+    /// emailed on this device (InvoiceReminders.channels), the button's own
+    /// condition. `needsPaymentMethod`: an invoice went out
     /// and none of the methods an invoice prints (the active ones) is set up.
     static func documentsState(invoices: [Proposal], activePaymentMethods: Int,
-                               canText: Bool, textable: Set<String>) -> DocumentsState {
-        DocumentsState(hasOverdue: canText && invoices.contains { $0.invoiceStatus == .overdue && textable.contains($0.clientID) },
+                               remindable: Set<String>) -> DocumentsState {
+        DocumentsState(hasOverdue: invoices.contains { $0.invoiceStatus == .overdue && remindable.contains($0.clientID) },
                        needsPaymentMethod: activePaymentMethods == 0
                            && invoices.contains { $0.isInvoice && $0.invoiceSentAt != nil })
     }
@@ -109,7 +110,7 @@ extension PlowRTips {
         if !outcome.invoices.isEmpty { done(BillWorkTip(), BillWorkTip.workBilled) }
     }
 
-    /// A reminder text opened (the list's Send Reminder or the invoice's Remind).
+    /// A reminder opened (Send Reminders, Documents' list or the invoice's page).
     static func reminderOpened() {
         done(ReminderTip(), ReminderTip.reminderOpened)
     }

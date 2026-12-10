@@ -272,7 +272,8 @@ extension Proposal {
         return (rate * 1000).rounded() / 1000
     }
 
-    /// A payment reminder to text the client. The amount is to the cent; it was
+    /// A payment reminder about this invoice, without the pay link: what's sent
+    /// is InvoiceReminders.message, which adds it. The amount is to the cent; it was
     /// rounded to whole dollars, so a $149.50 invoice was texted as $150. It was
     /// also written out separately on two screens.
     /// Paid in part, or with credit used, it asks for the balance, as the PDF does.
@@ -288,9 +289,18 @@ extension Proposal {
             message = "Hi \(clientName), just a friendly reminder that invoice \(invoiceNumber) for \(amount) is \(statusWord)."
         }
         if let due = invoiceDueDate {
-            message += " Due: \(due.formatted(.dateTime.month(.abbreviated).day().year().locale(locale)))."
+            message += " Due: \(Self.reminderDay(due, locale: locale))."
         }
-        message += " Please reach out if you have any questions — thank you!"
+        message += " \(Self.reminderClosing)"
         return message
+    }
+
+    /// How every reminder closes, this one and one about several invoices
+    /// (InvoiceReminders).
+    nonisolated static let reminderClosing = "Please reach out if you have any questions — thank you!"
+
+    /// A due date as a reminder writes it: "Nov 3, 2026".
+    nonisolated static func reminderDay(_ date: Date, locale: Locale) -> String {
+        date.formatted(.dateTime.month(.abbreviated).day().year().locale(locale))
     }
 }

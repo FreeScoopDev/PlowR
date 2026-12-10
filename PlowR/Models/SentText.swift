@@ -14,7 +14,7 @@ final class SentText {
     var clientName: String = ""
     var sentAt: Date = Date()
     /// What it was (TextLog.Kind): a text, a heads-up from the route, a
-    /// message to the whole route, an invoice reminder.
+    /// message to the whole route, an invoice reminder (texted or emailed).
     var kind: String = ""
     /// The text as drafted. Empty for one written in Messages from scratch.
     var body: String = ""

@@ -303,15 +303,18 @@
         {
           "id": "payment-reminders",
           "title": "Remind a client to pay",
-          "summary": "A friendly text with the amount owed and the due date.",
+          "summary": "Everyone who's overdue in one list, with a message written for each.",
           "screens": ["documents"],
           "steps": [
-            "In **Documents**, touch and hold a sent invoice and tap **Send Reminder**, or open the invoice and tap **Remind** (under **More** when there's more than one other action).",
-            "PlowR writes the text with the amount and due date; you send it from Messages."
+            "In **Documents**, tap the filter button, choose **Overdue**, then tap **Send Reminders**. It's on **Money Owed** too (tap **Owed** on Home). It shows when a client has an overdue invoice.",
+            "Each client is listed once, with how many invoices are overdue, what they come to and how late the oldest is. Clients you've never reminded come first, then those you reminded longest ago.",
+            "Tap **Text** or **Email**. PlowR writes one message about all of that client's overdue invoices, with your payment link at the end if you have one. Change anything you like, then tap **Send**.",
+            "You're back at the list, with that client marked **Reminded Today**, ready for the next one.",
+            "To remind a client about one invoice, touch and hold it in **Documents** and tap **Text Reminder** or **Email Reminder**, or open it and find them under **More**."
           ],
-          "note": "It needs the client's phone number and a device that can send texts. An invoice is overdue from the day after its due date; overdue invoices show in red, and Home counts them.",
+          "note": "Nothing goes out until you tap Send, and a reminder you cancel isn't kept. The date shown is when you last reminded the client from PlowR, about any invoice. Texting needs the client's phone number and a device that can send texts; emailing needs their email address and Mail set up. An invoice is overdue from the day after its due date; overdue invoices show in red, and Home counts them.",
           "tips": [
-            { "id": "tip-reminder", "title": "Nudge a late payer", "message": "Touch and hold an overdue invoice and tap **Send Reminder**." }
+            { "id": "tip-reminder", "title": "Nudge a late payer", "message": "Touch and hold an overdue invoice to text or email a reminder." }
           ]
         },
         {
