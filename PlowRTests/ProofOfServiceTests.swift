@@ -242,6 +242,35 @@ struct ProofOfServiceTests {
         #expect(period(.thisYear, h, now: date(2027, 2, 2, 0, 1)).start == date(2027, 1, 1))
     }
 
+    // A PDF made for a period is still its PDF a moment later, but not once
+    // the period's days or name have changed.
+    @Test func aPeriodByDayChangesOnlyWithItsDaysOrName() throws {
+        let h = try Harness(stopCount: 0)
+        let winter = contract(h, "Winter", date(2026, 11, 1), date(2027, 3, 31))
+        func byDay(_ choice: ProofOfService.Period.Choice, _ now: Date) -> ProofOfService.Period {
+            period(choice, h, now: now).byDay(calendar: calendar)
+        }
+        let made = date(2027, 2, 1, 23, 58)
+        for choice in [ProofOfService.Period.Choice.contract(winter.id), .last30Days, .thisYear] {
+            #expect(byDay(choice, made) == byDay(choice, made.addingTimeInterval(60)))
+            #expect(byDay(choice, made) != byDay(choice, date(2027, 2, 2, 0, 1)))
+        }
+        #expect(byDay(.chosenDates, made) == byDay(.chosenDates, date(2027, 2, 2, 0, 1)))
+        let before = byDay(.contract(winter.id), made)
+        winter.endDate = date(2027, 1, 15)
+        let shortened = byDay(.contract(winter.id), made)
+        #expect(shortened != before)
+        winter.name = "Winter 2027"
+        #expect(byDay(.contract(winter.id), made) != shortened)
+    }
+
+    @Test func chosenDatesNeverEndBeforeTheyStart() throws {
+        let h = try Harness(stopCount: 0)
+        let dates = ProofOfService.period(.chosenDates, for: h.client, placeID: h.client.id.uuidString,
+                                          from: date(2026, 6, 1), to: date(2026, 5, 1), now: date(2027, 2, 1), calendar: calendar)
+        #expect(dates.start == date(2026, 6, 1) && dates.end == date(2026, 6, 1))
+    }
+
     @Test func contractsWithTheSameNameAndDatesAreToldApart() throws {
         let h = try Harness(stopCount: 0)
         let one = contract(h, "Winter", date(2026, 11, 1), date(2027, 3, 31))

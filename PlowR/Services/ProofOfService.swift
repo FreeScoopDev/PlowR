@@ -43,6 +43,14 @@ enum ProofOfService {
         var label: String
         var start: Date
         var end: Date
+
+        /// The period by its days, as the PDF prints it: the same from one
+        /// moment to the next, and different once its dates or name are (past
+        /// midnight, or its contract edited on another device). A PDF is
+        /// offered only while this is what it was made for.
+        func byDay(calendar: Calendar = .current) -> Period {
+            Period(id: id, label: label, start: calendar.startOfDay(for: start), end: calendar.startOfDay(for: end))
+        }
     }
 
     /// The periods offered for a place: each signed contract covering it

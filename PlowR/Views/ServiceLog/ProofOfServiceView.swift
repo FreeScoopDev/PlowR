@@ -129,11 +129,11 @@ struct ProofOfServiceView: View {
                     Button("Done") { dismiss() }
                 }
             }
-            // A different place or period (picked, or the chosen one gone):
-            // the PDF is made again.
+            // A different place or period (picked, the chosen one gone, or
+            // its dates moved on): the PDF is made again.
             .onChange(of: placeID) { pdfURL = nil; choice = nil }
             .shareFileAlert($shareFailure)
-            .onChange(of: period.id) { pdfURL = nil }
+            .onChange(of: period.byDay()) { pdfURL = nil }
             .onChange(of: customStart) { pdfURL = nil }
             .onChange(of: customEnd) { pdfURL = nil }
         }
@@ -182,7 +182,7 @@ struct ProofOfServiceView: View {
         switch ShareFile.write(data, to: url) {
         // Offered only for the period still shown: a chosen contract can go
         // while the weather is looked up.
-        case .success(let url): pdfURL = snapshot.period.id == period.id ? url : nil
+        case .success(let url): pdfURL = snapshot.period.byDay() == period.byDay() ? url : nil
         case .failure(let failure): shareFailure = failure
         }
     }
