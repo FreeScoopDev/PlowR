@@ -192,6 +192,85 @@ struct ProofOfServiceTests {
         #expect(periods.allSatisfy { $0.start <= $0.end })
     }
 
+    /// The period reported on for a choice, as of `now`.
+    private func period(_ choice: ProofOfService.Period.Choice?, _ h: Harness, now: Date) -> ProofOfService.Period {
+        ProofOfService.period(choice, for: h.client, placeID: h.client.id.uuidString,
+                              from: date(2026, 5, 1), to: date(2026, 6, 1), now: now, calendar: calendar)
+    }
+
+    private func contract(_ h: Harness, _ name: String, _ start: Date, _ end: Date) -> Contract {
+        let contract = Contract(name: name, startDate: start, endDate: end, operatorID: "op")
+        contract.placeIDs = [h.client.id.uuidString]
+        contract.signedAt = start
+        h.context.insert(contract)
+        contract.client = h.client
+        return contract
+    }
+
+    // "This Year" ends now, so it's read again at every redraw: the choice
+    // must still be found a moment later, or another period is used.
+    @Test func thisYearIsStillThisYearAMomentLater() throws {
+        let h = try Harness(stopCount: 0)
+        let place = h.client.id.uuidString
+        let now = date(2027, 2, 1, 9)
+        let chosen = try #require(ProofOfService.periods(for: h.client, placeID: place, now: now, calendar: calendar)
+            .first { $0.label == "This Year" })
+        let later = ProofOfService.periods(for: h.client, placeID: place, now: now.addingTimeInterval(1), calendar: calendar)
+        #expect(later.first { $0.id == chosen.id }?.label == "This Year")
+    }
+
+    // Each choice picked at one time is itself at a later one, past midnight
+    // too, with that time's dates.
+    @Test func aChosenPeriodHoldsAsTimePasses() throws {
+        let h = try Harness(stopCount: 0)
+        _ = contract(h, "Winter", date(2026, 11, 1), date(2027, 3, 31))
+        _ = contract(h, "Lawn", date(2026, 4, 1), date(2026, 10, 31))
+        let picked = date(2027, 2, 1, 23, 59)
+        let offered = ProofOfService.periods(for: h.client, placeID: h.client.id.uuidString, now: picked, calendar: calendar)
+        #expect(offered.map(\.label) == ["Winter", "Lawn", "Last 30 Days", "This Year"])
+        for later in [picked.addingTimeInterval(1), date(2027, 2, 2, 0, 1)] {
+            let found = offered.map { period($0.id, h, now: later) }
+            #expect(found.map(\.id) == offered.map(\.id))
+            #expect(found.map(\.label) == offered.map(\.label))
+            #expect(found.map(\.end) == [later, date(2026, 10, 31), later, later])
+            let dates = period(.chosenDates, h, now: later)
+            #expect(dates.id == .chosenDates && dates.label == "Chosen Dates")
+            #expect(dates.start == date(2026, 5, 1) && dates.end == date(2026, 6, 1))
+        }
+        // The last 30 days move on a day at midnight; the year starts where it did.
+        #expect(period(.last30Days, h, now: date(2027, 2, 2, 0, 1)).start == date(2027, 1, 4))
+        #expect(period(.thisYear, h, now: date(2027, 2, 2, 0, 1)).start == date(2027, 1, 1))
+    }
+
+    @Test func contractsWithTheSameNameAndDatesAreToldApart() throws {
+        let h = try Harness(stopCount: 0)
+        let one = contract(h, "Winter", date(2026, 11, 1), date(2027, 3, 31))
+        let two = contract(h, "Winter", date(2026, 11, 1), date(2027, 3, 31))
+        let now = date(2027, 2, 1)
+        let offered = ProofOfService.periods(for: h.client, placeID: h.client.id.uuidString, now: now, calendar: calendar)
+        #expect(Set(offered.map(\.id)).count == 4)
+        for chosen in [one, two] {
+            #expect(period(.contract(chosen.id), h, now: now.addingTimeInterval(1)).id == .contract(chosen.id))
+        }
+    }
+
+    // Nothing picked yet, or the chosen contract deleted on another device:
+    // the first one offered, and it says it's that one.
+    @Test func withNoChoiceOrAChosenContractGoneItsTheFirstOffered() throws {
+        let h = try Harness(stopCount: 0)
+        let now = date(2027, 2, 1)
+        #expect(period(nil, h, now: now).id == .last30Days)
+        let winter = contract(h, "Winter", date(2026, 11, 1), date(2027, 3, 31))
+        let lawn = contract(h, "Lawn", date(2026, 4, 1), date(2026, 10, 31))
+        #expect(period(nil, h, now: now).id == .contract(winter.id))
+        let chosen = ProofOfService.Period.Choice.contract(lawn.id)
+        #expect(period(chosen, h, now: now).label == "Lawn")
+        h.context.delete(lawn)
+        try h.context.save()
+        let used = period(chosen, h, now: now)
+        #expect(used.id == .contract(winter.id) && used.label == "Winter")
+    }
+
     // An inactive or removed property can still be reported on.
     @Test func everyPlaceWithWorkIsOffered() throws {
         let h = try Harness(stopCount: 0)
@@ -220,7 +299,7 @@ struct ProofOfServiceTests {
         }
         let visits = ProofOfService.visits(of: h.client, placeID: h.client.id.uuidString,
                                            from: date(2027, 1, 1), to: date(2027, 1, 31), in: h.context, calendar: calendar)
-        let period = ProofOfService.Period(label: "January", start: date(2027, 1, 1), end: date(2027, 1, 31))
+        let period = ProofOfService.Period(id: .chosenDates, label: "January", start: date(2027, 1, 1), end: date(2027, 1, 31))
         let place = ProofOfService.ReportPlace(id: h.client.id.uuidString, label: "Main Address", address: h.client.address)
         let data = ProofOfService.pdf(client: h.client, place: place, period: period, visits: visits, profile: nil)
         let document = try #require(PDFDocument(data: data))

@@ -14,7 +14,8 @@ struct ProofOfServiceView: View {
     @Query private var allProfiles: [BusinessProfile]
 
     @State private var placeID: String
-    @State private var periodID: String?
+    /// The period picked; nil until one is. What's reported on is `period`.
+    @State private var choice: ProofOfService.Period.Choice?
     @State private var customStart = Calendar.current.date(byAdding: .month, value: -1, to: .now) ?? .now
     @State private var customEnd = Date.now
     @State private var pdfURL: URL?
@@ -29,17 +30,11 @@ struct ProofOfServiceView: View {
         _placeID = State(initialValue: client.id.uuidString)
     }
 
-    private static let customID = "custom"
-
     private var places: [ProofOfService.ReportPlace] { ProofOfService.places(of: client, in: modelContext) }
     private var periods: [ProofOfService.Period] { ProofOfService.periods(for: client, placeID: placeID) }
 
     private var period: ProofOfService.Period {
-        if periodID == Self.customID {
-            return ProofOfService.Period(label: "Chosen Dates", start: customStart, end: max(customStart, customEnd))
-        }
-        return periods.first { $0.id == periodID } ?? periods.first
-            ?? ProofOfService.Period(label: "This Year", start: .now, end: .now)
+        ProofOfService.period(choice, for: client, placeID: placeID, from: customStart, to: customEnd)
     }
 
     private var checks: [ProofOfService.Check] {
@@ -69,11 +64,11 @@ struct ProofOfServiceView: View {
                     .listRowBackground(PlowRColor.surface)
                 }
                 Section {
-                    Picker("Period", selection: Binding(get: { periodID ?? periods.first?.id }, set: { periodID = $0 })) {
-                        ForEach(periods) { Text($0.label).tag(Optional($0.id)) }
-                        Text("Chosen Dates").tag(Optional(Self.customID))
+                    Picker("Period", selection: Binding(get: { period.id }, set: { choice = $0 })) {
+                        ForEach(periods) { Text($0.label).tag($0.id) }
+                        Text("Chosen Dates").tag(ProofOfService.Period.Choice.chosenDates)
                     }
-                    if periodID == Self.customID {
+                    if choice == .chosenDates {
                         DatePicker("From", selection: $customStart, in: ...Date.now, displayedComponents: .date)
                         DatePicker("To", selection: $customEnd, in: customStart...Date.now, displayedComponents: .date)
                     }
@@ -134,10 +129,11 @@ struct ProofOfServiceView: View {
                     Button("Done") { dismiss() }
                 }
             }
-            // A different place or period: the PDF is made again.
-            .onChange(of: placeID) { pdfURL = nil; periodID = nil }
+            // A different place or period (picked, or the chosen one gone):
+            // the PDF is made again.
+            .onChange(of: placeID) { pdfURL = nil; choice = nil }
             .shareFileAlert($shareFailure)
-            .onChange(of: periodID) { pdfURL = nil }
+            .onChange(of: period.id) { pdfURL = nil }
             .onChange(of: customStart) { pdfURL = nil }
             .onChange(of: customEnd) { pdfURL = nil }
         }
@@ -184,7 +180,9 @@ struct ProofOfServiceView: View {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent(ProofOfService.fileName(client: client, period: snapshot.period))
         switch ShareFile.write(data, to: url) {
-        case .success(let url): pdfURL = url
+        // Offered only for the period still shown: a chosen contract can go
+        // while the weather is looked up.
+        case .success(let url): pdfURL = snapshot.period.id == period.id ? url : nil
         case .failure(let failure): shareFailure = failure
         }
     }
