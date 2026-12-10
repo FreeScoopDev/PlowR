@@ -123,19 +123,29 @@ final class PDFPageWriter {
                 return CGSize(width: size.width * scale, height: size.height * scale)
             }
             let rowHeight = sizes.map(\.height).max() ?? 0
-            keep(rowHeight + 28)
+            // Two lines, as ever, or what a longer caption needs (a labeled
+            // photo from another day): cut off, it would lose its time.
+            let captionHeight = row.map { item in
+                (item.caption as NSString).boundingRect(
+                    with: CGSize(width: slot, height: Self.longestCaption), options: .usesLineFragmentOrigin,
+                    attributes: [.font: captionFont], context: nil).height.rounded(.up)
+            }.reduce(22) { max($0, min($1, Self.longestCaption)) }
+            keep(rowHeight + captionHeight + 6)
             for (index, item) in row.enumerated() where sizes[index] != .zero {
                 let rect = CGRect(x: margin + CGFloat(index) * (slot + gap), y: y,
                                   width: sizes[index].width, height: sizes[index].height)
                 Self.shrunk(item.image, to: sizes[index]).draw(in: rect)
-                (item.caption as NSString).draw(with: CGRect(x: rect.minX, y: rect.maxY + 2, width: slot, height: 22),
-                                                options: .usesLineFragmentOrigin,
+                (item.caption as NSString).draw(with: CGRect(x: rect.minX, y: rect.maxY + 2, width: slot, height: captionHeight),
+                                                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
                                                 attributes: [.font: captionFont, .foregroundColor: PDFGenerator.inkMid],
                                                 context: nil)
             }
-            y += rowHeight + 28
+            y += rowHeight + captionHeight + 6
         }
     }
+
+    /// The most room a photo's caption takes: about six lines.
+    private static let longestCaption: CGFloat = 60
 
     /// `image` at twice the drawn size, re-encoded as JPEG: a phone photo
     /// drawn as is would put megabytes of pixels in the PDF.

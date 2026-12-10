@@ -49,18 +49,45 @@ struct StatusChip: View {
 /// size. It was 9 pt white on orange or green (about 2.2:1), and those
 /// colours mean owed and done on invoices: Before is neutral now, After is
 /// done (the work is). It grows only to xLarge: past that, "Before" is wider
-/// than an 88 pt thumbnail and the next photo would cover it.
+/// than an 88 pt thumbnail and the next photo would cover it. A labeled
+/// photo's tag is its label alone (PhotoLabelTag).
 struct PhotoTag: View {
     let photo: StopPhoto
 
     var body: some View {
-        StatusChip(photo.kindLabel, systemImage: symbol, status: photo.tagStatus)
-            .dynamicTypeSize(...DynamicTypeSize.xLarge)
-            .padding(PlowRLayout.space1)
+        if let label = photo.label {
+            PhotoLabelTag(label: label)
+        } else {
+            StatusChip(photo.kindLabel, systemImage: symbol, status: photo.tagStatus)
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                .padding(PlowRLayout.space1)
+        }
     }
 
     private var symbol: String {
         photo.isCheckPhoto ? "arrow.down.circle" : photo.isBefore ? "clock" : "checkmark"
+    }
+}
+
+/// A photo's label on its thumbnail (PhotoLabel). Neutral whatever the label:
+/// it says what the photo shows, not how the work stands. Unlike a
+/// StatusChip it wraps: "Existing Damage" on one line is wider than the
+/// thumbnail.
+struct PhotoLabelTag: View {
+    let label: String
+
+    var body: some View {
+        Text(label)
+            .font(.caption2.weight(.semibold))
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
+            .foregroundStyle(PlowRColor.Status.neutral.text)
+            .padding(.horizontal, PlowRLayout.space2)
+            .padding(.vertical, 3)
+            .background(PlowRColor.Status.neutral.soft,
+                        in: RoundedRectangle(cornerRadius: PlowRLayout.cornerSmall, style: .continuous))
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .padding(PlowRLayout.space1)
     }
 }
 

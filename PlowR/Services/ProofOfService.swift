@@ -310,7 +310,8 @@ enum ProofOfService {
         return lines
     }
 
-    /// A photo's caption: before or after, and its time where known, said
+    /// A photo's caption: before or after, its label if it has one
+    /// (PhotoLabel: "Before, Damage"), and its time where known, said
     /// for where it came from: "taken" by PlowR's camera, or "file dated"
     /// for a library photo (a date that can be changed), "zone assumed"
     /// when the file gave none. The date and year too when it isn't the
@@ -318,7 +319,7 @@ enum ProofOfService {
     /// pass as this visit's.
     static func caption(of photo: StopPhoto, visitDay: Date, timeZone: TimeZone = .current,
                         locale: Locale = .current, calendar: Calendar = .current) -> String {
-        let kind = photo.kindLabel
+        let kind = [photo.kindLabel, photo.label].compactMap { $0 }.joined(separator: ", ")
         guard let taken = photo.capturedAt else { return kind }
         var time = Date.FormatStyle.dateTime.hour().minute().locale(locale)
         time.timeZone = timeZone

@@ -333,6 +333,8 @@ nonisolated enum PlowRSymbol: String, CaseIterable {
     case takePhoto = "camera.fill"
     /// Choose Photo (the photo library), wherever a photo is added.
     case choosePhoto = "photo.on.rectangle"
+    /// A job photo's label (PhotoLabel).
+    case photoLabel = "tag"
     /// A trip in the mileage log.
     case mileage = "car.fill"
     /// The sales tax in money received (Expenses' summary).
