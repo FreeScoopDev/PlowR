@@ -92,12 +92,13 @@ struct InvoiceRemindersTests {
         #expect(try rows(h).isEmpty)
     }
 
-    // Never reminded, then the longest since; ties go to the latest payer.
+    // Never reminded, then the longest since, by day; ties go to the latest
+    // payer, then the most owed.
     @Test func neverRemindedComeFirstThenTheLongestSince() throws {
         let h = try Harness(stopCount: 0)
-        func late(_ name: String, _ days: Double, reminded daysAgo: Double? = nil) {
+        func late(_ name: String, _ days: Double, owing: Double = 10, reminded daysAgo: Double? = nil) {
             let who = client(h, name)
-            invoice(h, "INV-\(name)", total: 10, dueDaysAgo: days, client: who)
+            invoice(h, "INV-\(name)", total: owing, dueDaysAgo: days, client: who)
             if let daysAgo {
                 TextLog.record(.invoiceReminder, body: "", to: [who.id], in: h.context,
                                now: h.clock.addingTimeInterval(-daysAgo * day))
@@ -109,7 +110,9 @@ struct InvoiceRemindersTests {
         late("Last week, later", 85, reminded: 6.999)                            // minutes after, the same day
         late("Never", 3)
         late("Never, later", 12)
-        #expect(try rows(h).map(\.name) == ["Never, later", "Never", "Last month", "Last week, later", "Last week", "Today"])
+        late("Never, owes most", 3, owing: 30)
+        late("Never, owes more", 3, owing: 20)
+        #expect(try rows(h).map(\.name) == ["Never, later", "Never, owes most", "Never, owes more", "Never", "Last month", "Last week, later", "Last week", "Today"])
     }
 
     @Test func lastRemindedIsTheNewestOfATextOrAnEmail() throws {
@@ -125,6 +128,11 @@ struct InvoiceRemindersTests {
         #expect(try rows(h).first?.lastReminded == h.clock.addingTimeInterval(-4 * day))
         log(.invoiceReminder, daysAgo: 2)
         #expect(try rows(h).first?.lastReminded == h.clock.addingTimeInterval(-2 * day))
+        // The newest, whatever order the store hands them over in.
+        let byDate = try h.context.fetch(FetchDescriptor<SentText>(sortBy: [SortDescriptor(\.sentAt)]))
+        for sent in [byDate, byDate.reversed()] {
+            #expect(InvoiceReminders.lastReminded(sent) == [h.client.id.uuidString: h.clock.addingTimeInterval(-2 * day)])
+        }
     }
 
     @Test func theDayOfAReminderIsSaid() throws {
