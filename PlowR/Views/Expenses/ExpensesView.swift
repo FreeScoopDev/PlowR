@@ -167,7 +167,7 @@ struct ExpensesView: View {
                         }
                     }
                 } label: {
-                    Label(summaryPeriod.title, systemImage: "chevron.up.chevron.down")
+                    Label(summaryPeriod.title, systemImage: PlowRSymbol.menuChoice.name)
                         .labelStyle(.titleAndIcon)
                         .font(.subheadline)
                 }

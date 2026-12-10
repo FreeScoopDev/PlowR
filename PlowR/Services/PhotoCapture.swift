@@ -188,7 +188,10 @@ extension StopPhoto {
 
     /// What it shows: before or after the work, or the ground at a stop found
     /// below its contract's trigger. The one source, for the app and the report.
-    var kindLabel: String { isCheckPhoto ? "Below Trigger" : isBefore ? "Before" : "After" }
+    var kindLabel: String { isCheckPhoto ? "Below Trigger" : Self.kindLabel(isBefore: isBefore) }
+
+    /// A work photo's word, also before it's saved (Record Services).
+    static func kindLabel(isBefore: Bool) -> String { isBefore ? "Before" : "After" }
 
     /// A visit's photos in one order, in the app and the report: before,
     /// then after, each by its time.

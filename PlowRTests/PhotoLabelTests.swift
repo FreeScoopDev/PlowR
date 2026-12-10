@@ -105,21 +105,40 @@ struct PhotoLabelTests {
         labeled.capturedAt = taken
         labeled.captureSourceRaw = CaptureSource.camera.rawValue
         #expect(caption(of: labeled) == "Before, Damage, taken 3:10 AM")
+        labeled.captureSourceRaw = CaptureSource.file.rawValue
+        #expect(caption(of: labeled) == "Before, Damage, file dated 3:10 AM")
+        labeled.captureSourceRaw = CaptureSource.fileAssumedZone.rawValue
+        #expect(caption(of: labeled) == "Before, Damage, file dated 3:10 AM (zone assumed)")
+        labeled.captureSourceRaw = CaptureSource.camera.rawValue
         labeled.caption = ""
         #expect(caption(of: labeled) == "Before, taken 3:10 AM")
         labeled.caption = "  "
         #expect(caption(of: labeled) == "Before, taken 3:10 AM")
     }
 
+    // Two lines' room as ever; a labeled photo from another day gets the third
+    // it needs, or its time would be cut off.
+    @Test func aLongCaptionOnTheReportGetsTheRoomItNeeds() {
+        let slot: CGFloat = 122
+        #expect(PDFPageWriter.captionHeight(["Before, taken 3:10 AM", "After"], width: slot) == 22)
+        let long = "Before, Existing Damage, file dated Jan 14, 2026 4:55 AM (zone assumed)"
+        let height = PDFPageWriter.captionHeight(["After", long], width: slot)
+        #expect(height > 22 && height < 60)
+        // However long, it's capped (at whole lines), not a page of its own.
+        let endless = PDFPageWriter.captionHeight([String(repeating: "word ", count: 400)], width: slot)
+        #expect(endless > height && endless <= 60)
+    }
+
     @Test func theFilterAddsTheLabelsInUseAndCountsTheRestAsBefore() throws {
         let h = try Harness(stopCount: 0)
         let photos = [photo(h), photo(h, caption: "Treated"), photo(h, before: false, caption: "Damage"),
                       photo(h, before: false, caption: "Damage"), photo(h, before: false, caption: "Broken fence"),
-                      photo(h, caption: "Ice", check: true)]
+                      photo(h, caption: "Arch"), photo(h, caption: "Ice", check: true),
+                      photo(h, before: false, check: true)]
         func count(_ filter: PhotoFilter) -> Int { photos.filter { filter.includes($0) }.count }
-        #expect(count(.all) == 6 && count(.before) == 2 && count(.after) == 3)   // the check is neither
+        #expect(count(.all) == 8 && count(.before) == 3 && count(.after) == 3)   // the checks are neither
         // The list's order, then others; a check photo's caption isn't a label.
-        #expect(PhotoFilter.labels(in: photos) == ["Damage", "Treated", "Broken fence"])
+        #expect(PhotoFilter.labels(in: photos) == ["Damage", "Treated", "Arch", "Broken fence"])
         #expect(count(.label("Damage")) == 2 && count(.label("Broken fence")) == 1 && count(.label("Ice")) == 0)
         // A label nothing has any more falls back to All; Before stays Before.
         #expect(PhotoFilter.label("Ice").available(in: photos) == .all)

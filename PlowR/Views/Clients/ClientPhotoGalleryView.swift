@@ -340,7 +340,7 @@ private struct PhotoDetailView: View {
                 HStack(spacing: PlowRLayout.space1) {
                     Text(photo.label ?? "None")
                         .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
-                    Image(systemName: "chevron.up.chevron.down")
+                    Image(systemName: PlowRSymbol.menuChoice.name)
                         .imageScale(.small)
                         .accessibilityHidden(true)
                 }

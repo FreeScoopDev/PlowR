@@ -37,7 +37,7 @@ struct AddedPhotoThumbnail: View {
             // The remove button's corner is its own: a tap that just misses
             // the cross still removes, and never opens the menu.
             .contentShape(AroundRemove(corner: PlowRLayout.minTapTarget - Self.outset))
-            .accessibilityLabel(StopPhoto.spokenName(kind: isBefore ? "Before" : "After", label: photo.label?.rawValue))
+            .accessibilityLabel(StopPhoto.spokenName(kind: StopPhoto.kindLabel(isBefore: isBefore), label: photo.label?.rawValue))
             .accessibilityHint("Opens a menu of labels")
 
             Button(action: remove) {
