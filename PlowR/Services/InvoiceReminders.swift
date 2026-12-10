@@ -138,8 +138,15 @@ enum InvoiceReminders {
         }
     }
 
+    /// The number or address a reminder goes to, or "" with none. An email
+    /// counts only when it's an address, as on the client's page
+    /// (RequestLink.mailLink): an import can leave "n/a" there.
     private static func recipient(_ client: Client, _ channel: Channel) -> String {
-        (channel == .text ? client.phone : client.email).trimmingCharacters(in: .whitespacesAndNewlines)
+        switch channel {
+        case .text: client.phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .email: RequestLink.mailLink(client.email) == nil
+            ? "" : client.email.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
     }
 
     // MARK: - What it says
@@ -178,7 +185,7 @@ enum InvoiceReminders {
     /// One invoice: its own reminder (`Proposal.reminderMessage`). More: what
     /// they add up to, then each one's number, balance and due date. Either
     /// ends with the pay link, once, on its own line as an emailed or texted
-    /// invoice has it (DocumentMessage), when there is one.
+    /// invoice has it (DocumentMessage), when there is one and something to pay.
     static func message(about invoices: [Proposal], clientName: String, payLink: URL?,
                         locale: Locale = .current) -> String {
         var parts: [String]
@@ -194,7 +201,7 @@ enum InvoiceReminders {
                      lines.joined(separator: "\n"),
                      Proposal.reminderClosing]
         }
-        if let payLink { parts.append(DocumentMessage.payLine(payLink)) }
+        if let payLink, Payments.owed(invoices) > 0 { parts.append(DocumentMessage.payLine(payLink)) }
         return parts.joined(separator: "\n\n")
     }
 

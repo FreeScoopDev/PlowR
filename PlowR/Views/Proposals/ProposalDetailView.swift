@@ -14,8 +14,6 @@ struct ProposalDetailView: View {
     @Query private var allContracts: [Contract]
     /// For a number two devices both gave out (InvoiceRecords).
     @Query private var allProposals: [Proposal]
-    /// This client's, for when they were last reminded (InvoiceReminders).
-    @Query private var clientTexts: [SentText]
 
     @State private var pdfData: Data? = nil
     @State private var shareURL: URL? = nil
@@ -53,12 +51,6 @@ struct ProposalDetailView: View {
         let message: DocumentMessage.Message
         let recipient: String
         let id = UUID()
-    }
-
-    init(proposal: Proposal) {
-        self.proposal = proposal
-        let clientID = proposal.clientID
-        _clientTexts = Query(filter: #Predicate<SentText> { $0.clientID == clientID })
     }
 
     // MARK: - Computed Properties
@@ -309,7 +301,8 @@ struct ProposalDetailView: View {
     private var actionBar: some View {
         VStack(spacing: PlowRLayout.space2) {
             sendHistoryLine
-            lastRemindedLine
+            // While there's still something to remind them of.
+            if status == .sent || status == .overdue { LastRemindedLine(clientID: proposal.clientID) }
             ViewThatFits(in: .horizontal) {
                 secondaryRow(labelled: true)
                 secondaryRow(labelled: false)
@@ -355,19 +348,6 @@ struct ProposalDetailView: View {
                 .buttonStyle(.plain)
                 .accessibilityHint("Lists every time it was sent")
             }
-        }
-    }
-
-    /// When the client was last reminded, while there's still something to
-    /// remind them of. It's the client's, not this invoice's, and says so.
-    @ViewBuilder
-    private var lastRemindedLine: some View {
-        if status == .sent || status == .overdue,
-           let date = InvoiceReminders.lastReminded(clientTexts)[proposal.clientID] {
-            Label("Client last reminded \(InvoiceReminders.day(date)) (any invoice)", systemImage: "bell")
-                .font(.footnote)
-                .foregroundStyle(PlowRColor.inkSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

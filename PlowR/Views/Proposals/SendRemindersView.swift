@@ -127,7 +127,7 @@ struct SendRemindersView: View {
         .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
 
-    /// "1 invoice, 15 days late" or "3 invoices, oldest 45 days late".
+    /// "1 overdue invoice, 15 days late" or "3 overdue invoices, oldest 45 days late".
     private func lateness(_ row: InvoiceReminders.Row) -> String {
         let days = "\(row.daysLate) day\(row.daysLate == 1 ? "" : "s") late"
         return row.invoices.count == 1 ? "1 overdue invoice, \(days)"
@@ -158,8 +158,31 @@ struct SendRemindersLink: View {
                         .foregroundStyle(PlowRColor.inkSecondary)
                 }
             } icon: {
-                Image(systemName: "bell").foregroundStyle(PlowRColor.brand)
+                Image(systemName: PlowRSymbol.reminder.name).foregroundStyle(PlowRColor.brand)
             }
+        }
+    }
+}
+
+/// When a client was last reminded, on an invoice's page. Theirs, about any
+/// invoice, not this invoice's, and it says so. Nothing when never. A view
+/// of its own so its lookup is made only for an invoice still in the store.
+struct LastRemindedLine: View {
+    private let clientID: String
+    @Query private var texts: [SentText]
+
+    init(clientID: String) {
+        self.clientID = clientID
+        _texts = Query(filter: #Predicate<SentText> { $0.clientID == clientID })
+    }
+
+    var body: some View {
+        if let date = InvoiceReminders.lastReminded(texts)[clientID] {
+            Label("Client last reminded \(InvoiceReminders.day(date)) (any invoice)",
+                  systemImage: PlowRSymbol.reminder.name)
+                .font(.footnote)
+                .foregroundStyle(PlowRColor.inkSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

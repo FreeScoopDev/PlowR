@@ -106,7 +106,7 @@ struct InvoiceRemindersTests {
         late("Today", 90, reminded: 0)
         late("Last week", 80, reminded: 7)
         late("Last month", 2, reminded: 30)
-        late("Last week, later", 85, reminded: 7)
+        late("Last week, later", 85, reminded: 6.999)                            // minutes after, the same day
         late("Never", 3)
         late("Never, later", 12)
         #expect(try rows(h).map(\.name) == ["Never, later", "Never", "Last month", "Last week, later", "Last week", "Today"])
@@ -156,6 +156,9 @@ struct InvoiceRemindersTests {
         #expect(ways(both, mail: false) == [.text])
         #expect(ways(phone) == [.text])
         #expect(ways(email) == [.email])
+        let notAnAddress = client(h, "Import", phone: "", email: "n/a")
+        #expect(ways(notAnAddress).isEmpty)
+        #expect(InvoiceReminders.missing(for: notAnAddress, canText: true, canEmail: true) == "No phone number or email address")
         #expect(ways(neither).isEmpty && ways(nil).isEmpty && ways(phone, text: false).isEmpty)
         func missing(_ client: Client?) -> String {
             InvoiceReminders.missing(for: client, canText: false, canEmail: false)
@@ -182,6 +185,15 @@ struct InvoiceRemindersTests {
         #expect(draft(h, [late], methods: [off, other])?.body == was)
         let on = method(h, "venmo.com/u/me", order: 2)
         #expect(draft(h, [late], methods: [off, other, on])?.body == was + "\n\nPay online: https://venmo.com/u/me")
+    }
+
+    // Sent, not marked paid, with nothing owed: no link asking to pay it.
+    @Test func thereIsNoPayLinkWithNothingToPay() throws {
+        let h = try Harness(stopCount: 0)
+        h.client.phone = "555-0100"
+        let nothing = invoice(h, "INV-1", total: 0, dueDaysAgo: 5)
+        let body = try #require(draft(h, [nothing], methods: [method(h, "venmo.com/u/me")])?.body)
+        #expect(!body.contains("Pay online"))
     }
 
     @Test func severalInvoicesAreOneMessageWithOnePayLink() throws {
