@@ -117,7 +117,7 @@ struct VisitWeatherTests {
         record.performedAt = record.startedAt?.addingTimeInterval(1_800) ?? .now
         h.context.insert(record)
         let visit = ProofOfService.Visit(record: record, photos: [])
-        let period = ProofOfService.Period(label: "January", start: record.performedAt, end: record.performedAt)
+        let period = ProofOfService.Period(id: .chosenDates, label: "January", start: record.performedAt, end: record.performedAt)
         let place = ProofOfService.ReportPlace(id: h.client.id.uuidString, label: "Main Address", address: "0 Main St",
                                                latitude: 43, longitude: -72)
         func text(_ weather: VisitWeather.Lookup) throws -> String {

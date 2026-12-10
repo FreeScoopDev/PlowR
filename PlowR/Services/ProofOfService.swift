@@ -29,10 +29,28 @@ enum ProofOfService {
 
     /// A period to report on.
     struct Period: Hashable, Identifiable {
+        /// Which choice it is, never when: most periods end now, so their
+        /// dates are new at every read, and a choice kept by its dates was
+        /// never found again (another period was reported instead).
+        enum Choice: Hashable {
+            case contract(UUID)
+            case last30Days
+            case thisYear
+            case chosenDates
+        }
+
+        let id: Choice
         var label: String
         var start: Date
         var end: Date
-        var id: String { "\(label)|\(start.timeIntervalSince1970)|\(end.timeIntervalSince1970)" }
+
+        /// The period by its days, as the PDF prints it: the same from one
+        /// moment to the next, and different once its dates or name are (past
+        /// midnight, or its contract edited on another device). A PDF is
+        /// offered only while this is what it was made for.
+        func byDay(calendar: Calendar = .current) -> Period {
+            Period(id: id, label: label, start: calendar.startOfDay(for: start), end: calendar.startOfDay(for: end))
+        }
     }
 
     /// The periods offered for a place: each signed contract covering it
@@ -44,14 +62,28 @@ enum ProofOfService {
             .filter { $0.signedAt != nil && $0.placeIDs.contains(placeID) && $0.startDate <= now }
             .sorted { $0.startDate > $1.startDate }
             .map { contract in
-                Period(label: contract.name, start: contract.startDate,
+                Period(id: .contract(contract.id), label: contract.name, start: contract.startDate,
                        end: min(contract.endDate, contract.cancelledAt ?? contract.endDate, now))
             }
         let today = calendar.startOfDay(for: now)
-        let thirty = Period(label: "Last 30 Days", start: calendar.date(byAdding: .day, value: -29, to: today) ?? today, end: now)
-        let year = Period(label: "This Year",
+        let thirty = Period(id: .last30Days, label: "Last 30 Days",
+                            start: calendar.date(byAdding: .day, value: -29, to: today) ?? today, end: now)
+        let year = Period(id: .thisYear, label: "This Year",
                           start: calendar.dateInterval(of: .year, for: now)?.start ?? today, end: now)
         return contracts + [thirty, year]
+    }
+
+    /// The period to report on, with its dates as of `now`: the one chosen,
+    /// or the first offered when none is yet or the chosen one is gone (its
+    /// contract deleted on another device). `from` and `to` are Chosen Dates'.
+    static func period(_ choice: Period.Choice?, for client: Client, placeID: String, from start: Date, to end: Date,
+                       now: Date = .now, calendar: Calendar = .current) -> Period {
+        if choice == .chosenDates {
+            return Period(id: .chosenDates, label: "Chosen Dates", start: start, end: max(start, end))
+        }
+        let offered = periods(for: client, placeID: placeID, now: now, calendar: calendar)
+        return offered.first { $0.id == choice } ?? offered.first
+            ?? Period(id: .thisYear, label: "This Year", start: now, end: now)
     }
 
     /// A place work can be reported on: one of the client's (active or not),
