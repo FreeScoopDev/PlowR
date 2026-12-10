@@ -341,6 +341,8 @@ nonisolated enum PlowRSymbol: String, CaseIterable {
     case search = "magnifyingglass"
     /// Bill Unbilled Work: work done, not billed yet.
     case billWork = "tray.and.arrow.up"
+    /// Payment reminders: Send Reminders, and when a client was last reminded.
+    case reminder = "bell"
 
     /// The name, for `Image(systemName:)` and `Label(_:systemImage:)`.
     var name: String { rawValue }

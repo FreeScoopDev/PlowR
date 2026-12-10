@@ -143,7 +143,7 @@ struct TipsTests {
         #expect(!view.contains("try ClientImport.save(fresh"))
     }
 
-    /// Documents' money tips: an overdue invoice there's a Send Reminder
+    /// Documents' money tips: an overdue invoice there's a reminder button
     /// for, and a sent invoice with no way to pay printed on it.
     @Test func theDocumentsTipsWaitOnTheirInvoices() throws {
         let h = try ActiveRouteStoreTests.Harness(stopCount: 0)
@@ -157,10 +157,9 @@ struct TipsTests {
             h.context.insert(doc)
             return doc
         }
-        func state(_ docs: [Proposal], methods: Int = 0, canText: Bool = true,
-                   textable: Set<String>? = nil) -> PlowRTips.DocumentsState {
-            PlowRTips.documentsState(invoices: docs, activePaymentMethods: methods, canText: canText,
-                                     textable: textable ?? [pat])
+        func state(_ docs: [Proposal], methods: Int = 0,
+                   remindable: Set<String>? = nil) -> PlowRTips.DocumentsState {
+            PlowRTips.documentsState(invoices: docs, activePaymentMethods: methods, remindable: remindable ?? [pat])
         }
         let draft = invoice(sent: false, dueDaysAgo: nil)
         // A proposal marked sent isn't an invoice out.
@@ -173,10 +172,9 @@ struct TipsTests {
         #expect(state([draft, sent], methods: 1) == .init(hasOverdue: false, needsPaymentMethod: false))
         let late = invoice(sent: true, dueDaysAgo: 3)
         #expect(state([late], methods: 2) == .init(hasOverdue: true, needsPaymentMethod: false))
-        // No Send Reminder to tap: a device that can't text, or a client with no phone.
-        #expect(!state([late], methods: 2, canText: false).hasOverdue)
-        #expect(!state([late], methods: 2, textable: []).hasOverdue)
-        // Overdue for a client with no phone, beside one with a phone: only the second counts.
+        // No reminder button to tap: no way to text or email the client here.
+        #expect(!state([late], methods: 2, remindable: []).hasOverdue)
+        // Overdue for a client who can't be reached, beside one who can: only the second counts.
         let elsewhere = invoice(sent: true, dueDaysAgo: 3, client: UUID().uuidString)
         #expect(!state([elsewhere], methods: 2).hasOverdue)
         #expect(state([elsewhere, late], methods: 2).hasOverdue)
@@ -218,9 +216,11 @@ struct TipsTests {
         ("PlowR/Views/Proposals/BillWorkView.swift",
          #"outcome = WorkBilling\.invoiceAll\([^\n]*\n\s*if let outcome \{ PlowRTips\.billed\(outcome\) \}"#),
         ("PlowR/Views/Proposals/ProposalListView.swift",
-         #"reminderProposal = proposal\s*\n\s*PlowRTips\.reminderOpened\(\)"#),
+         #"reminder = InvoiceReminders\.draft\([^\n]*\n[^\n]*\n\s*PlowRTips\.reminderOpened\(\)"#),
         ("PlowR/Views/Proposals/ProposalDetailView.swift",
-         #"showingReminder = true\s*\n\s*PlowRTips\.reminderOpened\(\)"#),
+         #"reminder = InvoiceReminders\.draft\([^\n]*\n[^\n]*\n\s*PlowRTips\.reminderOpened\(\)"#),
+        ("PlowR/Views/Proposals/SendRemindersView.swift",
+         #"draft = InvoiceReminders\.draft\([^\n]*\n[^\n]*\n\s*PlowRTips\.reminderOpened\(\)"#),
         ("PlowR/Views/Settings/PaymentMethodsView.swift",
          #"modelContext\.insert\(method\)\s*\n\s*PlowRTips\.done\(PaymentMethodsTip\(\), PaymentMethodsTip\.methodAdded\)"#),
     ])

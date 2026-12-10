@@ -4,7 +4,8 @@ import SwiftData
 /// Texts sent to clients from PlowR, for their Timeline. Every text goes
 /// through Messages' composer (MessageComposer), and each screen that opens
 /// one records it here once Messages says it was sent: never for a text
-/// cancelled or that failed.
+/// cancelled or that failed. An emailed payment reminder is kept here too, so
+/// "last reminded" has one place to look.
 enum TextLog {
     enum Kind: String, CaseIterable {
         /// Written in Messages from a client's page or a stop.
@@ -13,8 +14,11 @@ enum TextLog {
         case heading
         /// Message All: one text to several clients on a route.
         case routeMessage
-        /// A reminder about an invoice.
+        /// A payment reminder, texted (InvoiceReminders).
         case invoiceReminder
+        /// A payment reminder, emailed. A PlowR from before it was kept
+        /// titles one "Text sent".
+        case invoiceReminderEmail
         /// An invoice or proposal texted with its PDF (Text on its page).
         case document
 
@@ -24,6 +28,7 @@ enum TextLog {
             case .heading: "Heads-up sent"
             case .routeMessage: "Route message sent"
             case .invoiceReminder: "Invoice reminder sent"
+            case .invoiceReminderEmail: "Invoice reminder emailed"
             case .document: "Document texted"
             }
         }

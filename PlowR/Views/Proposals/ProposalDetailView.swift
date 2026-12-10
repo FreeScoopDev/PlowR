@@ -1,6 +1,5 @@
 import SwiftUI
 import SwiftData
-import MessageUI
 
 struct ProposalDetailView: View {
     @Bindable var proposal: Proposal
@@ -23,7 +22,8 @@ struct ProposalDetailView: View {
     @State private var shareFailure: ShareFile.Failure?
     @State private var showingEditView = false
     @State private var showingReviseDialog = false
-    @State private var showingReminder = false
+    /// A reminder written, open in Messages or Mail.
+    @State private var reminder: InvoiceReminders.Draft?
     @State private var showingPayments = false
     @Environment(UndoCenter.self) private var undoCenter
     /// Asked before sharing an invoice whose client has credit (ClientCredits.offerBeforeSending).
@@ -74,8 +74,6 @@ struct ProposalDetailView: View {
     private var navTitle: String {
         proposal.isInvoice ? proposal.invoiceNumber : "Quote"
     }
-
-    private var reminderMessage: String { proposal.reminderMessage() }
 
     /// The top banner about the client's credit: "Dana has $20.00 credit ·
     /// Apply" on an invoice it can pay, or how much more was used than
@@ -254,15 +252,7 @@ struct ProposalDetailView: View {
         } message: {
             Text("Mail or Messages couldn't send it, so it isn't marked sent. Try again, or use Share.")
         }
-        .sheet(isPresented: $showingReminder) {
-            if let phone = proposalClient?.phone, !phone.isEmpty {
-                MessageComposer(recipients: [phone], body: reminderMessage) { outcome in
-                    if outcome == .sent, let id = UUID(uuidString: proposal.clientID) {
-                        TextLog.record(.invoiceReminder, body: reminderMessage, to: [id], in: modelContext)
-                    }
-                }
-            }
-        }
+        .reminderComposer($reminder)
         .sheet(isPresented: Binding(get: { contractDraft != nil }, set: { if !$0 { contractDraft = nil } })) {
             if let client = proposalClient, let draft = contractDraft {
                 ContractEditView(client: client, draft: draft)
@@ -311,6 +301,8 @@ struct ProposalDetailView: View {
     private var actionBar: some View {
         VStack(spacing: PlowRLayout.space2) {
             sendHistoryLine
+            // While there's still something to remind them of.
+            if status == .sent || status == .overdue { LastRemindedLine(clientID: proposal.clientID) }
             ViewThatFits(in: .horizontal) {
                 secondaryRow(labelled: true)
                 secondaryRow(labelled: false)
@@ -410,7 +402,6 @@ struct ProposalDetailView: View {
     private struct BarAction: Identifiable {
         let title: String
         let systemImage: String
-        var accessibilityLabel: String?
         let action: () -> Void
         var id: String { title }
     }
@@ -436,12 +427,14 @@ struct ProposalDetailView: View {
                                      systemImage: proposalClient == nil ? "xmark.circle" : "doc.badge.plus") {
                 $gate.unless(ProGate.edit(access)) { showingReviseDialog = true }
             }]
-            if MFMessageComposeViewController.canSendText(),
-               let phone = proposalClient?.phone, !phone.isEmpty {
-                actions.append(BarAction(title: "Remind", systemImage: "bell", accessibilityLabel: "Send Reminder") {
-                    showingReminder = true
-                    PlowRTips.reminderOpened()
-                })
+            if let client = proposalClient {
+                for channel in InvoiceReminders.channels(for: client) {
+                    actions.append(BarAction(title: channel.actionTitle, systemImage: channel.symbol.name) {
+                        reminder = InvoiceReminders.draft(channel, to: client, about: [proposal],
+                                                          profiles: allProfiles, methods: allPaymentMethods)
+                        PlowRTips.reminderOpened()
+                    })
+                }
             }
             return actions
         case .paid, .void:
@@ -454,7 +447,6 @@ struct ProposalDetailView: View {
             Label(action.title, systemImage: action.systemImage)
         }
         .buttonStyle(.plowRSecondary)
-        .accessibilityLabel(action.accessibilityLabel ?? action.title)
     }
 
     @ViewBuilder
@@ -481,7 +473,7 @@ struct ProposalDetailView: View {
                 Menu {
                     ForEach(others) { action in
                         Button(action: action.action) {
-                            Label(action.accessibilityLabel ?? action.title, systemImage: action.systemImage)
+                            Label(action.title, systemImage: action.systemImage)
                         }
                     }
                 } label: {

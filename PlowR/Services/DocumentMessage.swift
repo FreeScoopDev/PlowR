@@ -49,10 +49,13 @@ enum DocumentMessage {
         }
         var lines = [opening + "."]
         // A proposal isn't paid yet: no pay link.
-        if isInvoice, document.balanceDue > 0, let payLink { lines.append("Pay online: \(payLink.absoluteString)") }
+        if isInvoice, document.balanceDue > 0, let payLink { lines.append(payLine(payLink)) }
         lines.append(company.isEmpty ? "Thank you!" : "Thank you, \(company)")
         return Message(subject: subject, body: lines.joined(separator: "\n\n"))
     }
+
+    /// The pay link's own line, here and in a payment reminder (InvoiceReminders).
+    nonisolated static func payLine(_ payLink: URL) -> String { "Pay online: \(payLink.absoluteString)" }
 
     /// "Hi Dana" for Dana Smith; "Hi" with no name on file.
     nonisolated static func greeting(_ clientName: String) -> String {

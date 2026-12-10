@@ -1,6 +1,5 @@
 import SwiftUI
 import SwiftData
-import MessageUI
 import TipKit
 
 struct ProposalListView: View {
@@ -20,13 +19,15 @@ struct ProposalListView: View {
     /// An issued invoice is voided, never deleted (InvoiceRecords).
     @State private var proposalToVoid: Proposal?
     @State private var filterStatus: FilterStatus = .all
-    @State private var reminderProposal: Proposal?
+    /// A reminder written, open in Messages or Mail.
+    @State private var reminder: InvoiceReminders.Draft?
     @State private var searchText = ""
     /// The order chosen in the filter menu, kept between launches.
     @AppStorage(DocumentSort.storageKey) private var sort: DocumentSort = .newest
     /// Mark Paid was chosen: asked first (markPaidConfirmation).
     @State private var invoiceToMarkPaid: Proposal?
     @Query private var allPaymentMethods: [PaymentMethod]
+    @Query private var allProfiles: [BusinessProfile]
     /// One money tip at a time, whichever's ready.
     @State private var tips = TipGroup(.firstAvailable) {
         BillWorkTip()
@@ -119,8 +120,8 @@ struct ProposalListView: View {
                                  activePaymentMethods: allPaymentMethods.filter {
                                      $0.operatorID == authManager.userID && $0.isActive
                                  }.count,
-                                 canText: MFMessageComposeViewController.canSendText(),
-                                 textable: Set(myClients.filter { !$0.phone.isEmpty }.map(\.id.uuidString)))
+                                 remindable: Set(myClients.filter { !InvoiceReminders.channels(for: $0).isEmpty }
+                                     .map(\.id.uuidString)))
     }
 
     /// Changes when invoices are made or voided: when unbilled work can change.
@@ -129,6 +130,11 @@ struct ProposalListView: View {
     }
 
     private var overdueCount: Int { base.filter { $0.invoiceStatus == .overdue }.count }
+
+    /// Clients Send Reminders lists: its button shows only with one.
+    private var overdueClientCount: Int {
+        InvoiceReminders.rows(base, clients: myClients, sent: [], operatorID: authManager.userID).count
+    }
 
     private var draftCount: Int { base.filter { $0.isInvoice && $0.invoiceStatus == .draft }.count }
 
@@ -165,6 +171,15 @@ struct ProposalListView: View {
                     }
                     if filterStatus == .all && !isSearching && (outstandingTotal > 0 || overdueCount > 0 || draftCount > 0) {
                         summarySection
+                    }
+                    if filterStatus == .overdue && !isSearching {
+                        let count = overdueClientCount
+                        if count > 0 {
+                            Section {
+                                SendRemindersLink(clientCount: count)
+                            }
+                            .listRowBackground(PlowRColor.surface)
+                        }
                     }
                     ForEach(shown) { proposal in
                         proposalRow(proposal)
@@ -309,15 +324,7 @@ struct ProposalListView: View {
         .sheet(item: $creationContext) { ctx in
             ProposalBuilderView(client: ctx.client, isInvoiceMode: ctx.isInvoice)
         }
-        .sheet(item: $reminderProposal) { proposal in
-            let phone = myClients.first(where: { $0.id.uuidString == proposal.clientID })?.phone ?? ""
-            let body = reminderMessage(for: proposal)
-            MessageComposer(recipients: [phone], body: body) { outcome in
-                if outcome == .sent, let id = UUID(uuidString: proposal.clientID) {
-                    TextLog.record(.invoiceReminder, body: body, to: [id], in: modelContext)
-                }
-            }
-        }
+        .reminderComposer($reminder)
     }
 
     // MARK: - Empty State
@@ -438,21 +445,21 @@ struct ProposalListView: View {
             } label: {
                 Label("Mark Paid", systemImage: "checkmark.seal.fill")
             }
-            let clientPhone = myClients.first(where: { $0.id.uuidString == proposal.clientID })?.phone ?? ""
-            if MFMessageComposeViewController.canSendText() && !clientPhone.isEmpty {
-                Button {
-                    reminderProposal = proposal
-                    PlowRTips.reminderOpened()
-                } label: {
-                    Label("Send Reminder", systemImage: "message.fill")
+            if let client = myClients.first(where: { $0.id.uuidString == proposal.clientID }) {
+                ForEach(InvoiceReminders.channels(for: client)) { channel in
+                    Button {
+                        reminder = InvoiceReminders.draft(channel, to: client, about: [proposal],
+                                                          profiles: allProfiles, methods: allPaymentMethods)
+                        PlowRTips.reminderOpened()
+                    } label: {
+                        Label(channel.actionTitle, systemImage: channel.symbol.name)
+                    }
                 }
             }
         }
     }
 
     // MARK: - Actions
-
-    private func reminderMessage(for proposal: Proposal) -> String { proposal.reminderMessage() }
 
     /// New Proposal or New Invoice: pick the client, then the builder (its
     /// editor shows why when the plan is read only, `.editsNeedPro()`).

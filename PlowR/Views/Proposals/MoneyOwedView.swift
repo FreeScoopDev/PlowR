@@ -7,6 +7,7 @@ import SwiftUI
 struct MoneyOwedView: View {
     @Environment(AuthManager.self) private var authManager
     @Query private var allProposals: [Proposal]
+    @Query private var allClients: [Client]
 
     private var summary: MoneyOwed.Summary {
         MoneyOwed.summary(allProposals, operatorID: authManager.userID)
@@ -14,6 +15,8 @@ struct MoneyOwedView: View {
 
     var body: some View {
         let summary = summary
+        let overdueClients = InvoiceReminders.rows(allProposals, clients: allClients, sent: [],
+                                                   operatorID: authManager.userID).count
         List {
             if summary.clients.isEmpty {
                 ContentUnavailableView("Nothing Owed", systemImage: "checkmark.seal",
@@ -34,6 +37,12 @@ struct MoneyOwedView: View {
                     SectionNote("Late counts from each invoice's due date. Drafts, and invoices with no due date, aren't late.")
                 }
                 .listRowBackground(PlowRColor.surface)
+                if overdueClients > 0 {
+                    Section {
+                        SendRemindersLink(clientCount: overdueClients)
+                    }
+                    .listRowBackground(PlowRColor.surface)
+                }
                 Section(title: "By Client") {
                     ForEach(summary.clients) { client in
                         NavigationLink {
