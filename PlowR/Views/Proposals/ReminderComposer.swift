@@ -1,4 +1,5 @@
 import MessageUI
+import SwiftData
 import SwiftUI
 
 extension InvoiceReminders {
