@@ -6,7 +6,6 @@ import Combine
 import MapKit
 import CoreLocation
 import StoreKit
-import MessageUI
 
 /// The in-progress route screen. It shows and drives `ActiveRouteStore`, which
 /// owns the route: this view can appear, disappear or be torn down with the app
@@ -184,7 +183,7 @@ struct ActiveRouteView: View {
     /// device can't text (an iPad without Messages, a Mac). Completing then
     /// just moves on.
     private var shouldSkipNextNotify: Bool {
-        nextStopClient?.skipNotificationPrompt == true || !MFMessageComposeViewController.canSendText()
+        nextStopClient?.skipNotificationPrompt == true || !MessageComposer.canSendText
             || (nextStop?.clientPhone.isEmpty ?? false)    // no number to text
     }
 
@@ -1120,7 +1119,7 @@ struct ActiveRouteView: View {
     /// Whether `stop`'s client can be sent the heads-up text: they haven't
     /// said no, have a number, and the device texts.
     private func canText(_ stop: RouteStop) -> Bool {
-        MFMessageComposeViewController.canSendText() && client(for: stop)?.skipNotificationPrompt != true
+        MessageComposer.canSendText && client(for: stop)?.skipNotificationPrompt != true
             && !stop.clientPhone.isEmpty
     }
 
@@ -1472,7 +1471,7 @@ struct ActiveRouteView: View {
         store.isFirstStopPromptPending = false
         hapticSuccess()
         // Prompt to notify the first client before driving to them
-        if MFMessageComposeViewController.canSendText(),
+        if MessageComposer.canSendText,
            let firstStop = sortedStops.first,
            !firstStop.clientPhone.isEmpty,
            !(allClients.first { $0.id == firstStop.clientID }?.skipNotificationPrompt ?? false) {

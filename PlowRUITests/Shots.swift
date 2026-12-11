@@ -61,6 +61,36 @@ enum Shots {
         if (toggle.value as? String) == before { toggle.tap() }
     }
 
+    /// An open invoice's page, ready to be read and tapped: its first PDF is
+    /// written, so Share Invoice is a button rather than "Unavailable".
+    /// Asked again after Mark Sent or a payment it says only that the page
+    /// is up and answering: the button stays ready while a new PDF is drawn,
+    /// so it's no proof of the redraw (`PDFKitViewTests` is).
+    @MainActor
+    static func waitForInvoicePage(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let share = app.buttons.matching(NSPredicate(format: "label == %@ AND NOT (value == %@)", "Share Invoice", "Unavailable")).firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 30), "The invoice's page never had its PDF ready to share", file: file, line: line)
+    }
+
+    /// From the recap: End Route, and its question when stops are left.
+    @MainActor
+    static func endRouteFromRecap(in app: XCUIApplication, stopsLeft: Bool) {
+        let recap = app.navigationBars["Route Recap"]
+        // The recap's End Route is at the foot of its list, and only there
+        // once scrolled to; the route screen's own is behind the recap.
+        let buttons = app.buttons.matching(NSPredicate(format: "label == %@", "End Route"))
+        for _ in 0..<6 where !buttons.element(boundBy: buttons.count - 1).isHittable { app.swipeUp() }
+        buttons.element(boundBy: buttons.count - 1).tap()
+        if stopsLeft {
+            let alert = app.alerts.firstMatch
+            wait(for: alert, timeout: 5)
+            alert.buttons["End Route"].tap()
+        }
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: recap)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 15), .completed, "The recap never closed")
+        wait(for: app.navigationBars["Home"])
+    }
+
     /// iOS's own permission alerts (notifications, location, opening a link),
     /// allowed, for as long as they keep coming.
     @MainActor

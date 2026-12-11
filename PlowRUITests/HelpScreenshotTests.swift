@@ -1,3 +1,4 @@
+import CoreLocation
 import XCTest
 
 /// Takes the help page's screenshots: each test drives the sample business to
@@ -75,6 +76,24 @@ final class HelpScreenshotTests: XCTestCase {
         Shots.tap("Import from Spreadsheet", in: app)
         Shots.wait(for: app.navigationBars["Import from Spreadsheet"])
         Shots.save("clients-import-from-spreadsheet")
+    }
+
+    /// The file is handed over by the app (`-PlowRDemoImport YES`), since the
+    /// system's picker can't be worked from a test; reading it and the
+    /// preview are the real thing. Stops there: nothing is imported.
+    @MainActor func test_clients_import_preview() {
+        let app = Shots.launch(pro: true, extra: ["-PlowRDemoImport", "YES"])
+        openAddClientsMenu(in: app)
+        Shots.tap("Import from Spreadsheet", in: app)
+        Shots.wait(for: app.navigationBars["Import from Spreadsheet"])
+        Shots.tap("Choose a CSV File", in: app)
+        XCTAssertTrue(DemoApp.shows("Client List.csv", in: app), "The file wasn't loaded")
+        let importButton = app.buttons["Import 4 Clients"].firstMatch
+        for _ in 0..<6 where !importButton.exists || !importButton.isHittable { app.swipeUp() }
+        app.swipeUp()   // to the foot of the list
+        Shots.wait(for: importButton, timeout: 5)
+        XCTAssertTrue(DemoApp.shows("Duplicates (Skipped)", in: app), "The preview doesn't show the client PlowR already has")
+        Shots.save("clients-import-preview")
     }
 
     @MainActor func test_clients_request_link_screen() {
@@ -177,6 +196,35 @@ final class HelpScreenshotTests: XCTestCase {
         Shots.tap("Record Services", in: app)
         Shots.wait(for: app.navigationBars["Record Services"])
         Shots.save("run-record-services")
+    }
+
+    /// PlowR is told it can text (`-PlowRDemoCanText YES`), which a simulator
+    /// can't: the offer is the real one. Send Message is never tapped.
+    @MainActor func test_run_notify_next_client() {
+        // However the test ends: a place left set would reach the next one.
+        addTeardownBlock { @MainActor in XCUIDevice.shared.location = nil }
+        // At the first stop, so the prompt has a drive time to show.
+        XCUIDevice.shared.location = XCUILocation(location: CLLocation(latitude: 43.378, longitude: -72.344))
+        let app = Shots.launch(extra: ["-PlowRDemoRoute", "YES", "-PlowRDemoCanText", "YES"])
+        Shots.answerSystemPrompts()
+        if DemoApp.shows("Notify First Client?", in: app, timeout: 5) { Shots.tap("Cancel", in: app) }
+        let complete = app.buttons["Complete Stop"].firstMatch
+        Shots.wait(for: complete)
+        complete.tap()
+        XCTAssertTrue(DemoApp.shows("Notify Next Client?", in: app, timeout: 15), "The next client's text wasn't offered")
+        Shots.wait(for: app.staticTexts[DemoApp.routeStops[1]])
+        Shots.wait(for: app.buttons["Send Message"])
+        Shots.save("run-notify-next-client")
+        // End the route before the location is taken away. A route left
+        // running leaves its job-site areas with iOS, which then opens PlowR
+        // in the background for leaving one: without the demo's launch
+        // arguments an unsigned build is ended for reaching iCloud, in the
+        // middle of whichever test comes next.
+        Shots.tap("Cancel", in: app)
+        Shots.tap("End Route", in: app)
+        Shots.wait(for: app.navigationBars["Route Recap"])
+        Shots.endRouteFromRecap(in: app, stopsLeft: true)
+        Thread.sleep(forTimeInterval: 2)
     }
 
     // MARK: Paths shared by several screens

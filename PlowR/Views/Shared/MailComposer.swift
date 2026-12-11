@@ -53,6 +53,15 @@ struct MailComposer: UIViewControllerRepresentable {
 }
 
 extension MessageComposer {
+    /// Whether a text can be sent from here, for the route screen's offers to
+    /// text a client: false on a device with no Messages, and in a simulator.
+    static var canSendText: Bool {
+        #if DEBUG
+        if DemoLaunch.saysCanText { return true }
+        #endif
+        return MFMessageComposeViewController.canSendText()
+    }
+
     /// Whether Messages can send a text with a PDF here: false on a device
     /// with no Messages, or one that can't attach files.
     static var canSendDocument: Bool {
