@@ -400,14 +400,36 @@ enum ServiceLog {
 
     /// The IDs of every invoice (not proposal) there is, looked up once.
     static func invoiceIDs(in context: ModelContext) -> Set<String> {
-        Set(((try? context.fetch(FetchDescriptor<Proposal>())) ?? []).filter(\.isInvoice).map(\.id.uuidString))
+        invoiceIDs(of: (try? context.fetch(FetchDescriptor<Proposal>())) ?? [])
     }
 
-    /// Whether the work of `visit` is already on an invoice, so the Schedule
-    /// mustn't offer to invoice the visit again.
-    static func isVisitBilled(_ visit: ScheduledVisit, in context: ModelContext) -> Bool {
-        guard let record = record(forKey: visitKey(visit.id), in: context) else { return false }
-        return invoice(of: record, in: context) != nil
+    /// The same, of documents already read (the Schedule's query).
+    static func invoiceIDs(of documents: [Proposal]) -> Set<String> {
+        Set(documents.filter(\.isInvoice).map(\.id.uuidString))
+    }
+
+    /// Which of `visits` are invoiced: the visit's own invoice exists, or its
+    /// job record's does. The sheet's rule (`VisitActions.facts`), worked out
+    /// for many visits against one lookup of the invoices (`invoiceIDs`) and
+    /// one of the records (`visitRecords`), so the Schedule's rows and the
+    /// visit's sheet can't disagree. An ID left by a deleted document, or a
+    /// quote's, isn't an invoice.
+    static func invoicedVisitIDs(_ visits: [ScheduledVisit], invoiceIDs: Set<String>,
+                                 records: [ServiceRecord]) -> Set<UUID> {
+        let byKey = Dictionary(grouping: records, by: \.sourceKey)
+        return Set(visits.filter { visit in
+            if invoiceIDs.contains(visit.proposalID) { return true }
+            guard let record = oldest(byKey[visitKey(visit.id)] ?? []) else { return false }
+            return invoiceIDs.contains(record.invoiceID)
+        }.map(\.id))
+    }
+
+    /// The job records of `visits`, in one read.
+    static func visitRecords(of visits: [ScheduledVisit], in context: ModelContext) -> [ServiceRecord] {
+        guard !visits.isEmpty else { return [] }
+        let keys = visits.map { visitKey($0.id) }
+        return (try? context.fetch(FetchDescriptor<ServiceRecord>(
+            predicate: #Predicate { keys.contains($0.sourceKey) }))) ?? []
     }
 
     /// Whether a visit's work could go on a new invoice: the one fact the

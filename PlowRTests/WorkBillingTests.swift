@@ -107,11 +107,12 @@ struct WorkBillingTests {
         let record = job(h, h.client, at: h.clock, [("Clear", 40)], source: .visit)
         record.visitID = visit.id.uuidString
         record.sourceKey = ServiceLog.visitKey(visit.id)        // as a visit's record is
-        #expect(!ServiceLog.isVisitBilled(visit, in: h.context))
+        #expect(!ServiceLog.showsInvoiced(visit, in: h.context))
         let work = try #require(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: h.context).first)
         let invoice = try #require(WorkBilling.invoice(work, operatorID: "op", now: h.clock, in: h.context))
         #expect(visit.proposalID == invoice.id.uuidString)
-        #expect(ServiceLog.isVisitBilled(visit, in: h.context))
+        #expect(record.invoiceID == invoice.id.uuidString)
+        #expect(ServiceLog.showsInvoiced(visit, in: h.context))
     }
 
     // Several clients at once: each its own invoice, with its own number.

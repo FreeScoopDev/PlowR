@@ -218,7 +218,7 @@ struct VisitRecordingTests {
         let record = save(sheet, visit, v)
         #expect(record.invoiceID == invoice.id.uuidString)
         #expect(record.lines.map(\.name) == ["Edging"])
-        #expect(ServiceLog.isVisitBilled(visit, in: v.context))
+        #expect(ServiceLog.showsInvoiced(visit, in: v.context))
     }
 
     // Complete & Invoice: Record Services' invoice links the visit, so it's
@@ -235,7 +235,7 @@ struct VisitRecordingTests {
         #expect(visit.proposalID == proposal.id.uuidString)
         #expect(proposal.visitID == visit.id.uuidString)
         #expect(record.invoiceID == proposal.id.uuidString)
-        #expect(ServiceLog.isVisitBilled(visit, in: v.context))
+        #expect(ServiceLog.showsInvoiced(visit, in: v.context))
         #expect(visit.status == .completed)
         let plan = VisitActions(VisitActions.facts(for: visit, client: v.client, canEdit: true, in: v.context))
         #expect(plan.actions.contains(.viewInvoice))
@@ -265,7 +265,7 @@ struct VisitRecordingTests {
                                    notes: "", now: v.now, in: v.context) == nil)
         #expect(visit.status == .completed)
         #expect(record.lines.map(\.name) == ["Mowing"])
-        #expect(!ServiceLog.isVisitBilled(visit, in: v.context))
+        #expect(!ServiceLog.showsInvoiced(visit, in: v.context))
     }
 
     // MARK: - No client, comped client

@@ -142,4 +142,143 @@ struct VisitActionsTests {
         #expect(recordFacts.invoiceNumber == invoice.invoiceNumber)
         #expect(recordFacts.recordBilling == .invoiced)
     }
+
+    // MARK: - The Schedule's rows: the same answer for many visits at once
+
+    private func invoiced(_ visits: [ScheduledVisit], in context: ModelContext) -> Set<UUID> {
+        ServiceLog.invoicedForRows(visits, in: context)
+    }
+
+    /// A store with a visit of each kind.
+    private struct Kinds {
+        let v: ServiceLogTests.Visits
+        let stale, ownInvoice, ownInvoiceAndRecord, recordOnly, quoted, recordStale, neither: ScheduledVisit
+        let staleButBilled, quotedButBilled: ScheduledVisit
+        var all: [ScheduledVisit] {
+            [stale, ownInvoice, ownInvoiceAndRecord, recordOnly, quoted, recordStale, neither, staleButBilled,
+             quotedButBilled]
+        }
+
+        @MainActor init() throws {
+            let v = try ServiceLogTests.Visits()
+            self.v = v
+            let invoice = ServiceLog.newDraftInvoice(for: v.client, items: [], operatorID: "op", now: v.now, in: v.context)
+            let quote = Proposal(operatorID: "op", client: v.client)
+            v.context.insert(quote)
+            func record(of visit: ScheduledVisit, invoiceID: String) {
+                let record = ServiceRecord(operatorID: "op", sourceKey: ServiceLog.visitKey(visit.id), source: .visit)
+                record.invoiceID = invoiceID
+                v.context.insert(record)
+            }
+            stale = v.visit(hoursFromNow: 1)
+            stale.proposalID = UUID().uuidString
+            ownInvoice = v.visit(hoursFromNow: 2)
+            ownInvoice.proposalID = invoice.id.uuidString
+            ownInvoiceAndRecord = v.visit(hoursFromNow: 3)
+            ownInvoiceAndRecord.proposalID = invoice.id.uuidString
+            record(of: ownInvoiceAndRecord, invoiceID: "")
+            recordOnly = v.visit(hoursFromNow: 4)
+            record(of: recordOnly, invoiceID: invoice.id.uuidString)
+            quoted = v.visit(hoursFromNow: 5)
+            quoted.proposalID = quote.id.uuidString
+            recordStale = v.visit(hoursFromNow: 6)
+            record(of: recordStale, invoiceID: UUID().uuidString)
+            neither = v.visit(hoursFromNow: 7)
+            staleButBilled = v.visit(hoursFromNow: 10)
+            staleButBilled.proposalID = UUID().uuidString
+            record(of: staleButBilled, invoiceID: invoice.id.uuidString)
+            quotedButBilled = v.visit(hoursFromNow: 11)
+            quotedButBilled.proposalID = quote.id.uuidString
+            record(of: quotedButBilled, invoiceID: invoice.id.uuidString)
+            try v.context.save()
+        }
+    }
+
+    @Test func aDeletedDocumentsIDDoesntMarkTheVisitInvoiced() throws {
+        let kinds = try Kinds()
+        #expect(invoiced([kinds.stale], in: kinds.v.context).isEmpty)
+        #expect(invoiced([kinds.recordStale], in: kinds.v.context).isEmpty)
+    }
+
+    @Test func theVisitsOwnInvoiceMarksItWithOrWithoutARecord() throws {
+        let kinds = try Kinds()
+        #expect(invoiced([kinds.ownInvoice], in: kinds.v.context) == [kinds.ownInvoice.id])
+        #expect(invoiced([kinds.ownInvoiceAndRecord], in: kinds.v.context) == [kinds.ownInvoiceAndRecord.id])
+    }
+
+    @Test func theRecordsInvoiceMarksAVisitWithNoneOfItsOwn() throws {
+        let kinds = try Kinds()
+        #expect(kinds.recordOnly.proposalID.isEmpty)
+        #expect(invoiced([kinds.recordOnly], in: kinds.v.context) == [kinds.recordOnly.id])
+    }
+
+    // Its own ID names no invoice, but the work is on one: offering Invoice
+    // would bill it twice.
+    @Test func theRecordsInvoiceCountsWhateverTheVisitsOwnIDNames() throws {
+        let kinds = try Kinds()
+        #expect(invoiced([kinds.staleButBilled, kinds.quotedButBilled], in: kinds.v.context)
+            == [kinds.staleButBilled.id, kinds.quotedButBilled.id])
+    }
+
+    @Test func aQuoteIsntAnInvoice() throws {
+        let kinds = try Kinds()
+        #expect(invoiced([kinds.quoted], in: kinds.v.context).isEmpty)
+    }
+
+    @Test func oneVisitsInvoiceDoesntMarkAnother() throws {
+        let kinds = try Kinds()
+        #expect(invoiced([kinds.neither], in: kinds.v.context).isEmpty)
+        #expect(invoiced(kinds.all, in: kinds.v.context)
+            == [kinds.ownInvoice.id, kinds.ownInvoiceAndRecord.id, kinds.recordOnly.id,
+                kinds.staleButBilled.id, kinds.quotedButBilled.id])
+    }
+
+    // Two devices each made the visit's record: the oldest decides, as
+    // ServiceLog.record(forKey:in:) does, whichever way round they are.
+    @Test func ofTwoRecordsTheOldestDecides() throws {
+        let kinds = try Kinds()
+        let context = kinds.v.context
+        let invoiceID = kinds.ownInvoice.proposalID
+        func twoRecords(of visit: ScheduledVisit, oldest: String, newest: String) {
+            for (invoice, age) in [(newest, 0.0), (oldest, 60.0)] {
+                let record = ServiceRecord(operatorID: "op", sourceKey: ServiceLog.visitKey(visit.id), source: .visit)
+                record.invoiceID = invoice
+                record.createdAt = kinds.v.now.addingTimeInterval(-age)
+                context.insert(record)
+            }
+        }
+        let oldestBilled = kinds.v.visit(hoursFromNow: 8)
+        twoRecords(of: oldestBilled, oldest: invoiceID, newest: "")
+        let newestBilled = kinds.v.visit(hoursFromNow: 9)
+        twoRecords(of: newestBilled, oldest: "", newest: invoiceID)
+        try context.save()
+        #expect(invoiced([oldestBilled, newestBilled], in: context) == [oldestBilled.id])
+        for visit in [oldestBilled, newestBilled] { try expectSheetAgrees(visit, kinds) }
+    }
+
+    // Criterion: the row and the sheet, over every kind in one store.
+    @Test func theRowsAgreeWithTheSheet() throws {
+        let kinds = try Kinds()
+        for visit in kinds.all { try expectSheetAgrees(visit, kinds) }
+    }
+
+    private func expectSheetAgrees(_ visit: ScheduledVisit, _ kinds: Kinds) throws {
+        let all = try kinds.v.all()
+        let sheet = VisitActions.facts(for: visit, client: kinds.v.client, canEdit: true, in: kinds.v.context)
+        #expect(invoiced(all, in: kinds.v.context).contains(visit.id) == (sheet.invoiceNumber != nil))
+    }
+}
+
+extension ServiceLog {
+    /// What the Schedule works out for its rows, from the store.
+    @MainActor
+    static func invoicedForRows(_ visits: [ScheduledVisit], in context: ModelContext) -> Set<UUID> {
+        invoicedVisitIDs(visits, invoiceIDs: invoiceIDs(in: context), records: visitRecords(of: visits, in: context))
+    }
+
+    /// Whether the Schedule's row says Invoiced, and so offers no Invoice swipe.
+    @MainActor
+    static func showsInvoiced(_ visit: ScheduledVisit, in context: ModelContext) -> Bool {
+        !invoicedForRows([visit], in: context).isEmpty
+    }
 }
