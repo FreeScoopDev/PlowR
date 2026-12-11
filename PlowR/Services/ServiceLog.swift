@@ -403,8 +403,32 @@ enum ServiceLog {
         Set(((try? context.fetch(FetchDescriptor<Proposal>())) ?? []).filter(\.isInvoice).map(\.id.uuidString))
     }
 
-    /// Whether the work of `visit` is already on an invoice, so the Schedule
-    /// mustn't offer to invoice the visit again.
+    /// Which of `visits` are invoiced: the visit's own invoice exists, or its
+    /// job record's does. The sheet's rule (`VisitActions.facts`), worked out
+    /// for many visits against one lookup of the invoices (`invoiceIDs`) and
+    /// one of the records (`visitRecords`), so the Schedule's rows and the
+    /// visit's sheet can't disagree. An ID left by a deleted document, or a
+    /// quote's, isn't an invoice.
+    static func invoicedVisitIDs(_ visits: [ScheduledVisit], invoiceIDs: Set<String>,
+                                 records: [ServiceRecord]) -> Set<UUID> {
+        let byKey = Dictionary(grouping: records, by: \.sourceKey)
+        return Set(visits.filter { visit in
+            if invoiceIDs.contains(visit.proposalID) { return true }
+            guard let record = oldest(byKey[visitKey(visit.id)] ?? []) else { return false }
+            return invoiceIDs.contains(record.invoiceID)
+        }.map(\.id))
+    }
+
+    /// The job records of `visits`, in one read.
+    static func visitRecords(of visits: [ScheduledVisit], in context: ModelContext) -> [ServiceRecord] {
+        guard !visits.isEmpty else { return [] }
+        let keys = visits.map { visitKey($0.id) }
+        return (try? context.fetch(FetchDescriptor<ServiceRecord>(
+            predicate: #Predicate { keys.contains($0.sourceKey) }))) ?? []
+    }
+
+    /// Whether the job record of `visit` is on an invoice. Not the whole of
+    /// "invoiced", which counts the visit's own invoice too: `invoicedVisitIDs`.
     static func isVisitBilled(_ visit: ScheduledVisit, in context: ModelContext) -> Bool {
         guard let record = record(forKey: visitKey(visit.id), in: context) else { return false }
         return invoice(of: record, in: context) != nil

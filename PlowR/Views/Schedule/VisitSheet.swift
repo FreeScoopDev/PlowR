@@ -172,7 +172,7 @@ struct VisitSheet: View {
                 AfterHoursChip()
             }
             if plan.invoiceNumber != nil {
-                StatusChip("Invoiced", systemImage: PlowRSymbol.document.name, status: .done)
+                InvoicedChip()
             }
         }
     }

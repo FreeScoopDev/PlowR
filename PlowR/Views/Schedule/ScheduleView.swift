@@ -18,6 +18,9 @@ struct ScheduleView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \ScheduledVisit.scheduledDate) private var allVisits: [ScheduledVisit]
     @Query private var allClients: [Client]
+    /// For which visits are invoiced: a document made, deleted or turned into
+    /// an invoice redraws the rows.
+    @Query private var allDocuments: [Proposal]
 
     @State private var selectedDate = Date()
     @State private var showingAddVisit = false
@@ -88,6 +91,16 @@ struct ScheduleView: View {
             .map { $0 }
     }
 
+    /// The visits on screen (the day's and Upcoming's) that are invoiced, by
+    /// the rule their sheet goes by (ServiceLog.invoicedVisitIDs). Worked out
+    /// once per redraw, in `body`, and handed to the rows.
+    private var invoicedVisitIDs: Set<UUID> {
+        let shown = visitsForSelectedDate + upcomingVisits
+        return ServiceLog.invoicedVisitIDs(
+            shown, invoiceIDs: Set(allDocuments.filter(\.isInvoice).map(\.id.uuidString)),
+            records: ServiceLog.visitRecords(of: shown, in: modelContext))
+    }
+
     private var visitDateStrings: Set<String> {
         var strings = Set<String>()
         let cal = Calendar.current
@@ -107,6 +120,7 @@ struct ScheduleView: View {
     // MARK: - Body
 
     var body: some View {
+        let invoiced = invoicedVisitIDs
         NavigationStack {
             List {
                 weatherSection
@@ -118,8 +132,8 @@ struct ScheduleView: View {
                     }
                     .listRowBackground(PlowRColor.surface)
                 }
-                daySection
-                if !upcomingVisits.isEmpty { upcomingSection }
+                daySection(invoiced: invoiced)
+                if !upcomingVisits.isEmpty { upcomingSection(invoiced: invoiced) }
             }
             .plowRGrouped()
             .listStyle(.insetGrouped)
@@ -251,7 +265,7 @@ struct ScheduleView: View {
 
     // MARK: - Day Section
 
-    private var daySection: some View {
+    private func daySection(invoiced: Set<UUID>) -> some View {
         Section {
             if visitsForSelectedDate.isEmpty {
                 Label("Nothing scheduled", systemImage: "calendar.badge.minus")
@@ -264,14 +278,15 @@ struct ScheduleView: View {
                 }
             } else {
                 ForEach(visitsForSelectedDate) { visit in
+                    let isInvoiced = invoiced.contains(visit.id)
                     // A button, so VoiceOver says it opens; looks as before.
                     // Opens the visit's sheet (VisitSheet).
                     Button { visitToOpen = visit } label: {
-                        visitRow(visit)
+                        visitRow(visit, isInvoiced: isInvoiced)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .visitRowAccessibility(visit, status: statusText(visit))
+                    .visitRowAccessibility(visit, status: statusText(visit, isInvoiced: isInvoiced))
                         .swipeActions(edge: .leading) {
                             if visit.status == .scheduled {
                                 Button { $gate.unless(ProGate.edit(access)) { markComplete(visit) } } label: {
@@ -303,7 +318,7 @@ struct ScheduleView: View {
                             }
                             // Not when its work is already on an invoice (Bill
                             // Unbilled Work, Record Services).
-                            if visit.proposalID.isEmpty, !ServiceLog.isVisitBilled(visit, in: modelContext) {
+                            if !isInvoiced {
                                 Button { invoicingVisit = visit } label: {
                                     Label("Invoice", systemImage: "doc.badge.plus")
                                 }
@@ -425,10 +440,10 @@ struct ScheduleView: View {
 
     // MARK: - Upcoming Section
 
-    private var upcomingSection: some View {
+    private func upcomingSection(invoiced: Set<UUID>) -> some View {
         Section {
             ForEach(upcomingVisits) { visit in
-                upcomingVisitRow(visit)
+                upcomingVisitRow(visit, isInvoiced: invoiced.contains(visit.id))
             }
         } header: {
             Label("Upcoming", systemImage: "calendar.badge.clock")
@@ -441,7 +456,7 @@ struct ScheduleView: View {
 
     // MARK: - Row Views
 
-    private func visitRow(_ visit: ScheduledVisit) -> some View {
+    private func visitRow(_ visit: ScheduledVisit, isInvoiced: Bool) -> some View {
         // At accessibility sizes the status chips go under the details: beside
         // them the client's name was squeezed to one letter a line.
         let stacked = typeSize.isAccessibilitySize
@@ -476,8 +491,8 @@ struct ScheduleView: View {
             VStack(alignment: stacked ? .leading : .trailing, spacing: 4) {
                 StatusChip(visit.status.rawValue, systemImage: visit.status.systemImage,
                            status: visit.status.chipStatus)
-                if !visit.proposalID.isEmpty {
-                    StatusChip("Invoiced", systemImage: "doc.text.fill", status: .done)
+                if isInvoiced {
+                    InvoicedChip()
                 }
                 if visit.isAfterHours {
                     AfterHoursChip()
@@ -489,7 +504,7 @@ struct ScheduleView: View {
     }
 
     /// Opens the visit's sheet, as every visit row does.
-    private func upcomingVisitRow(_ visit: ScheduledVisit) -> some View {
+    private func upcomingVisitRow(_ visit: ScheduledVisit, isInvoiced: Bool) -> some View {
         Button {
             visitToOpen = visit
         } label: {
@@ -525,8 +540,8 @@ struct ScheduleView: View {
 
                 if !typeSize.isAccessibilitySize { Spacer() }
 
-                if !visit.proposalID.isEmpty {
-                    Image(systemName: "doc.text.fill")
+                if isInvoiced {
+                    Image(systemName: PlowRSymbol.document.name)
                         .font(.caption2)
                         .foregroundStyle(PlowRColor.Status.done.text)
                 }
@@ -541,13 +556,14 @@ struct ScheduleView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .visitRowAccessibility(visit)
+        // The icon has no words of its own.
+        .visitRowAccessibility(visit, status: isInvoiced ? "Invoiced" : nil)
     }
 
     /// The day list row's chips, as VoiceOver's value for the row.
-    private func statusText(_ visit: ScheduledVisit) -> String {
+    private func statusText(_ visit: ScheduledVisit, isInvoiced: Bool) -> String {
         var parts = [visit.status.rawValue]
-        if !visit.proposalID.isEmpty { parts.append("Invoiced") }
+        if isInvoiced { parts.append("Invoiced") }
         if visit.isAfterHours { parts.append("After Hours") }
         return parts.joined(separator: ", ")
     }
@@ -916,5 +932,13 @@ enum PastDueList {
 struct AfterHoursChip: View {
     var body: some View {
         StatusChip("After Hours", systemImage: "moon.fill", status: .neutral)
+    }
+}
+
+/// A visit's Invoiced chip, the same on the Schedule's row and the visit
+/// sheet. When it shows is one rule too: `ServiceLog.invoicedVisitIDs`.
+struct InvoicedChip: View {
+    var body: some View {
+        StatusChip("Invoiced", systemImage: PlowRSymbol.document.name, status: .done)
     }
 }
