@@ -97,7 +97,7 @@ struct ScheduleView: View {
     private var invoicedVisitIDs: Set<UUID> {
         let shown = visitsForSelectedDate + upcomingVisits
         return ServiceLog.invoicedVisitIDs(
-            shown, invoiceIDs: Set(allDocuments.filter(\.isInvoice).map(\.id.uuidString)),
+            shown, invoiceIDs: ServiceLog.invoiceIDs(of: allDocuments),
             records: ServiceLog.visitRecords(of: shown, in: modelContext))
     }
 
@@ -936,7 +936,8 @@ struct AfterHoursChip: View {
 }
 
 /// A visit's Invoiced chip, the same on the Schedule's row and the visit
-/// sheet. When it shows is one rule too: `ServiceLog.invoicedVisitIDs`.
+/// sheet. The row shows it by `ServiceLog.invoicedVisitIDs`, the sheet by
+/// `VisitActions.facts`: `VisitActionsTests` holds the two to one answer.
 struct InvoicedChip: View {
     var body: some View {
         StatusChip("Invoiced", systemImage: PlowRSymbol.document.name, status: .done)

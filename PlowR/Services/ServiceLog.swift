@@ -400,7 +400,12 @@ enum ServiceLog {
 
     /// The IDs of every invoice (not proposal) there is, looked up once.
     static func invoiceIDs(in context: ModelContext) -> Set<String> {
-        Set(((try? context.fetch(FetchDescriptor<Proposal>())) ?? []).filter(\.isInvoice).map(\.id.uuidString))
+        invoiceIDs(of: (try? context.fetch(FetchDescriptor<Proposal>())) ?? [])
+    }
+
+    /// The same, of documents already read (the Schedule's query).
+    static func invoiceIDs(of documents: [Proposal]) -> Set<String> {
+        Set(documents.filter(\.isInvoice).map(\.id.uuidString))
     }
 
     /// Which of `visits` are invoiced: the visit's own invoice exists, or its
@@ -425,13 +430,6 @@ enum ServiceLog {
         let keys = visits.map { visitKey($0.id) }
         return (try? context.fetch(FetchDescriptor<ServiceRecord>(
             predicate: #Predicate { keys.contains($0.sourceKey) }))) ?? []
-    }
-
-    /// Whether the job record of `visit` is on an invoice. Not the whole of
-    /// "invoiced", which counts the visit's own invoice too: `invoicedVisitIDs`.
-    static func isVisitBilled(_ visit: ScheduledVisit, in context: ModelContext) -> Bool {
-        guard let record = record(forKey: visitKey(visit.id), in: context) else { return false }
-        return invoice(of: record, in: context) != nil
     }
 
     /// Whether a visit's work could go on a new invoice: the one fact the

@@ -247,7 +247,7 @@ struct UndoCompleteStopTests {
         // The real check: unbilled again.
         #expect(record.invoiceID.isEmpty)
         #expect(ServiceLog.billingStatus(of: record, in: h.context) == .notBilled)
-        #expect(!ServiceLog.isVisitBilled(visit, in: h.context))
+        #expect(!ServiceLog.showsInvoiced(visit, in: h.context))
         // Unchanged by completing, so unchanged by undo.
         #expect(record.isBillable)
         #expect(record.lines.map(\.price) == [55])
