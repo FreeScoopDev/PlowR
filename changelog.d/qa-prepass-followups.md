@@ -1,8 +1,8 @@
 ### Fixed
-- PlowR no longer freezes on an invoice's page when text in its PDF is
-  selected and the PDF then changes, as with Mark Sent. The new PDF was put
-  in place during a screen update, which made the screen update again without
-  end; it now goes in just after. The new pre-pass check below found it.
+- PlowR no longer freezes when you hold on text in an invoice to select it and
+  then tap Mark Sent, or do anything else that redraws the invoice. The new
+  page was put in place while the screen was still updating, which made it
+  update again without end; it now goes in just after.
 
 ### Internal
 - QA pre-pass: a new check, `invoice-page`, sends an invoice and records its
