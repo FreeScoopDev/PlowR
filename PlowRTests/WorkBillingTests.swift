@@ -111,6 +111,7 @@ struct WorkBillingTests {
         let work = try #require(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: h.context).first)
         let invoice = try #require(WorkBilling.invoice(work, operatorID: "op", now: h.clock, in: h.context))
         #expect(visit.proposalID == invoice.id.uuidString)
+        #expect(record.invoiceID == invoice.id.uuidString)
         #expect(ServiceLog.showsInvoiced(visit, in: h.context))
     }
 
