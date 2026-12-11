@@ -16,6 +16,7 @@ it is not in the `PlowR` scheme.
     scripts/qa_prepass.sh <commit>                 # every check, about 20 minutes
     scripts/qa_prepass.sh <commit> route-resume    # one check (or several)
     scripts/qa_prepass.sh --list                   # the checks
+    scripts/qa_prepass.sh --prune                  # only delete old run folders
 
 `<commit>` is the commit the build was made from: for a release, the
 release PR's merge commit. The script:
@@ -35,12 +36,17 @@ release PR's merge commit. The script:
    `<check>-<nn>-FAILED.png` where a check stopped, `report.md` (commit,
    simulator and iOS, each check passed or failed with the failing step and
    assertion) and `ui_tests.log`.
+5. Deletes old run folders, saying which: the newest 3 stay (`QA_KEEP_RUNS`
+   for another number), the run just made among them. It looks only in
+   `~/Desktop/Apps/qa-runs/PlowR/`, only at folders still named as above, and
+   goes by the time in the name, so **renaming a folder keeps it for good**.
+   With `QA_RUN_DIR` set, or when a run stops before its report, nothing is
+   deleted.
 
 It exits non-zero unless every selected check passed. It refuses to start
 while another `xcodebuild` is running: one build and one simulator at a
 time. That is looked at once, at the start: don't start a unit test run or
-another build while a pre-pass is going. Run folders are not cleaned up by the script; delete old ones when
-the release is out.
+another build while a pre-pass is going.
 
 The commit must already hold the pre-pass (it runs the commit's own tests),
 so it can't be pointed at a release from before it existed.
@@ -77,15 +83,18 @@ says so too.
 | `undo-stop` | Completes a stop, taps Undo | The completed stop is the current stop again, none done; the recap counts none serviced and no job is on record for today |
 | `route-recap` | Completes every stop | The recap opens by itself and counts all five (a count of stops, which says nothing about records); today's Jobs are one for each stop, five in all, which is what shows the job records |
 | `invoice-totals` | Makes a $53.00 invoice (one service and tax), Mark Sent, Mark Paid | The total while building it and in Mark Paid's question; Outstanding (Documents) and Owed (Home) agree, don't move for a draft, rise by 53 when sent and fall back when paid; Drafts counts it only as a draft; In this month (Home) rises by 53 once paid and not before; the paid invoice's own Payments sheet reads Invoice Total $53.00, Paid $53.00, Balance Due $0.00 |
+| `invoice-page` | Makes the same $53.00 invoice, opens it from Documents, and on its own page taps Mark Sent, then Payments and Record Payment | The page is titled with the invoice's number; a draft offers Mark Sent and not Payments; sent, it says the day it was sent and offers Payments, not Mark Sent; Payments reads Invoice Total $53.00, Paid $0.00, Balance Due $53.00, with Record Payment ready; once recorded the sheet closes and the page offers Revise and no longer Email; Payments then reads Paid $53.00, Balance Due $0.00; the row in Documents says Paid, Owed (Home) is what it was before and In this month is up by 53 |
 | `dark-mode` | Opens Home, each tab, a client, the route, an invoice, Settings and the route screen in dark appearance | Each screen opened; Start Route and Complete Stop are on screen, uncovered and at least 44 points each way. Colour and contrast are not checked (screenshots are for reading) |
 | `large-text` | The same screens at the largest accessibility text size | The same: each screen opened, and the two buttons are still wholly on screen at that size. Clipped or overlapping text is not checked (screenshots are for reading) |
 | `service-wording` | Sets up a new business choosing Lawn Care only, adds the app's own sample data, opens Home, Clients, a client, New Client, Routes, Documents, Schedule, Schedule Visit, Settings, the route's page and the route screen | No snow-only word (snow, plow, salt, shovel, ice melt, de-ice, storm, blizzard) in any label, value or placeholder on them, each screen scrolled to its end (the route screen is read as it opens, unscrolled) |
 | `delete-account` | Delete Account & Data → Delete Everything, then opens the app twice more and sets the business up again | Asked to confirm first; back at sign-in; signed in again as the same business, first-run setup starts, which it only does with no business profile and no clients in the store; after setup, none of the sample business's clients, route, documents, visits or jobs is on Clients, Routes, Documents, Schedule or Jobs. (The relaunch that shows sign-in again is a screenshot, not proof: see the table below) |
 
-Two limits worth knowing: the invoice check
-sends and pays from the invoice's row in Documents, not from the invoice's
-own page (queries there time out while its PDF draws; the page is saved as
-a screenshot, for reading, and only its Payments sheet is opened), and Delete Everything is judged by what
+Two limits worth knowing: an invoice's page is a drawn PDF, which a test
+can't read, so `invoice-page` checks the page's buttons and its Payments
+sheet, and what the PDF itself says is for the screenshot's reader (it never
+taps Email, Text or Share; a query made while the PDF draws can time out, so
+the checks first wait for Share Invoice to be ready,
+`Shots.waitForInvoicePage`); and Delete Everything is judged by what
 the app shows, not by reading the store's file: that every kind of record
 is deleted is a unit test's claim (`AccountEraserTests`), and the route
 checkpoint's removal isn't exercised here, since no route is running when
@@ -117,8 +126,8 @@ card, and a check if a simulator can make it.
 | Undo Complete Stop restores the stop | simulator (`undo-stop`) | All in the app |
 | Complete the route: the recap shows, one job record per stop | simulator (`route-recap`) | All in the app |
 | Invoice: make, Mark Sent, Mark Paid from Documents; what is owed and what came in agree in Documents and on Home | simulator (`invoice-totals`) | The money is worked out in the app; no account or network is involved |
-| The invoice's own page: the drawn PDF, its Mark Sent, Email, Text and Share buttons | simulator for the first look (`invoice-totals`, the `invoice-page` screenshot), device to act | The page is a drawn PDF a test can't read; the check reads the invoice's total, paid and balance from its Payments sheet instead, and taps nothing else on the page |
-| Sharing an invoice's PDF (Mail, Messages, AirDrop) | device only | The share sheet's targets need a Mail account, Messages and other devices |
+| The invoice's own page: Mark Sent, Payments and Record Payment, and what it offers as a draft, sent and paid | simulator (`invoice-page`) | The buttons and the money are the app's own. The PDF is drawn, so the check reads the figures from the Payments sheet; how the PDF looks is in its screenshots |
+| The invoice's page: Email, Text and Share (Mail, Messages, AirDrop) | device only | They need a Mail account, Messages and other devices; no check taps them |
 | Main screens in dark mode | simulator for the first look (`dark-mode`), device for the final read | A simulator shows layout and gross contrast mistakes; how colours read on a real display, outdoors, is a device judgement |
 | Main screens at the largest text sizes | simulator for the first look (`large-text`), device for the final read | A simulator shows clipping and overlap; whether it is usable by thumb at that size is a device judgement |
 | Service wording on a lawn-only business | simulator (`service-wording`) | Labels are the same on any device |

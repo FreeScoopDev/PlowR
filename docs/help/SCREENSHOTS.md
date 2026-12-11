@@ -17,15 +17,16 @@ It retakes every scripted screenshot by driving the app through the UI tests (`P
 - The site shows the version in `scripts/help_guide_published.json`: retake in the release PR, after the pin moves.
 - **A new screenshot:** add a `test_<file name with underscores>` to `HelpScreenshotTests` that ends in `Shots.save("<file-name>")`. The script finds it by name.
 
-**Scripted (19 of the guide's 22):** everything in the list below except the three under "Still manual".
+**Scripted (21 of the guide's 22):** everything in the list below except the one under "Still manual". Two of them need the app's help, from launch arguments only a Debug build has (`DemoLaunch`):
+
+- `clients-import-preview`: `-PlowRDemoImport YES` makes Choose a CSV File load a made-up client list instead of opening the system's file picker, which a test can't work. Reading the file and the preview are the real thing, and nothing is imported.
+- `run-notify-next-client`: `-PlowRDemoCanText YES` tells the route screen the device can text, which a simulator can't, so it offers the text. Send Message is never tapped.
 
 ### Still manual
 
 | File | Why |
 | --- | --- |
-| `help/clients-import-preview.jpg` | needs a CSV chosen in the system's file picker, which runs outside the app; there is no way to hand the import a file from a test |
-| `help/run-notify-next-client.jpg` | the prompt shows only on a device that can send texts; a simulator can't, so PlowR never offers it there |
-| `help/run-messages-compose.jpg` | the system's Messages sheet: a real device only, for the same reason |
+| `help/run-messages-compose.jpg` | a real device only. The sheet is Apple's Messages, not PlowR's, and a simulator can't present it; a mock-up would be a picture of something PlowR doesn't draw |
 
 `help/start-how-will-you-be-using.jpg` is no longer a screen in the app (Client Mode is hidden, so nothing shows the role question) and the guide doesn't use it: the file is left over.
 

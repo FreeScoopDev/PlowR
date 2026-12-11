@@ -87,7 +87,7 @@ final class HelpScreenshotTests: XCTestCase {
         Shots.tap("Import from Spreadsheet", in: app)
         Shots.wait(for: app.navigationBars["Import from Spreadsheet"])
         Shots.tap("Choose a CSV File", in: app)
-        Shots.wait(for: app.staticTexts["Client List.csv"])
+        XCTAssertTrue(DemoApp.shows("Client List.csv", in: app), "The file wasn't loaded")
         let importButton = app.buttons["Import 4 Clients"].firstMatch
         for _ in 0..<6 where !importButton.exists || !importButton.isHittable { app.swipeUp() }
         app.swipeUp()   // to the foot of the list
