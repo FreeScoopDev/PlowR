@@ -60,7 +60,7 @@ struct RouteDetailView: View {
 
     private var geocodedStops: [(index: Int, stop: RouteStop)] {
         route.sortedStops.enumerated()
-            .filter { $0.element.latitude != 0 && $0.element.longitude != 0 }
+            .filter { $0.element.hasPin }
             .map { (index: $0.offset, stop: $0.element) }
     }
 
@@ -380,7 +380,7 @@ struct RouteDetailView: View {
 
     /// Optimize Order works on two or more pinned stops.
     private var canOptimize: Bool {
-        route.sortedStops.filter { AddressPin.exists(latitude: $0.latitude, longitude: $0.longitude) }.count >= 2
+        route.sortedStops.filter { $0.hasPin }.count >= 2
     }
 
     private func toggleSkip(_ stop: RouteStop) {
@@ -486,7 +486,7 @@ struct RouteDetailView: View {
                 } else if let client = clientFor(stop), client.totalVisits > 0 {
                     StatusChip("\(client.totalVisits)", status: .neutral)
                 }
-                if stop.latitude == 0 {
+                if !stop.hasPin {
                     Image(systemName: "location.slash")
                         .font(.caption2)
                         .foregroundStyle(PlowRColor.inkSecondary)

@@ -3,8 +3,7 @@ import Foundation
 import MapKit
 
 /// A client's map pin, from their address. 0,0 is "no pin": what a client
-/// gets when their address can't be put on the map. (Some older screens
-/// check the latitude alone.)
+/// gets when their address can't be put on the map.
 enum AddressPin {
     /// Whether `latitude`, `longitude` is a pin. Both must be checked: a
     /// place on the equator or the prime meridian has one of them at 0.
@@ -108,4 +107,9 @@ enum AddressPin {
             return .unreachable
         }
     }
+}
+
+extension RouteStop {
+    /// Whether the stop is on the map: its own copy of the client's pin.
+    var hasPin: Bool { AddressPin.exists(latitude: latitude, longitude: longitude) }
 }

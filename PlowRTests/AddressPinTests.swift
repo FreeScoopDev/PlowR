@@ -24,6 +24,19 @@ struct AddressPinTests {
         #expect(AddressPin.exists(latitude: 51.48, longitude: 0))             // on the meridian
     }
 
+    @Test func aStopHasAPinUnlessBothCoordinatesAreZero() {
+        func stop(_ latitude: Double, _ longitude: Double) -> RouteStop {
+            let stop = RouteStop(order: 0, customName: "Salt depot")
+            stop.latitude = latitude
+            stop.longitude = longitude
+            return stop
+        }
+        #expect(!stop(0, 0).hasPin)
+        #expect(stop(43.3767, -72.3468).hasPin)
+        #expect(stop(0, 9.45).hasPin)      // on the equator
+        #expect(stop(51.48, 0).hasPin)     // on the meridian
+    }
+
     // "Check the address" only when the map said it doesn't know it; any
     // other failure (no signal, a server error) may pass on a retry.
     @Test func onlyAnUnknownAddressIsNotFound() {

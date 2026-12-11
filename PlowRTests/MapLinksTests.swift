@@ -21,6 +21,20 @@ struct MapLinksTests {
         #expect(MapLinks.url(for: .waze, to: pinned)?.absoluteString == "waze://?ll=43.5,-72.25&navigate=yes")
     }
 
+    /// A latitude of 0 used to read as no pin, so a place on the equator went
+    /// by its address and Waze wasn't offered.
+    @Test func aPlaceOnTheEquatorOrTheMeridianUsesItsPin() {
+        let equator = MapLinks.Destination(latitude: 0, longitude: 9.45, address: "5 Elm St")
+        #expect(MapLinks.url(for: .appleMaps, to: equator)?.absoluteString == "maps://?daddr=0.0,9.45&dirflg=d")
+        #expect(MapLinks.url(for: .googleMaps, to: equator)?.absoluteString
+                == "comgooglemaps://?daddr=0.0,9.45&directionsmode=driving")
+        #expect(MapLinks.url(for: .waze, to: equator)?.absoluteString == "waze://?ll=0.0,9.45&navigate=yes")
+        #expect(MapLinks.apps(for: equator, isInstalled: { _ in true }) == [.appleMaps, .googleMaps, .waze])
+
+        let meridian = MapLinks.Destination(latitude: 51.48, longitude: 0, address: "5 Elm St")
+        #expect(MapLinks.url(for: .appleMaps, to: meridian)?.absoluteString == "maps://?daddr=51.48,0.0&dirflg=d")
+    }
+
     @Test func withNoPinTheAddressIsUsedAndEncoded() {
         // "&" must be encoded for Apple Maps or the address ends at "Smith ".
         #expect(MapLinks.url(for: .appleMaps, to: addressOnly)?.absoluteString

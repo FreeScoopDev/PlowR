@@ -74,7 +74,7 @@ struct RouteRecapView: View {
     }
 
     private var geocodedStops: [RouteStop] {
-        stops.filter { $0.latitude != 0 && $0.longitude != 0 }
+        stops.filter { $0.hasPin }
     }
 
     private var mapCameraPosition: MapCameraPosition {
