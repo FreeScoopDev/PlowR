@@ -330,8 +330,9 @@ final class QAPrepassTests: XCTestCase {
     }
 
     /// Builds a document, previews it, goes back and adds a service, previews
-    /// it again and saves it from the preview. The PDF is drawn, so that the
-    /// second one has the added service is for the screenshot's reader.
+    /// it again and saves it from the preview. The PDF is drawn, so the check
+    /// sees only that the second page differs from the first: what it says is
+    /// for the screenshot's reader.
     @MainActor
     private func previewNewDocument(_ kind: String, saveMenu: String) {
         let app = launch()
@@ -352,6 +353,7 @@ final class QAPrepassTests: XCTestCase {
             XCTAssertTrue(preview.waitForExistence(timeout: 10), "The first Preview PDF opened a blank sheet")
             XCTAssertTrue(preview.buttons["Share \(kind)"].waitForExistence(timeout: 10), "The preview has no PDF to share")
         }
+        let firstPage = screen(below: preview)
         step("changed") {
             preview.buttons["Back"].tap()
             Shots.wait(for: builder)
@@ -363,13 +365,30 @@ final class QAPrepassTests: XCTestCase {
             Shots.tap("Preview PDF", in: app)
             XCTAssertTrue(preview.waitForExistence(timeout: 10), "The second Preview PDF opened a blank sheet")
         }
+        XCTAssertNotNil(firstPage, "The first preview couldn't be captured")
+        XCTAssertNotEqual(screen(below: preview), firstPage, "The second preview looks the same as the first: the added service isn't on it")
         step("saved") {
             preview.buttons["Save"].tap()
             Shots.wait(for: app.navigationBars["Documents"])
-            let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", QAInvoice.totalWithSalting)).firstMatch
-            for _ in 0..<4 where !row.waitForExistence(timeout: 3) { app.swipeUp() }
-            XCTAssertTrue(row.exists, "The document saved from the preview isn't in Documents at \(QAInvoice.totalWithSalting)")
+            let status = kind == "Invoice" ? "Draft Invoice" : "Quote"
+            XCTAssertTrue(invoiceRow(in: app, total: QAInvoice.totalWithSalting, status: status).waitForExistence(timeout: 10),
+                          "The document saved from the preview isn't in Documents as \(status) at \(QAInvoice.totalWithSalting)")
+            // Once, and the first preview left nothing behind.
+            for (total, count) in [(QAInvoice.totalWithSalting, 1), (QAInvoice.total, 0)] {
+                XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", total)).count, count,
+                               "Documents at \(total) after one Save")
+            }
         }
+    }
+
+    /// The screen under this navigation bar, as pixels: without the clock.
+    @MainActor
+    private func screen(below bar: XCUIElement) -> Data? {
+        let image = XCUIScreen.main.screenshot().image
+        let top = bar.frame.maxY * image.scale
+        guard let whole = image.cgImage else { return nil }
+        let page = CGRect(x: 0, y: top, width: CGFloat(whole.width), height: CGFloat(whole.height) - top)
+        return whole.cropping(to: page).flatMap { UIImage(cgImage: $0).pngData() }
     }
 
     /// From Documents: a draft invoice for `QAInvoice.total`, one catalog
@@ -405,8 +424,8 @@ final class QAPrepassTests: XCTestCase {
     /// The row in Documents of the invoice this check made (the only one
     /// for its total), in the state named.
     @MainActor
-    private func invoiceRow(in app: XCUIApplication, status: String = "Draft Invoice") -> XCUIElement {
-        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label ENDSWITH %@", QAInvoice.total, status)).firstMatch
+    private func invoiceRow(in app: XCUIApplication, total: String = QAInvoice.total, status: String = "Draft Invoice") -> XCUIElement {
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label ENDSWITH %@", total, status)).firstMatch
         for _ in 0..<4 where !row.waitForExistence(timeout: 3) { app.swipeUp() }
         return row
     }
