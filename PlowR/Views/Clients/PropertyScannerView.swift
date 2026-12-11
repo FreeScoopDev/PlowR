@@ -82,6 +82,8 @@ struct PropertyScannerView: View {
         })
     }
 
+    private var hasPin: Bool { AddressPin.exists(latitude: client.latitude, longitude: client.longitude) }
+
     // PlowR Pro: read only, this editor shows why instead (EditsNeedPro).
     var body: some View { editor.editsNeedPro() }
 
@@ -307,7 +309,7 @@ struct PropertyScannerView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
-                .disabled(client.latitude == 0)
+                .disabled(!hasPin)
 
                 Button {
                     loadLookAround()
@@ -320,7 +322,7 @@ struct PropertyScannerView: View {
                     }
                 }
                 .buttonStyle(.bordered)
-                .disabled(isLoadingLookAround || client.latitude == 0)
+                .disabled(isLoadingLookAround || !hasPin)
             }
 
             // Primary choice row

@@ -681,7 +681,7 @@ struct ActiveRouteView: View {
                 }
 
                 // Current stop — red with house icon
-                if let stop = currentStop, stop.latitude != 0 {
+                if let stop = currentStop, stop.hasPin {
                     Annotation("", coordinate: CLLocationCoordinate2D(latitude: stop.latitude, longitude: stop.longitude), anchor: .bottom) {
                         currentStopAnnotationView(name: stop.clientName)
                     }
@@ -689,7 +689,7 @@ struct ActiveRouteView: View {
 
                 // Upcoming stops — numbered orange pins
                 ForEach(Array(upcomingStops.prefix(5).enumerated()), id: \.element.id) { idx, stop in
-                    if stop.latitude != 0 {
+                    if stop.hasPin {
                         Annotation("", coordinate: CLLocationCoordinate2D(latitude: stop.latitude, longitude: stop.longitude), anchor: .bottom) {
                             upcomingStopAnnotationView(number: currentStopIndex + 2 + idx)
                         }
@@ -796,7 +796,7 @@ struct ActiveRouteView: View {
         let userLoc = locationManager.currentLocation
 
         // If stop has no geocoded coordinates, center on driver instead
-        guard let stop = currentStop, stop.latitude != 0, stop.longitude != 0 else {
+        guard let stop = currentStop, stop.hasPin else {
             if let loc = userLoc {
                 return .camera(MapCamera(centerCoordinate: loc.coordinate, distance: 1000))
             }

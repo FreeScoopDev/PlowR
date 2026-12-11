@@ -12,8 +12,7 @@ nonisolated enum MapLinks {
         var longitude: Double
         var address: String
 
-        /// Same rule the route screen always used: a latitude of 0 is no pin.
-        var hasPin: Bool { latitude != 0 }
+        var hasPin: Bool { AddressPin.exists(latitude: latitude, longitude: longitude) }
         /// The address without the spaces around it; only spaces is no address.
         var typedAddress: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
         /// Something to drive to: a pin, or an address with text in it.
