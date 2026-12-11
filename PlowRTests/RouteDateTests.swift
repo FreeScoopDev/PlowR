@@ -275,16 +275,17 @@ struct RouteDateTests {
     }
 
     // A Done button drawn before the date was set still names Mow. Thursday's
-    // job has it already, so completing leaves its price alone.
+    // job has it already, so completing adds nothing.
     @Test func doneAddsNothingToTheDatesJob() throws {
         let h = try Harness(stopCount: 1)
         let (mow, job) = try mowedThursdayFromTheSchedule(h)
         let store = h.makeStore()
         store.start(h.route)
         #expect(store.setRunDay(.dayBefore))
-        store.completeCurrentStop(expecting: h.route.sortedStops[0].id, recordingServices: [mow.id.uuidString])
+        let stop = h.route.sortedStops[0]
+        store.completeCurrentStop(expecting: stop.id, recordingServices: [mow.id.uuidString])
         #expect(try records(h).map(\.id) == [job.id])
-        #expect(job.lines.map(\.price) == [45])
+        #expect(job.lines.map(\.price) == [45] && stop.completedServiceIDs.isEmpty)
     }
 
     // Below Trigger goes by the route's date; what a job is billed under, by
