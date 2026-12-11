@@ -4,8 +4,10 @@ struct ClientHomeView: View {
     @AppStorage(UserRole.key) private var userRole = ""
     @State private var showingFindService = false
     @State private var workOrderStore = ClientWorkOrderStore()
+    /// The request being sent again. The share sheet is handed it
+    /// (`.sheet(item:)`): read from state only the sheet used, the first
+    /// Resend opened without it, blank.
     @State private var resendingOrder: ClientWorkOrder?
-    @State private var showingResendSheet = false
     @State private var showingDeleteConfirm = false
     @State private var deleteFailed = false
 
@@ -87,10 +89,8 @@ struct ClientHomeView: View {
             FindServiceFlow()
                 .environment(workOrderStore)
         }
-        .sheet(isPresented: $showingResendSheet) {
-            if let order = resendingOrder {
-                WorkOrderShareSheet(message: order.messageText)
-            }
+        .sheet(item: $resendingOrder) { order in
+            WorkOrderShareSheet(message: order.messageText)
         }
     }
 
@@ -161,7 +161,6 @@ struct ClientHomeView: View {
             Spacer()
             Button {
                 resendingOrder = order
-                showingResendSheet = true
             } label: {
                 Label("Resend", systemImage: "arrow.uturn.right")
                     .font(.caption)
