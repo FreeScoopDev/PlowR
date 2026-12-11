@@ -1,6 +1,5 @@
 import SwiftData
 import SwiftUI
-import MessageUI
 import CoreLocation
 
 private struct MessagePreset: Identifiable {
@@ -345,7 +344,7 @@ struct NotifyPromptView: View {
             }
             // Without Messages (an iPad without texting, a Mac) it used to
             // look as if it sent and send nothing: say so, and offer the other button.
-            if MFMessageComposeViewController.canSendText() {
+            if MessageComposer.canSendText {
                 Button {
                     sending = (fullMessage, loggedMessage)
                     showingMessageComposer = true

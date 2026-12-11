@@ -96,7 +96,7 @@ struct ImportClientsView: View {
     @ViewBuilder private var startSections: some View {
         Section {
             Button {
-                choosingFile = true
+                chooseFile()
             } label: {
                 Label("Choose a CSV File", systemImage: "doc.badge.plus")
             }
@@ -153,6 +153,14 @@ struct ImportClientsView: View {
             Text(app).font(.subheadline)
             Text(how).font(.caption).foregroundStyle(PlowRColor.inkSecondary)
         }
+    }
+
+    private func chooseFile() {
+        #if DEBUG
+        // A UI test can't work the system's file picker (DemoLaunch).
+        if let file = DemoLaunch.importFile() { return load(file) }
+        #endif
+        choosingFile = true
     }
 
     /// A file couldn't be used: back to the start, which says why.

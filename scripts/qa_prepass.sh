@@ -7,6 +7,7 @@
 #   scripts/qa_prepass.sh <commit>                  # every check
 #   scripts/qa_prepass.sh <commit> route-resume     # one check (or several)
 #   scripts/qa_prepass.sh --list                    # the checks
+#   scripts/qa_prepass.sh --prune                   # only step 5 below
 #
 # What it does:
 #
@@ -23,6 +24,10 @@
 #      <check>-<nn>-<step>.png; a failure saves <check>-<nn>-FAILED.png.
 #   4. Writes report.md beside the screenshots: the commit, the simulator,
 #      and each check passed or failed with the failing step and assertion.
+#   5. Deletes old run folders: the newest $QA_KEEP_RUNS stay (default 3, this
+#      run among them). Only folders in ~/Desktop/Apps/qa-runs/PlowR/ still
+#      named as this script names them, newest by the time in the name: rename
+#      one to keep it for good. With $QA_RUN_DIR set it deletes nothing.
 #
 # Output goes outside the repo: $QA_RUN_DIR, or
 # ~/Desktop/Apps/qa-runs/PlowR/<version>-<short sha>-<timestamp>/.
@@ -36,16 +41,57 @@ DEVICE_TYPE="com.apple.CoreSimulator.SimDeviceType.iPhone-17"
 BUNDLE_ID="Scoops.PlowR"
 WORKTREES="${QA_WORKTREE_DIR:-$HOME/Desktop/Apps/PlowR-claude}"
 TESTS_FILE="PlowRUITests/QAPrepassTests.swift"
+RUNS="$HOME/Desktop/Apps/qa-runs/PlowR"
+KEEP="${QA_KEEP_RUNS:-3}"
+[[ "$KEEP" =~ ^[1-9][0-9]{0,3}$ ]] || {
+    echo "QA_KEEP_RUNS must be a whole number, 1 or more: $KEEP" >&2
+    exit 2
+}
 
 # The checks a tests file defines: test_route_resume is the check route-resume.
 checks_in() { sed -n 's/.*func test_\([a-z_]*\)().*/\1/p' "$1" | tr '_' '-'; }
 
+# Deletes all but the newest $KEEP run folders. $1, when given, is the run just
+# made: always one of those kept, whatever the clock did. Never fails a run.
+prune_runs() {
+    local just_made="${1:-}" made='^([0-9]+(\.[0-9]+)*|unknown)-[0-9a-f]{7}-([0-9]{8}-[0-9]{6})$'
+    local path name stamp kept=0 found=()
+    if [[ -n "${QA_RUN_DIR:-}" ]]; then
+        echo "QA_RUN_DIR is set: no run folder deleted."
+        return 0
+    fi
+    [[ -d "$RUNS" && ! -L "$RUNS" ]] || return 0
+    for path in "$RUNS"/*; do
+        name="${path##*/}"
+        [[ -d "$path" && ! -L "$path" && "$name" =~ $made ]] || continue
+        stamp="${BASH_REMATCH[3]}"
+        if [[ "$path" == "$just_made" ]]; then kept=1; else found+=("$stamp $name"); fi
+    done
+    [[ ${#found[@]} -gt 0 ]] || return 0
+    while read -r stamp name; do
+        if [[ $kept -lt $KEEP ]]; then
+            kept=$((kept + 1))
+        elif rm -rf -- "${RUNS:?}/${name:?}"; then
+            echo "Deleted old run folder: $RUNS/$name"
+        else
+            echo "Warning: couldn't delete old run folder: $RUNS/$name" >&2
+        fi
+    done < <(printf '%s\n' "${found[@]}" | LC_ALL=C sort -r)
+    return 0
+}
+
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" || $# -eq 0 ]]; then
-    sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'
     [[ $# -gt 0 ]]; exit
 fi
 if [[ "$1" == "--list" ]]; then
     checks_in "$ROOT/$TESTS_FILE"
+    exit 0
+fi
+
+if [[ "$1" == "--prune" ]]; then
+    [[ $# -eq 1 ]] || { echo "--prune takes nothing else" >&2; exit 2; }
+    prune_runs
     exit 0
 fi
 
@@ -121,7 +167,7 @@ if [[ ${#selected[@]} -eq 0 ]]; then
 fi
 
 VERSION="$(sed -n 's/^MARKETING_VERSION *= *\([0-9.]*\).*/\1/p' "$WT/Versions.xcconfig" | head -1)"
-RUN="${QA_RUN_DIR:-$HOME/Desktop/Apps/qa-runs/PlowR/${VERSION:-unknown}-$SHORT-$(date +%Y%m%d-%H%M%S)}"
+RUN="${QA_RUN_DIR:-$RUNS/${VERSION:-unknown}-$SHORT-$(date +%Y%m%d-%H%M%S)}"
 case "$RUN" in
     *" "*) echo "The run folder's path can't hold a space: $RUN" >&2; RUN=""; exit 2 ;;
     "$ROOT"/*|"$WT"/*) echo "The run folder must be outside the repository: $RUN" >&2; RUN=""; exit 2 ;;
@@ -220,4 +266,5 @@ PY
 result=$?
 set -e
 echo "Report: $RUN/report.md"
+[[ ! -f "$RUN/report.md" ]] || prune_runs "$RUN" || true
 exit "$result"

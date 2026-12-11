@@ -61,6 +61,16 @@ enum Shots {
         if (toggle.value as? String) == before { toggle.tap() }
     }
 
+    /// An open invoice's page, ready to be read and tapped: its PDF is
+    /// written, so Share Invoice is a button rather than "Unavailable".
+    /// Asked again after anything that redraws the PDF (Mark Sent, a
+    /// payment): a query made while it draws waits for it.
+    @MainActor
+    static func waitForInvoicePage(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let share = app.buttons.matching(NSPredicate(format: "label == %@ AND NOT (value == %@)", "Share Invoice", "Unavailable")).firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 30), "The invoice's page never had its PDF ready to share", file: file, line: line)
+    }
+
     /// iOS's own permission alerts (notifications, location, opening a link),
     /// allowed, for as long as they keep coming.
     @MainActor

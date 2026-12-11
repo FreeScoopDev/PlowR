@@ -62,6 +62,31 @@ enum DemoLaunch {
     /// user, but the sample business is not added. For looking at a kept
     /// store as it is: after Delete Account & Data it must hold nothing.
     static var skipsSeed: Bool { UserDefaults.standard.bool(forKey: "PlowRDemoNoSeed") }
+    /// `-PlowRDemoCanText YES` (with `-PlowRDemo YES`): the route screen's
+    /// offers to text a client show in a simulator, which can't text
+    /// (`MessageComposer.canSendText`). For looking at them only: Send Message
+    /// opens Messages, which isn't there.
+    static var saysCanText: Bool { isOn && UserDefaults.standard.bool(forKey: "PlowRDemoCanText") }
+    /// `-PlowRDemoImport YES` (with `-PlowRDemo YES`): what Choose a CSV File
+    /// (Import from Spreadsheet) loads instead of opening the system's file
+    /// picker: a made-up client list, written to the temporary folder. Four
+    /// new clients, and one the sample business already has.
+    static func importFile() -> URL? {
+        guard isOn, UserDefaults.standard.bool(forKey: "PlowRDemoImport") else { return nil }
+        let known = SampleData.clients[0]
+        let rows = [
+            ("Jordan Avery", "603-555-0141", "jordan@example.com", "40 Hemlock Rise, Claremont, NH 03743"),
+            ("Priya Nolan", "603-555-0142", "priya@example.com", "9 Quarry Bend, Claremont, NH 03743"),
+            ("Casey Whitlock", "603-555-0143", "casey@example.com", "118 Tamarack St, Claremont, NH 03743"),
+            ("Lee Sandoval", "603-555-0144", "lee@example.com", "26 Foxglove Ter, Claremont, NH 03743"),
+            (known.name, known.phone, "dana@example.com", known.address)
+        ]
+        let csv = "Name,Phone,Email,Address\n"
+            + rows.map { "\($0.0),\($0.1),\($0.2),\"\($0.3)\"\n" }.joined()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("Client List.csv")
+        do { try csv.write(to: file, atomically: true, encoding: .utf8) } catch { return nil }
+        return file
+    }
     /// `-PlowRDemoNew YES`: a brand-new business instead (its own user, no
     /// data, setup not done), to see first-run setup.
     static var isNew: Bool { UserDefaults.standard.bool(forKey: "PlowRDemoNew") }

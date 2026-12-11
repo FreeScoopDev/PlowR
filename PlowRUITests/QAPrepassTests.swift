@@ -183,20 +183,7 @@ final class QAPrepassTests: XCTestCase {
             XCTAssertEqual(dollars("Outstanding", in: app), owedBefore, "Documents and Home disagree on what is owed")
             draftsBefore = dollars("Drafts", in: app)
         }
-        step("invoice-built") {
-            Shots.tap("New Document", in: app)
-            Shots.tap("New Invoice", in: app)
-            Shots.wait(for: app.navigationBars["Select Client"])
-            Shots.tap(DemoApp.aClient, in: app)
-            Shots.wait(for: app.navigationBars["New Invoice"])
-            // One catalog service at $50, and the sample business's 6% tax.
-            Shots.flip("Snow Plowing", in: app)
-            XCTAssertTrue(DemoApp.shows(QAInvoice.total, in: app), "The invoice being built doesn't total \(QAInvoice.total)")
-        }
-        step("draft-saved") {
-            Shots.tap("Save Invoice", in: app)
-            Shots.tap("Save Draft", in: app)
-            Shots.wait(for: app.navigationBars["Documents"])
+        makeDraftInvoice(in: app) {
             XCTAssertEqual(dollars("Drafts", in: app), draftsBefore + 1, "The draft isn't counted")
             XCTAssertEqual(dollars("Outstanding", in: app), owedBefore, "A draft counts as owed")
         }
@@ -207,8 +194,8 @@ final class QAPrepassTests: XCTestCase {
             DemoApp.openTab("Documents", in: app)
             Shots.wait(for: app.navigationBars["Documents"])
         }
-        // Sent and paid from the row's own menu in Documents: the invoice's
-        // page holds its PDF, and a query there can time out while it draws.
+        // Sent and paid from the row's own menu in Documents; invoice-page
+        // does both on the invoice's own page.
         step("marked-sent") {
             invoiceRow(in: app).press(forDuration: 1.2)
             Shots.tap("Mark Sent", in: app)
@@ -243,19 +230,115 @@ final class QAPrepassTests: XCTestCase {
             // For reading: the paid invoice as the client gets it.
             DemoApp.openTab("Documents", in: app)
             invoiceRow(in: app, status: "Paid").tap()
-            Thread.sleep(forTimeInterval: 3)
+            Shots.waitForInvoicePage(in: app)
             XCTAssertTrue(DemoApp.shows("Payments", in: app, timeout: 20), "The invoice didn't open")
         }
         step("invoice-payments") {
             // The invoice's own figures: the page is a drawn PDF, so they
             // are read from its Payments sheet.
-            let payments = app.buttons.matching(NSPredicate(format: "label == %@", "Payments"))
-            payments.element(boundBy: payments.count - 1).tap()
-            XCTAssertTrue(DemoApp.shows("Balance Due", in: app, timeout: 20), "The invoice's Payments didn't open")
+            openPayments(in: app)
             XCTAssertEqual(sheetFigure("Invoice Total", in: app), QAInvoice.total, "The invoice's own total is wrong")
             XCTAssertEqual(sheetFigure("Paid", in: app), QAInvoice.total, "The invoice doesn't show its payment")
             XCTAssertEqual(sheetFigure("Balance Due", in: app), "$0.00", "The paid invoice still has a balance")
         }
+    }
+
+    /// The same invoice, sent and paid from its own page: the buttons it
+    /// offers as a draft, sent and paid, Mark Sent and Record Payment pressed
+    /// there, and its Payments sheet before and after. Email, Text and Share
+    /// are never tapped.
+    @MainActor func test_invoice_page() {
+        let app = launch()
+        var owedBefore = 0, inBefore = 0
+        step("home-before") {
+            Shots.wait(for: app.navigationBars["Home"], timeout: 30)
+            owedBefore = dollars("Owed", in: app)
+            inBefore = dollars("In this month", in: app)
+            DemoApp.openTab("Documents", in: app)
+        }
+        makeDraftInvoice(in: app)
+        step("draft-page") {
+            invoiceRow(in: app).tap()
+            Shots.waitForInvoicePage(in: app)
+            let title = app.navigationBars.matching(NSPredicate(format: "identifier BEGINSWITH %@", "INV-")).firstMatch
+            XCTAssertTrue(title.waitForExistence(timeout: 10), "The page isn't titled with the invoice's number")
+            XCTAssertTrue(app.buttons["Mark Sent"].firstMatch.waitForExistence(timeout: 10), "A draft's page doesn't offer Mark Sent")
+            XCTAssertFalse(app.buttons["Payments"].firstMatch.exists, "A draft's page offers Payments")
+        }
+        step("marked-sent") {
+            app.buttons["Mark Sent"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["Payments"].firstMatch.waitForExistence(timeout: 10), "The sent invoice's page doesn't offer Payments")
+            Shots.waitForInvoicePage(in: app)
+            // "Sent Dec 11": with its day, so no other "Sent" passes for it.
+            let sent = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "Sent .*[0-9].*")).firstMatch
+            XCTAssertTrue(sent.waitForExistence(timeout: 10), "The page doesn't say when the invoice was sent")
+            XCTAssertFalse(app.buttons["Mark Sent"].firstMatch.exists, "The sent invoice's page still offers Mark Sent")
+        }
+        step("payments-owed") {
+            openPayments(in: app)
+            XCTAssertEqual(sheetFigure("Invoice Total", in: app), QAInvoice.total, "The invoice's own total is wrong")
+            XCTAssertEqual(sheetFigure("Paid", in: app), "$0.00", "The unpaid invoice shows a payment")
+            XCTAssertEqual(sheetFigure("Balance Due", in: app), QAInvoice.total, "The unpaid invoice doesn't owe its total")
+            let record = app.buttons["Record Payment"].firstMatch
+            for _ in 0..<4 where !record.exists || !record.isHittable { app.swipeUp() }
+            XCTAssertTrue(record.isEnabled, "Record Payment isn't ready with the balance filled in")
+        }
+        step("payment-recorded") {
+            app.buttons["Record Payment"].firstMatch.tap()
+            let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.navigationBars["Payments"])
+            XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 15), .completed, "Payments didn't close once the invoice was paid in full")
+            Shots.waitForInvoicePage(in: app)
+            XCTAssertTrue(app.buttons["Revise"].firstMatch.waitForExistence(timeout: 10), "The paid invoice's page doesn't offer Revise")
+            // A sent invoice can offer Revise too; only a paid one stops offering Email.
+            XCTAssertFalse(app.buttons["Email Invoice"].firstMatch.exists, "The paid invoice's page still offers to email it")
+        }
+        step("payments-paid") {
+            openPayments(in: app)
+            XCTAssertEqual(sheetFigure("Paid", in: app), QAInvoice.total, "The invoice doesn't show its payment")
+            XCTAssertEqual(sheetFigure("Balance Due", in: app), "$0.00", "The paid invoice still has a balance")
+        }
+        step("documents-paid") {
+            Shots.tap("Done", in: app)
+            Shots.waitForInvoicePage(in: app)
+            app.navigationBars.buttons.firstMatch.tap()
+            Shots.wait(for: app.navigationBars["Documents"])
+            XCTAssertTrue(invoiceRow(in: app, status: "Paid").waitForExistence(timeout: 10), "The invoice's row doesn't say Paid")
+        }
+        step("home-paid") {
+            DemoApp.openTab("Home", in: app)
+            XCTAssertEqual(dollars("Owed", in: app), owedBefore, "Home's Owed isn't what it was before the invoice")
+            XCTAssertEqual(dollars("In this month", in: app), inBefore + QAInvoice.wholeDollars, "The payment isn't in this month's money in")
+        }
+    }
+
+    /// From Documents: a draft invoice for `QAInvoice.total`, one catalog
+    /// service at $50 and the sample business's 6% tax. `saved` is checked in
+    /// the step that saves it, back in Documents.
+    @MainActor
+    private func makeDraftInvoice(in app: XCUIApplication, saved: () -> Void = {}) {
+        step("invoice-built") {
+            Shots.tap("New Document", in: app)
+            Shots.tap("New Invoice", in: app)
+            Shots.wait(for: app.navigationBars["Select Client"])
+            Shots.tap(DemoApp.aClient, in: app)
+            Shots.wait(for: app.navigationBars["New Invoice"])
+            Shots.flip("Snow Plowing", in: app)
+            XCTAssertTrue(DemoApp.shows(QAInvoice.total, in: app), "The invoice being built doesn't total \(QAInvoice.total)")
+        }
+        step("draft-saved") {
+            Shots.tap("Save Invoice", in: app)
+            Shots.tap("Save Draft", in: app)
+            Shots.wait(for: app.navigationBars["Documents"])
+            saved()
+        }
+    }
+
+    /// The open invoice's Payments sheet.
+    @MainActor
+    private func openPayments(in app: XCUIApplication) {
+        let payments = app.buttons.matching(NSPredicate(format: "label == %@", "Payments"))
+        payments.element(boundBy: payments.count - 1).tap()
+        XCTAssertTrue(DemoApp.shows("Balance Due", in: app, timeout: 20), "The invoice's Payments didn't open")
     }
 
     /// The row in Documents of the invoice this check made (the only one
@@ -648,7 +731,7 @@ final class QAPrepassTests: XCTestCase {
             let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", DemoApp.invoicedClient)).firstMatch
             for _ in 0..<5 where !row.waitForExistence(timeout: 3) { app.swipeUp() }
             row.tap()
-            Thread.sleep(forTimeInterval: 3)
+            Shots.waitForInvoicePage(in: app)
             XCTAssertTrue(DemoApp.shows("Payments", in: app, timeout: 20), "The invoice didn't open")
         }
         step("schedule") {
@@ -719,7 +802,7 @@ final class QAPrepassTests: XCTestCase {
     }
 }
 
-/// The invoice `test_invoice_totals` makes: one $50 service and 6% tax.
+/// The invoice `makeDraftInvoice` makes: one $50 service and 6% tax.
 private enum QAInvoice {
     static let total = "$53.00"
     static let wholeDollars = 53
