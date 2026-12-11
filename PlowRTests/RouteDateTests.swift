@@ -6,6 +6,7 @@
 import Foundation
 import SwiftData
 import Testing
+import UIKit
 @testable import PlowR
 
 /// The route's date: the day a run's work counts for. A run started between
@@ -53,6 +54,26 @@ struct RouteDateTests {
         let store = h.makeStore(calendar: calendar)
         store.start(h.route)
         return store
+    }
+
+    /// 12:20 AM Friday by this phone's calendar, which the screen goes by.
+    private func phonesFriday() throws -> Date {
+        try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 11, minute: 20)))
+    }
+
+    /// Thursday evening's visit, done from the Schedule with a $45 mow (the
+    /// catalog says $40) and a note. It's 12:20 AM Friday now.
+    private func mowedThursdayFromTheSchedule(_ h: Harness) throws -> (mow: ServiceItem, job: ServiceRecord) {
+        let mow = ServiceItem(name: "Mow", category: "lawn", unitType: "flat", pricePerUnit: 40, operatorID: "op",
+                              sortOrder: 0)
+        h.context.insert(mow)
+        h.clock = try phonesFriday()
+        let thursday = try visit(h, on: h.clock.addingTimeInterval(-6 * 3600))
+        let job = try #require(ServiceLog.complete(thursday, among: [thursday], in: h.context, now: h.clock))
+        job.lines = [ServiceRecord.Line(serviceID: mow.id.uuidString, name: "Mow", unitType: "flat", price: 45)]
+        job.notes = "Gate open"
+        try h.context.save()
+        return (mow, job)
     }
 
     // MARK: - The Friday case
@@ -190,19 +211,10 @@ struct RouteDateTests {
     // Thursday's its work is already recorded; as Friday's there's none yet.
     @Test func theScreensQuestionsFollowTheDate() throws {
         let h = try Harness(stopCount: 1)
-        let mow = ServiceItem(name: "Mow", category: "lawn", unitType: "flat", pricePerUnit: 40, operatorID: "op",
-                              sortOrder: 0)
-        h.context.insert(mow)
+        let (mow, _) = try mowedThursdayFromTheSchedule(h)
         let stop = h.route.sortedStops[0]
         stop.expectedServiceIDs = [mow.id.uuidString]
         stop.hasOwnServices = true
-        // The screen goes by this phone's calendar, so the days are its own.
-        let friday = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 11, minute: 20)))
-        let thursday = try visit(h, on: friday.addingTimeInterval(-6 * 3600))
-        let done = try #require(ServiceLog.complete(thursday, among: [thursday], in: h.context, now: friday))
-        done.lines = [ServiceRecord.Line(serviceID: mow.id.uuidString, name: "Mow", unitType: "flat", price: 40)]
-        try h.context.save()
-        h.clock = friday
         let store = h.makeStore()
         store.start(h.route)
 
@@ -224,6 +236,102 @@ struct RouteDateTests {
         #expect(!isRecorded())
     }
 
+    // Record Services and the card's Camera open on Thursday's job, and a
+    // photo that can't be saved leaves that job as it was.
+    @Test func recordServicesOpensTheDatesJob() throws {
+        let h = try Harness(stopCount: 1)
+        let (mow, job) = try mowedThursdayFromTheSchedule(h)
+        let stop = h.route.sortedStops[0]
+        let store = h.makeStore()
+        store.start(h.route)
+        #expect(store.setRunDay(.dayBefore))
+        let run = try #require(store.runID)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8)) }
+        let photo = CapturedPhoto(image: image, capturedAt: h.clock, source: .camera)
+        let before = try #require(StopPhoto.make(from: photo, isBefore: true, operatorID: "op",
+                                                 clientID: h.client.id.uuidString, routeID: "",
+                                                 recordID: job.id.uuidString))
+        h.context.insert(before)
+        try h.context.save()
+
+        let opened = StopRecordingSave.current(for: stop, of: h.client, catalog: [mow], operatorID: "op", run: run,
+                                               startedAt: h.clock, runDay: store.runDay, in: h.context)
+        #expect(opened.notes == "Gate open")
+        func photos() -> Int {
+            StopRecordingSave.photoCount(for: stop, of: h.client, run: run, startedAt: h.clock,
+                                         runDay: store.runDay, in: h.context)
+        }
+        func savePhoto(_ save: (ModelContext) throws -> Void) -> StopRecordingSave.Outcome {
+            StopRecordingSave.savePhoto(photo, catalog: [mow], for: stop, of: h.client, run: run, operatorID: "op",
+                                        startedAt: h.clock, runDay: store.runDay, in: h.context, save: save)
+        }
+        #expect(photos() == 1)
+        #expect(savePhoto { _ in throw CancellationError() }.failure != nil)
+        #expect(try records(h).map(\.id) == [job.id])
+        #expect(job.runID.isEmpty && job.runDay == nil && photos() == 1)
+        #expect(savePhoto { try $0.save() }.failure == nil)
+        #expect(try records(h).map(\.id) == [job.id])
+        #expect(job.lines.map(\.price) == [45] && job.runDay == store.runDay && photos() == 2)
+    }
+
+    // A Done button drawn before the date was set still names Mow. Thursday's
+    // job has it already, so completing leaves its price alone.
+    @Test func doneAddsNothingToTheDatesJob() throws {
+        let h = try Harness(stopCount: 1)
+        let (mow, job) = try mowedThursdayFromTheSchedule(h)
+        let store = h.makeStore()
+        store.start(h.route)
+        #expect(store.setRunDay(.dayBefore))
+        store.completeCurrentStop(expecting: h.route.sortedStops[0].id, recordingServices: [mow.id.uuidString])
+        #expect(try records(h).map(\.id) == [job.id])
+        #expect(job.lines.map(\.price) == [45])
+    }
+
+    // Below Trigger goes by the route's date; what a job is billed under, by
+    // when the stop really started. Each contract covers one of the days.
+    @Test func belowTriggerGoesByTheDateAndBillingByTheClock() throws {
+        let h = try Harness(stopCount: 1)
+        h.clock = try phonesFriday()
+        func contract(_ name: String, on day: Date) -> Contract {
+            let contract = Contract(name: name, startDate: day, endDate: day, operatorID: "op")
+            contract.clientID = h.client.id.uuidString
+            contract.placeIDs = [h.client.id.uuidString]
+            contract.triggerInches = name == "Thursday" ? 2 : 0
+            contract.signedAt = day
+            h.context.insert(contract)
+            return contract
+        }
+        let contracts = [contract("Thursday", on: h.clock.addingTimeInterval(-6 * 3600)), contract("Friday", on: h.clock)]
+        try h.context.save()
+        let stop = h.route.sortedStops[0]
+        let store = h.makeStore()
+        store.start(h.route)
+        let memo = StopChecksMemo()
+        func trigger() -> Double? {
+            StopChecks.answer(for: stop, client: h.client, store: store, contracts: contracts, services: [],
+                              in: h.context, memo: memo).belowTrigger?.inches
+        }
+        #expect(trigger() == nil)
+        #expect(store.setRunDay(.dayBefore))
+        #expect(trigger() == 2)
+        h.clock += 600
+        store.completeShownStop()
+        let job = try #require(try records(h).first)
+        #expect(job.runDay == store.runDay)
+        #expect(Contracts.contract(covering: job, among: contracts)?.name == "Friday")
+    }
+
+    // The day before is kept as its noon, so a device a few hours away reads
+    // the same day.
+    @Test func theDayBeforeIsTheSameDayFromAnotherTimeZone() throws {
+        let day = RouteDate.day(.dayBefore, runStartedAt: try at(11, 0, 20), calendar: calendar)
+        for zone in ["America/Los_Angeles", "Europe/London"] {
+            var there = calendar
+            there.timeZone = try #require(TimeZone(identifier: zone))
+            #expect(there.component(.day, from: day) == 10)
+        }
+    }
+
     // The screen can't be run here, so its calls are read: Record Services,
     // the recap, the invoice and the photo count are all told the route's
     // date, never the start time.
@@ -235,6 +343,9 @@ struct RouteDateTests {
         #expect(passed == Array(repeating: "store.runDay", count: 4))
         let recap = try String(contentsOf: folder.appendingPathComponent("RouteRecapView.swift"), encoding: .utf8)
         #expect(recap.contains("runDay: runDay\n"))
+        let recorder = try String(contentsOf: folder.appendingPathComponent("StopServiceRecorderView.swift"),
+                                  encoding: .utf8)
+        #expect(recorder.matches(of: /runDay: runDay\b/).count == 3)
     }
 
     // A visit's record another run made, taken over by a run that knows no
