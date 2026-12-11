@@ -203,7 +203,6 @@ final class HelpScreenshotTests: XCTestCase {
     @MainActor func test_run_notify_next_client() {
         // At the first stop, so the prompt has a drive time to show.
         XCUIDevice.shared.location = XCUILocation(location: CLLocation(latitude: 43.378, longitude: -72.344))
-        defer { XCUIDevice.shared.location = nil }
         let app = Shots.launch(extra: ["-PlowRDemoRoute", "YES", "-PlowRDemoCanText", "YES"])
         Shots.answerSystemPrompts()
         if DemoApp.shows("Notify First Client?", in: app, timeout: 5) { Shots.tap("Cancel", in: app) }
@@ -214,6 +213,17 @@ final class HelpScreenshotTests: XCTestCase {
         Shots.wait(for: app.staticTexts[DemoApp.routeStops[1]])
         Shots.wait(for: app.buttons["Send Message"])
         Shots.save("run-notify-next-client")
+        // End the route before the location is taken away. A route left
+        // running leaves its job-site areas with iOS, which then opens PlowR
+        // in the background for leaving one: without the demo's launch
+        // arguments an unsigned build is ended for reaching iCloud, in the
+        // middle of whichever test comes next.
+        Shots.tap("Cancel", in: app)
+        Shots.tap("End Route", in: app)
+        Shots.wait(for: app.navigationBars["Route Recap"])
+        Shots.endRouteFromRecap(in: app, stopsLeft: true)
+        Thread.sleep(forTimeInterval: 2)
+        XCUIDevice.shared.location = nil
     }
 
     // MARK: Paths shared by several screens

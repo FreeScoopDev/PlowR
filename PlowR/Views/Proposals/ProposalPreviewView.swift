@@ -94,6 +94,14 @@ struct ProposalPreviewView: View {
 struct PDFKitView: UIViewRepresentable {
     let data: Data
 
+    /// Remembers the PDF last asked for.
+    final class Coordinator {
+        var data: Data
+        init(data: Data) { self.data = data }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(data: data) }
+
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
         view.autoScales = true
@@ -101,7 +109,19 @@ struct PDFKitView: UIViewRepresentable {
         return view
     }
 
+    /// Shows a new PDF only when it changed, and after this update rather
+    /// than during it. Replacing the document takes the keyboard focus from
+    /// the old one if it has it (text in it was selected), which makes
+    /// SwiftUI update again: from inside an update that never ends, and the
+    /// app froze (hold on the invoice's text, then Mark Sent).
     func updateUIView(_ view: PDFView, context: Context) {
-        view.document = PDFDocument(data: data)
+        let coordinator = context.coordinator
+        guard data != coordinator.data else { return }
+        coordinator.data = data
+        Task { @MainActor in
+            // Not if another PDF has been asked for since.
+            guard coordinator.data == data else { return }
+            view.document = PDFDocument(data: data)
+        }
     }
 }
