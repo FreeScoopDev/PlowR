@@ -185,6 +185,75 @@ struct RouteDateTests {
         #expect(try records(h).count == 1)
     }
 
+    // What the route screen asks as it draws, through the memos it keeps.
+    // Thursday's visit was done from the Schedule, so once the route is
+    // Thursday's its work is already recorded; as Friday's there's none yet.
+    @Test func theScreensQuestionsFollowTheDate() throws {
+        let h = try Harness(stopCount: 1)
+        let mow = ServiceItem(name: "Mow", category: "lawn", unitType: "flat", pricePerUnit: 40, operatorID: "op",
+                              sortOrder: 0)
+        h.context.insert(mow)
+        let stop = h.route.sortedStops[0]
+        stop.expectedServiceIDs = [mow.id.uuidString]
+        stop.hasOwnServices = true
+        // The screen goes by this phone's calendar, so the days are its own.
+        let friday = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 11, minute: 20)))
+        let thursday = try visit(h, on: friday.addingTimeInterval(-6 * 3600))
+        let done = try #require(ServiceLog.complete(thursday, among: [thursday], in: h.context, now: friday))
+        done.lines = [ServiceRecord.Line(serviceID: mow.id.uuidString, name: "Mow", unitType: "flat", price: 40)]
+        try h.context.save()
+        h.clock = friday
+        let store = h.makeStore()
+        store.start(h.route)
+
+        let checks = StopChecksMemo(), buttons = MainButtonMemo()
+        func isRecorded() -> Bool {
+            StopChecks.answer(for: stop, client: h.client, store: store, contracts: [], services: [mow],
+                              in: h.context, memo: checks).isWorkRecorded
+        }
+        func button() -> OneTapServices.MainButton {
+            OneTapServices.mainButton(for: stop, client: h.client, catalog: [mow], operatorID: "op", store: store,
+                                      in: h.context, memo: buttons)
+        }
+        #expect(!isRecorded())
+        #expect(button() == .done(serviceIDs: [mow.id.uuidString], names: ["Mow"]))
+        #expect(store.setRunDay(.dayBefore))
+        #expect(isRecorded())
+        #expect(button() == .completeRoute)
+        #expect(store.setRunDay(.startDay))
+        #expect(!isRecorded())
+    }
+
+    // The screen can't be run here, so its calls are read: Record Services,
+    // the recap, the invoice and the photo count are all told the route's
+    // date, never the start time.
+    @Test func theScreenPassesTheRoutesDate() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let folder = root.appendingPathComponent("PlowR/Views/ActiveRoute")
+        let screen = try String(contentsOf: folder.appendingPathComponent("ActiveRouteView.swift"), encoding: .utf8)
+        let passed = screen.matches(of: /runDay: ([\w.]+)/).map { String($0.1) }
+        #expect(passed == Array(repeating: "store.runDay", count: 4))
+        let recap = try String(contentsOf: folder.appendingPathComponent("RouteRecapView.swift"), encoding: .utf8)
+        #expect(recap.contains("runDay: runDay\n"))
+    }
+
+    // A visit's record another run made, taken over by a run that knows no
+    // day: the other run's day doesn't stay beside this run's ID.
+    @Test func aRecordTakenOverDropsTheOtherRunsDay() throws {
+        let h = try Harness(stopCount: 1)
+        let stop = h.route.sortedStops[0]
+        let evening = try at(10, 20)
+        _ = try visit(h, on: evening)
+        let first = ServiceLog.recordForStop(stop, of: h.client, run: UUID(), operatorID: "op", startedAt: evening,
+                                             runDay: evening, in: h.context, calendar: calendar).record
+        #expect(first.runDay == evening)
+        let run = UUID()
+        let taken = ServiceLog.recordForStop(stop, of: h.client, run: run, operatorID: "op", startedAt: evening,
+                                             in: h.context, calendar: calendar).record
+        #expect(taken.id == first.id && taken.runID == run.uuidString)
+        #expect(taken.runDay == nil)
+    }
+
     // The record Undo compares and puts back knows the day.
     @Test func fieldsCarryTheDay() throws {
         let h = try Harness(stopCount: 1)

@@ -269,6 +269,7 @@ struct ServiceLogUpkeepTests {
         newer.startedAt = h.clock
         newer.minutes = 12
         newer.runID = "run"
+        newer.runDay = h.clock.addingTimeInterval(-86_400)
         newer.routeName = "Tuesday"
         newer.arrivedAt = h.clock.addingTimeInterval(300)
         newer.leftAt = h.clock.addingTimeInterval(900)
@@ -286,6 +287,7 @@ struct ServiceLogUpkeepTests {
         #expect(older.lines.map(\.name) == ["Clear"])
         #expect(older.minutes == 12)
         #expect(older.runID == "run")
+        #expect(older.runDay == h.clock.addingTimeInterval(-86_400))
         #expect(older.routeName == "Tuesday")
         #expect(older.arrivedAt == h.clock.addingTimeInterval(300))
         #expect(older.leftAt == h.clock.addingTimeInterval(900))
