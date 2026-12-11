@@ -61,10 +61,11 @@ enum Shots {
         if (toggle.value as? String) == before { toggle.tap() }
     }
 
-    /// An open invoice's page, ready to be read and tapped: its PDF is
+    /// An open invoice's page, ready to be read and tapped: its first PDF is
     /// written, so Share Invoice is a button rather than "Unavailable".
-    /// Asked again after anything that redraws the PDF (Mark Sent, a
-    /// payment): a query made while it draws waits for it.
+    /// Asked again after Mark Sent or a payment it says only that the page
+    /// is up and answering: the button stays ready while a new PDF is drawn,
+    /// so it's no proof of the redraw (`PDFKitViewTests` is).
     @MainActor
     static func waitForInvoicePage(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let share = app.buttons.matching(NSPredicate(format: "label == %@ AND NOT (value == %@)", "Share Invoice", "Unavailable")).firstMatch

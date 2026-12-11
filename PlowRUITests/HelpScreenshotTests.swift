@@ -201,6 +201,8 @@ final class HelpScreenshotTests: XCTestCase {
     /// PlowR is told it can text (`-PlowRDemoCanText YES`), which a simulator
     /// can't: the offer is the real one. Send Message is never tapped.
     @MainActor func test_run_notify_next_client() {
+        // However the test ends: a place left set would reach the next one.
+        addTeardownBlock { @MainActor in XCUIDevice.shared.location = nil }
         // At the first stop, so the prompt has a drive time to show.
         XCUIDevice.shared.location = XCUILocation(location: CLLocation(latitude: 43.378, longitude: -72.344))
         let app = Shots.launch(extra: ["-PlowRDemoRoute", "YES", "-PlowRDemoCanText", "YES"])
@@ -223,7 +225,6 @@ final class HelpScreenshotTests: XCTestCase {
         Shots.wait(for: app.navigationBars["Route Recap"])
         Shots.endRouteFromRecap(in: app, stopsLeft: true)
         Thread.sleep(forTimeInterval: 2)
-        XCUIDevice.shared.location = nil
     }
 
     // MARK: Paths shared by several screens

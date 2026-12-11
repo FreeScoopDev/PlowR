@@ -265,6 +265,13 @@ final class QAPrepassTests: XCTestCase {
             XCTAssertTrue(app.buttons["Mark Sent"].firstMatch.waitForExistence(timeout: 10), "A draft's page doesn't offer Mark Sent")
             XCTAssertFalse(app.buttons["Payments"].firstMatch.exists, "A draft's page offers Payments")
         }
+        step("pdf-text-selected") {
+            // Held on the client's name in the PDF, as someone copying it
+            // would: Mark Sent then redraws a PDF that has the focus, which
+            // once froze the app (PDFKitView).
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 75, dy: 358)).press(forDuration: 1.2)
+            XCTAssertTrue(DemoApp.shows("Select All", in: app), "Nothing in the PDF was selected")
+        }
         step("marked-sent") {
             app.buttons["Mark Sent"].firstMatch.tap()
             XCTAssertTrue(app.buttons["Payments"].firstMatch.waitForExistence(timeout: 10), "The sent invoice's page doesn't offer Payments")
