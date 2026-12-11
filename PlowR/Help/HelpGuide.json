@@ -74,6 +74,21 @@
           "note": "Tip: set a client's **Expected Services** once and every route they're on starts with them."
         },
         {
+          "id": "map-property",
+          "title": "Map a property and its zones",
+          "summary": "Outline driveways, walks and lawns on the map so square-foot prices work themselves out, and add a client's other places.",
+          "screens": ["clients"],
+          "steps": [
+            "Open the client's page. Under **Main Property**, tap **Map Service Area**. The client needs a map pin first.",
+            "Check the pin: **Looks Right**, or **Move Pin** or **Wrong Address** to fix it. **Street View** helps you check.",
+            "Tap **Draw Zone**, then tap the map at each corner of the area; its size in square feet shows as you go. Tap the first point again, or **Close Zone**, to finish. **Undo** takes back the last corner.",
+            "Name the zone (Driveway, Walkway, Patio, Front Lawn or your own) and tap **Add Zone**. Choose **$/sqft** or **Flat** for each zone, then tap **Save**.",
+            "PlowR looks up each zone's slope after you save, and the client's page lists each zone's size as Flat, Moderate slope or Steep. To change them later, tap **Edit Zones**.",
+            "Work at more than one place for the same client, like a rental or a second lot? Under **Other Properties**, tap **Add Property**. Each property can go on routes and the schedule by itself."
+          ],
+          "note": "A service priced by the square foot uses the mapped area on quotes, invoices and recorded work. With no area mapped you enter the price yourself, and the route screen's **Done:** button leaves that service out, marked (no area measured). If the slope lookup fails, the client's page says Slope not checked; the zones are saved anyway."
+        },
+        {
           "id": "import-clients",
           "title": "Bring in your whole list",
           "summary": "Import clients from a spreadsheet saved as a CSV file.",
@@ -248,6 +263,24 @@
             "Pick a preset (Coming Today, On My Way, Running Late, Weather Delay, Almost Done) or write your own.",
             "Choose **Send Individually** (recommended) or a group text."
           ]
+        },
+        {
+          "id": "snow-trigger",
+          "title": "Snow triggers and Below Trigger",
+          "summary": "Set the depth a snow contract starts at; Home watches the forecast for it, and Below Trigger records a stop where less fell.",
+          "screens": ["home", "routeDetail"],
+          "pro": true,
+          "snowOnly": true,
+          "lead": "The storm card shows for everyone. Setting a trigger, texting from the card and marking Below Trigger are part of PlowR Pro.",
+          "steps": [
+            "In a contract that covers a snow service, set **Snow Trigger**: **Every snowfall**, or a depth up to 12 inches, in half inches.",
+            "When the forecast for today or the next two days reaches a client's trigger, Home shows the **Storm** card: about how much is forecast, and how many contract triggers it reaches. **Text Clients Whose Trigger It Reaches** writes to just those clients.",
+            "With notifications on, PlowR also sends a **Weather Alert** at 6 PM the evening before, with what was forecast when it last checked. Tap it to open Home.",
+            "Less fell at someone's place? On the storm card, choose **Below Trigger at Their Place** from that client's menu: they're left out of the text, and their stops start skipped on the route. **Not Below Trigger** undoes it.",
+            "On the route, a stop with a trigger has **Below Trigger**. Note how much fell, take a photo of what's on the ground, then tap **Save & Move On**. No visit is credited or billed; PlowR keeps the time, the photos and the GPS arrival if it caught one.",
+            "The client's **Service Report** lists these under **Days Below Trigger**, so you can show why a visit wasn't billed."
+          ],
+          "note": "The storm card's figure is a weather model's estimate for your area over the whole day, not a measurement at each property: check the ground before you mark anyone below trigger. A business with no snow contracts that offers a snow service still gets the storm card from about 1 inch. A signed contract's page has **Mark Below Trigger That Day** too."
         }
       ]
     },
@@ -288,6 +321,21 @@
           ]
         },
         {
+          "id": "quotes",
+          "title": "Send a quote and turn it into work",
+          "summary": "Price a job for a client or lead, send it, and turn it into an invoice or a contract when they say yes.",
+          "screens": ["documents", "clients"],
+          "steps": [
+            "Open **Documents**, tap **+** and choose **New Quote**, then pick the client. Someone new? Add them from that list: they start as a **New Lead**. Or tap **New Quote** on a client's page.",
+            "Add the services; prices come from your **Service Catalog**, and a service priced by the square foot uses the property's mapped area. Add anything else with **Add Custom Item**. Under **Discount & Tax**, set a discount or the tax, and turn on **Include validity date** to say how long the price holds.",
+            "Tap **Preview PDF** to see it as the client will, or **Save Draft** to finish later.",
+            "Open the quote and tap **Email** or **Text** to send it with the PDF attached, or **Share Quote** for anything else. The quote shows when it was last sent; tap that line to see every send.",
+            "When they say yes to a job, tap **Convert to Invoice**: the quote becomes a draft invoice, with the next invoice number, today's date and a due date from your payment terms.",
+            "For work over a season, tap **More** → **Contract** instead. The contract starts from the quote, and the quote then shows **View Contract**."
+          ],
+          "note": "A quote sent with no reply in 5 days moves to **Follow Up** in the **Pipeline**. A quote made into a contract can't also be converted: the contract's payments bill the work."
+        },
+        {
           "id": "send-invoice",
           "title": "Email or text an invoice",
           "summary": "Send the PDF from Mail or Messages, with a short message written for you.",
@@ -299,6 +347,20 @@
             "Sharing it to the client with **Mark Sent** on is kept the same way. A copy that isn't going to the client isn't."
           ],
           "note": "Nothing goes out until you tap Send. A message you cancel, save as a draft, or that fails isn't kept. Without a mail account or Messages on the device, the share sheet opens instead, with the PDF and the message. The amount in the message is always the one the PDF asks for, after payments and credit."
+        },
+        {
+          "id": "fix-sent-invoice",
+          "title": "Fix or cancel a sent invoice",
+          "summary": "Change a draft freely; once an invoice is sent, Revise replaces it and Void takes it back.",
+          "screens": ["documents"],
+          "steps": [
+            "A draft, or an invoice never sent with nothing paid on it, can still be changed: open it and tap **Edit**. Not needed after all? Swipe it in **Documents** and tap **Delete**.",
+            "Once it's sent, open it and tap **More** → **Revise**. On a paid invoice, **Revise** is under the main button.",
+            "Choose **Create Revision** for a new invoice that replaces this one: what was paid moves to it, and the original is kept as void, marked with the revision's number. Check the revision, then send it.",
+            "Or choose **Void Invoice** to take it back with no replacement: it stays on record and owes nothing, and its number isn't used again. If nothing was paid on it, its work can be billed again.",
+            "In the **Documents** list you can also swipe a sent invoice and tap **Void**."
+          ],
+          "note": "A void invoice's PDF says VOID under the total. Client credit used on it goes back to the client. An invoice whose client was deleted can only be voided, not revised."
         },
         {
           "id": "payment-reminders",
@@ -474,6 +536,12 @@
           "id": "call-from-route",
           "title": "Can I call a client from the route?",
           "summary": "Yes. The current stop has a **Call** button when the client has a phone number, so you can ring about a locked gate without leaving the route. It calls and changes nothing on the route. It doesn't show on a device that can't make calls, such as a Mac. A number saved with an extension (555-010-0123 ext. 45) calls the number only, not the extension.",
+          "screens": ["routeDetail"]
+        },
+        {
+          "id": "extra-work-at-stop",
+          "title": "A client asked for extra work at a stop. Can I add it to the bill?",
+          "summary": "Yes, right at the stop. Tap **Record Services**. Under **Services Performed**, switch on anything from your Service Catalog, not only what the stop expected, and change its **Price** if you agreed on a different one. For work that isn't in your catalog, tap **Add Custom Item** under **Custom Services** and type a name and a price. To bill it on the spot, choose **Draft** or **Mark Sent** under **Invoice** before you save. Or just tap **Save**: the extra work waits with the client's other jobs for **Bill Unbilled Work**. If the client has a contract, work it doesn't cover is billed as an extra.",
           "screens": ["routeDetail"]
         },
         {
