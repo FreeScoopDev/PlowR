@@ -318,6 +318,79 @@ final class QAPrepassTests: XCTestCase {
         }
     }
 
+    /// Preview PDF on a new invoice, before it is saved: the first tap shows
+    /// it (it once opened a blank sheet), and Save there saves the draft.
+    @MainActor func test_invoice_preview() {
+        previewNewDocument("Invoice", saveMenu: "Save Invoice")
+    }
+
+    /// The same on a new quote, which is made on the same screen.
+    @MainActor func test_quote_preview() {
+        previewNewDocument("Quote", saveMenu: "Save")
+    }
+
+    /// Builds a document, previews it, goes back and adds a service, previews
+    /// it again and saves it from the preview. The PDF is drawn, so the check
+    /// sees only that the second page differs from the first: what it says is
+    /// for the screenshot's reader.
+    @MainActor
+    private func previewNewDocument(_ kind: String, saveMenu: String) {
+        let app = launch()
+        let builder = app.navigationBars["New \(kind)"], preview = app.navigationBars["\(kind) Preview"]
+        step("built") {
+            DemoApp.openTab("Documents", in: app)
+            Shots.tap("New Document", in: app)
+            Shots.tap("New \(kind)", in: app)
+            Shots.wait(for: app.navigationBars["Select Client"])
+            Shots.tap(DemoApp.aClient, in: app)
+            Shots.wait(for: builder)
+            Shots.flip("Snow Plowing", in: app)
+            XCTAssertTrue(DemoApp.shows(QAInvoice.total, in: app), "The document being built doesn't total \(QAInvoice.total)")
+        }
+        step("first-preview") {
+            builder.buttons[saveMenu].tap()
+            Shots.tap("Preview PDF", in: app)
+            XCTAssertTrue(preview.waitForExistence(timeout: 10), "The first Preview PDF opened a blank sheet")
+            XCTAssertTrue(preview.buttons["Share \(kind)"].waitForExistence(timeout: 10), "The preview has no PDF to share")
+        }
+        let firstPage = screen(below: preview)
+        step("changed") {
+            preview.buttons["Back"].tap()
+            Shots.wait(for: builder)
+            Shots.flip("Salting / Ice Melt", in: app)
+            XCTAssertTrue(DemoApp.shows(QAInvoice.totalWithSalting, in: app), "With a service added it doesn't total \(QAInvoice.totalWithSalting)")
+        }
+        step("second-preview") {
+            builder.buttons[saveMenu].tap()
+            Shots.tap("Preview PDF", in: app)
+            XCTAssertTrue(preview.waitForExistence(timeout: 10), "The second Preview PDF opened a blank sheet")
+        }
+        XCTAssertNotNil(firstPage, "The first preview couldn't be captured")
+        XCTAssertNotEqual(screen(below: preview), firstPage, "The second preview looks the same as the first: the added service isn't on it")
+        step("saved") {
+            preview.buttons["Save"].tap()
+            Shots.wait(for: app.navigationBars["Documents"])
+            let status = kind == "Invoice" ? "Draft Invoice" : "Quote"
+            XCTAssertTrue(invoiceRow(in: app, total: QAInvoice.totalWithSalting, status: status).waitForExistence(timeout: 10),
+                          "The document saved from the preview isn't in Documents as \(status) at \(QAInvoice.totalWithSalting)")
+            // Once, and the first preview left nothing behind.
+            for (total, count) in [(QAInvoice.totalWithSalting, 1), (QAInvoice.total, 0)] {
+                XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", total)).count, count,
+                               "Documents at \(total) after one Save")
+            }
+        }
+    }
+
+    /// The screen under this navigation bar, as pixels: without the clock.
+    @MainActor
+    private func screen(below bar: XCUIElement) -> Data? {
+        let image = XCUIScreen.main.screenshot().image
+        let top = bar.frame.maxY * image.scale
+        guard let whole = image.cgImage else { return nil }
+        let page = CGRect(x: 0, y: top, width: CGFloat(whole.width), height: CGFloat(whole.height) - top)
+        return whole.cropping(to: page).flatMap { UIImage(cgImage: $0).pngData() }
+    }
+
     /// From Documents: a draft invoice for `QAInvoice.total`, one catalog
     /// service at $50 and the sample business's 6% tax. `saved` is checked in
     /// the step that saves it, back in Documents.
@@ -351,8 +424,8 @@ final class QAPrepassTests: XCTestCase {
     /// The row in Documents of the invoice this check made (the only one
     /// for its total), in the state named.
     @MainActor
-    private func invoiceRow(in app: XCUIApplication, status: String = "Draft Invoice") -> XCUIElement {
-        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label ENDSWITH %@", QAInvoice.total, status)).firstMatch
+    private func invoiceRow(in app: XCUIApplication, total: String = QAInvoice.total, status: String = "Draft Invoice") -> XCUIElement {
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label ENDSWITH %@", total, status)).firstMatch
         for _ in 0..<4 where !row.waitForExistence(timeout: 3) { app.swipeUp() }
         return row
     }
@@ -794,6 +867,8 @@ final class QAPrepassTests: XCTestCase {
 private enum QAInvoice {
     static let total = "$53.00"
     static let wholeDollars = 53
+    /// With Salting / Ice Melt ($25) added, for the preview checks.
+    static let totalWithSalting = "$79.50"
 }
 
 private enum QASignIn {

@@ -34,9 +34,10 @@ struct ProposalBuilderView: View {
     @State private var validUntilEnabled = false
     @State private var validUntil = Date().addingTimeInterval(14 * 86400)
     @State private var invoiceDueDate = InvoiceTerms.dueDate(from: Date())
-    @State private var showingPreview = false
-    @State private var generatedPDFData: Data?
-    @State private var pendingProposal: Proposal?
+    /// The document being previewed, not saved yet, and its PDF. The sheet
+    /// is handed it (`.sheet(item:)`): with the PDF in a state only the
+    /// sheet read, the first preview opened without it, blank.
+    @State private var preview: Preview?
     /// The document the preview shared to the client before it was saved,
     /// and the number on it: saved as shared (a draft invoice, as sent) if
     /// it's still that document with that number
@@ -53,6 +54,12 @@ struct ProposalBuilderView: View {
     @State private var seeded = false
     /// What the form held once filled in: Cancel asks only if it differs.
     @State private var openedFields: ProposalFields?
+
+    private struct Preview: Identifiable {
+        let proposal: Proposal
+        let pdf: Data
+        var id: UUID { proposal.id }
+    }
 
     private struct CustomLineItem: Identifiable {
         let id = UUID()
@@ -149,22 +156,19 @@ struct ProposalBuilderView: View {
                     .disabled(!hasContent || !draft.unreadableFields.isEmpty)
                 }
             }
-            .sheet(isPresented: $showingPreview) {
-                if let data = generatedPDFData {
-                    ProposalPreviewView(pdfData: data, client: client, isInvoice: isInvoiceMode,
-                                        documentNumber: pendingProposal?.invoiceNumber ?? "",
-                                        documentID: pendingProposal?.id ?? UUID(),
-                                        onShared: { channel in
-                                            sharedProposalID = pendingProposal?.id
-                                            sharedNumber = pendingProposal?.invoiceNumber ?? ""
-                                            sharedVia = channel
-                                            sharedAt = .now
-                                        }) {
-                        if let proposal = pendingProposal {
-                            saveProposal(proposal)
-                        }
-                        dismiss()
-                    }
+            .sheet(item: $preview) { preview in
+                let proposal = preview.proposal
+                ProposalPreviewView(pdfData: preview.pdf, client: client, isInvoice: isInvoiceMode,
+                                    documentNumber: proposal.invoiceNumber,
+                                    documentID: proposal.id,
+                                    onShared: { channel in
+                                        sharedProposalID = proposal.id
+                                        sharedNumber = proposal.invoiceNumber
+                                        sharedVia = channel
+                                        sharedAt = .now
+                                    }) {
+                    saveProposal(proposal)
+                    dismiss()
                 }
             }
         }
@@ -517,8 +521,7 @@ struct ProposalBuilderView: View {
 
     private func buildAndPreview() {
         let proposal = buildProposalObject()
-        pendingProposal = proposal
-        generatedPDFData = PDFGenerator.generate(
+        let pdf = PDFGenerator.generate(
             proposal: proposal,
             zones: zones,
             profile: profile,
@@ -526,7 +529,7 @@ struct ProposalBuilderView: View {
             forceIsInvoice: isInvoiceMode,
             madeWithPlowR: access.showsMadeWithPlowR
         )
-        showingPreview = true
+        preview = Preview(proposal: proposal, pdf: pdf)
     }
 
     private func buildAndSaveDraft() {
