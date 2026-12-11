@@ -122,7 +122,8 @@ nonisolated extension Backup {
             .init("startedAt", \.startedAt), .init("performedAt", \.performedAt), .init("arrivedAt", \.arrivedAt),
             .init("leftAt", \.leftAt), .init("minutes", \.minutes), .init("servicesData", \.servicesData),
             .init("notes", \.notes), .init("routeID", \.routeID), .init("routeName", \.routeName),
-            .init("runID", \.runID), .init("stopID", \.stopID), .init("visitID", \.visitID),
+            .init("runID", \.runID), .init("runDay", \.runDay), .init("stopID", \.stopID),
+            .init("visitID", \.visitID),
             .init("isBillable", \.isBillable), .init("invoiceID", \.invoiceID), .init("createdAt", \.createdAt)
         ], make: { ServiceRecord(operatorID: "", sourceKey: "", source: .manual) })
     }

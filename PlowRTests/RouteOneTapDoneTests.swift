@@ -363,7 +363,7 @@ struct RouteOneTapDoneTests {
         let servicesBefore = stop.completedServiceIDs
 
         let outcome = StopRecordingSave.savePhoto(captured(h), catalog: [clear, salt], for: stop, of: h.client,
-                                                  run: run, operatorID: "op", startedAt: h.clock, runStartedAt: nil,
+                                                  run: run, operatorID: "op", startedAt: h.clock, runDay: nil,
                                                   in: h.context)
         #expect(outcome.failure == nil)
         #expect(outcome.record.id == record.id)
@@ -381,7 +381,7 @@ struct RouteOneTapDoneTests {
         #expect(photos.count == 1)
         #expect(photos.first?.isBefore == false)
         let shown = StopRecordingSave.photoCount(for: stop, of: h.client, run: run, startedAt: h.clock,
-                                                 runStartedAt: nil, in: h.context)
+                                                 runDay: nil, in: h.context)
         #expect(shown == 1)
     }
 
@@ -390,7 +390,7 @@ struct RouteOneTapDoneTests {
         let h = try Harness(stopCount: 1)
         let stop = try #require(h.route.sortedStops.first)
         let outcome = StopRecordingSave.savePhoto(captured(h), catalog: [], for: stop, of: h.client, run: UUID(),
-                                                  operatorID: "op", startedAt: h.clock, runStartedAt: nil,
+                                                  operatorID: "op", startedAt: h.clock, runDay: nil,
                                                   in: h.context, save: { _ in throw SaveFailed() })
         let failure = try #require(outcome.failure)
         #expect(failure.message.hasPrefix("The photo wasn't saved."))
@@ -424,7 +424,7 @@ struct RouteOneTapDoneTests {
 
         let outcome = StopRecordingSave.save(screen([clear]), notes: "Done", photos: [], invoice: .sent,
                                              contract: nil, for: stop, of: h.client, run: run, operatorID: "op",
-                                             startedAt: h.clock, runStartedAt: nil, in: h.context,
+                                             startedAt: h.clock, runDay: nil, in: h.context,
                                              save: { _ in throw SaveFailed() })
         #expect(outcome.failure != nil)
         try h.context.save()
@@ -446,7 +446,7 @@ struct RouteOneTapDoneTests {
         try h.context.save()
         let outcome = StopRecordingSave.save(screen([clear]), notes: "", photos: [], invoice: .sent, contract: nil,
                                              for: stop, of: h.client, run: UUID(), operatorID: "op",
-                                             startedAt: h.clock, runStartedAt: nil, in: h.context)
+                                             startedAt: h.clock, runDay: nil, in: h.context)
         #expect(outcome.failure == nil)
         let invoices = try h.context.fetch(FetchDescriptor<Proposal>())
         #expect(invoices.count == 1)

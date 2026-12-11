@@ -55,13 +55,13 @@ enum StopRecordingSave {
     /// would). `save` is the context's save; tests pass one that fails.
     static func save(_ recording: StopRecording, notes: String, photos: [Photo], invoice choice: Invoice,
                      contract: Contract?, for stop: RouteStop, of client: Client, run: UUID, operatorID: String,
-                     startedAt: Date, runStartedAt: Date?, line: String = notSavedLine, in context: ModelContext,
+                     startedAt: Date, runDay: Date?, line: String = notSavedLine, in context: ModelContext,
                      save: (ModelContext) throws -> Void = { try $0.save() }) -> Outcome {
         var attempt = StopRecordingAttempt(stop, of: client, run: run, startedAt: startedAt,
-                                           runStartedAt: runStartedAt, in: context)
+                                           runDay: runDay, in: context)
         let record = ServiceLog.saveRecording(recording, notes: notes, for: stop, of: client, run: run,
                                               operatorID: operatorID, startedAt: startedAt,
-                                              runStartedAt: runStartedAt, in: context)
+                                              runDay: runDay, in: context)
         attempt.record = record
         let added = insert(photos, operatorID: operatorID, clientID: client.id.uuidString,
                            routeID: stop.route?.id.uuidString ?? "", recordID: record.id.uuidString, in: context)
@@ -134,14 +134,14 @@ enum StopRecordingSave {
     /// stop's record, through `save`, with the stop's notes and services as
     /// they are (`current`): nothing else on the record changes.
     static func savePhoto(_ photo: CapturedPhoto, catalog: [ServiceItem], for stop: RouteStop, of client: Client,
-                          run: UUID, operatorID: String, startedAt: Date, runStartedAt: Date?,
+                          run: UUID, operatorID: String, startedAt: Date, runDay: Date?,
                           in context: ModelContext,
                           save: (ModelContext) throws -> Void = { try $0.save() }) -> Outcome {
         let now = current(for: stop, of: client, catalog: catalog, operatorID: operatorID, run: run,
-                          startedAt: startedAt, runStartedAt: runStartedAt, in: context)
+                          startedAt: startedAt, runDay: runDay, in: context)
         return Self.save(now.recording, notes: now.notes, photos: [Photo(captured: photo, isBefore: false)],
                          invoice: .none, contract: nil, for: stop, of: client, run: run, operatorID: operatorID,
-                         startedAt: startedAt, runStartedAt: runStartedAt,
+                         startedAt: startedAt, runDay: runDay,
                          line: "The photo wasn't saved.", in: context, save: save)
     }
 
@@ -149,7 +149,7 @@ enum StopRecordingSave {
     /// record's) and, from its saved record, every line as it is
     /// (`StopRecording.loading`). Saved unchanged, it changes nothing.
     static func current(for stop: RouteStop, of client: Client, catalog: [ServiceItem], operatorID: String,
-                        run: UUID, startedAt: Date, runStartedAt: Date?,
+                        run: UUID, startedAt: Date, runDay: Date?,
                         in context: ModelContext) -> (recording: StopRecording, notes: String) {
         let services = ServiceLog.activeServices(catalog, operatorID: operatorID)
         let zones = Place.zones(of: client, propertyID: stop.propertyID)
@@ -157,7 +157,7 @@ enum StopRecordingSave {
         var onStop = StopRecording(services: services, zones: zones)
         onStop.selectedIDs = Set(stop.completedServiceIDs)
         guard let record = ServiceLog.existingRecordForStop(stop, of: client, run: run, startedAt: startedAt,
-                                                            runStartedAt: runStartedAt, in: context)
+                                                            runDay: runDay, in: context)
         else { return (onStop, notes) }
         if notes.isEmpty { notes = record.notes }
         guard !record.lines.isEmpty else { return (onStop, notes) }
@@ -183,10 +183,10 @@ enum StopRecordingSave {
     }
 
     /// How many photos the stop's record has this run: the card's Camera count.
-    static func photoCount(for stop: RouteStop, of client: Client, run: UUID, startedAt: Date, runStartedAt: Date?,
+    static func photoCount(for stop: RouteStop, of client: Client, run: UUID, startedAt: Date, runDay: Date?,
                            in context: ModelContext) -> Int {
         guard let record = ServiceLog.existingRecordForStop(stop, of: client, run: run, startedAt: startedAt,
-                                                            runStartedAt: runStartedAt, in: context) else { return 0 }
+                                                            runDay: runDay, in: context) else { return 0 }
         return ServiceLog.photos(of: record, in: context).count
     }
 }

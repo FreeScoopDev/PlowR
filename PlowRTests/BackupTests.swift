@@ -268,6 +268,7 @@ struct BackupRoundTripTests {
         record.arrivedAt = day(29); record.leftAt = day(30); record.minutes = 33.5
         record.lines = [ServiceRecord.Line(serviceID: "svc-1", name: "Edging", unitType: "flat", price: 40.01)]
         record.notes = "All good"; record.routeID = "route-x"; record.routeName = "North"; record.runID = "run-1"
+        record.runDay = day(31.5)
         record.stopID = "stop-1"; record.visitID = "v-1"; record.isBillable = false; record.invoiceID = "inv-1"
         record.createdAt = day(31)
         ctx.insert(record)
@@ -418,6 +419,7 @@ struct BackupRoundTripTests {
         .init("performedAt", \.performedAt), .init("arrivedAt", \.arrivedAt), .init("leftAt", \.leftAt),
         .init("minutes", \.minutes), .init("servicesData", \.servicesData), .init("notes", \.notes),
         .init("routeID", \.routeID), .init("routeName", \.routeName), .init("runID", \.runID), .init("stopID", \.stopID),
+        .init("runDay", \.runDay),
         .init("visitID", \.visitID), .init("isBillable", \.isBillable), .init("invoiceID", \.invoiceID),
         .init("createdAt", \.createdAt)
     ]
@@ -694,6 +696,20 @@ struct BackupVersionTests {
         #expect(restored.first?.isActive == true)
         #expect(restored.first?.notes == "")
         #expect(restored.first?.tags == [])
+    }
+
+    /// A job from a backup made before jobs kept their run's day: restored
+    /// with none, not given one.
+    @Test func anOlderBackupsJobHasNoRunDay() throws {
+        let id = UUID()
+        let job: Backup.Record = ["id": id.backupValue, "operatorID": .text("op"), "runID": .text("run-1"),
+                                  "sourceKey": .text("stop:run-1:stop-1")]
+        let url = try h.archive([Backup.recordsEntry: try records(["ServiceRecord": [job]])])
+        try h.restore(url)
+        let restored = try h.all(ServiceRecord.self)
+        #expect(restored.map(\.id) == [id])
+        #expect(restored.first?.runID == "run-1")
+        #expect(restored.first?.runDay == nil)
     }
 
     @Test func aTamperedEntryFailsItsChecksumAndRestoresNothing() throws {
