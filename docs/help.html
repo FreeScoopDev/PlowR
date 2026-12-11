@@ -7,9 +7,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="How to use PlowR: setting up your business, adding clients, building routes with expected services, running a route and texting clients, tips and common questions.">
     <meta name="plowr-help-version" content="2.0.0">
-    <meta name="plowr-help-source" content="52cfd49dcb89c08fb380a2a4cf94650fec7b1017a10f09dcb923088f6db5e182">
+    <meta name="plowr-help-source" content="b11846ab3e78129a1c2dc113e034ddbd6de34ac87cc120b55d0256d327ecbe44">
     <meta name="plowr-help-script" content="5e7c57d8943582b604efc81bc5098fc725fbaaa6243cbe83c80da2ce05682740">
-    <meta name="plowr-help-page" content="b0afe06018e9d4cea8f6b144c56bdd1eaadc4d62777dbea395e1c9d387044732">
+    <meta name="plowr-help-page" content="d2dd18e3814983bf9c7f77f0ee6167fca63121db06d3ff59cbc8405527dcd9ad">
     <title>Help | PlowR</title>
     <meta name="apple-itunes-app" content="app-id=6796051098">
     <link rel="canonical" href="https://getplowr.app/help.html">
@@ -91,6 +91,14 @@
                     "acceptedAnswer": {
                         "@type": "Answer",
                         "text": "Yes. The current stop has a Call button when the client has a phone number, so you can ring about a locked gate without leaving the route. It calls and changes nothing on the route. It doesn't show on a device that can't make calls, such as a Mac. A number saved with an extension (555-010-0123 ext. 45) calls the number only, not the extension."
+                    }
+                },
+                {
+                    "@type": "Question",
+                    "name": "A client asked for extra work at a stop. Can I add it to the bill?",
+                    "acceptedAnswer": {
+                        "@type": "Answer",
+                        "text": "Yes, right at the stop. Tap Record Services. Under Services Performed, switch on anything from your Service Catalog, not only what the stop expected, and change its Price if you agreed on a different one. For work that isn't in your catalog, tap Add Custom Item under Custom Services and type a name and a price. To bill it on the spot, choose Draft or Mark Sent under Invoice before you save. Or just tap Save: the extra work waits with the client's other jobs for Bill Unbilled Work. If the client has a contract, work it doesn't cover is billed as an extra."
                     }
                 },
                 {
@@ -298,6 +306,20 @@
         <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Add%20a%20client" aria-label="Email support about Add a client">Email support</a></p>
     </div>
 
+    <div class="card" id="map-property">
+        <h3>Map a property and its zones</h3>
+        <ol class="steps">
+            <li>Open the client's page. Under <span class="ui">Main Property</span>, tap <span class="ui">Map Service Area</span>. The client needs a map pin first.</li>
+            <li>Check the pin: <span class="ui">Looks Right</span>, or <span class="ui">Move Pin</span> or <span class="ui">Wrong Address</span> to fix it. <span class="ui">Street View</span> helps you check.</li>
+            <li>Tap <span class="ui">Draw Zone</span>, then tap the map at each corner of the area; its size in square feet shows as you go. Tap the first point again, or <span class="ui">Close Zone</span>, to finish. <span class="ui">Undo</span> takes back the last corner.</li>
+            <li>Name the zone (Driveway, Walkway, Patio, Front Lawn or your own) and tap <span class="ui">Add Zone</span>. Choose <span class="ui">$/sqft</span> or <span class="ui">Flat</span> for each zone, then tap <span class="ui">Save</span>.</li>
+            <li>PlowR looks up each zone's slope after you save, and the client's page lists each zone's size as Flat, Moderate slope or Steep. To change them later, tap <span class="ui">Edit Zones</span>.</li>
+            <li>Work at more than one place for the same client, like a rental or a second lot? Under <span class="ui">Other Properties</span>, tap <span class="ui">Add Property</span>. Each property can go on routes and the schedule by itself.</li>
+        </ol>
+        <div class="note">A service priced by the square foot uses the mapped area on quotes, invoices and recorded work. With no area mapped you enter the price yourself, and the route screen's <span class="ui">Done:</span> button leaves that service out, marked (no area measured). If the slope lookup fails, the client's page says Slope not checked; the zones are saved anyway.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Map%20a%20property%20and%20its%20zones" aria-label="Email support about Map a property and its zones">Email support</a></p>
+    </div>
+
     <div class="card" id="import-clients">
         <h3>Bring in your whole list <span class="pro">PRO</span></h3>
         <div class="shots">
@@ -434,6 +456,21 @@
         </ol>
         <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Message%20everyone%20on%20the%20route" aria-label="Email support about Message everyone on the route">Email support</a></p>
     </div>
+
+    <div class="card" id="snow-trigger">
+        <h3>Snow triggers and Below Trigger <span class="pro">PRO</span></h3>
+        <p class="lead">The storm card shows for everyone. Setting a trigger, texting from the card and marking Below Trigger are part of PlowR Pro.</p>
+        <ol class="steps">
+            <li>In a contract that covers a snow service, set <span class="ui">Snow Trigger</span>: <span class="ui">Every snowfall</span>, or a depth up to 12 inches, in half inches.</li>
+            <li>When the forecast for today or the next two days reaches a client's trigger, Home shows the <span class="ui">Storm</span> card: about how much is forecast, and how many contract triggers it reaches. <span class="ui">Text Clients Whose Trigger It Reaches</span> writes to just those clients.</li>
+            <li>With notifications on, PlowR also sends a <span class="ui">Weather Alert</span> at 6 PM the evening before, with what was forecast when it last checked. Tap it to open Home.</li>
+            <li>Less fell at someone's place? On the storm card, choose <span class="ui">Below Trigger at Their Place</span> from that client's menu: they're left out of the text, and their stops start skipped on the route. <span class="ui">Not Below Trigger</span> undoes it.</li>
+            <li>On the route, a stop with a trigger has <span class="ui">Below Trigger</span>. Note how much fell, take a photo of what's on the ground, then tap <span class="ui">Save &amp; Move On</span>. No visit is credited or billed; PlowR keeps the time, the photos and the GPS arrival if it caught one.</li>
+            <li>The client's <span class="ui">Service Report</span> lists these under <span class="ui">Days Below Trigger</span>, so you can show why a visit wasn't billed.</li>
+        </ol>
+        <div class="note">The storm card's figure is a weather model's estimate for your area over the whole day, not a measurement at each property: check the ground before you mark anyone below trigger. A business with no snow contracts that offers a snow service still gets the storm card from about 1 inch. A signed contract's page has <span class="ui">Mark Below Trigger That Day</span> too.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Snow%20triggers%20and%20Below%20Trigger" aria-label="Email support about Snow triggers and Below Trigger">Email support</a></p>
+    </div>
 </section>
 
 <section id="money">
@@ -464,6 +501,20 @@
         <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Bill%20your%20unbilled%20work" aria-label="Email support about Bill your unbilled work">Email support</a></p>
     </div>
 
+    <div class="card" id="quotes">
+        <h3>Send a quote and turn it into work</h3>
+        <ol class="steps">
+            <li>Open <span class="ui">Documents</span>, tap <span class="ui">+</span> and choose <span class="ui">New Quote</span>, then pick the client. Someone new? Add them from that list: they start as a <span class="ui">New Lead</span>. Or tap <span class="ui">New Quote</span> on a client's page.</li>
+            <li>Add the services; prices come from your <span class="ui">Service Catalog</span>, and a service priced by the square foot uses the property's mapped area. Add anything else with <span class="ui">Add Custom Item</span>. Under <span class="ui">Discount &amp; Tax</span>, set a discount or the tax, and turn on <span class="ui">Include validity date</span> to say how long the price holds.</li>
+            <li>Tap <span class="ui">Preview PDF</span> to see it as the client will, or <span class="ui">Save Draft</span> to finish later.</li>
+            <li>Open the quote and tap <span class="ui">Email</span> or <span class="ui">Text</span> to send it with the PDF attached, or <span class="ui">Share Quote</span> for anything else. The quote shows when it was last sent; tap that line to see every send.</li>
+            <li>When they say yes to a job, tap <span class="ui">Convert to Invoice</span>: the quote becomes a draft invoice, with the next invoice number, today's date and a due date from your payment terms.</li>
+            <li>For work over a season, tap <span class="ui">More</span> → <span class="ui">Contract</span> instead. The contract starts from the quote, and the quote then shows <span class="ui">View Contract</span>.</li>
+        </ol>
+        <div class="note">A quote sent with no reply in 5 days moves to <span class="ui">Follow Up</span> in the <span class="ui">Pipeline</span>. A quote made into a contract can't also be converted: the contract's payments bill the work.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Send%20a%20quote%20and%20turn%20it%20into%20work" aria-label="Email support about Send a quote and turn it into work">Email support</a></p>
+    </div>
+
     <div class="card" id="send-invoice">
         <h3>Email or text an invoice</h3>
         <ol class="steps">
@@ -474,6 +525,19 @@
         </ol>
         <div class="note">Nothing goes out until you tap Send. A message you cancel, save as a draft, or that fails isn't kept. Without a mail account or Messages on the device, the share sheet opens instead, with the PDF and the message. The amount in the message is always the one the PDF asks for, after payments and credit.</div>
         <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Email%20or%20text%20an%20invoice" aria-label="Email support about Email or text an invoice">Email support</a></p>
+    </div>
+
+    <div class="card" id="fix-sent-invoice">
+        <h3>Fix or cancel a sent invoice</h3>
+        <ol class="steps">
+            <li>A draft, or an invoice never sent with nothing paid on it, can still be changed: open it and tap <span class="ui">Edit</span>. Not needed after all? Swipe it in <span class="ui">Documents</span> and tap <span class="ui">Delete</span>.</li>
+            <li>Once it's sent, open it and tap <span class="ui">More</span> → <span class="ui">Revise</span>. On a paid invoice, <span class="ui">Revise</span> is under the main button.</li>
+            <li>Choose <span class="ui">Create Revision</span> for a new invoice that replaces this one: what was paid moves to it, and the original is kept as void, marked with the revision's number. Check the revision, then send it.</li>
+            <li>Or choose <span class="ui">Void Invoice</span> to take it back with no replacement: it stays on record and owes nothing, and its number isn't used again. If nothing was paid on it, its work can be billed again.</li>
+            <li>In the <span class="ui">Documents</span> list you can also swipe a sent invoice and tap <span class="ui">Void</span>.</li>
+        </ol>
+        <div class="note">A void invoice's PDF says VOID under the total. Client credit used on it goes back to the client. An invoice whose client was deleted can only be voided, not revised.</div>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Fix%20or%20cancel%20a%20sent%20invoice" aria-label="Email support about Fix or cancel a sent invoice">Email support</a></p>
     </div>
 
     <div class="card" id="payment-reminders">
@@ -558,6 +622,11 @@
         <summary>Can I call a client from the route?</summary>
         <p>Yes. The current stop has a <span class="ui">Call</span> button when the client has a phone number, so you can ring about a locked gate without leaving the route. It calls and changes nothing on the route. It doesn't show on a device that can't make calls, such as a Mac. A number saved with an extension (555-010-0123 ext. 45) calls the number only, not the extension.</p>
         <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20Can%20I%20call%20a%20client%20from%20the%20route%3F" aria-label="Email support about Can I call a client from the route?">Email support</a></p>
+    </details>
+    <details id="extra-work-at-stop">
+        <summary>A client asked for extra work at a stop. Can I add it to the bill?</summary>
+        <p>Yes, right at the stop. Tap <span class="ui">Record Services</span>. Under <span class="ui">Services Performed</span>, switch on anything from your Service Catalog, not only what the stop expected, and change its <span class="ui">Price</span> if you agreed on a different one. For work that isn't in your catalog, tap <span class="ui">Add Custom Item</span> under <span class="ui">Custom Services</span> and type a name and a price. To bill it on the spot, choose <span class="ui">Draft</span> or <span class="ui">Mark Sent</span> under <span class="ui">Invoice</span> before you save. Or just tap <span class="ui">Save</span>: the extra work waits with the client's other jobs for <span class="ui">Bill Unbilled Work</span>. If the client has a contract, work it doesn't cover is billed as an extra.</p>
+        <p class="stuck">Still stuck? <a href="mailto:support@getplowr.app?subject=PlowR%20help%3A%20A%20client%20asked%20for%20extra%20work%20at%20a%20stop.%20Can%20I%20add%20it%20to%20the%20bill%3F" aria-label="Email support about A client asked for extra work at a stop. Can I add it to the bill?">Email support</a></p>
     </details>
     <details id="pro-ends">
         <summary>What happens if my Pro subscription ends?</summary>
