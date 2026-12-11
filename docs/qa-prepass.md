@@ -13,7 +13,7 @@ it is not in the `PlowR` scheme.
 
 ## Running it
 
-    scripts/qa_prepass.sh <commit>                 # every check, about 20 minutes
+    scripts/qa_prepass.sh <commit>                 # every check, about 25 minutes
     scripts/qa_prepass.sh <commit> route-resume    # one check (or several)
     scripts/qa_prepass.sh --list                   # the checks
     scripts/qa_prepass.sh --prune                  # only delete old run folders
@@ -86,6 +86,8 @@ says so too.
 | `route-recap` | Completes every stop | The recap opens by itself and counts all five (a count of stops, which says nothing about records); today's Jobs are one for each stop, five in all, which is what shows the job records |
 | `invoice-totals` | Makes a $53.00 invoice (one service and tax), Mark Sent, Mark Paid | The total while building it and in Mark Paid's question; Outstanding (Documents) and Owed (Home) agree, don't move for a draft, rise by 53 when sent and fall back when paid; Drafts counts it only as a draft; In this month (Home) rises by 53 once paid and not before; the paid invoice's own Payments sheet reads Invoice Total $53.00, Paid $53.00, Balance Due $0.00 |
 | `invoice-page` | Makes the same $53.00 invoice, opens it from Documents, and on its own page selects text in the PDF, taps Mark Sent, then Payments and Record Payment | The page is titled with the invoice's number; a draft offers Mark Sent and not Payments; text in its PDF can be selected, and Mark Sent with it selected doesn't freeze the page; sent, it says the day it was sent and offers Payments, not Mark Sent; Payments reads Invoice Total $53.00, Paid $0.00, Balance Due $53.00, with Record Payment ready; once recorded the sheet closes and the page offers Revise and no longer Email; Payments then reads Paid $53.00, Balance Due $0.00; the row in Documents says Paid, Owed (Home) is what it was before and In this month is up by 53 |
+| `invoice-preview` | Builds a new $53.00 invoice, taps Preview PDF before saving it, goes Back, adds a $25 service, previews again and taps Save in the preview | The first Preview PDF opens the preview, not a blank sheet, with the PDF ready to share; the changed invoice totals $79.50; the second preview opens; Save closes the builder and the document is in Documents at $79.50. What each PDF says is for the screenshots' reader |
+| `quote-preview` | The same for a new quote | The same |
 | `dark-mode` | Opens Home, each tab, a client, the route, an invoice, Settings and the route screen in dark appearance | Each screen opened; Start Route and Complete Stop are on screen, uncovered and at least 44 points each way. Colour and contrast are not checked (screenshots are for reading) |
 | `large-text` | The same screens at the largest accessibility text size | The same: each screen opened, and the two buttons are still wholly on screen at that size. Clipped or overlapping text is not checked (screenshots are for reading) |
 | `service-wording` | Sets up a new business choosing Lawn Care only, adds the app's own sample data, opens Home, Clients, a client, New Client, Routes, Documents, Schedule, Schedule Visit, Settings, the route's page and the route screen | No snow-only word (snow, plow, salt, shovel, ice melt, de-ice, storm, blizzard) in any label, value or placeholder on them, each screen scrolled to its end (the route screen is read as it opens, unscrolled) |
@@ -129,6 +131,7 @@ card, and a check if a simulator can make it.
 | Complete the route: the recap shows, one job record per stop | simulator (`route-recap`) | All in the app |
 | Invoice: make, Mark Sent, Mark Paid from Documents; what is owed and what came in agree in Documents and on Home | simulator (`invoice-totals`) | The money is worked out in the app; no account or network is involved |
 | The invoice's own page: Mark Sent, Payments and Record Payment, and what it offers as a draft, sent and paid | simulator (`invoice-page`) | The buttons and the money are the app's own. The PDF is drawn, so the check reads the figures from the Payments sheet; how the PDF looks is in its screenshots |
+| Preview PDF on a new invoice and a new quote, before saving: it shows the first time, follows a change, and saves | simulator (`invoice-preview`, `quote-preview`) | All in the app; sharing from the preview is by hand |
 | The invoice's page: Email, Text and Share (Mail, Messages, AirDrop) | device only | They need a Mail account, Messages and other devices; no check taps them |
 | Main screens in dark mode | simulator for the first look (`dark-mode`), device for the final read | A simulator shows layout and gross contrast mistakes; how colours read on a real display, outdoors, is a device judgement |
 | Main screens at the largest text sizes | simulator for the first look (`large-text`), device for the final read | A simulator shows clipping and overlap; whether it is usable by thumb at that size is a device judgement |
