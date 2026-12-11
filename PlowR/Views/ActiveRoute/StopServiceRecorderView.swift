@@ -43,9 +43,9 @@ struct StopServiceRecorderView: View {
     /// When the stop was started, if it's the current one: which day's
     /// visit it is doesn't change if the sheet is saved after midnight.
     @State private var stopStartedAt: Date
-    /// When the stop's run started: the day its work is matched to a visit
-    /// by (ServiceLog.matchDay). nil for a visit, or an old checkpoint.
-    @State private var runStartedAt: Date?
+    /// The day the stop's run belongs to (ActiveRouteStore.runDay): which
+    /// day's visit its work is (ServiceLog.matchDay). nil for a visit.
+    @State private var runDay: Date?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -93,7 +93,7 @@ struct StopServiceRecorderView: View {
     @State private var invoiceChoice = StopRecordingSave.Invoice.none
 
     init(stop: RouteStop, client: Client?, operatorID: String, runID: UUID?, stopStartedAt: Date? = nil,
-         runStartedAt: Date? = nil) {
+         runDay: Date? = nil) {
         self.subject = .stop(stop)
         self.client = client
         self.operatorID = operatorID
@@ -101,7 +101,7 @@ struct StopServiceRecorderView: View {
         onVisitSave = nil
         _runID = State(initialValue: runID ?? UUID())
         _stopStartedAt = State(initialValue: stopStartedAt ?? Date())
-        _runStartedAt = State(initialValue: runStartedAt)
+        _runDay = State(initialValue: runDay)
         _selectedServiceIDs = State(initialValue: Set(stop.completedServiceIDs))
         _notes = State(initialValue: stop.completedNotes)
     }
@@ -219,7 +219,7 @@ struct StopServiceRecorderView: View {
 
     /// The contract covering this stop at the stop's real start (a visit: the
     /// day it's scheduled), as Bill Unbilled Work finds it (Contracts.contract(covering:)).
-    /// The visit belongs to the night the route started (`runStartedAt`); the
+    /// The visit belongs to the route's date (`runDay`); the
     /// contract used for billing goes by when the stop really started.
     private func coveringContract(_ client: Client) -> Contract? {
         Contracts.contract(coveringPlace: Place.id(of: client, propertyID: propertyID), of: client.id.uuidString,
@@ -526,9 +526,9 @@ struct StopServiceRecorderView: View {
         }
         guard case .stop(let stop) = subject else { return }
         invoicedAs = ServiceLog.invoiceForStop(stop, of: client, run: runID, startedAt: stopStartedAt,
-                                               runStartedAt: runStartedAt, in: modelContext)?.invoiceNumber
+                                               runDay: runDay, in: modelContext)?.invoiceNumber
         guard let record = ServiceLog.existingRecordForStop(stop, of: client, run: runID, startedAt: stopStartedAt,
-                                                            runStartedAt: runStartedAt, in: modelContext)
+                                                            runDay: runDay, in: modelContext)
         else { return }
         hadRecord = true
         servicesLocked = ServiceLog.servicesLocked(record, in: modelContext)
@@ -581,7 +581,7 @@ struct StopServiceRecorderView: View {
         let outcome = StopRecordingSave.save(recording, notes: notes, photos: sheetPhotos, invoice: choice,
                                              contract: coveringContract(client), for: stop, of: client, run: runID,
                                              operatorID: operatorID, startedAt: stopStartedAt,
-                                             runStartedAt: runStartedAt, in: modelContext)
+                                             runDay: runDay, in: modelContext)
         if let failure = outcome.failure {
             saveFailure = failure
             return

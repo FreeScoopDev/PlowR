@@ -18,8 +18,12 @@ struct RouteRecapView: View {
         SiriTip()
         WidgetTip()
     }
-    /// When the run started: which day's visit a stop never completed is.
+    /// When the run started: the time on the route, and when a stop never
+    /// completed is taken to have been worked.
     var runStartedAt: Date?
+    /// The route's date (ActiveRouteStore.runDay): which day's visit a stop
+    /// never completed is.
+    var runDay: Date?
     /// The clients of the stops the run hasn't reached (the current one and
     /// those after it, `ActiveRouteStore.notDone`): End Route asks first.
     var notDone: [String] = []
@@ -47,7 +51,7 @@ struct RouteRecapView: View {
     @State private var unbilledWork: WorkBilling.Summary?
 
     init(route: PlowRoute, stops: [RouteStop], allClients: [Client], onEndRoute: @escaping () -> Void,
-         runID: UUID? = nil, runStartedAt: Date? = nil, notDone: [String] = []) {
+         runID: UUID? = nil, runStartedAt: Date? = nil, runDay: Date? = nil, notDone: [String] = []) {
         self.route = route
         self.notDone = notDone
         self.stops = stops
@@ -55,6 +59,7 @@ struct RouteRecapView: View {
         self.onEndRoute = onEndRoute
         self.runID = runID
         self.runStartedAt = runStartedAt
+        self.runDay = runDay
         // No run, no records: an ID nothing has.
         let id = runID?.uuidString ?? "none"
         _runRecords = Query(filter: #Predicate<ServiceRecord> { $0.runID == id })
@@ -186,7 +191,7 @@ struct RouteRecapView: View {
                 operatorID: route.operatorID,
                 runID: runID,
                 stopStartedAt: runStartedAt,
-                runStartedAt: runStartedAt
+                runDay: runDay
             )
         }
         .sheet(item: $confirmingExpected, onDismiss: showExpectedNote) { plan in

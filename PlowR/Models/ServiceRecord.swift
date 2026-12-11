@@ -52,6 +52,11 @@ final class ServiceRecord {
     /// The run of the route (ActiveRouteStore.runID) that did the work, so a
     /// second pass on the same day is a new record, not an overwrite.
     var runID: String = ""
+    /// The day that run belongs to (ActiveRouteStore.runDay): the route's
+    /// date if the driver set one, else when the run started. Which day's
+    /// visit the work is, never when it was done. nil for work no run did,
+    /// and for records from before it was kept.
+    var runDay: Date? = nil
     var stopID: String = ""
     var visitID: String = ""
 
@@ -109,6 +114,7 @@ extension ServiceRecord {
         var startedAt: Date?
         var performedAt: Date
         var arrivedAt, leftAt: Date?
+        var runDay: Date?
         var minutes: Double
         var servicesData: Data
         var notes, routeID, routeName, runID, stopID, visitID: String
@@ -134,6 +140,7 @@ extension ServiceRecord {
             routeID = record.routeID
             routeName = record.routeName
             runID = record.runID
+            runDay = record.runDay
             stopID = record.stopID
             visitID = record.visitID
             isBillable = record.isBillable
@@ -164,6 +171,7 @@ extension ServiceRecord {
             put(\.routeID, routeID)
             put(\.routeName, routeName)
             put(\.runID, runID)
+            put(\.runDay, runDay)
             put(\.stopID, stopID)
             put(\.visitID, visitID)
             put(\.isBillable, isBillable)

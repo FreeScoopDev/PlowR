@@ -87,6 +87,8 @@ struct ActiveRouteView: View {
     /// kept it from skipping the stop: shown again when it reopens there.
     @State private var cantServiceDraft: CantService.Draft?
     @State private var showingMassMessage = false
+    /// The route date's two choices are up (RouteDateLine).
+    @State private var choosingRouteDate = false
     @State private var showingFirstStopPrompt = false
     /// Siri's "Notify next client": a text to this stop's client, completing
     /// nothing (NotifyNextAction).
@@ -147,7 +149,7 @@ struct ActiveRouteView: View {
             || belowTriggerStop != nil || showingBelowTriggerChangedAlert || cantServiceStop != nil
             || showingRouteRecap || showingNavPicker || showingRouteChangedAlert || showingLocationDeniedAlert
             || showingNotRecordedAlert || cameraStop != nil || shownCameraNotSaved != nil
-            || gate != nil
+            || gate != nil || choosingRouteDate
     }
 
     /// The names of the active services `stop` is expected to need, a
@@ -348,6 +350,7 @@ struct ActiveRouteView: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         progressHeader
+                        RouteDateLine(store: store, isChoosing: $choosingRouteDate)
                         if OnMac.isMac {
                             // No GPS route-following or texting on a Mac (OnMac).
                             Label("On a Mac, GPS arrival times and texting aren't available. Run routes on your iPhone.",
@@ -573,7 +576,7 @@ struct ActiveRouteView: View {
                         operatorID: route.operatorID,
                         runID: store.runID,
                         stopStartedAt: stop.id == store.currentStopID ? store.stopStartedAt : store.runStartedAt,
-                        runStartedAt: store.runStartedAt
+                        runDay: store.runDay
                     )
                 }
         )
@@ -618,6 +621,7 @@ struct ActiveRouteView: View {
                 onEndRoute: { store.end() },
                 runID: store.runID,
                 runStartedAt: store.runStartedAt,
+                runDay: store.runDay,
                 notDone: store.stopsAhead.map(\.clientName)
             )
         }
@@ -1267,7 +1271,7 @@ struct ActiveRouteView: View {
     private func photoCount(at stop: RouteStop) -> Int {
         guard let client = client(for: stop), let run = store.runID else { return 0 }
         return StopRecordingSave.photoCount(for: stop, of: client, run: run, startedAt: recordingStart(of: stop),
-                                            runStartedAt: store.runStartedAt, in: modelContext)
+                                            runDay: store.runDay, in: modelContext)
     }
 
     /// When `stop`'s work started, as Record Services is given it.
@@ -1282,7 +1286,7 @@ struct ActiveRouteView: View {
         guard let client = client(for: stop), let run = store.runID else { return }
         let outcome = StopRecordingSave.savePhoto(photo, catalog: allServices, for: stop, of: client, run: run,
                                                   operatorID: route.operatorID, startedAt: recordingStart(of: stop),
-                                                  runStartedAt: store.runStartedAt, in: modelContext)
+                                                  runDay: store.runDay, in: modelContext)
         if let failure = outcome.failure {
             cameraNotSaved = failure
         } else if outcome.photosNotAdded > 0 {

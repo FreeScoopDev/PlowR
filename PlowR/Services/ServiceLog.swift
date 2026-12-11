@@ -69,15 +69,15 @@ enum ServiceLog {
 
     /// Records the work at `stop` on route run `run`: its times, and the
     /// services recorded on it so far. Called when the stop is completed.
-    /// If the client has exactly one visit the day the run started
-    /// (`runStartedAt`; the stop's own start when that isn't known), it's
+    /// If the client has exactly one visit on the run's day (`runDay`,
+    /// ActiveRouteStore.runDay; the stop's own start when that isn't known), it's
     /// completed too and shares the record (`visitForStop`).
     @discardableResult
     static func recordStop(_ stop: RouteStop, of client: Client, run: UUID, operatorID: String,
-                           startedAt: Date, runStartedAt: Date? = nil, finishedAt: Date, minutes: Double,
+                           startedAt: Date, runDay: Date? = nil, finishedAt: Date, minutes: Double,
                            in context: ModelContext, calendar: Calendar = .current) -> ServiceRecord {
         let (record, visit) = recordForStop(stop, of: client, run: run, operatorID: operatorID,
-                                            startedAt: startedAt, runStartedAt: runStartedAt,
+                                            startedAt: startedAt, runDay: runDay,
                                             in: context, calendar: calendar)
         if let visit, visit.status == .scheduled { markCompleted(visit, at: finishedAt, in: context) }
         record.startedAt = startedAt
@@ -104,14 +104,15 @@ enum ServiceLog {
     /// shares, if any (not completed here). Record Services writes to it
     /// before the stop is completed and completing adds the times, so both
     /// must find the same one: first by run and stop, which doesn't change
-    /// at midnight; failing that by the day the run started (`runStartedAt`),
+    /// at midnight; failing that by the day the run belongs to (`runDay`),
     /// so a stop reached after midnight on a night route is still that
     /// night's work. Only an old checkpoint with no run start falls back to
     /// the day the stop was started (`startedAt`), never the time of saving.
+    /// The record keeps `runDay`, so the same day is known later (`routeJob(for:)`).
     static func recordForStop(_ stop: RouteStop, of client: Client, run: UUID, operatorID: String,
-                              startedAt: Date, runStartedAt: Date? = nil, in context: ModelContext,
+                              startedAt: Date, runDay: Date? = nil, in context: ModelContext,
                               calendar: Calendar = .current) -> (record: ServiceRecord, visit: ScheduledVisit?) {
-        let found = lookup(stop, of: client, run: run, day: matchDay(startedAt, runStartedAt),
+        let found = lookup(stop, of: client, run: run, day: matchDay(startedAt, runDay),
                            in: context, calendar: calendar)
         let visit = found.visit
         let made = Self.record(forKey: found.key, source: .route, operatorID: operatorID, client: client, in: context)
@@ -130,6 +131,8 @@ enum ServiceLog {
         record.propertyAddress = stop.clientAddress
         record.routeID = stop.route?.id.uuidString ?? ""
         record.routeName = stop.route?.name ?? ""
+        // With the run: another run's day must not stay on a record this one takes over.
+        if runDay != nil || record.runID != run.uuidString { record.runDay = runDay }
         record.runID = run.uuidString
         record.stopID = stop.id.uuidString
         return (record, visit)
@@ -137,9 +140,9 @@ enum ServiceLog {
 
     /// The record `recordForStop` would use, if it exists yet; nothing is made.
     static func existingRecordForStop(_ stop: RouteStop, of client: Client, run: UUID, startedAt: Date,
-                                      runStartedAt: Date? = nil,
+                                      runDay: Date? = nil,
                                       in context: ModelContext, calendar: Calendar = .current) -> ServiceRecord? {
-        let found = lookup(stop, of: client, run: run, day: matchDay(startedAt, runStartedAt),
+        let found = lookup(stop, of: client, run: run, day: matchDay(startedAt, runDay),
                            in: context, calendar: calendar)
         return record(forKey: found.key, in: context)
     }
@@ -151,11 +154,11 @@ enum ServiceLog {
     /// work counts), so a bill is never changed. The button's label and the
     /// store's completion both ask this, so they can't disagree.
     static func hasNothingRecorded(for stop: RouteStop, of client: Client, run: UUID, startedAt: Date,
-                                   runStartedAt: Date? = nil,
+                                   runDay: Date? = nil,
                                    in context: ModelContext, calendar: Calendar = .current) -> Bool {
         guard stop.completedServiceIDs.isEmpty else { return false }
         // One lookup for both checks: the route screen asks this as it draws.
-        let found = lookup(stop, of: client, run: run, day: matchDay(startedAt, runStartedAt),
+        let found = lookup(stop, of: client, run: run, day: matchDay(startedAt, runDay),
                            in: context, calendar: calendar)
         if let record = record(forKey: found.key, in: context),
            !record.lines.isEmpty || invoice(of: record, in: context) != nil { return false }
@@ -168,9 +171,9 @@ enum ServiceLog {
     /// share. Nothing is made or changed. Undo after Complete Stop reads it
     /// first, to know what to put back.
     static func targetForStop(_ stop: RouteStop, of client: Client, run: UUID, startedAt: Date,
-                              runStartedAt: Date? = nil, in context: ModelContext,
+                              runDay: Date? = nil, in context: ModelContext,
                               calendar: Calendar = .current) -> (record: ServiceRecord?, visit: ScheduledVisit?) {
-        let found = lookup(stop, of: client, run: run, day: matchDay(startedAt, runStartedAt),
+        let found = lookup(stop, of: client, run: run, day: matchDay(startedAt, runDay),
                            in: context, calendar: calendar)
         return (record(forKey: found.key, in: context), found.visit)
     }
@@ -178,9 +181,9 @@ enum ServiceLog {
     /// The invoice the work at `stop` is already on: its record's, or, before
     /// there's a record, the one made for the day's visit it will share.
     static func invoiceForStop(_ stop: RouteStop, of client: Client, run: UUID, startedAt: Date,
-                               runStartedAt: Date? = nil,
+                               runDay: Date? = nil,
                                in context: ModelContext, calendar: Calendar = .current) -> Proposal? {
-        let found = lookup(stop, of: client, run: run, day: matchDay(startedAt, runStartedAt),
+        let found = lookup(stop, of: client, run: run, day: matchDay(startedAt, runDay),
                            in: context, calendar: calendar)
         if let record = record(forKey: found.key, in: context), let invoice = invoice(of: record, in: context) {
             return invoice
@@ -189,12 +192,13 @@ enum ServiceLog {
     }
 
     /// The day a stop's work is matched to a visit by: the day its run
-    /// started, so a night route that runs past midnight completes that
+    /// belongs to (the day it started, or the date the driver set), so a
+    /// night route that runs past midnight completes that
     /// night's visits, never the next day's. A checkpoint from before the run
     /// start was kept has none: then the day the stop was started, as before.
     /// Only the matching: the record's own times stay the real clock times.
-    static func matchDay(_ startedAt: Date, _ runStartedAt: Date?) -> Date {
-        runStartedAt ?? startedAt
+    static func matchDay(_ startedAt: Date, _ runDay: Date?) -> Date {
+        runDay ?? startedAt
     }
 
     /// The one rule for which record a stop's work is: the one this run
@@ -275,9 +279,11 @@ enum ServiceLog {
     /// (`runID`), at the visit's place (`Place.id`, as `visitForStop`
     /// compares), that no visit has yet, whose run's match day
     /// (`runMatchDay`, the day `visitForStop` would have been asked about) is
-    /// the visit's day. A night job past midnight whose own day also has a
+    /// the visit's day. A job that doesn't keep its run's day (from before
+    /// `ServiceRecord.runDay`), done past midnight, whose own day also has a
     /// visit there with no record of its own is left alone: which of the two
-    /// was it? (A visit that day with its own record has its work.) None when there
+    /// was it? (A visit that day with its own record has its work.) One that
+    /// keeps it isn't in doubt: `visitForStop` goes by the same day. None when there
     /// are two or more jobs, or when the visit has its own record already:
     /// completing fills that one. Leaving one out only means Done records the
     /// work as Complete does.
@@ -290,6 +296,7 @@ enum ServiceLog {
             guard !job.runID.isEmpty, job.visitID.isEmpty, job.propertyID == place,
                   case let runDay = runMatchDay(of: job, in: context),
                   calendar.isDate(runDay, inSameDayAs: visit.scheduledDate) else { return false }
+            if job.runDay != nil { return true }
             let ownDay = job.startedAt ?? job.performedAt
             return calendar.isDate(ownDay, inSameDayAs: runDay)
                 || visits(of: client, at: place, on: ownDay, in: context, calendar: calendar)
@@ -300,12 +307,13 @@ enum ServiceLog {
     }
 
     /// The day the route matched `job`'s work to a visit by (`matchDay`):
-    /// the day its run started. A record doesn't keep its run's start, so
-    /// it's taken as the earliest start of any record that run made, for any
-    /// client (the run's first stop): never earlier than the real start, so
+    /// the one it keeps (`ServiceRecord.runDay`). A record from before that
+    /// was kept has only its run's other records to go by, so it's taken as
+    /// the earliest start of any record that run made, for any client (the run's first stop): never earlier than the real start, so
     /// a run begun before midnight whose first stop came after it reads as
     /// the later day. For a job from a run (`runID` set).
     private static func runMatchDay(of job: ServiceRecord, in context: ModelContext) -> Date {
+        if let runDay = job.runDay { return runDay }
         let runID = job.runID
         let runRecords = (try? context.fetch(FetchDescriptor<ServiceRecord>(
             predicate: #Predicate { $0.runID == runID }))) ?? []
@@ -481,10 +489,10 @@ enum ServiceLog {
     /// the work, takes them: it matches no bill without them.)
     @discardableResult
     static func saveRecording(_ recording: StopRecording, notes: String, for stop: RouteStop, of client: Client,
-                              run: UUID, operatorID: String, startedAt: Date, runStartedAt: Date? = nil,
+                              run: UUID, operatorID: String, startedAt: Date, runDay: Date? = nil,
                               in context: ModelContext) -> ServiceRecord {
         let (record, _) = recordForStop(stop, of: client, run: run, operatorID: operatorID,
-                                        startedAt: startedAt, runStartedAt: runStartedAt, in: context)
+                                        startedAt: startedAt, runDay: runDay, in: context)
         stop.completedNotes = notes
         guard write(recording, notes: notes, to: record, locked: servicesLocked(record, in: context), in: context)
         else { return record }
@@ -1107,6 +1115,7 @@ enum ServiceLog {
             if survivor.leftAt == nil { survivor.leftAt = record.leftAt }
             if survivor.runID.isEmpty {
                 survivor.runID = record.runID
+                survivor.runDay = record.runDay
                 survivor.stopID = record.stopID
                 survivor.routeID = record.routeID
                 survivor.routeName = record.routeName

@@ -37,6 +37,9 @@ final class ActiveRouteStore {
         var runID: UUID?
         /// `runStartedAt`, kept with it. nil in a checkpoint from before it existed.
         var runStartedAt: Date?
+        /// `chosenRunDay`, kept. nil when the driver set no date, or in a
+        /// checkpoint from before it existed.
+        var chosenRunDay: Date?
         /// `skippedStopIDs`, kept. nil in a checkpoint from before it existed.
         var skippedStopIDs: [UUID]?
         /// `site`, kept. nil when nothing was seen yet, or in a checkpoint
@@ -178,9 +181,12 @@ final class ActiveRouteStore {
     /// Log record is keyed by run and stop, so running the route again next
     /// week makes new records instead of overwriting last week's.
     private(set) var runID: UUID?
-    /// When this run started: the day a stop's work is dated by when the
+    /// When this run started: what a stop's work is dated by when the
     /// stop's own start isn't known (Record Services opened from the recap).
     private(set) var runStartedAt: Date?
+    /// The route's date, if the driver set one (`setRunDay`). Never a clock
+    /// time: what's timed goes by `runStartedAt`.
+    private var chosenRunDay: Date?
     /// Stops left out of this run (skipped today, or before where it was
     /// started from). They stay on the route; the run goes as if they weren't
     /// there: its stops, numbers, progress, Siri and the Live Activity.
@@ -235,6 +241,8 @@ final class ActiveRouteStore {
     /// The Schedule's Undo (UndoCenter), ended when a route starts.
     private let undo: UndoCenter?
     private let now: () -> Date
+    /// What a day is. Follows the phone's time zone; tests fix it.
+    private let calendar: Calendar
     private let fetchRoutes: (ModelContext) throws -> [PlowRoute]
     private let save: (ModelContext) throws -> Void
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "ActiveRouteStore")
@@ -245,6 +253,7 @@ final class ActiveRouteStore {
          sites: SiteWatching = NoSiteWatching(),
          undo: UndoCenter? = nil,
          now: @escaping () -> Date = Date.init,
+         calendar: Calendar = .autoupdatingCurrent,
          fetchRoutes: @escaping (ModelContext) throws -> [PlowRoute] = { try $0.fetch(FetchDescriptor<PlowRoute>()) },
          save: @escaping (ModelContext) throws -> Void = { try $0.save() }) {
         self.defaults = defaults
@@ -253,6 +262,7 @@ final class ActiveRouteStore {
         self.undo = undo
         departures = SiteDepartures.load(from: defaults)
         self.now = now
+        self.calendar = calendar
         self.fetchRoutes = fetchRoutes
         self.save = save
     }
@@ -260,6 +270,28 @@ final class ActiveRouteStore {
     // MARK: - Derived
 
     var isActive: Bool { route != nil }
+    /// The day this run belongs to: the date the driver set, else the day it
+    /// started. Which day's visits its stops are and which day its Below
+    /// Trigger checks are for, kept on every record the run writes
+    /// (`ServiceRecord.runDay`). Anything timed uses `runStartedAt`.
+    var runDay: Date? { chosenRunDay ?? runStartedAt }
+    /// Whether the route screen shows the route's date (RouteDate.isOffered).
+    var showsRunDay: Bool {
+        guard isActive, let runStartedAt else { return false }
+        return chosenRunDay != nil || RouteDate.isOffered(runStartedAt: runStartedAt, calendar: calendar)
+    }
+    /// Whether the date can still be changed: until the run has a Service Log
+    /// record or a Below Trigger check. Those aren't moved to another day.
+    /// Reads the database; false when it can't.
+    var canChangeRunDay: Bool {
+        guard showsRunDay, let context, let runID = runID?.uuidString else { return false }
+        var records = FetchDescriptor<ServiceRecord>(predicate: #Predicate { $0.runID == runID })
+        records.fetchLimit = 1
+        var checks = FetchDescriptor<TriggerCheck>(predicate: #Predicate { $0.runID == runID })
+        checks.fetchLimit = 1
+        guard let madeRecords = try? context.fetch(records), let madeChecks = try? context.fetch(checks) else { return false }
+        return madeRecords.isEmpty && madeChecks.isEmpty
+    }
     /// The store's clock (tests set it): what `completionLockout` is read against.
     var currentTime: Date { now() }
     /// This run's stops, in order: the route's, less any left out of the run.
@@ -372,6 +404,7 @@ final class ActiveRouteStore {
         routeName = route.name
         runID = UUID()
         runStartedAt = now()
+        chosenRunDay = nil
         skippedStopIDs = skipping
         currentStopIndex = 0
         currentStopID = currentStop?.id
@@ -386,6 +419,18 @@ final class ActiveRouteStore {
         lastProgress = progress
         surfaces.start(progress)
         updateSites()
+    }
+
+    /// Sets the route's date to the day it started or the day before. Asked
+    /// again here whether it still can be (`canChangeRunDay`): Siri or Control
+    /// Center can complete a stop while the question is open. False: nothing changed.
+    @discardableResult
+    func setRunDay(_ choice: RouteDate.Choice) -> Bool {
+        guard canChangeRunDay, let runStartedAt else { return false }
+        chosenRunDay = choice == .startDay
+            ? nil : RouteDate.day(choice, runStartedAt: runStartedAt, calendar: calendar)
+        saveCheckpoint()
+        return true
     }
 
     /// Records the current stop's visit on its client and in the Service Log,
@@ -899,9 +944,9 @@ final class ActiveRouteStore {
         client.lastServiceDate = finishedAt
         guard let runID else { return }
         // What the record and visit were before, read the way recordStop finds them.
-        // Matched to the visit of the day the run started (ServiceLog.matchDay).
+        // Matched to the visit of the run's day (ServiceLog.matchDay).
         let target = ServiceLog.targetForStop(stop, of: client, run: runID, startedAt: startedAt,
-                                              runStartedAt: runStartedAt, in: context)
+                                              runDay: runDay, in: context, calendar: calendar)
         undo.recordBefore = target.record.map { ServiceRecord.Fields(of: $0) }
         let seriesBefore = target.visit.map { Set(ServiceLog.series(of: $0, in: context).map(\.id)) }
         if let visit = target.visit {
@@ -917,12 +962,13 @@ final class ActiveRouteStore {
         let priced = OneTapServices.stillPriced(services, at: stop, of: client, in: context)
         let addingServices = !priced.isEmpty
             && ServiceLog.hasNothingRecorded(for: stop, of: client, run: runID, startedAt: startedAt,
-                                             runStartedAt: runStartedAt, in: context)
+                                             runDay: runDay, in: context, calendar: calendar)
         if addingServices { stop.completedServiceIDs = priced }
         let record = ServiceLog.recordStop(stop, of: client, run: runID,
                                            operatorID: route?.operatorID ?? client.operatorID,
-                                           startedAt: startedAt, runStartedAt: runStartedAt,
-                                           finishedAt: finishedAt, minutes: minutes, in: context)
+                                           startedAt: startedAt, runDay: runDay,
+                                           finishedAt: finishedAt, minutes: minutes, in: context,
+                                           calendar: calendar)
         if addingServices {
             // Only what made it onto the record: a service deleted from the
             // catalog since the button was drawn has no line, and mustn't
@@ -961,6 +1007,7 @@ final class ActiveRouteStore {
         routeName = ""
         runID = nil
         runStartedAt = nil
+        chosenRunDay = nil
         skippedStopIDs = []
         lastProgress = nil
         currentStopIndex = 0
@@ -1035,7 +1082,7 @@ final class ActiveRouteStore {
         let checkpoint = Checkpoint(routeID: routeID, currentStopIndex: currentStopIndex,
                                     currentStopID: currentStopID, stopStartedAt: stopStartedAt,
                                     stopChangedUnseen: stopChangedUnseen, runID: runID,
-                                    runStartedAt: runStartedAt,
+                                    runStartedAt: runStartedAt, chosenRunDay: chosenRunDay,
                                     skippedStopIDs: skippedStopIDs.isEmpty ? nil : Array(skippedStopIDs),
                                     site: site == SiteTimes() ? nil : site,
                                     longRunContinuedAt: longRunContinuedAt,
@@ -1074,6 +1121,7 @@ final class ActiveRouteStore {
         routeName = route.name
         runID = checkpoint.runID ?? UUID()
         runStartedAt = checkpoint.runStartedAt ?? checkpoint.stopStartedAt
+        chosenRunDay = checkpoint.chosenRunDay
         skippedStopIDs = Set(checkpoint.skippedStopIDs ?? [])
         let stopChanged = reconcile(stopID: checkpoint.currentStopID, index: checkpoint.currentStopIndex)
         // The saved timer belongs to the saved stop only.

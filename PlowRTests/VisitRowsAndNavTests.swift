@@ -216,17 +216,21 @@ struct VisitRowsAndNavTests {
     /// A run started at 23:20: stop 0 at 23:30, stop 1 at 00:30 the next
     /// day. Neither visit had reached the device, so both jobs are the
     /// stops' own. The route matches work by the day the run started.
-    private func nightRun(_ h: Harness) throws -> (night: Date, jobs: [ServiceRecord]) {
+    /// `keepsDay` false: records from before they kept their run's day, read
+    /// by the run's earliest start.
+    private func nightRun(_ h: Harness, keepsDay: Bool = false) throws -> (night: Date, jobs: [ServiceRecord]) {
         let night = Calendar.current.startOfDay(for: h.clock.addingTimeInterval(-4 * 86_400))
         let runStart = night.addingTimeInterval(23 * 3_600 + 20 * 60)
         let run = UUID()
         let jobs = zip(h.route.sortedStops, [runStart.addingTimeInterval(600), runStart.addingTimeInterval(4_200)])
             .map { stop, at in
                 ServiceLog.recordStop(stop, of: h.clients[stop.order], run: run, operatorID: "op", startedAt: at,
-                                      runStartedAt: runStart, finishedAt: at.addingTimeInterval(600),
+                                      runDay: runStart, finishedAt: at.addingTimeInterval(600),
                                       minutes: 10, in: h.context)
             }
         #expect(!Calendar.current.isDate(jobs[1].startedAt ?? .distantPast, inSameDayAs: night))
+        #expect(jobs.allSatisfy { $0.runDay == runStart })
+        if !keepsDay { jobs.forEach { $0.runDay = nil } }
         try h.context.save()
         return (night, jobs)
     }
@@ -272,6 +276,17 @@ struct VisitRowsAndNavTests {
         let first = try visit(h, client: 1, on: night.addingTimeInterval(20 * 3_600))
         _ = try visit(h, client: 1, on: night.addingTimeInterval(34 * 3_600))
         #expect(ServiceLog.routeJob(for: first, in: h.context) == nil)
+    }
+
+    /// A job that keeps its run's day isn't in doubt: the night's visit takes
+    /// it, and the next day's doesn't.
+    @Test func aNightJobThatKeepsItsDayGoesToThatDaysVisit() throws {
+        let h = try Harness(stopCount: 2)
+        let (night, jobs) = try nightRun(h, keepsDay: true)
+        let first = try visit(h, client: 1, on: night.addingTimeInterval(20 * 3_600))
+        let second = try visit(h, client: 1, on: night.addingTimeInterval(34 * 3_600))
+        #expect(ServiceLog.routeJob(for: second, in: h.context) == nil)
+        #expect(ServiceLog.routeJob(for: first, in: h.context)?.id == jobs[1].id)
     }
 
     /// The next day's visit already has its own work on file, so the job

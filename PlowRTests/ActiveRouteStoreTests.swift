@@ -75,17 +75,19 @@ struct ActiveRouteStoreTests {
         /// observe saves. A closed app can't react to changes; a configured
         /// store here would quietly fix its own checkpoint and hide bugs (two
         /// tests were contaminated that way, found in review).
-        func makeClosedAppStore(sites: SiteWatching = NoSiteWatching()) -> ActiveRouteStore {
+        func makeClosedAppStore(sites: SiteWatching = NoSiteWatching(),
+                                calendar: Calendar = .current) -> ActiveRouteStore {
             ActiveRouteStore(defaults: defaults, surfaces: FakeRouteSurfaces(), sites: sites,
-                             now: { [unowned self] in clock })
+                             now: { [unowned self] in clock }, calendar: calendar)
         }
 
         /// A store as the app would build one at launch: same defaults and data.
         func makeStore(_ surfaces: FakeRouteSurfaces = FakeRouteSurfaces(), sites: SiteWatching = NoSiteWatching(),
                        fetchRoutes: ((ModelContext) throws -> [PlowRoute])? = nil,
-                       save: ((ModelContext) throws -> Void)? = nil) -> ActiveRouteStore {
+                       save: ((ModelContext) throws -> Void)? = nil,
+                       calendar: Calendar = .current) -> ActiveRouteStore {
             let store = ActiveRouteStore(defaults: defaults, surfaces: surfaces, sites: sites,
-                                         now: { [unowned self] in clock },
+                                         now: { [unowned self] in clock }, calendar: calendar,
                                          fetchRoutes: fetchRoutes ?? { try $0.fetch(FetchDescriptor<PlowRoute>()) },
                                          save: save ?? { try $0.save() })
             store.configure(context: context)

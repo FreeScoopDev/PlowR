@@ -91,7 +91,7 @@ struct RouteRecordsTests {
         let start = tenPM(h)
         let afterMidnight = start.addingTimeInterval(3 * 3600)
         let target = ServiceLog.targetForStop(h.route.sortedStops[0], of: h.clients[0], run: UUID(),
-                                              startedAt: afterMidnight, runStartedAt: start, in: h.context)
+                                              startedAt: afterMidnight, runDay: start, in: h.context)
         #expect(target.visit?.id == tonight.id)
     }
 

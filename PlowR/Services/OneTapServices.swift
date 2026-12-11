@@ -140,14 +140,14 @@ nonisolated enum OneTapServices {
             if let client, let run = store.runID, let startedAt = store.stopStartedAt {
                 nothingRecorded = ServiceLog.hasNothingRecorded(for: stop, of: client, run: run,
                                                                 startedAt: startedAt,
-                                                                runStartedAt: store.runStartedAt, in: context)
+                                                                runDay: store.runDay, in: context)
             }
             let services = servicesToName(expected: expected, active: active, zones: zones,
                                           hasClient: client != nil, nothingRecorded: nothingRecorded)
             return mainButton(naming: services, isLastStop: isLastStop)
         }
         guard let memo else { return compute() }
-        let key = MainButtonMemo.Key(stopID: stop.id, clientID: client?.id, runID: store.runID,
+        let key = MainButtonMemo.Key(stopID: stop.id, clientID: client?.id, runID: store.runID, runDay: store.runDay,
                                      stopStartedAt: store.stopStartedAt, recorded: stop.completedServiceIDs,
                                      expected: expected, zones: zones,
                                      catalog: active.map { "\($0.id)|\($0.name)|\($0.unitType)" },
@@ -236,6 +236,8 @@ final class MainButtonMemo {
         var stopID: UUID
         var clientID: UUID?
         var runID: UUID?
+        /// Which day's visit the stop is, so whether it's invoiced already.
+        var runDay: Date?
         var stopStartedAt: Date?
         var recorded: [String]
         var expected: [String]

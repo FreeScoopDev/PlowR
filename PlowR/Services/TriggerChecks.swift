@@ -187,7 +187,7 @@ enum TriggerChecks {
         if store.isBehindCurrentStop(stop.id) { return .alreadyPast }
         let arrivedAt = store.currentStopID == stop.id ? store.site.arrivedAt : nil
         let run = store.runID
-        let day = store.runStartedAt ?? now
+        let day = store.runDay ?? now
         let result = store.passCurrentStop(expecting: stop.id)
         let outcome: PassOutcome
         switch result {

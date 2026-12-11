@@ -45,7 +45,7 @@ struct PhotoLabelTests {
             StopRecording(services: [], zones: []), notes: "",
             photos: [.init(captured: added[0], isBefore: true), .init(captured: added[1], isBefore: false)],
             invoice: .none, contract: nil, for: stop, of: h.client, run: UUID(), operatorID: "op",
-            startedAt: h.clock, runStartedAt: nil, in: h.context)
+            startedAt: h.clock, runDay: nil, in: h.context)
         #expect(outcome.failure == nil)
         let saved = ServiceLog.photos(of: outcome.record, in: h.context)
         #expect(saved.map(\.caption) == ["", "Damage"])

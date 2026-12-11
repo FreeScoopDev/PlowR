@@ -26,7 +26,7 @@ enum StopChecks {
             let recorded = isWorkRecorded(at: stop, client: client, store: store, in: context)
             var trigger: StormWatch.Trigger?
             if let client, !recorded {
-                trigger = TriggerChecks.trigger(for: stop, client: client, on: store.runStartedAt ?? .now,
+                trigger = TriggerChecks.trigger(for: stop, client: client, on: store.runDay ?? .now,
                                                 contracts: contracts, services: services)
             }
             return Answer(isWorkRecorded: recorded, belowTrigger: trigger)
@@ -36,8 +36,8 @@ enum StopChecks {
             stopID: stop.id, clientID: client?.id, clientActive: client?.isActive,
             propertyID: stop.propertyID, recorded: stop.completedServiceIDs,
             expected: client.map { StopServices.expected(for: stop, client: $0) } ?? [],
-            runID: store.runID, runStartedAt: store.runStartedAt, stopStartedAt: store.stopStartedAt,
-            day: Calendar.current.startOfDay(for: store.runStartedAt ?? .now),
+            runID: store.runID, runDay: store.runDay, stopStartedAt: store.stopStartedAt,
+            day: Calendar.current.startOfDay(for: store.runDay ?? .now),
             contracts: contracts.count, services: services.count, dataVersion: dataVersion)
         return memo.answer(for: key, compute: compute)
     }
@@ -51,7 +51,7 @@ enum StopChecks {
         if let client, let run = store.runID {
             hasRecord = ServiceLog.existingRecordForStop(stop, of: client, run: run,
                                                          startedAt: store.stopStartedAt ?? store.runStartedAt ?? .now,
-                                                         runStartedAt: store.runStartedAt,
+                                                         runDay: store.runDay,
                                                          in: context) != nil
         }
         return CantService.isWorkRecorded(completedServiceIDs: stop.completedServiceIDs, hasRunRecord: hasRecord)
@@ -74,7 +74,7 @@ final class StopChecksMemo {
         var recorded: [String]
         var expected: [String]
         var runID: UUID?
-        var runStartedAt: Date?
+        var runDay: Date?
         var stopStartedAt: Date?
         /// The day the trigger is looked up for.
         var day: Date
