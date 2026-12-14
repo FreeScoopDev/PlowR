@@ -730,9 +730,10 @@ final class QAPrepassTests: XCTestCase {
             Shots.wait(for: app.navigationBars["Documents"])
             invoiceRow(in: app).press(forDuration: 1.2)
             Shots.tap("Delete", in: app)
-            // The question's own Delete, if it asks.
-            let confirm = app.alerts.buttons["Delete"].firstMatch
-            if confirm.waitForExistence(timeout: 3) { confirm.tap() }
+            // It asks first; the menu's item is gone, so the question's own button.
+            XCTAssertTrue(DemoApp.shows("Delete this", in: app, timeout: 5), "Nothing asked before deleting")
+            let buttons = app.buttons.matching(NSPredicate(format: "label == %@", "Delete"))
+            buttons.element(boundBy: buttons.count - 1).tap()
             let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
                                                  object: app.buttons.matching(NSPredicate(format: "label CONTAINS %@", QAInvoice.total)).firstMatch)
             XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 10), .completed, "The invoice wasn't deleted")
