@@ -28,7 +28,10 @@ release PR's merge commit. The script:
    what is built is that commit and nothing else, and removes it and its
    DerivedData at the end (also when the run fails or is interrupted).
 2. Boots a simulator of its own, "PlowR QA iPhone 17" (created the first
-   time), removes PlowR from it so no preferences are left from an earlier
+   time, and then booted once with its appearance switched before any run:
+   a simulator on its first boot ignored a check's request for dark
+   appearance, and on 2026-12-14 `dark-mode` saved twelve light screenshots
+   and passed; it now fails unless the screen is dark), removes PlowR from it so no preferences are left from an earlier
    run, and sets light appearance and the default text size.
 3. Runs the checks through `scripts/ui_tests.sh`: the unit tests' unsigned
    Debug build, launched as the sample business with iCloud off
@@ -62,8 +65,9 @@ A passed check means each step's assertions held: the screen was reached,
 the named labels and amounts were on it. It does not mean the screen looks
 right. **Read the screenshots**: layout, clipped text, colour and wording
 are judged by eye, and the dark mode and large text checks assert only
-that each screen opened and that Start Route and Complete Stop are on
-screen, uncovered and big enough to tap.
+that each screen opened, that it really was in dark appearance or at the
+largest text size, and that Start Route and Complete Stop are on screen,
+uncovered and big enough to tap.
 
 A pass is also about this build only in this setting:
 
@@ -95,8 +99,8 @@ says so too.
 | `invoice-page` | Makes the same $53.00 invoice, opens it from Documents, and on its own page selects text in the PDF, taps Mark Sent, then Payments and Record Payment | The page is titled with the invoice's number; a draft offers Mark Sent and not Payments; text in its PDF can be selected, and Mark Sent with it selected doesn't freeze the page; sent, it says the day it was sent and offers Payments, not Mark Sent; Payments reads Invoice Total $53.00, Paid $0.00, Balance Due $53.00, with Record Payment ready; once recorded the sheet closes and the page offers Revise and no longer Email; Payments then reads Paid $53.00, Balance Due $0.00; the row in Documents says Paid, Owed (Home) is what it was before and In this month is up by 53 |
 | `invoice-preview` | Builds a new $53.00 invoice, taps Preview PDF before saving it, goes Back, adds a $25 service, previews again and taps Save in the preview | The first Preview PDF opens the preview, not a blank sheet, with the PDF ready to share; the changed invoice totals $79.50; the second preview opens and doesn't look the same as the first; Save closes the builder and the document is in Documents once, as a draft at $79.50, with nothing left at $53.00. What each PDF says is for the screenshots' reader |
 | `quote-preview` | The same for a new quote | The same, saved as a quote |
-| `dark-mode` | Opens Home, each tab, a client, the route, an invoice, Settings and the route screen in dark appearance | Each screen opened; Start Route and Complete Stop are on screen, uncovered and at least 44 points each way. Colour and contrast are not checked (screenshots are for reading) |
-| `large-text` | The same screens at the largest accessibility text size | The same: each screen opened, and the two buttons are still wholly on screen at that size. Clipped or overlapping text is not checked (screenshots are for reading) |
+| `dark-mode` | Opens Home, each tab, a client, the route, an invoice, Settings and the route screen in dark appearance | Each screen opened; Home, Clients, Documents and Settings are dark (the screen's mean brightness is under 0.4 of 1; in light appearance it is about 0.9), so the screenshots are of dark mode; Start Route and Complete Stop are on screen, uncovered and at least 44 points each way. Colour and contrast are not checked (screenshots are for reading) |
+| `large-text` | Opens Home at the default text size, then the same screens at the largest accessibility text size | The size took: the business's name on Home is at least half as tall again as at the default size; each screen opened, and the two buttons are still wholly on screen at that size. Clipped or overlapping text is not checked (screenshots are for reading) |
 | `service-wording` | Sets up a new business choosing Lawn Care only, adds the app's own sample data, opens Home, Clients, a client, New Client, Routes, Documents, Schedule, Schedule Visit, Settings, the route's page and the route screen | No snow-only word (snow, plow, salt, shovel, ice melt, de-ice, storm, blizzard) in any label, value or placeholder on them, each screen scrolled to its end (the route screen is read as it opens, unscrolled) |
 | `delete-account` | Delete Account & Data → Delete Everything, then opens the app twice more and sets the business up again | Asked to confirm first; back at sign-in; signed in again as the same business, first-run setup starts, which it only does with no business profile and no clients in the store; after setup, none of the sample business's clients, route, documents, visits or jobs is on Clients, Routes, Documents, Schedule or Jobs. (The relaunch that shows sign-in again is a screenshot, not proof: see the table below) |
 | `send-reminders` | Opens Send Reminders from Home's Owed tile (Money Owed), then from Documents' Overdue filter | Each way in says 2 clients are overdue (they have 3 overdue invoices between them), and Documents offers it only under Overdue; the list has exactly two rows, each client once: Marcus Hale, $381.60, "2 overdue invoices, oldest 40 days late", and Tom Brewer, $95.40, "1 overdue invoice, 5 days late"; each row says this device can't send texts, which is where the check stops |
@@ -111,7 +115,8 @@ Limits worth knowing: the 2.1 checks read rows the way VoiceOver does (a
 row's texts joined, a chip as the row's value), so a chip that is drawn
 wrong but named right passes: read the screenshots. `route-date` moves the
 hour by launching the app with the `TZ` environment variable, since a
-simulator keeps the Mac's clock and PlowR has no clock override; the rule
+simulator keeps the Mac's clock and PlowR has no clock override (so the
+dates in its screenshots are that time zone's, sometimes a day ahead); the rule
 itself (midnight to noon, daylight-saving nights, the day carried onto each
 job) is the unit tests' (`RouteDateTests`). `payment-link` types the link
 where a paste would put it; the paste itself isn't made.
@@ -195,7 +200,7 @@ card, and a check if a simulator can make it.
 | Route date on a real night: a route started after midnight completes the evening's visits | device only | Needs the real clock past midnight and a real schedule; the unit tests cover the rule, not the night |
 | A pay link pasted whole into a new payment method is saved alone | simulator (`payment-link`) | The field and what's saved are the app's own |
 | The saved pay link prints as a QR code on an invoice and goes in an emailed or texted invoice | device only | The QR code is in a drawn PDF; sending needs Mail and Messages |
-| The Schedule says Invoiced for an invoiced visit, and stops when the invoice is deleted | simulator (`schedule-invoiced`) | All in the app |
+| The Schedule says Invoiced for an invoiced visit, and stops when the invoice is deleted | simulator (`schedule-invoiced`) | All in the app. Deleting here also unlinks the visit, so the check can't make the case 2.1 fixed (a link left behind); that rule is a unit test's (`VisitActionsTests`) |
 | "Invoiced" after the invoice was deleted on another device | device only | Needs two signed installs on one iCloud account |
 | The paywall shows Redeem Code | simulator (`paywall-redeem`) | The button is on the paywall whether or not the App Store answers |
 | Redeeming an offer code turns on PlowR Pro | device only | Needs the App Store, a real code and a signed build |

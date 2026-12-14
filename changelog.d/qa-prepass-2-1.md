@@ -15,3 +15,11 @@
   as untested unless Joe ran them. The sample business gets the extra records
   these checks read only with a new Debug-only launch argument
   (`-PlowRDemoQA YES`); the app itself is unchanged.
+- **The pre-pass's dark-mode check can no longer pass in light mode.** On a
+  simulator created for that run it saved twelve light screenshots and
+  passed: a new simulator ignored the request for dark appearance, and the
+  check only asserted that screens opened. It now measures the screen and
+  fails unless Home, Clients, Documents and Settings are dark; the script
+  boots a new simulator once, switching its appearance, which is what makes
+  the request take; and `large-text` asserts the text really is larger than
+  at the default size.
