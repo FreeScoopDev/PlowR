@@ -19,9 +19,12 @@ enum DemoApp {
 
     /// Launches the demo business. `offline: false` leaves iCloud on: only
     /// for showing that the smoke test fails when the app is ended.
+    /// `environment` is added to the app's own (`TZ`, for a check that
+    /// depends on the hour).
     @MainActor
-    static func launch(offline: Bool = true, extra: [String] = []) -> XCUIApplication {
+    static func launch(offline: Bool = true, extra: [String] = [], environment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchEnvironment.merge(environment) { _, new in new }
         app.launchArguments = ["-PlowRDemo", "YES"] + (offline ? ["-PlowRDemoOffline", "YES"] : []) + extra
         app.launch()
         return app

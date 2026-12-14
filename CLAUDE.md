@@ -120,7 +120,14 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   `scripts/qa_prepass.sh <commit>`, screenshots and `report.md` in a run
   folder outside the repo): the standing regression steps a simulator can
   make. `docs/qa-prepass.md` lists every step as simulator or device only;
-  a pass never covers a device-only step. Its relaunch checks keep the
+  a pass never covers a device-only step. **It runs at every release**
+  (the doc's "At every release"): on the release branch's head, again on
+  the merge commit, the result on the Ship Card, device-only steps listed
+  as untested unless Joe ran them; a new feature gets its checks and rows
+  before its release PR. The checks of 2.1's screens launch the sample
+  business with more records (`-PlowRDemoQA YES`, `DemoLaunch.seedQARecords`,
+  Debug only), and `route-date` moves the hour with the app's `TZ`
+  environment variable, not a clock override. Its relaunch checks keep the
   offline store in a file (`-PlowRDemoKeepStore YES`, wiped by
   `-PlowRDemoWipeStore YES`; Debug only, `PlowRApp.offlineDemoStoreURL` is
   nil in a Release build).
