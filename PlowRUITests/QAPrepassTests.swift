@@ -1313,7 +1313,7 @@ private enum QARecords {
     /// Their jobs, in days back from today: a day each side of the
     /// contract's start (20 back) and of the last 30 days' (29 back).
     static let jobsDaysBack = [3, 10, 17, 19, 21, 24, 29, 30, 60]
-    static let visitsInContract = jobsDaysBack.filter { $0 < 20 }.count
+    static let visitsInContract = jobsDaysBack.filter { $0 <= 20 }.count
     static let visitsLast30Days = jobsDaysBack.filter { $0 <= 29 }.count
     /// The label one of Dana Whitfield's photos already has.
     static let photoLabel = "Ice"
