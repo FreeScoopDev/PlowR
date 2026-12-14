@@ -9,6 +9,20 @@
   ],
   "releases": [
     {
+      "version": "2.1",
+      "status": "held",
+      "date": null,
+      "headline": "Late payments chased in one go, and photos that say more",
+      "bullets": [
+        "Send Reminders: every client with an overdue invoice on one screen, and one message each about everything overdue, by text or email.",
+        "A payment reminder ends with your payment link, and an invoice's page says when the client was last reminded.",
+        "Photo labels: say what a job photo shows (Damage, Blocked, Ice, Treated and more), on top of Before or After. The label prints on the Service Report.",
+        "Route date: start a route after midnight and say which day's visits it's for.",
+        "Redeem Code on the PlowR Pro screen, for an offer code.",
+        "Fixes: Preview PDF shows the invoice or quote the first time you tap it, the Service Report covers the period you pick, and a pasted payment link is kept whole."
+      ]
+    },
+    {
       "version": "2.0",
       "status": "live",
       "date": "2026-12-03",

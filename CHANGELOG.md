@@ -7,6 +7,162 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 New entries go in `changelog.d/` (see its README) and are gathered here when a version is cut.
 
+## [2.1.0] - 2026-12-14
+
+### Added
+- **Send Reminders**: every client with an overdue invoice on one screen, with how many are overdue, what they come to, how late the oldest is and when you last reminded them. Reminding people meant opening invoices one at a time, a client with three late invoices got three texts, and nothing said who had been reminded already. Now each client gets one message about all their overdue invoices, by text or email, and those never reminded come first. It opens from Documents' Overdue filter and from Money Owed. PlowR writes each message; you tap Send. It's free, and works when the plan is read only.
+- A payment reminder can be emailed as well as texted, from an invoice's page and from Documents, and the invoice's page says when the client was last reminded.
+- The Pro paywall has a Redeem Code button. Until now an offer code could only be redeemed in the App Store app (account picture, then "Redeem Gift Card or Code") or through a redemption link, which nobody looking at the paywall with a code in hand would guess. The button opens Apple's own redemption sheet, and Pro unlocks as soon as the code is accepted.
+- Photo labels: a job photo can say what it shows, on top of Before or After:
+  Damage, Existing Damage, Blocked, Ice, Treated or Other. A tester had
+  photos of damage and of a blocked drive, which are neither. In Record
+  Services, tap a photo you've added; on a client's Photos page, open the
+  photo. The label is optional and never asked for. It shows on the photo's
+  thumbnail, prints under it on the Service Report ("Before, Damage, taken
+  3:10 AM"), and the Photos filter lists the labels that client's photos have.
+- **Route date.** Start a route after midnight for the evening's visits and
+  you can now say so: the route screen shows "Route date: Fri, Dec 11" with
+  Change, which offers that day and the day before. The route then completes
+  the visits scheduled on the date you pick. Before this, a route started at
+  12:20 AM counted for the new day and the evening's visits stayed undone.
+  Only routes started between midnight and noon show it, and the date stays
+  put once the first stop is recorded. Start and finish times, and the
+  contract a job is billed under, go by the real clock as before.
+
+### Changed
+- A payment reminder ends with your payment link when you have one, as an emailed or texted invoice does, so the client can pay from the message.
+- Website: the privacy policy says "license number" in American spelling, like the rest of the site.
+- Website: the support page says support is free and that a real person reads every message, and promises no reply time, so it never sets a wait it can't keep. The home page, the snow removal page and the press kit use Apple's official "Download on the App Store" badge (unmodified, linking to the plain App Store address) as their download button, so the link looks like the App Store link readers know. The terms use American spelling ("license").
+
+### Fixed
+- Preview PDF on a new invoice or quote shows the document the first time you tap it. It used to open a blank white sheet; you had to close it and tap again. The sheet opened before it had been handed the PDF; now the two arrive together.
+- Resend on a past request opens the share sheet with that request's text the first time you tap it. It used to open a blank white sheet; you had to close it and tap again. The sheet opened before it had been handed the request; now the two arrive together.
+- A place exactly on the equator or the prime meridian now counts as having a
+  pin everywhere. Some screens checked one coordinate, or wanted both to be
+  something other than 0, so such a stop could be left off the route's map or
+  framed wrong, go by its address in Navigate, not offer Waze, or have Move
+  Pin and Street View turned off. Nobody has reported it: the point is one
+  rule (`AddressPin.exists`, and `RouteStop.hasPin`) instead of three.
+- Adding a payment method: pasting your whole link into the field no longer breaks it. The field starts with the provider's address ("venmo.com/u/") so only a handle has to be typed, but a link pasted after it was saved joined to that start ("venmo.com/u/https://venmo.com/u/you"), which opens nothing, so the invoice printed no QR code and the emailed or texted invoice carried no link. A pasted link is now kept by itself; a handle typed with its "@", or a Cash App name typed with its "$", is tidied the same way; and Save waits until something follows the provider's address.
+- PlowR no longer freezes when you hold on text in an invoice to select it and
+  then tap Mark Sent, or do anything else that redraws the invoice. The new
+  page was put in place while the screen was still updating, which made it
+  update again without end; it now goes in just after.
+- A route that ran past midnight could be taken for the next day's visit when
+  that visit was marked done on the Schedule, so the next day's work was never
+  billed. Each job now keeps the date of the route that did it.
+- **The Schedule and a visit's page now always agree on "Invoiced".** A visit
+  could say Invoiced on the Schedule after its invoice had been deleted on
+  another device, with the Invoice swipe missing, or not say it when its job
+  was already billed. Both now go by one rule: the invoice is
+  there, or it isn't.
+- VoiceOver says "Invoiced" for a visit under Upcoming, where only an icon
+  showed it.
+- The Service Report covers the period you pick. Choosing This Year, Last 30
+  Days or a contract still running left the Period row blank, and the report
+  could use another period's dates instead: the choice was remembered by its
+  dates, which move with the clock, so PlowR lost track of it. The Period row,
+  the counts and the PDF now always show the same period. If you made a report
+  for one of these periods before, check the dates printed on it.
+
+### Internal
+- The QA pre-pass has two new checks, `invoice-preview` and `quote-preview`: build a document, preview it, change it, preview it again and save it from the preview.
+- A UI test, `ClientResendTests`, taps Resend for different requests, from the home list and from See All, and checks that each share sheet shows the request tapped.
+- Seven new FAQ answers in the help guide (in the app and on getplowr.app): Location is off during a route, calling a client from the route, the red iCloud card on Home, what "as of" means on the weather, which notifications PlowR sends, deleting a service or turning it off, and signing out. They answer what 1.9 to 2.0 changed and the help didn't yet cover; each was drafted from the code, checked against the 2.0 release, and approved. The website's pinned copy gets them too, since they're true of 2.0, which is live.
+- The privacy policy describes what 2.0 added: emailing and texting quotes and invoices from their page and the note kept of each send, client credits, weather for the service area refreshed in the background, Send Diagnostics, Back Up to a File (an unencrypted file) and the restore markers in iCloud key-value storage. The Support page's export answer uses 2.0's sheet names and points to Back Up to a File for a full copy.
+- Help gains four articles and one question that the live version already supports but help never explained: mapping a property and its zones, snow triggers and Below Trigger, sending a quote and turning it into work, fixing or cancelling a sent invoice, and adding extra work a client asks for at a stop (a reader asked whether it could go on the bill right away). They are in the app's bundled help and on the website's help page.
+- `scripts/help_screenshots.sh` retakes the help page's screenshots that the
+  Debug demo launch arguments reach on their own (setup's first page, the
+  Schedule tab, the route screen), on a simulator of its own, and rebuilds
+  the page. Until now every retake was by hand, so the images went stale
+  after each release. Screens that need a tap stay manual, listed in
+  `docs/help/SCREENSHOTS.md`: PlowR has no UI test target to drive them.
+- `scripts/help_screenshots.sh` now retakes 19 of the help page's 22
+  screenshots, up from 3, by tapping through the app with the UI tests. Only
+  three still need a hand: the import preview (the system's file picker) and
+  the two texting screens (a real device). Retaking them by hand each release
+  is what let them go stale.
+- The 19 images are retaken, so the help page shows the app as it is now.
+- The website's help page can be searched: a search field (shown only with JavaScript on) filters the topics, tips and FAQs as you type, says how many match, opens matching FAQ answers and offers an email to support when nothing matches. It runs in the page alone, with no library, network request or storage, so the site's no-tracking promise holds. A link to a FAQ still opens it, clearing a search that hides it.
+- Every help topic and FAQ answer ends with a "Still stuck?" email link whose subject names the topic, so a question arrives with its context.
+- The help page says which PlowR version it matches, taken from the pinned copy of the guide, and carries FAQPage structured data made from the FAQs; the home page carries SoftwareApplication structured data (no price or rating, as the page shows none).
+- The label is kept in `StopPhoto.caption`, which was stored, synced and backed
+  up but never written, so there is no CloudKit change and older versions show
+  it as the photo's Caption.
+- A photo caption on the Service Report takes a third line when it needs one:
+  a labeled photo from another day would have lost its time.
+- The press kit gives PlowR's App Store name as it reads since 2.0, "PlowR: Snow Removal, Lawn Care".
+- The privacy policy's "Last updated" date is now December 4, 2026, the day 2.0 and the wording that describes it went live.
+- The privacy policy's photo library row now says PlowR can also save a business's Request Link QR code to the photo library (Save QR Code, then Save Image in the share sheet). The app already did this, and its photo permission text already said so; the policy only mentioned job photos. Its "Last updated" date is December 3, 2026, and the sitemap's date for the page matches.
+- The Support page's Export Data answer now lists the spreadsheets Export Data actually makes in the version on the App Store: clients, invoices, invoice lines, proposals, payments, contracts, schedule, service history, expenses and mileage. It had said "quotes" and "jobs", which aren't the names of 1.10's files, and left out expenses and mileage.
+- A second audit of the QA pre-pass (the app broken on purpose, one break
+  per check) found three places where a check read as a guard and wasn't.
+  `invoice-totals` now opens the paid invoice's Payments sheet and expects
+  its total, paid amount and a zero balance. `dark-mode` and `large-text`
+  expect Start Route and Complete Stop to be on screen, uncovered and big
+  enough to tap; colour and clipped text are still for whoever reads the
+  screenshots. `delete-account`'s relaunch step no longer asserts
+  anything: a simulator build shows sign-in whether or not the saved
+  sign-in was removed, which a unit test covers instead.
+- The QA pre-pass checks were audited by breaking the app on purpose, and
+  the ones that stayed green or claimed more than they checked are
+  tightened: the wording check scrolls each screen to its end (a snow word
+  in Settings' lower rows went unseen), `route-resume` completes a second
+  stop after the relaunch and expects both jobs, `delete-account` sets the
+  business up again and expects no client, route, document, visit or job
+  left, the Jobs list counts a client's rows (two jobs for one client no
+  longer read as one), and a draft invoice is checked against Home as well
+  as Documents. `docs/qa-prepass.md` says what each check now asserts.
+- QA pre-pass: a new check, `invoice-page`, sends an invoice and records its
+  payment from the invoice's own page. Until now only the row's menu in
+  Documents was pressed, so those buttons were worked by hand before every
+  release. The checks wait for the page's PDF to be ready instead of sleeping.
+- The pre-pass keeps its newest 3 run folders and deletes older ones, which
+  used to pile up at about 30 MB each. It touches only folders it named
+  itself; renaming one keeps it. `scripts/qa_prepass.sh --prune` does only that.
+- Help screenshots: the spreadsheet import's preview and "Notify Next Client?"
+  are now taken by the script, leaving one by hand (Apple's Messages sheet).
+  Two Debug-only launch arguments make that possible; a release build has
+  neither. Both images are retaken: the old ones showed wording the app has
+  since changed.
+- A QA pre-pass: `scripts/qa_prepass.sh <commit>` builds that commit by
+  itself, runs the standing regression steps a simulator can make
+  (`QAPrepassTests`: force-quit and resume mid-route, Undo Complete Stop, the
+  recap and one job per stop, invoice totals across the invoice, Documents
+  and Home, the main screens in dark mode and at the largest text size,
+  wording for a lawn-only business, Delete Everything) and leaves a
+  screenshot of every step and a report in a folder outside the repository.
+  Every release these were worked by hand on a phone, including steps a
+  simulator could have shown to be broken first; now device time goes to
+  what needs a device. `docs/qa-prepass.md` lists every standing regression
+  step as simulator or device only, with the reason. Like the other UI tests
+  it never runs on CI or Xcode Cloud.
+- Debug-only launch arguments for it: `-PlowRDemoKeepStore YES` keeps the
+  offline sample store in a file of its own between launches (the
+  force-quit check needs the store to outlive the app),
+  `-PlowRDemoWipeStore YES` starts that file afresh, and
+  `-PlowRDemoNoSeed YES` signs in without adding the sample business. A
+  Release build has none of them.
+- `ServiceRecord` has a new CloudKit field (`CD_runDay`, Date/Time): deploy
+  the schema to Production before the next release. Without it, jobs recorded
+  on a route can't sync from the App Store build.
+- Website (getplowr.app): the public pages show Safari's Smart App Banner, so a visitor on iPhone or iPad gets a one-tap route to the App Store page, and the home page header has a Download link. A wrong address now lands on a "page not found" page that links back to Home, the help guide and Support instead of GitHub's default. The sitemap's dates match when each page last changed. The help page's banner tag comes from `scripts/help_guide.py`, so the page still matches its generator.
+- Every page of getplowr.app now shares the home page's frame: the same header (Help, Support, Download), the same two-line footer, `Page | PlowR` titles, and the home page's colours, type and spacing, with dark mode on the help, support and legal pages too. The site had three looks and a different footer on each page, and the help and legal pages had no way back to the rest of the site. Help, support and the legal pages gained canonical and share tags. A link to a common question on the help page (`help.html#<id>`, as the app opens them) now opens that answer instead of leaving it folded. The help page is still made by `scripts/help_guide.py`; no help or legal wording changed.
+- PlowR has a UI test target, `PlowRUITests`, with one smoke test: it launches
+  the sample business, opens every tab and checks the app is still running.
+  Until now nothing could tap through the app, so most help screenshots and
+  every release's checks were done by hand; this is the base for scripting
+  both. `scripts/test.sh --ui` runs it. It has a scheme of its own, so the
+  unit test run, CI and Xcode Cloud are unchanged. A Debug-only launch
+  argument, `-PlowRDemoOffline YES`, keeps such a launch off iCloud with a
+  store in memory, so the tests don't depend on an iCloud account.
+- getplowr.app's What's new page lists PlowR 2.0, which went on the App Store on 2026-12-03.
+- What's new now follows the App Store by itself. `python3 scripts/whats_new.py --go-live` asks the App Store's public lookup which version is on sale and, if the page doesn't list it, marks its held entry live with the day it went on sale (with no held entry, it makes one from the App Store's release notes). `scripts/whats_new_autorelease.sh` runs that on a fresh copy of main and opens the pull request, so a daily schedule publishes each release without anyone remembering to; merging stays a person's click. Before, the page waited for someone to notice the release and edit the JSON by hand.
+- getplowr.app has a What's new page (`whats-new.html`): every version that reached the App Store (1.8, 1.9, 1.10), newest first, with its date, a headline, plain bullets and an anchor (`#v1-10`). It's made by `scripts/whats_new.py` from `scripts/whats_new.json`, as the help page is made, so a release adds one entry instead of editing HTML; `--check` says if the page is stale. An entry marked `"held"` stays off the page, so 2.0's notes wait in the JSON until it's live. The help page's What's new section links to it.
+- The Support page asks what you need help with (subscription, importing clients, routes, invoices and quotes, sync or backup, something not working, something else) and shows the two or three help answers that fit, then a "Still need help?" email whose subject and body are filled in for that topic, with prompts for the PlowR version, device and iOS version, so a question arrives with what's needed to answer it. Without JavaScript it's a plain list of every topic and its email; the picker is ordinary radio buttons, and keeps nothing but the address's #part.
+- A press kit (`press.html`): fact sheet, short and long descriptions from the site's own copy, the app icon and six screenshots to download, and a press contact.
+- The footer on every page links What's new and Press; the sitemap lists both pages.
+
 ## [2.0.0] - 2026-12-02
 
 ### Added
