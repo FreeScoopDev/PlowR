@@ -545,6 +545,12 @@
           "screens": ["routeDetail"]
         },
         {
+          "id": "route-date",
+          "title": "I started my route after midnight. Which day does it count for?",
+          "summary": "The day you started it, unless you say otherwise. When a route starts between midnight and noon, the route screen shows **Route date:** with the day, under the progress at the top. If you're out after midnight doing the evening's visits, tap **Change** and pick the day before. The route then completes the visits scheduled on that date. Set it before your first stop: once anything is recorded on the route, the date stays put. Start and finish times don't change; they're always the real time. A route started after noon doesn't show a route date.",
+          "screens": ["routeDetail"]
+        },
+        {
           "id": "pro-ends",
           "title": "What happens if my Pro subscription ends?",
           "summary": "Nothing is deleted. With 10 or fewer active clients you're back on the free tier. With more, PlowR is read only: you can still view, export and record payments, and subscribing again unlocks everything.",
@@ -561,6 +567,12 @@
           "title": "I hit the 10-client limit",
           "summary": "Clients you mark inactive don't count. Or try PlowR Pro for unlimited clients and routes.",
           "screens": ["clients"]
+        },
+        {
+          "id": "redeem-code",
+          "title": "I have an offer code for PlowR Pro. Where do I enter it?",
+          "summary": "On the PlowR Pro screen. Go to **Settings → PlowR Pro** and tap **See PlowR Pro** (or **Subscribe Again**), then tap **Redeem Code**. Apple's own sheet opens for the code, and PlowR Pro unlocks as soon as Apple accepts it.",
+          "screens": ["settings"]
         },
         {
           "id": "sync",
