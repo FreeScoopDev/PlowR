@@ -797,7 +797,18 @@ final class QAPrepassTests: XCTestCase {
     /// run once saved eleven light screenshots under this name and passed.
     @MainActor func test_dark_mode() {
         XCUIDevice.shared.appearance = .dark
-        walkMainScreens(in: launch()) { screen in
+        var app = launch()
+        Shots.wait(for: app.navigationBars["Home"], timeout: 30)
+        if (screenBrightness() ?? 1) >= 0.4 {
+            // A simulator just created ignores the first request (seen on
+            // iOS 27.2, 2026-12-14): asked again, with the app opened anew.
+            app.terminate()
+            XCUIDevice.shared.appearance = .light
+            XCUIDevice.shared.appearance = .dark
+            Thread.sleep(forTimeInterval: 2)
+            app = launch()
+        }
+        walkMainScreens(in: app) { screen in
             guard ["home", "clients", "documents", "settings"].contains(screen) else { return }
             let brightness = self.screenBrightness()
             XCTAssertNotNil(brightness, "The \(screen) screen couldn't be measured")
