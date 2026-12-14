@@ -653,6 +653,20 @@
       "style": "release",
       "topics": [
         {
+          "id": "release-2-1",
+          "title": "PlowR 2.1: late payments chased in one go, and photos that say more",
+          "summary": "Send Reminders for every overdue client, labels on job photos, a route date for routes started after midnight, and Redeem Code on the PlowR Pro screen.",
+          "screens": [],
+          "bullets": [
+            "**Send Reminders**: every client with an overdue invoice on one screen. Each gets one message about everything overdue, by text or email. It's in **Documents** under the **Overdue** filter, and on **Money Owed**.",
+            "A payment reminder can be emailed as well as texted, and ends with your payment link when you have one. An invoice's page says when the client was last reminded.",
+            "Photo labels: a job photo can say what it shows (Damage, Existing Damage, Blocked, Ice, Treated or Other), on top of Before or After. The label prints under the photo on the Service Report.",
+            "Route date: start a route after midnight and the route screen lets you say which day's visits it's for.",
+            "**Redeem Code** on the PlowR Pro screen, for an offer code.",
+            "Fixed: **Preview PDF** shows the invoice or quote the first time you tap it, the Service Report covers the period you pick, and a payment link pasted whole is kept as it is."
+          ]
+        },
+        {
           "id": "release-2-0",
           "title": "PlowR 2.0: your data kept safe, and getting paid made simpler",
           "summary": "A backup file, a warning when iCloud stops syncing, Email and Text on invoices, client credit and tips, one-tap Done on the route, and one word for each thing.",

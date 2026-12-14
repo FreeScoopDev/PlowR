@@ -1,5 +1,5 @@
 {
-  "version": "2.0.0",
+  "version": "2.1.0",
   "title": "PlowR Help",
   "lede": "Tips and how-tos for running your routes, clients and day.",
   "description": "How to use PlowR: setting up your business, adding clients, building routes with expected services, running a route and texting clients, tips and common questions.",
@@ -227,7 +227,7 @@
           "steps": [
             "Tap **Start Route** on the route page or on Home's Today card.",
             "Tap **Navigate** to get directions in Apple Maps, Google Maps or Waze. Pick one once and PlowR uses it from then on; to pick again, touch and hold **Navigate** and choose **Choose Map App…**.",
-            "At the stop, tap **Record Services** to add before and after photos, the services done (**Add Expected** fills them in), and notes. Then **Save** at the bottom. To make an invoice too, choose **Draft** or **Mark Sent** under **Invoice** first. Just a photo? Tap **Camera** on the stop: the photo is saved on the stop as an after photo straight away.",
+            "At the stop, tap **Record Services** to add before and after photos, the services done (**Add Expected** fills them in), and notes. Then **Save** at the bottom. To make an invoice too, choose **Draft** or **Mark Sent** under **Invoice** first. Just a photo? Tap **Camera** on the stop: the photo is saved on the stop as an after photo straight away. To say what a photo shows (damage, a blocked drive), tap it in **Record Services** before you save and pick a label. Any time later, open it in the client's **Photos** and choose its **Label**.",
             "Tap **Complete Stop** at the bottom of the screen to finish the stop and move on. Then PlowR offers to text the next client; the text is optional. Tapped it by mistake? Tap **Undo**, in the bar at the bottom or on the text offer.",
             "When a stop has expected services and nothing is recorded for it yet, the button names them instead, like **Done: Mow, Trim**. One tap completes the stop and records those services at your catalog prices, as **Add Expected** and **Save** would. A service priced per square foot is named only where the property has a measured area: elsewhere it would be $0, so add it in **Record Services**, which asks for its price. Did something else? Tap **Complete Without Services**, or record the work in **Record Services** first. Tapped it by mistake? On any stop but the last, tap **Undo** in the bar at the bottom: the services come off with it. After the last stop, change them from the **Route Recap**.",
             "Couldn't do a stop (a vehicle in the way, a locked gate)? Tap **Can't Service**, pick a reason and tap **Save & Move On**. PlowR moves on without recording a visit, time or services, and the reason shows in the **Route Recap** and on the route's page until its next run.",
@@ -366,15 +366,18 @@
         {
           "id": "payment-reminders",
           "title": "Remind a client to pay",
-          "summary": "A friendly text with the amount owed and the due date.",
+          "summary": "Everyone who's overdue in one list, with a message written for each.",
           "screens": ["documents"],
           "steps": [
-            "In **Documents**, touch and hold a sent invoice and tap **Send Reminder**, or open the invoice and tap **Remind** (under **More** when there's more than one other action).",
-            "PlowR writes the text with the amount and due date; you send it from Messages."
+            "In **Documents**, tap the filter button, choose **Overdue**, then tap **Send Reminders**. It's on **Money Owed** too (tap **Owed** on Home). It shows when a client has an overdue invoice.",
+            "Each client is listed once, with how many invoices are overdue, what they come to and how late the oldest is. Clients you've never reminded come first, then those you reminded longest ago.",
+            "Tap **Text** or **Email**. PlowR writes one message about all of that client's overdue invoices, with your payment link at the end if you have one. Change anything you like, then tap **Send**.",
+            "You're back at the list, with that client marked **Reminded Today**, ready for the next one.",
+            "To remind a client about one invoice, touch and hold it in **Documents** and tap **Text Reminder** or **Email Reminder**, or open it and find them under **More**."
           ],
-          "note": "It needs the client's phone number and a device that can send texts. An invoice is overdue from the day after its due date; overdue invoices show in red, and Home counts them.",
+          "note": "Nothing goes out until you tap Send, and a reminder you cancel isn't kept. The date shown is when you last reminded the client from PlowR, about any invoice. Texting needs the client's phone number and a device that can send texts; emailing needs their email address and Mail set up. An invoice is overdue from the day after its due date; overdue invoices show in red, and Home counts them.",
           "tips": [
-            { "id": "tip-reminder", "title": "Nudge a late payer", "message": "Touch and hold an overdue invoice and tap **Send Reminder**." }
+            { "id": "tip-reminder", "title": "Nudge a late payer", "message": "Touch and hold an overdue invoice to text or email a reminder." }
           ]
         },
         {
@@ -650,6 +653,20 @@
       "nav": "What's new",
       "style": "release",
       "topics": [
+        {
+          "id": "release-2-1",
+          "title": "PlowR 2.1: late payments chased in one go, and photos that say more",
+          "summary": "Send Reminders for every overdue client, labels on job photos, a route date for routes started after midnight, and Redeem Code on the PlowR Pro screen.",
+          "screens": [],
+          "bullets": [
+            "**Send Reminders**: every client with an overdue invoice on one screen. Each gets one message about everything overdue, by text or email. It's in **Documents** under the **Overdue** filter, and on **Money Owed**.",
+            "A payment reminder can be emailed as well as texted, and ends with your payment link when you have one. An invoice's page says when the client was last reminded.",
+            "Photo labels: a job photo can say what it shows (Damage, Existing Damage, Blocked, Ice, Treated or Other), on top of Before or After. The label prints under the photo on the Service Report.",
+            "Route date: start a route after midnight and the route screen lets you say which day's visits it's for.",
+            "**Redeem Code** on the PlowR Pro screen, for an offer code.",
+            "Fixed: **Preview PDF** shows the invoice or quote the first time you tap it, the Service Report covers the period you pick, and a payment link pasted whole is kept as it is."
+          ]
+        },
         {
           "id": "release-2-0",
           "title": "PlowR 2.0: your data kept safe, and getting paid made simpler",
