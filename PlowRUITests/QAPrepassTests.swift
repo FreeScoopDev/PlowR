@@ -493,6 +493,8 @@ final class QAPrepassTests: XCTestCase {
             // Where the check stops: nothing to send with in a simulator.
             XCTAssertTrue(row.contains("this device can't send texts"), "\(client.name)'s row doesn't say why it has no buttons: \(row)", file: file, line: line)
         }
+        let send = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "a Reminder"))
+        XCTAssertEqual(send.count, 0, "Send Reminders offers to text or email in a simulator, which can do neither", file: file, line: line)
     }
 
     /// Photo labels: a label picked on one of a client's photos is on its
@@ -505,17 +507,21 @@ final class QAPrepassTests: XCTestCase {
         let label = "Damage"
         let before = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Before photo")).firstMatch
         let after = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "After photo")).firstMatch
+        // Labelled already, with another label: never under this one's filter.
+        let other = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "After photo, \(QARecords.photoLabel)")).firstMatch
         let labelled = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Before photo, \(label)")).firstMatch
         let filter = app.buttons["Filter Photos"].firstMatch
         step("photos-unlabelled") {
             openClient(DemoApp.aClient, in: app)
-            scroll(to: app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Photos · 2")).firstMatch, in: app).tap()
-            Shots.wait(for: app.navigationBars["Photos (2)"])
-            XCTAssertTrue(before.waitForExistence(timeout: 10) && after.exists, "The sample client's two photos aren't shown as Before and After")
+            scroll(to: app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Photos · 3")).firstMatch, in: app).tap()
+            Shots.wait(for: app.navigationBars["Photos (3)"])
+            XCTAssertTrue(before.waitForExistence(timeout: 10) && after.exists && other.exists,
+                          "The sample client's photos aren't a Before, an After and an After labelled \(QARecords.photoLabel)")
         }
         step("filter-without-labels") {
             filter.tap()
             XCTAssertTrue(app.buttons["Before Only"].waitForExistence(timeout: 5), "The Photos filter didn't open")
+            XCTAssertTrue(app.buttons[QARecords.photoLabel].exists, "The filter doesn't offer the label a photo already has")
             XCTAssertFalse(app.buttons[label].exists, "The filter offers \(label) before any photo has it")
             app.buttons["All Photos"].tap()
         }
@@ -533,7 +539,7 @@ final class QAPrepassTests: XCTestCase {
         step("label-on-thumbnail") {
             Shots.tap("Done", in: app)
             XCTAssertTrue(labelled.waitForExistence(timeout: 10), "The thumbnail doesn't carry the label")
-            XCTAssertTrue(after.exists, "The other photo is gone or changed")
+            XCTAssertTrue(after.exists && other.exists, "Another photo is gone or changed")
             XCTAssertFalse(before.exists, "A photo still reads as unlabelled")
         }
         step("filter-offers-label") {
@@ -545,6 +551,7 @@ final class QAPrepassTests: XCTestCase {
             Shots.wait(for: app.navigationBars["Photos (1)"])
             XCTAssertTrue(labelled.exists, "The labelled photo isn't shown under its own filter")
             XCTAssertFalse(after.exists, "A photo without the label is shown under its filter")
+            XCTAssertFalse(other.exists, "A photo with another label is shown under this one's filter")
             XCTAssertEqual(filter.value as? String, label, "The filter doesn't say which label is on")
         }
     }
@@ -584,10 +591,14 @@ final class QAPrepassTests: XCTestCase {
     private func expectPeriod(_ period: String, visits: Int, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let row = periodRow(in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 10), "The report has no Period row", file: file, line: line)
-        // The menu closes, then the row is read: "Period, This Year", or
-        // "Period" with the choice as its value.
-        Thread.sleep(forTimeInterval: 1)
-        let shown = [row.label, row.value as? String ?? ""].joined(separator: ", ")
+        // Read once the menu has closed: "Period, This Year", or "Period"
+        // with the choice as its value.
+        var shown = ""
+        for _ in 0..<20 {
+            shown = [row.label, row.value as? String ?? ""].joined(separator: ", ")
+            if shown.contains(period), formValue("Visits", in: app) == "\(visits)" { break }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
         XCTAssertTrue(shown.contains(period), "The Period row doesn't say \(period): \"\(shown)\"", file: file, line: line)
         XCTAssertEqual(formValue("Visits", in: app), "\(visits)", "Visits isn't \(period)'s count", file: file, line: line)
     }
@@ -658,7 +669,9 @@ final class QAPrepassTests: XCTestCase {
     /// noon, with the day before on offer until a stop is recorded; not
     /// shown for one started later. The simulator keeps the Mac's clock, so
     /// each launch is given a time zone (`TZ`) where it is about 6 in the
-    /// morning, then about 6 in the evening.
+    /// morning, then about 6 in the evening. Where exactly the line stops
+    /// being offered (noon), and that a stop's job is kept on the chosen
+    /// day, are `RouteDateTests`' to prove, not this check's.
     @MainActor func test_route_date() {
         let morning = QAClock(hour: 6), evening = QAClock(hour: 18)
         var app = launch(extra: ["-PlowRDemoRoute", "YES"], environment: ["TZ": morning.zoneName])
@@ -724,6 +737,9 @@ final class QAPrepassTests: XCTestCase {
             Shots.wait(for: app.navigationBars["Schedule"])
             let invoiced = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Scheduled, Invoiced"), object: visit)
             XCTAssertEqual(XCTWaiter.wait(for: [invoiced], timeout: 10), .completed, "The invoiced visit doesn't say Invoiced")
+            let another = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", QARecords.otherVisitToday)).firstMatch
+            XCTAssertTrue(another.exists, "Today's other visit isn't on the Schedule")
+            XCTAssertEqual(another.value as? String, "Scheduled", "A visit that wasn't invoiced says more than Scheduled")
         }
         step("invoice-deleted") {
             DemoApp.openTab("Documents", in: app)
@@ -804,22 +820,23 @@ final class QAPrepassTests: XCTestCase {
             guard ["home", "clients", "documents", "settings"].contains(screen) else { return }
             let brightness = self.screenBrightness()
             XCTAssertNotNil(brightness, "The \(screen) screen couldn't be measured")
-            XCTAssertLessThan(brightness ?? 1, 0.4, "The \(screen) screen isn't in dark appearance (brightness \(brightness ?? 1) of 1)")
+            XCTAssertLessThan(brightness ?? 1, 0.25, "The \(screen) screen isn't in dark appearance (brightness \(brightness ?? 1) of 1)")
         }
     }
 
     /// The main screens at the largest accessibility text size. Asserts that
-    /// each opens, and that the size took: the business's name on Home is
-    /// at least half as tall again as at the default size.
+    /// each opens, and that the size took, on Home only: the business's name
+    /// there is at least half as tall again as at the default size. A screen
+    /// that ignores the size is for the screenshots' reader.
     @MainActor func test_large_text() {
         var usual: CGFloat = 0
+        let first = launch()
         step("home-default-size") {
-            let app = launch()
-            Shots.wait(for: app.navigationBars["Home"], timeout: 30)
-            usual = businessNameHeight(in: app)
+            Shots.wait(for: first.navigationBars["Home"], timeout: 30)
+            usual = businessNameHeight(in: first)
             XCTAssertGreaterThan(usual, 0, "The business's name isn't on Home")
-            app.terminate()
         }
+        first.terminate()
         walkMainScreens(in: launch(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])) { screen in
             guard screen == "home" else { return }
             let large = self.businessNameHeight(in: self.app ?? XCUIApplication())
@@ -1287,15 +1304,21 @@ private enum QAInvoice {
 private enum QARecords {
     static let argument = ["-PlowRDemoQA", "YES"]
     /// Who Send Reminders lists. Marcus Hale: the sample's $254.40 invoice,
-    /// due 15 days ago, and another for $127.20, due 40 days ago.
+    /// due 15 days ago, and another for $127.20, due 40 days ago; a third
+    /// for $42.40 isn't due yet and isn't in the total.
     static let overdue = [(name: "Marcus Hale", owed: "$381.60", late: "2 overdue invoices, oldest 40 days late"),
                           (name: "Tom Brewer", owed: "$95.40", late: "1 overdue invoice, 5 days late")]
     /// Dana Whitfield's contract, begun 20 days ago and still running.
     static let contract = "Season Plowing"
-    /// Their jobs, in days back from today.
-    static let jobsDaysBack = [3, 10, 17, 24, 60]
-    static let visitsInContract = jobsDaysBack.filter { $0 <= 20 }.count
+    /// Their jobs, in days back from today: a day each side of the
+    /// contract's start (20 back) and of the last 30 days' (29 back).
+    static let jobsDaysBack = [3, 10, 17, 19, 21, 24, 29, 30, 60]
+    static let visitsInContract = jobsDaysBack.filter { $0 < 20 }.count
     static let visitsLast30Days = jobsDaysBack.filter { $0 <= 29 }.count
+    /// The label one of Dana Whitfield's photos already has.
+    static let photoLabel = "Ice"
+    /// Today's visit that `schedule-invoiced` leaves alone.
+    static let otherVisitToday = "Tom Brewer"
     /// Those on or after January 1, by this Mac's calendar: the simulator's.
     static func visitsThisYear(now: Date = .now, calendar: Calendar = .current) -> Int {
         jobsDaysBack.filter { back in

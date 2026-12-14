@@ -161,10 +161,12 @@ enum DemoLaunch {
     /// What `-PlowRDemoQA YES` adds to the sample business, for the QA
     /// pre-pass (the figures are in `QAPrepassTests`):
     /// - Marcus Hale: a second overdue invoice ($127.20, due 40 days ago), so
-    ///   one client has two; Tom Brewer: one ($95.40, due 5 days ago).
-    /// - Dana Whitfield: a Before and an After photo with no label; a job
-    ///   60 days back; and a signed contract that began 20 days ago and is
-    ///   still running, covering their address.
+    ///   one client has two, and one not yet due ($42.40), which a reminder's
+    ///   total leaves out; Tom Brewer: one overdue ($95.40, due 5 days ago).
+    /// - Dana Whitfield: a Before and an After photo with no label and an
+    ///   After photo labelled Ice; jobs 19, 21, 29, 30 and 60 days back, on
+    ///   each side of where the report's periods begin; and a signed contract
+    ///   that began 20 days ago and is still running, covering their address.
     @MainActor
     static func seedQARecords(in context: ModelContext, now: Date) {
         let calendar = Calendar.current
@@ -172,7 +174,7 @@ enum DemoLaunch {
         let mine = (try? context.fetch(FetchDescriptor<Client>(predicate: #Predicate { $0.operatorID == "dev-user" }))) ?? []
         func client(_ index: Int) -> Client? { mine.first { $0.name == SampleData.clients[index].name } }
 
-        func overdueInvoice(_ client: Client, _ price: Double, sent: Int, due: Int) {
+        func sentInvoice(_ client: Client, _ price: Double, sent: Int, due: Int) {
             let item = ProposalLineItem(serviceName: "Plow driveway", zoneLabel: "", quantity: 1, unitType: "flat",
                                         unitPrice: price, sortOrder: 0)
             context.insert(item)
@@ -185,34 +187,43 @@ enum DemoLaunch {
             invoice.invoiceDueDate = day(due)
             context.insert(invoice)
         }
-        if let marcus = client(1) { overdueInvoice(marcus, 120, sent: -70, due: -40) }
-        if let tom = client(4) { overdueInvoice(tom, 90, sent: -35, due: -5) }
+        if let marcus = client(1) {
+            sentInvoice(marcus, 120, sent: -70, due: -40)
+            sentInvoice(marcus, 40, sent: -2, due: 28)
+        }
+        if let tom = client(4) { sentInvoice(tom, 90, sent: -35, due: -5) }
 
         if let dana = client(0) {
-            for (isBefore, color) in [(true, UIColor.systemGray), (false, UIColor.systemTeal)] {
+            let photos: [(isBefore: Bool, color: UIColor, label: String)] = [
+                (true, .systemGray, ""), (false, .systemTeal, ""), (false, .systemIndigo, PhotoLabel.ice.rawValue)]
+            for (isBefore, color, label) in photos {
                 let size = CGSize(width: 640, height: 480)
                 let image = UIGraphicsImageRenderer(size: size).image { drawing in
                     color.setFill()
                     drawing.fill(CGRect(origin: .zero, size: size))
                 }
                 guard let data = image.jpegData(compressionQuality: 0.8) else { continue }
-                context.insert(StopPhoto(operatorID: operatorID, clientID: dana.id.uuidString, routeID: "",
-                                         isBefore: isBefore, imageData: data))
+                let photo = StopPhoto(operatorID: operatorID, clientID: dana.id.uuidString, routeID: "",
+                                      isBefore: isBefore, imageData: data)
+                photo.caption = label
+                context.insert(photo)
             }
 
-            let job = ServiceRecord(operatorID: operatorID, sourceKey: "demo-qa:\(dana.id.uuidString):60", source: .route)
-            job.clientID = dana.id.uuidString
-            job.propertyID = dana.id.uuidString
-            job.clientName = dana.name
-            job.propertyAddress = dana.address
-            let start = calendar.date(bySettingHour: 8, minute: 10, second: 0, of: day(-60)) ?? day(-60)
-            job.startedAt = start
-            job.arrivedAt = start
-            job.performedAt = start.addingTimeInterval(30 * 60)
-            job.leftAt = job.performedAt
-            job.minutes = 30
-            job.lines = [ServiceRecord.Line(serviceID: "demo-0", name: "Plow driveway", unitType: "flat", price: 60)]
-            context.insert(job)
+            for back in [19, 21, 29, 30, 60] {
+                let job = ServiceRecord(operatorID: operatorID, sourceKey: "demo-qa:\(dana.id.uuidString):\(back)", source: .route)
+                job.clientID = dana.id.uuidString
+                job.propertyID = dana.id.uuidString
+                job.clientName = dana.name
+                job.propertyAddress = dana.address
+                let start = calendar.date(bySettingHour: 8, minute: 10, second: 0, of: day(-back)) ?? day(-back)
+                job.startedAt = start
+                job.arrivedAt = start
+                job.performedAt = start.addingTimeInterval(30 * 60)
+                job.leftAt = job.performedAt
+                job.minutes = 30
+                job.lines = [ServiceRecord.Line(serviceID: "demo-0", name: "Plow driveway", unitType: "flat", price: 60)]
+                context.insert(job)
+            }
 
             let contract = Contract(name: qaContractName, startDate: day(-20), endDate: day(100), operatorID: operatorID)
             contract.clientID = dana.id.uuidString
