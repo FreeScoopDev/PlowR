@@ -33,17 +33,23 @@ struct Access: Equatable {
     }
 
     static let freeClientLimit = 10
+    /// Crew members a business on Pro can share its routes with.
+    static let crewLimit = 5
 
     let plan: Plan
     /// Clients counted against the free limit (`countedClients`).
     let clientCount: Int
     /// A renewal charge is failing (`Subscription.paymentIssue`).
     let paymentIssue: Bool
+    /// A crew member's device, running a business's shared routes. It never
+    /// shows money (`seesMoney`). Every business's device: false.
+    let isCrewDevice: Bool
 
-    init(plan: Plan, clientCount: Int, paymentIssue: Bool = false) {
+    init(plan: Plan, clientCount: Int, paymentIssue: Bool = false, isCrewDevice: Bool = false) {
         self.plan = plan
         self.clientCount = clientCount
         self.paymentIssue = paymentIssue
+        self.isCrewDevice = isCrewDevice
     }
 
     /// From the business's clients (all on the device; only theirs count).
@@ -116,6 +122,20 @@ struct Access: Equatable {
     /// PlowR's line on documents: on every one PlowR Pro didn't make. Read
     /// only, the invoices still shared carry it too.
     var showsMadeWithPlowR: Bool { tier != .pro }
+
+    /// Sharing routes with crew (inviting, and crew starting a route): Pro
+    /// only. A business whose plan ends keeps its crew, paused.
+    var canShareWithCrew: Bool { tier == .pro }
+
+    /// One more crew member, with `memberCount` already sharing: Pro, and
+    /// under `crewLimit`.
+    func canAddCrewMember(memberCount: Int) -> Bool {
+        canShareWithCrew && memberCount < Self.crewLimit
+    }
+
+    /// Prices, invoices, payments and every other amount: a business sees
+    /// them, a crew device never does.
+    var seesMoney: Bool { !isCrewDevice }
 
     /// The route the free tier runs: this business's oldest, ties broken by
     /// ID so every device picks the same one.

@@ -11,6 +11,9 @@ nonisolated enum UserRole {
     /// value would send them all back to the role screen.
     static let business = "operator"
     static let client = "client"
+    /// A crew member's device, running a business's shared routes. Nothing
+    /// sets it yet.
+    static let crew = "crew"
 
     /// Whether Settings offers Find Services Near Me and Switch to Client
     /// Mode. Off: Client Mode is hidden, not deleted, and its screens still

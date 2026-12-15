@@ -105,6 +105,12 @@ enum ProGate: Identifiable, Equatable {
     /// Service History.
     static func serviceReport(_ access: Access) -> ProGate? { proFeature("The Service Report", access) }
 
+    /// Inviting crew: PlowR Pro. Being at the crew limit on Pro isn't a
+    /// reason to subscribe, so it's not asked here (`canAddCrewMember`).
+    static func inviteCrew(_ access: Access) -> ProGate? {
+        access.canShareWithCrew ? nil : proFeature("Crew sharing", access)
+    }
+
     static func proFeature(_ name: String, _ access: Access) -> ProGate? {
         if access.canUseProFeatures { return nil }
         return access.tier == .readOnly ? .readOnly : .proFeature(name)
