@@ -10,8 +10,8 @@
   "releases": [
     {
       "version": "2.1",
-      "status": "held",
-      "date": null,
+      "status": "live",
+      "date": "2026-12-15",
       "headline": "Late payments chased in one go, and photos that say more",
       "bullets": [
         "Send Reminders: every client with an overdue invoice on one screen, and one message each about everything overdue, by text or email.",
