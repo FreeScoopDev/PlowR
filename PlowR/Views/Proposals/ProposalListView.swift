@@ -291,7 +291,7 @@ struct ProposalListView: View {
             }
         }
         .confirmationDialog(
-            "Delete this quote?",
+            InvoiceRecords.deleteQuestion(for: proposalToDelete),
             isPresented: Binding(get: { proposalToDelete != nil }, set: { if !$0 { proposalToDelete = nil } }),
             titleVisibility: .visible
         ) {

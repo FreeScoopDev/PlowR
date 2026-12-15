@@ -83,6 +83,9 @@ struct InvoiceRecordsTests {
         let proposal = Proposal(operatorID: "op", client: h.client)
         h.context.insert(proposal)
         #expect(InvoiceRecords.canDelete(proposal))
+        // The confirmation names what it deletes.
+        #expect(InvoiceRecords.deleteQuestion(for: draft) == "Delete this draft invoice?")
+        #expect(InvoiceRecords.deleteQuestion(for: proposal) == "Delete this quote?")
     }
 
     @Test func aVoidedInvoiceOwesNothingAndKeepsItsPayments() throws {
