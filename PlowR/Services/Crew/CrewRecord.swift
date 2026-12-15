@@ -25,8 +25,15 @@ nonisolated struct CrewRecord: Equatable, Hashable {
     }
 
     /// The format the record was written in. A record without one is the
-    /// first format.
-    var format: Int { whole(CrewFormat.field) ?? 1 }
+    /// first format; one that holds anything but a whole number is refused,
+    /// never read as the first.
+    func format() throws -> Int {
+        switch fields[CrewFormat.field] {
+        case nil: return 1
+        case .whole(let format): return format
+        case .some(let other): throw CrewDecodeError.unknownValue(field: CrewFormat.field, value: "\(other)")
+        }
+    }
 
     // MARK: Reading a field
     // A missing field, or one of another kind, reads as nil: the typed value
@@ -92,6 +99,11 @@ nonisolated enum CrewRecordType: String, CaseIterable {
 
     /// Written only by the business's own devices.
     static let ownerTypes: [CrewRecordType] = [.business, .route, .stop, .service, .receipt]
+
+    /// The types `CrewProjector` writes, and so the only ones `CrewDiff`
+    /// saves or deletes. Receipts are written one at a time as reports are
+    /// imported, and crew types by crew: neither is ever projected.
+    static let projectedTypes: Set<String> = [business.rawValue, route.rawValue, stop.rawValue, service.rawValue]
 
     /// The start of every record name of this type: `"<prefix>-<ID>"`. The
     /// business has one record, named just `business`.
@@ -166,9 +178,8 @@ nonisolated extension CrewRecordValue {
     /// default and an unknown extra field is ignored.
     init(record: CrewRecord) throws {
         guard record.type == Self.recordType.rawValue else { throw CrewDecodeError.wrongType(record.type) }
-        guard record.format <= CrewFormat.current else {
-            throw CrewDecodeError.needsNewerPlowR(format: record.format)
-        }
+        let format = try record.format()
+        guard format <= CrewFormat.current else { throw CrewDecodeError.needsNewerPlowR(format: format) }
         try self.init(checked: record)
     }
 }

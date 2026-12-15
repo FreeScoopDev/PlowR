@@ -12,33 +12,37 @@ import Foundation
 /// services a stop needs. `CrewProjectorTests` pins every owner type's field
 /// names and checks that no amount in a store full of them comes out.
 enum CrewProjector {
-    /// Which routes are shared with crew. Every one, for now: the route's own
-    /// switch comes later and only changes the rule passed in.
+    /// Which routes are shared with crew. Every one, for now (a nil rule):
+    /// the route's own switch comes later and only changes the rule passed in.
     typealias RouteRule = (PlowRoute) -> Bool
 
-    static let everyRoute: RouteRule = { _ in true }
-
     /// The owner records the zone should hold, in a stable order (by type,
-    /// then name).
+    /// then name). Never a `CrewReceipt`: those are written as reports are
+    /// imported and tracked apart (`CrewRecordType.projectedTypes`).
     /// - Parameters:
-    ///   - routes: the business's routes; those `isShared` passes are shared.
+    ///   - operatorID: the business. Routes, services, clients and a profile
+    ///     of any other business on the device are left out.
+    ///   - routes: the routes; those `isShared` passes (all, when nil) are shared.
     ///   - clients: the clients whose stops are on them, for the services
     ///     each stop needs (`StopServices.expected`). A stop whose client
     ///     isn't here (deleted) keeps its own copies.
-    ///   - catalog: the business's services. Shared: every active one, and
-    ///     any a shared stop needs, each without its price.
+    ///   - catalog: the services. Shared: every active one, and any a shared
+    ///     stop needs, each without its price.
     ///   - profile: the business's profile (`BusinessProfiles.current`).
     ///   - access: the plan; crew can start routes only on Pro.
     ///   - minimumAppVersion: the oldest PlowR that can run these routes.
-    static func records(routes: [PlowRoute], clients: [Client], catalog: [ServiceItem],
+    static func records(operatorID: String, routes: [PlowRoute], clients: [Client], catalog: [ServiceItem],
                         profile: BusinessProfile?, access: Access, minimumAppVersion: String,
-                        isShared: RouteRule = everyRoute) -> [CrewRecord] {
+                        isShared: RouteRule? = nil) -> [CrewRecord] {
         var clientsByID: [UUID: Client] = [:]
-        for client in clients where clientsByID[client.id] == nil { clientsByID[client.id] = client }
+        for client in clients where client.operatorID == operatorID && clientsByID[client.id] == nil {
+            clientsByID[client.id] = client
+        }
+        let ownProfile = profile?.operatorID == operatorID ? profile : nil
 
-        var records = [business(profile: profile, access: access, minimumAppVersion: minimumAppVersion).record]
+        var records = [business(profile: ownProfile, access: access, minimumAppVersion: minimumAppVersion).record]
         var neededServiceIDs = Set<String>()
-        for route in routes where isShared(route) {
+        for route in routes where route.operatorID == operatorID && (isShared?(route) ?? true) {
             records.append(CrewRoute(routeID: route.id.uuidString, name: route.name,
                                      createdAt: route.createdAt).record)
             for stop in route.sortedStops {
@@ -47,7 +51,8 @@ enum CrewProjector {
                 records.append(crewStop.record)
             }
         }
-        for item in catalog where item.isActive || neededServiceIDs.contains(item.id.uuidString) {
+        for item in catalog
+        where item.operatorID == operatorID && (item.isActive || neededServiceIDs.contains(item.id.uuidString)) {
             records.append(service(item).record)
         }
         return sorted(records)
@@ -88,6 +93,11 @@ enum CrewProjector {
 
 /// What to send to bring the zone from the records last sent to the records
 /// wanted now. Pure. A record that hasn't changed is in neither list.
+///
+/// Only the projector's types are compared (`CrewRecordType.projectedTypes`):
+/// a `CrewReceipt` or a crew record among those sent is never deleted or
+/// saved here, since the projector never wants one. Receipts are tracked
+/// apart.
 nonisolated struct CrewDiff: Equatable {
     /// New or changed records, in the order they were wanted.
     var saves: [CrewRecord]
@@ -102,10 +112,11 @@ nonisolated struct CrewDiff: Equatable {
     }
 
     init(sent: [CrewRecord], wanted: [CrewRecord]) {
+        let types = CrewRecordType.projectedTypes
         var sentByName: [String: CrewRecord] = [:]
-        for record in sent { sentByName[record.name] = record }
+        for record in sent where types.contains(record.type) { sentByName[record.name] = record }
         let wantedNames = Set(wanted.map(\.name))
-        saves = wanted.filter { sentByName[$0.name] != $0 }
+        saves = wanted.filter { types.contains($0.type) && sentByName[$0.name] != $0 }
         deletes = sentByName.keys.filter { !wantedNames.contains($0) }.sorted()
     }
 }

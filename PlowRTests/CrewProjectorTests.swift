@@ -50,8 +50,8 @@ struct CrewProjectorTests {
 
     private func project(_ routes: [PlowRoute], clients: [Client], catalog: [ServiceItem],
                          profile: BusinessProfile? = nil, access: Access? = nil,
-                         isShared: @escaping CrewProjector.RouteRule = CrewProjector.everyRoute) -> [CrewRecord] {
-        CrewProjector.records(routes: routes, clients: clients, catalog: catalog, profile: profile,
+                         isShared: CrewProjector.RouteRule? = nil) -> [CrewRecord] {
+        CrewProjector.records(operatorID: "op", routes: routes, clients: clients, catalog: catalog, profile: profile,
                               access: access ?? pro, minimumAppVersion: "2.2.0", isShared: isShared)
     }
 
@@ -157,6 +157,12 @@ struct CrewProjectorTests {
         let stop = RouteStop(order: 0, client: pat)
         stop.stopNotes = "Side gate"
         _ = route("Monday", stops: [stop, RouteStop(order: 1, customName: "Church lot")])
+        // Another business on the device, priced too: none of it is theirs to share.
+        let other = ServiceItem(name: "Other", category: "lawn", unitType: "flat", pricePerUnit: 58.19,
+                                operatorID: "someone-else")
+        context.insert(other)
+        let otherRoute = PlowRoute(name: "Theirs", operatorID: "someone-else")
+        context.insert(otherRoute)
         try context.save()
 
         // As a sync pass would: everything the projector is handed, from the store.
@@ -164,7 +170,7 @@ struct CrewProjectorTests {
         let clients = try context.fetch(FetchDescriptor<Client>())
         let catalog = try context.fetch(FetchDescriptor<ServiceItem>())
         let profiles = try context.fetch(FetchDescriptor<BusinessProfile>())
-        let records = CrewProjector.records(routes: routes, clients: clients, catalog: catalog,
+        let records = CrewProjector.records(operatorID: "op", routes: routes, clients: clients, catalog: catalog,
                                             profile: BusinessProfiles.current(profiles, operatorID: "op"),
                                             access: pro, minimumAppVersion: "2.2.0")
 
@@ -312,6 +318,32 @@ struct CrewProjectorTests {
         #expect(try business(project([], clients: [], catalog: [], access: proBilling)).crewActive)
     }
 
+    @Test func anotherBusinessesRoutesAndServicesAreLeftOut() throws {
+        let mowing = service("Mowing", price: 45)
+        let theirService = ServiceItem(name: "Theirs", category: "lawn", unitType: "flat", pricePerUnit: 10,
+                                       operatorID: "someone-else")
+        context.insert(theirService)
+        let pat = client("Pat")
+        let ours = route("Monday", stops: [RouteStop(order: 0, client: pat)])
+        let theirs = PlowRoute(name: "Their Monday", operatorID: "someone-else")
+        context.insert(theirs)
+        let theirStop = RouteStop(order: 0, customName: "Their lot")
+        context.insert(theirStop)
+        theirStop.route = theirs
+        let theirProfile = BusinessProfile(operatorID: "someone-else")
+        theirProfile.companyName = "Someone Else Inc"
+        context.insert(theirProfile)
+
+        let records = project([ours, theirs], clients: [pat], catalog: [mowing, theirService], profile: theirProfile)
+        let routeIDs = ofType(.route, records).compactMap { $0.text("routeID") }
+        let serviceIDs = ofType(.service, records).compactMap { $0.text("serviceID") }
+        let stopIDs = try stops(records).map(\.stopID)
+        #expect(routeIDs == [ours.id.uuidString])
+        #expect(serviceIDs == [mowing.id.uuidString])
+        #expect(!stopIDs.contains(theirStop.id.uuidString))
+        #expect(try business(records).companyName == "")
+    }
+
     // MARK: Diff
 
     @Test func unchangedRecordsAreNeitherSavedNorDeleted() {
@@ -349,6 +381,21 @@ struct CrewProjectorTests {
         let expected = [CrewRecordType.route.name(tuesday.id.uuidString),
                         CrewRecordType.stop.name(gone.id.uuidString)].sorted()
         #expect(diff.deletes == expected)
+    }
+
+    @Test func receiptsAreNeverTheDiffsToDelete() {
+        let pat = client("Pat")
+        let monday = route("Monday", stops: [RouteStop(order: 0, client: pat)])
+        let wanted = project([monday], clients: [pat], catalog: [service("Mowing", price: 45)])
+        let receipt = CrewReceipt(reportID: "report-r-s", importedAt: Date(), serviceRecordID: "x").record
+        let report = CrewStopReport(runID: "r", stopID: "s", routeID: "x", clientID: "c", clientName: "Pat",
+                                    address: "", outcome: .done, memberID: "m", memberName: "Mike",
+                                    appVersion: "2.2.0").record
+
+        let diff = CrewDiff(sent: wanted + [receipt, report], wanted: wanted)
+        #expect(diff.isEmpty)
+        let projectedTypes = Set(wanted.map(\.type))
+        #expect(projectedTypes == CrewRecordType.projectedTypes)
     }
 
     @Test func newRecordsAreSaved() {

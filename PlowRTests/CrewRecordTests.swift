@@ -121,6 +121,17 @@ struct CrewRecordTests {
         }
     }
 
+    @Test func aFormatOfAnotherKindIsRefusedNotReadAsTheFirst() {
+        let wrongKinds: [CrewValue] = [.decimal(2), .text("2"), .bool(true)]
+        for value in wrongKinds {
+            var record = Self.stop.record
+            record.fields[CrewFormat.field] = value
+            #expect(throws: CrewDecodeError.self) {
+                try CrewStop(record: record)
+            }
+        }
+    }
+
     @Test func aMissingIDIsRefused() {
         var record = Self.stop.record
         record.fields["stopID"] = nil
