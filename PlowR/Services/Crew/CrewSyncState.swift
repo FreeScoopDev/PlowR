@@ -27,6 +27,9 @@ nonisolated struct CrewSyncState: Codable, Equatable {
     /// device, or in iCloud's settings): nothing is published until crew
     /// sharing is turned on again, or the zone would come back.
     var stoppedAfterZoneDelete = false
+    /// Owner records whose delete iCloud refused (not one it retries by
+    /// itself): asked again at the next pass. They are no longer in `sent`.
+    var pendingDeletes: Set<String> = []
 
     /// The records last sent, as crew records.
     var sentRecords: [CrewRecord] { sent.values.map(\.record) }

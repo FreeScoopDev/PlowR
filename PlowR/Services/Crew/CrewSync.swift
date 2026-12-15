@@ -27,6 +27,10 @@ final class CrewSync: CrewEngineHandler {
     static let zoneName = "PlowRCrew"
     /// The Debug switch, in standard preferences.
     static let switchKey = "crewSyncDebugOn"
+    /// Set while a zone delete is owed (asked and not yet confirmed), in the
+    /// same preferences: kept when the crew state is erased, so a retry of
+    /// Delete Everything deletes the zone again whatever the switch says.
+    static let zoneDeleteOwedKey = "crewZoneDeleteOwed"
     /// The oldest PlowR that can run a crew's routes, tied to the crew
     /// format, never to this build's version (an owner's update would
     /// otherwise lock every helper out until they updated too). The first
@@ -65,7 +69,8 @@ final class CrewSync: CrewEngineHandler {
         var syncOff: () -> Bool = { DeviceSync.isOff() || DeviceSync.isRemovalPending() }
         var plan: () -> Access.Plan = { Subscription.shared.plan }
         var makeEngine: @MainActor () -> any CrewEngine = { CloudCrewEngine() }
-        var delay: Duration = .seconds(2)
+        /// How long a scheduled pass waits for things to settle.
+        var wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(2)) }
     }
 
     private(set) var status: Status = .off
@@ -83,6 +88,11 @@ final class CrewSync: CrewEngineHandler {
     @ObservationIgnored private var zoneSaveQueued = false
     @ObservationIgnored private var sendProblem: Problem?
     @ObservationIgnored private var pending: Task<Void, Never>?
+    /// The last pass `scheduleSync` started, so a caller can wait for it.
+    @ObservationIgnored private(set) var scheduledPass: Task<Void, Never>?
+    /// A zone save failed in this send: the zone isn't asked for again
+    /// until the next pass.
+    @ObservationIgnored private var zoneSaveFailedThisSend = false
     @ObservationIgnored private var passRunning = false
     @ObservationIgnored private var passAgain = false
     /// Erased (Delete Account & Data): nothing more until the next launch or
@@ -150,11 +160,17 @@ final class CrewSync: CrewEngineHandler {
     func scheduleSync() {
         guard isSwitchOn else { return }
         pending?.cancel()
-        pending = Task { [weak self, delay = dependencies.delay] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            await self?.publishNow()
+        let task = Task { [weak self, wait = dependencies.wait] in
+            await wait()
+            guard !Task.isCancelled, let self else { return }
+            // No longer pending: `publishNow` cancels what's pending, and
+            // this pass would otherwise run cancelled (iCloud's account
+            // check then fails, read as signed out).
+            self.pending = nil
+            await self.publishNow()
         }
+        pending = task
+        scheduledPass = task
     }
 
     /// A pass now. One at a time: asked during one, it runs once more after.
@@ -232,14 +248,19 @@ final class CrewSync: CrewEngineHandler {
             zoneSaveQueued = true
         }
         let diff = CrewDiff(sent: state.sentRecords, wanted: wanted)
-        if !diff.isEmpty {
+        // Deletes iCloud refused before, asked again (unless wanted again,
+        // when the save below replaces them).
+        let wantedNames = Set(wanted.map(\.name))
+        let owedDeletes = state.pendingDeletes.subtracting(wantedNames).subtracting(diff.deletes)
+        if !diff.isEmpty || !state.pendingDeletes.isEmpty {
             for record in diff.saves { state.sent[record.name] = CrewStoredRecord(record) }
             for name in diff.deletes {
                 state.sent[name] = nil
                 state.serverFields[name] = nil
             }
+            state.pendingDeletes = []
             saveState()
-            engine.queue(saves: diff.saves.map(\.name), deletes: diff.deletes)
+            engine.queue(saves: diff.saves.map(\.name), deletes: diff.deletes + owedDeletes.sorted())
         }
         if status != .sending { status = sendProblem.map { .problem($0) } ?? .idle }
     }
@@ -300,15 +321,14 @@ final class CrewSync: CrewEngineHandler {
         case .signedOut, .switchedAccounts:
             // What was sent went to the other account's zone: start afresh.
             state = CrewSyncState(stoppedAfterZoneDelete: state.stoppedAfterZoneDelete)
+            removeInboxPhotos()
             stopEngine(.notSignedIn)
             sendProblem = nil
             if case .switchedAccounts = event { scheduleSync() }
         case .zoneDeleted(let zoneName):
             // Only ever its own zone: another zone's deletion is not crew sync's.
             guard zoneName == Self.zoneName else { return }
-            state = CrewSyncState(stoppedAfterZoneDelete: true)
-            removeInboxPhotos()
-            stopEngine(.zoneDeleted)
+            zoneWasDeleted()
         case .zoneSaved(let zoneName):
             guard zoneName == Self.zoneName else { return }
             state.zoneSaved = true
@@ -316,12 +336,14 @@ final class CrewSync: CrewEngineHandler {
         case .zoneSaveFailed(let zoneName, let problem):
             guard zoneName == Self.zoneName else { return }
             zoneSaveQueued = false
+            zoneSaveFailedThisSend = true
             note(problem)
         case .fetched(let records, let deletions):
             fetched(records, deletions: deletions)
-        case .sent(let saved, let failed, let deleted, _):
-            sent(saved: saved, failed: failed, deleted: deleted)
+        case .sent(let saved, let failed, let deleted, let failedDeletes):
+            sent(saved: saved, failed: failed, deleted: deleted, failedDeletes: failedDeletes)
         case .willSend:
+            zoneSaveFailedThisSend = false
             status = .sending
             return
         case .didSend:
@@ -359,11 +381,53 @@ final class CrewSync: CrewEngineHandler {
         if !resend.isEmpty { engine?.queue(saves: resend, deletes: []) }
     }
 
-    private func sent(saved: [CKRecord], failed: [CrewFailedSave], deleted: [String]) {
+    /// The zone is gone from iCloud (deleted here, on another device, or in
+    /// iCloud's settings): everything kept is wiped and publishing stops,
+    /// or the zone would come back.
+    private func zoneWasDeleted() {
+        state = CrewSyncState(stoppedAfterZoneDelete: true)
+        removeInboxPhotos()
+        stopEngine(.zoneDeleted)
+    }
+
+    private func sent(saved: [CKRecord], failed: [CrewFailedSave], deleted: [String],
+                      failedDeletes: [String: CrewSendProblem]) {
+        let zoneMissing = failed.contains { $0.problem == .zoneNotFound }
+            || failedDeletes.values.contains(.zoneNotFound)
+        if zoneMissing {
+            // iCloud had confirmed the zone: it was deleted since, and making
+            // it again would undo another device's Delete Everything.
+            if state.zoneSaved { return zoneWasDeleted() }
+            // Never confirmed: it may be made, and then everything goes again
+            // from the next pass (not this send's: a zone save that just
+            // failed waits for it too).
+            state.sent = [:]
+            state.serverFields = [:]
+            state.pendingDeletes = []
+            zoneSaveQueued = false
+            if !zoneSaveFailedThisSend { scheduleSync() }
+            return
+        }
         for ck in saved where isOwn(ck.recordID.zoneID) {
             state.serverFields[ck.recordID.recordName] = CrewCloudRecord.systemFields(of: ck)
         }
-        for name in deleted { state.serverFields[name] = nil }
+        for name in deleted {
+            state.serverFields[name] = nil
+            state.pendingDeletes.remove(name)
+        }
+        for (name, problem) in failedDeletes {
+            switch problem {
+            case .willRetry:
+                continue
+            case .unknownItem, .zoneNotFound:
+                // Already gone.
+                state.serverFields[name] = nil
+            case .serverRecordChanged, .quotaExceeded, .notSignedIn, .other:
+                // Asked again at the next pass.
+                state.pendingDeletes.insert(name)
+                note(problem)
+            }
+        }
         var resend: [String] = []
         for failure in failed {
             switch failure.problem {
@@ -375,14 +439,7 @@ final class CrewSync: CrewEngineHandler {
                 let theirs = CrewCloudRecord.crewRecord(from: server)?.record
                 if let wanted = state.sent[failure.name]?.record, wanted != theirs { resend.append(failure.name) }
             case .zoneNotFound:
-                // Gone from iCloud: made again, and everything sent again.
-                state.zoneSaved = false
-                state.serverFields = [:]
-                if !zoneSaveQueued {
-                    engine?.queueZoneSave()
-                    zoneSaveQueued = true
-                }
-                resend.append(failure.name)
+                continue   // handled above
             case .unknownItem:
                 state.serverFields[failure.name] = nil
                 resend.append(failure.name)
@@ -394,7 +451,7 @@ final class CrewSync: CrewEngineHandler {
                 note(failure.problem)
             }
         }
-        if failed.isEmpty && !saved.isEmpty { sendProblem = nil }
+        if failed.isEmpty && failedDeletes.isEmpty && !(saved.isEmpty && deleted.isEmpty) { sendProblem = nil }
         if !resend.isEmpty { engine?.queue(saves: resend, deletes: []) }
     }
 
@@ -403,7 +460,8 @@ final class CrewSync: CrewEngineHandler {
         case .quotaExceeded: sendProblem = .iCloudFull
         case .notSignedIn: sendProblem = .notSignedIn
         case .other(let code): sendProblem = .couldNotSend(code: code)
-        case .serverRecordChanged, .zoneNotFound, .unknownItem, .willRetry: return
+        case .serverRecordChanged: sendProblem = .couldNotSend(code: CKError.Code.serverRecordChanged.rawValue)
+        case .zoneNotFound, .unknownItem, .willRetry: return
         }
         if let sendProblem { status = .problem(sendProblem) }
     }
@@ -468,15 +526,23 @@ extension CrewSync: CrewErasing {
     /// Only where a zone can have been made: the switch is on, or a business
     /// has crew state here. Never under tests or in the offline demo, and
     /// so never in a release build, where neither can be true.
+    ///
+    /// A delete iCloud didn't confirm stays owed (`zoneDeleteOwedKey`, which
+    /// erasing the local state leaves): the retry deletes again even with
+    /// the switch off and nothing else kept.
     func deleteZone() async throws {
-        guard !dependencies.skipsCloudKit(), isSwitchOn || dependencies.files.hasAny else { return }
+        let defaults = dependencies.defaults
+        let owed = defaults.bool(forKey: Self.zoneDeleteOwedKey)
+        guard !dependencies.skipsCloudKit(), isSwitchOn || dependencies.files.hasAny || owed else { return }
         pending?.cancel()
         erased = true
         // The engine stops first, or a save it still holds could make the
         // zone again after the delete.
         let engine = self.engine ?? dependencies.makeEngine()
         stopEngine(nil)
+        defaults.set(true, forKey: Self.zoneDeleteOwedKey)
         try await engine.deleteZone()
+        defaults.removeObject(forKey: Self.zoneDeleteOwedKey)
     }
 
     func eraseLocalState() throws {

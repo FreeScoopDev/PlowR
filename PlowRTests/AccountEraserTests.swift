@@ -3,6 +3,7 @@
 //  PlowRTests
 //
 
+import CloudKit
 import CoreLocation
 import Foundation
 import SwiftData
@@ -577,6 +578,32 @@ struct AccountEraserTests {
         #expect(!eraser.finishErase(erased.failures, thenSignOut: { signedOut = true }).isEmpty)
         #expect(!signedOut)
         #expect(account.defaults.object(forKey: "userRole") != nil)
+    }
+
+    /// A zone delete iCloud didn't confirm is tried again at the retry,
+    /// even with crew sharing switched off and its state already erased.
+    @Test func aFailedCrewZoneDeleteIsTriedAgainWithTheSwitchOff() async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        account.defaults.set(true, forKey: CrewSync.switchKey)
+        let engine = FakeCrewEngine()
+        engine.deleteZoneError = CKError(.networkUnavailable)
+        let crew = CrewSync(dependencies: CrewSync.Dependencies(
+            defaults: account.defaults, files: CrewSyncFiles(root: account.folder.appending(path: "CrewSync")),
+            skipsCloudKit: { false }, syncOff: { false }, plan: { .pro }, makeEngine: { engine }))
+        var eraser = account.eraser()
+        eraser.crew = crew
+        let (first, _) = await eraser.eraseAllWaitingForICloud(nil)
+        #expect(first.failures.map(\.step) == [AccountEraser.crewZoneStep])
+
+        account.defaults.set(false, forKey: CrewSync.switchKey)
+        engine.deleteZoneError = nil
+        let (retry, _) = await eraser.eraseAllWaitingForICloud(nil)
+        #expect(engine.deleteZoneCalls == 2)
+        #expect(retry.failures.isEmpty)
+        // Confirmed: a third erase asks nothing.
+        _ = await eraser.eraseAllWaitingForICloud(nil)
+        #expect(engine.deleteZoneCalls == 2)
     }
 
     @Test func aCrewStateThatCantBeErasedIsReported() throws {

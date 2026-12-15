@@ -9,15 +9,46 @@ import Foundation
 /// `CrewRecords.swift`, written for the owner's side only by `CrewProjector`.
 /// Money never does: no price, rate, tax, discount or payment is ever a field
 /// (`CrewProjectorTests` pins every owner type's field names).
+///
+/// Every date in a record is a whole millisecond, as iCloud keeps it: set
+/// here, the one place every record (owner and crew, built or fetched)
+/// passes, so a record compares equal to iCloud's copy of it.
 nonisolated struct CrewRecord: Equatable, Hashable {
     let type: String
     let name: String
-    var fields: [String: CrewValue]
+    var fields: [String: CrewValue] {
+        didSet { fields = Self.wholeMilliseconds(fields) }
+    }
 
     init(type: String, name: String, fields: [String: CrewValue] = [:]) {
         self.type = type
         self.name = name
-        self.fields = fields
+        self.fields = Self.wholeMilliseconds(fields)
+    }
+
+    /// The same record, whether a text list is empty or absent: which of
+    /// the two iCloud gives back for an empty list is unverified, and both
+    /// read as empty (`textList(_:)` callers default to `[]`).
+    static func == (lhs: CrewRecord, rhs: CrewRecord) -> Bool {
+        lhs.type == rhs.type && lhs.name == rhs.name && lhs.comparedFields == rhs.comparedFields
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(type)
+        hasher.combine(name)
+        hasher.combine(comparedFields)
+    }
+
+    private var comparedFields: [String: CrewValue] {
+        fields.filter { $0.value != .textList([]) }
+    }
+
+    private static func wholeMilliseconds(_ fields: [String: CrewValue]) -> [String: CrewValue] {
+        guard fields.values.contains(where: { if case .date = $0 { true } else { false } }) else { return fields }
+        return fields.mapValues { value in
+            if case .date(let date) = value { return .date(CrewValue.wholeMilliseconds(date)) }
+            return value
+        }
     }
 
     init(type: CrewRecordType, name: String, fields: [String: CrewValue] = [:]) {
@@ -83,6 +114,17 @@ nonisolated enum CrewValue: Equatable, Hashable {
     case bool(Bool)
     case date(Date)
     case textList([String])
+}
+
+extension CrewValue {
+    /// `date` cut to the whole millisecond, as iCloud keeps a date. The
+    /// hundredth of a millisecond added first keeps a date that is already
+    /// whole (read back from iCloud, a little under in floating point) on
+    /// its own millisecond, so cutting it again changes nothing.
+    static func wholeMilliseconds(_ date: Date) -> Date {
+        let milliseconds = (date.timeIntervalSince1970 * 1000 + 0.01).rounded(.down)
+        return Date(timeIntervalSince1970: milliseconds / 1000)
+    }
 }
 
 /// The record types of the crew zone. The owner's devices write the first

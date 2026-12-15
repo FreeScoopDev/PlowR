@@ -20,7 +20,7 @@ protocol CrewEngine: AnyObject {
     /// Records are to be saved (asked of the handler when they go) or deleted.
     func queue(saves: [String], deletes: [String])
     /// Deletes the zone now, waiting for iCloud's answer. A zone that isn't
-    /// there is no failure.
+    /// there (or that the user already deleted) is no failure.
     func deleteZone() async throws
     /// Stops: nothing more is sent or fetched, and no event comes.
     func stop()
@@ -143,7 +143,8 @@ final class CloudCrewEngine: CrewEngine, CKSyncEngineDelegate {
     func deleteZone() async throws {
         let (_, results) = try await container.privateCloudDatabase.modifyRecordZones(saving: [], deleting: [zoneID])
         if case .failure(let error) = results[zoneID] {
-            if (error as? CKError)?.code == .zoneNotFound { return }
+            // Not there, or already deleted by the user in iCloud's settings.
+            if let code = (error as? CKError)?.code, code == .zoneNotFound || code == .userDeletedZone { return }
             throw error
         }
     }

@@ -23,7 +23,9 @@ final class FakeCrewEngine: CrewEngine {
     var allSaves: [String] { saves.flatMap { $0 } }
     var allDeletes: [String] { deletes.flatMap { $0 } }
 
-    func accountStatus() async -> CrewAccountStatus { account }
+    /// As iCloud's own check: asked from a cancelled task it fails, which
+    /// reads as no account.
+    func accountStatus() async -> CrewAccountStatus { Task.isCancelled ? .unavailable : account }
     func start(state: Data?, handler: any CrewEngineHandler) { startedWith.append(state) }
     func queueZoneSave() { zoneSaves += 1 }
     func queue(saves: [String], deletes: [String]) {
@@ -54,7 +56,9 @@ struct CrewSyncTests {
         var syncOff = false
         var plan: Access.Plan = .pro
         var passes = 0
-        var delay: Duration = .seconds(60)
+        /// A scheduled pass's wait: never over by itself in a test, unless
+        /// a test opens a gate.
+        var wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(600)) }
 
         init(switchOn: Bool = true) throws {
             suite = "CrewSyncTests-\(UUID().uuidString)"
@@ -86,7 +90,7 @@ struct CrewSyncTests {
                     engines.append(engine)
                     return engine
                 },
-                delay: delay)
+                wait: wait)
             let sync = CrewSync(dependencies: dependencies)
             sync.configure(context: context, observingSaves: false)
             sync.operatorID = operatorID
@@ -218,16 +222,36 @@ struct CrewSyncTests {
         for name in names { #expect(saved.sent[name] == nil, "\(name) still counted as sent") }
     }
 
+    /// Holds every scheduled pass's wait until `open()`.
+    @MainActor
+    final class Gate {
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+        func wait() async { await withCheckedContinuation { waiting.append($0) } }
+        func open() {
+            let all = waiting
+            waiting = []
+            for continuation in all { continuation.resume() }
+        }
+        var count: Int { waiting.count }
+    }
+
     @Test func burstsOfSavesFoldIntoOnePass() async throws {
         let harness = try Harness()
         defer { harness.removeFiles() }
         try harness.business()
-        harness.delay = .milliseconds(100)
+        let gate = Gate()
+        harness.wait = { await gate.wait() }
         let sync = harness.makeSync()
         for _ in 0..<5 { sync.scheduleSync() }
-        try await Task.sleep(for: .milliseconds(600))
+        // Six waits: signing in the business schedules one too.
+        while gate.count < 6 { await Task.yield() }
+        gate.open()
+        await sync.scheduledPass?.value
         #expect(harness.passes == 1)
         #expect(harness.engine?.saves.count == 1)
+        // The scheduled pass ran as itself, not cancelled: iCloud's account
+        // check answered, and it published.
+        #expect(sync.status == .idle)
     }
 
     // MARK: Conflicts
@@ -347,7 +371,9 @@ struct CrewSyncTests {
         #expect(!sync.serverCopyNames.contains(route.name))
     }
 
-    @Test func aMissingZoneIsMadeAgainWithItsRecords() async throws {
+    /// A zone iCloud had confirmed and now can't find was deleted (another
+    /// device's Delete Everything, iCloud's settings): never made again.
+    @Test func aConfirmedZoneNotFoundStopsAsDeleted() async throws {
         let harness = try Harness()
         defer { harness.removeFiles() }
         try harness.business()
@@ -359,9 +385,61 @@ struct CrewSyncTests {
 
         sync.handle(.sent(saved: [], failed: [CrewFailedSave(name: route.name, problem: .zoneNotFound, serverRecord: nil)],
                           deleted: [], failedDeletes: [:]))
+        #expect(engine.zoneSaves == 1)
+        #expect(engine.saves.count == 1)
+        #expect(engine.stops == 1)
+        #expect(sync.status == .problem(.zoneDeleted))
+        let saved = harness.saved()
+        #expect(saved.stoppedAfterZoneDelete)
+        #expect(saved.sent.isEmpty)
+        // And a later pass makes nothing.
+        await sync.publishNow()
+        #expect(harness.engines.count == 1)
+        #expect(engine.zoneSaves == 1)
+    }
+
+    /// A zone never confirmed may be made: then everything goes again.
+    @Test func anUnconfirmedZoneNotFoundSendsEverythingAgain() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        let sync = harness.makeSync()
+        await sync.publishNow()
+        let engine = try #require(harness.engine)
+        let first = try #require(engine.saves.first)
+        let route = try #require(try harness.wanted().first { $0.type == CrewRecordType.route.rawValue })
+
+        sync.handle(.sent(saved: [], failed: [CrewFailedSave(name: route.name, problem: .zoneNotFound, serverRecord: nil)],
+                          deleted: [], failedDeletes: [:]))
+        #expect(harness.saved().sent.isEmpty)
+        await sync.publishNow()
         #expect(engine.zoneSaves == 2)
-        #expect(engine.saves.last == [route.name])
-        #expect(!harness.saved().zoneSaved)
+        let again = try #require(engine.saves.last)
+        #expect(engine.saves.count == 2)
+        #expect(Set(again) == Set(first))
+        #expect(!harness.saved().stoppedAfterZoneDelete)
+    }
+
+    /// A zone save that failed isn't asked again in the same send.
+    @Test func aFailedZoneSaveWaitsForTheNextPass() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        let sync = harness.makeSync()
+        await sync.publishNow()
+        let engine = try #require(harness.engine)
+        let route = try #require(try harness.wanted().first { $0.type == CrewRecordType.route.rawValue })
+        let scheduled = sync.scheduledPass
+
+        sync.handle(.willSend)
+        sync.handle(.zoneSaveFailed(zoneName: CrewSync.zoneName, problem: .quotaExceeded))
+        sync.handle(.sent(saved: [], failed: [CrewFailedSave(name: route.name, problem: .zoneNotFound, serverRecord: nil)],
+                          deleted: [], failedDeletes: [:]))
+        sync.handle(.didSend)
+        #expect(engine.zoneSaves == 1)
+        #expect(engine.saves.count == 1)
+        #expect(sync.scheduledPass == scheduled)
+        #expect(sync.status == .problem(.iCloudFull))
     }
 
     @Test func iCloudFullIsSaidAndTheRecordIsOfferedAgain() async throws {
@@ -378,6 +456,103 @@ struct CrewSyncTests {
         #expect(sync.status == .problem(.iCloudFull))
         await sync.publishNow()
         #expect(engine.saves.last == [route.name])
+    }
+
+    // MARK: iCloud's copies
+
+    /// A route made now, with a date finer than a millisecond.
+    private func routeWithFineDate(_ harness: Harness) throws -> (record: CrewRecord, truncated: Date) {
+        let route = try #require(try harness.context.fetch(FetchDescriptor<PlowRoute>()).first)
+        route.createdAt = Date(timeIntervalSince1970: 1_765_000_000.123_456_7)
+        try harness.context.save()
+        let truncated = Date(timeIntervalSince1970: (route.createdAt.timeIntervalSince1970 * 1000).rounded(.down) / 1000)
+        let record = try #require(try harness.wanted().first { $0.type == CrewRecordType.route.rawValue })
+        return (record, truncated)
+    }
+
+    /// iCloud's copy of `record`, its dates cut to the millisecond as iCloud keeps them.
+    private func iCloudCopy(of record: CrewRecord, createdAt: Date) -> CKRecord {
+        let ck = serverCopy(of: record)
+        ck["createdAt"] = createdAt
+        return ck
+    }
+
+    @Test func iCloudsMillisecondDatesAreTheSameWhenFetched() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        let (route, truncated) = try routeWithFineDate(harness)
+        let sync = harness.makeSync()
+        await sync.publishNow()
+        let engine = try #require(harness.engine)
+
+        sync.handle(.fetched(records: [iCloudCopy(of: route, createdAt: truncated)], deletions: []))
+        #expect(engine.saves.count == 1)
+    }
+
+    @Test func iCloudsMillisecondDatesAreTheSameInAConflict() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        let (route, truncated) = try routeWithFineDate(harness)
+        let sync = harness.makeSync()
+        await sync.publishNow()
+        let engine = try #require(harness.engine)
+
+        let server = iCloudCopy(of: route, createdAt: truncated)
+        sync.handle(.sent(saved: [], failed: [CrewFailedSave(name: route.name, problem: .serverRecordChanged,
+                                                             serverRecord: server)],
+                          deleted: [], failedDeletes: [:]))
+        #expect(engine.saves.count == 1)
+        // And the next pass finds nothing changed.
+        await sync.publishNow()
+        #expect(engine.saves.count == 1)
+    }
+
+    @Test func anEmptyListComingBackAbsentIsTheSame() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        let sync = harness.makeSync()
+        await sync.publishNow()
+        let engine = try #require(harness.engine)
+        let stop = try #require(try harness.wanted().first { $0.type == CrewRecordType.stop.rawValue })
+        #expect(stop.fields["expectedServiceIDs"] == .textList([]))
+
+        let server = serverCopy(of: stop)
+        server["expectedServiceIDs"] = nil
+        sync.handle(.fetched(records: [server], deletions: []))
+        #expect(engine.saves.count == 1)
+    }
+
+    // MARK: Deletes
+
+    @Test func aRefusedDeleteIsAskedAgainAtTheNextPass() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        let sync = harness.makeSync()
+        await sync.publishNow()
+        let engine = try #require(harness.engine)
+        let item = try #require(try harness.context.fetch(FetchDescriptor<ServiceItem>()).first)
+        let name = CrewRecordType.service.name(item.id.uuidString)
+        harness.context.delete(item)
+        try harness.context.save()
+        await sync.publishNow()
+        #expect(engine.allDeletes == [name])
+
+        sync.handle(.sent(saved: [], failed: [], deleted: [], failedDeletes: [name: .other(code: 9)]))
+        #expect(sync.status == .problem(.couldNotSend(code: 9)))
+        #expect(harness.saved().pendingDeletes == [name])
+        await sync.publishNow()
+        #expect(engine.deletes.count == 2)
+        #expect(engine.deletes.last == [name])
+        // Confirmed: no longer owed, and the problem is cleared.
+        sync.handle(.sent(saved: [], failed: [], deleted: [name], failedDeletes: [:]))
+        #expect(harness.saved().pendingDeletes.isEmpty)
+        await sync.publishNow()
+        #expect(sync.status == .idle)
+        #expect(engine.deletes.count == 2)
     }
 
     // MARK: When it does nothing
@@ -424,7 +599,7 @@ struct CrewSyncTests {
         engine.account = .unavailable
         let dependencies = CrewSync.Dependencies(defaults: harness.defaults, files: harness.files,
                                                  skipsCloudKit: { false }, syncOff: { false }, plan: { .pro },
-                                                 makeEngine: { engine }, delay: .seconds(60))
+                                                 makeEngine: { engine })
         let signedOut = CrewSync(dependencies: dependencies)
         signedOut.configure(context: harness.context, observingSaves: false)
         signedOut.operatorID = "op"
@@ -433,11 +608,21 @@ struct CrewSyncTests {
         #expect(engine.saves.isEmpty)
         #expect(signedOut.status == .problem(.notSignedIn))
 
-        // Signed out while running: everything sent is forgotten.
+        // Signed out while running: everything sent is forgotten, and the
+        // crew's photos kept from that account go too.
         await sync.publishNow()
+        let picture = harness.files.root.appending(path: "incoming.jpg")
+        try Data([0xFF, 0xD8]).write(to: picture)
+        let photo = CrewPhoto(photoID: "p1", reportID: "report-r1-s1", isBefore: true, takenAt: Date())
+        let zone = CKRecordZone.ID(zoneName: CrewSync.zoneName, ownerName: CKCurrentUserDefaultName)
+        sync.handle(.fetched(records: [CrewCloudRecord.ckRecord(from: photo.record, zoneID: zone, imageFile: picture)],
+                             deletions: []))
+        #expect(sync.photoFile(named: photo.recordName) != nil)
         sync.handle(.signedOut)
         #expect(sync.status == .problem(.notSignedIn))
         #expect(harness.saved().sent.isEmpty)
+        #expect(sync.received.isEmpty)
+        #expect(sync.photoFile(named: photo.recordName) == nil)
     }
 
     @Test func notOnProWithNoZoneItPublishesNothing() async throws {
@@ -587,6 +772,23 @@ struct CrewSyncTests {
         #expect(skipping.engines.isEmpty)
     }
 
+    @Test func aZoneDeleteIsOwedUntilConfirmed() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        let sync = harness.makeSync()
+        await sync.publishNow()
+        let engine = try #require(harness.engine)
+        engine.deleteZoneError = CKError(.networkUnavailable)
+        await #expect(throws: CKError.self) { try await sync.deleteZone() }
+        #expect(harness.defaults.bool(forKey: CrewSync.zoneDeleteOwedKey))
+        // The retry makes an engine of its own (the first was stopped).
+        try await sync.deleteZone()
+        let calls = harness.engines.map(\.deleteZoneCalls)
+        #expect(calls == [1, 1])
+        #expect(!harness.defaults.bool(forKey: CrewSync.zoneDeleteOwedKey))
+    }
+
     @Test func aFailedZoneDeleteThrows() async throws {
         let harness = try Harness()
         defer { harness.removeFiles() }
@@ -616,11 +818,19 @@ struct CrewSyncTests {
 /// added for it leaves links and windows to SwiftUI.
 @MainActor
 struct CrewInviteTests {
-    @Test func everySceneGetsTheCrewSceneDelegate() {
-        let configuration = PlowRAppDelegate.sceneConfiguration(for: .windowApplication)
+    @Test func anAppWindowGetsTheCrewSceneDelegate() {
+        let own = UISceneConfiguration(name: "Own", sessionRole: .windowApplication)
+        let configuration = PlowRAppDelegate.sceneConfiguration(for: .windowApplication, own: own)
         #expect(configuration.delegateClass == CrewSceneDelegate.self)
         #expect(configuration.name == nil)
         #expect(configuration.sceneClass == nil)
+    }
+
+    @Test func anyOtherSceneKeepsItsOwnConfiguration() {
+        let own = UISceneConfiguration(name: "Own", sessionRole: .windowExternalDisplayNonInteractive)
+        let configuration = PlowRAppDelegate.sceneConfiguration(for: .windowExternalDisplayNonInteractive, own: own)
+        #expect(configuration === own)
+        #expect(configuration.delegateClass == nil)
     }
 
     @Test func theSceneDelegateTakesOnlyInvites() {
@@ -638,11 +848,5 @@ struct CrewInviteTests {
         for selector in taken {
             #expect(!CrewSceneDelegate.instancesRespond(to: selector), "\(selector)")
         }
-    }
-
-    @Test func anInviteIsOnlyNoted() {
-        let before = CrewInvites.arrivals
-        CrewInvites.noteArrival()
-        #expect(CrewInvites.arrivals == before + 1)
     }
 }
