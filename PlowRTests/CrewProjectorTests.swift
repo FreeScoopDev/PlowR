@@ -344,6 +344,17 @@ struct CrewProjectorTests {
         #expect(try business(records).companyName == "")
     }
 
+    @Test func anotherBusinessesClientDoesNotGiveAStopItsServices() throws {
+        let mowing = service("Mowing", price: 45)
+        let theirs = Client(name: "Pat", phone: "555", address: "1 Main St", operatorID: "someone-else")
+        theirs.expectedServiceIDs = [mowing.id.uuidString]
+        context.insert(theirs)
+        let monday = route("Monday", stops: [RouteStop(order: 0, client: theirs)])
+
+        let shared = try #require(try stops(project([monday], clients: [theirs], catalog: [mowing])).first)
+        #expect(shared.expectedServiceIDs.isEmpty)
+    }
+
     // MARK: Diff
 
     @Test func unchangedRecordsAreNeitherSavedNorDeleted() {

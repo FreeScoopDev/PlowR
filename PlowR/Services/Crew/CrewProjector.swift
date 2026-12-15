@@ -8,8 +8,8 @@ import Foundation
 /// construction: it isn't handed proposals, invoices, payments, contracts,
 /// zones, expenses or the Service Log, and of what it is handed it never
 /// reads a price, a tax rate, a logo, document settings or a client's money
-/// and CRM fields. A client is read only through `StopServices`, for the
-/// services a stop needs. `CrewProjectorTests` pins every owner type's field
+/// and CRM fields. A client is read only for its ID and its business, and
+/// otherwise only through `StopServices`, for the services a stop needs. `CrewProjectorTests` pins every owner type's field
 /// names and checks that no amount in a store full of them comes out.
 enum CrewProjector {
     /// Which routes are shared with crew. Every one, for now (a nil rule):
