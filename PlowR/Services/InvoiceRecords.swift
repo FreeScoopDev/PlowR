@@ -36,6 +36,12 @@ enum InvoiceRecords {
     /// money; an issued invoice is voided instead.
     static func canDelete(_ document: Proposal) -> Bool { !isIssued(document) }
 
+    /// What the delete confirmation asks: it names what's being deleted, a
+    /// quote or a draft invoice (it said "quote" for both until 2.1.1).
+    static func deleteQuestion(for document: Proposal?) -> String {
+        document?.isInvoice == true ? "Delete this draft invoice?" : "Delete this quote?"
+    }
+
     /// Edited in place until it's sent: a draft, or a revision not yet sent
     /// (one of a paid invoice carries its payments, so it's paid until its
     /// lines change; editing settles it). A sent or void invoice is revised.
