@@ -430,18 +430,439 @@ final class QAPrepassTests: XCTestCase {
         return row
     }
 
-    // MARK: Appearance (screenshots for reading)
+    // MARK: New in 2.1
 
-    /// The main screens in dark appearance. Asserts only that each opens.
-    @MainActor func test_dark_mode() {
-        XCUIDevice.shared.appearance = .dark
-        walkMainScreens(in: launch())
+    /// Send Reminders: one row for each client with an overdue invoice,
+    /// however many they have, with how many and what they add up to; opened
+    /// from Money Owed and from Documents' Overdue filter. A simulator can't
+    /// text or email, so the rows say so and offer no buttons: the message
+    /// itself, and its record once sent, are for a device.
+    @MainActor func test_send_reminders() {
+        let app = launch(extra: QARecords.argument)
+        step("money-owed") {
+            Shots.wait(for: app.navigationBars["Home"], timeout: 30)
+            app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Owed: ")).firstMatch.tap()
+            Shots.wait(for: app.navigationBars["Money Owed"])
+            expectRemindersLink(in: app, from: "Money Owed")
+        }
+        step("reminders-from-money-owed") {
+            Shots.tap("Send Reminders", in: app)
+            expectReminderRows(in: app)
+        }
+        step("documents-overdue") {
+            DemoApp.openTab("Documents", in: app)
+            Shots.wait(for: app.navigationBars["Documents"])
+            XCTAssertFalse(DemoApp.shows("Send Reminders", in: app, timeout: 2), "Documents offers Send Reminders before Overdue is chosen")
+            Shots.tap("Filter and Sort", in: app)
+            Shots.tap("Overdue", in: app)
+            Shots.wait(for: app.navigationBars["Overdue"])
+            expectRemindersLink(in: app, from: "Documents' Overdue filter")
+        }
+        step("reminders-from-documents") {
+            Shots.tap("Send Reminders", in: app)
+            expectReminderRows(in: app)
+        }
     }
 
-    /// The main screens at the largest accessibility text size. Asserts only
-    /// that each opens.
+    /// The way in says how many clients are overdue: two, though they have
+    /// three overdue invoices between them.
+    @MainActor
+    private func expectRemindersLink(in app: XCUIApplication, from place: String, file: StaticString = #filePath, line: UInt = #line) {
+        let link = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Send Reminders")).firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 10), "\(place) has no Send Reminders", file: file, line: line)
+        XCTAssertTrue(link.label.contains("\(QARecords.overdue.count) clients are overdue"),
+                      "\(place) doesn't count \(QARecords.overdue.count) overdue clients: \(link.label)", file: file, line: line)
+    }
+
+    /// Send Reminders is open and lists exactly `QARecords.overdue`: each
+    /// client once, with their count of overdue invoices, how late the
+    /// oldest is and what they add up to.
+    @MainActor
+    private func expectReminderRows(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        Shots.wait(for: app.navigationBars["Send Reminders"], file: file, line: line)
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "overdue invoice"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 10), "Send Reminders lists no one", file: file, line: line)
+        let labels = rows.allElementsBoundByIndex.map(\.label)
+        XCTAssertEqual(labels.count, QARecords.overdue.count, "Send Reminders doesn't list each overdue client once: \(labels)", file: file, line: line)
+        for client in QARecords.overdue {
+            let theirs = labels.filter { $0.hasPrefix(client.name) }
+            XCTAssertEqual(theirs.count, 1, "\(client.name) isn't listed once: \(labels)", file: file, line: line)
+            guard let row = theirs.first else { continue }
+            XCTAssertTrue(row.contains(client.owed), "\(client.name)'s row doesn't total \(client.owed): \(row)", file: file, line: line)
+            XCTAssertTrue(row.contains(client.late), "\(client.name)'s row doesn't say \"\(client.late)\": \(row)", file: file, line: line)
+            // Where the check stops: nothing to send with in a simulator.
+            XCTAssertTrue(row.contains("this device can't send texts"), "\(client.name)'s row doesn't say why it has no buttons: \(row)", file: file, line: line)
+        }
+        let send = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "a Reminder"))
+        XCTAssertEqual(send.count, 0, "Send Reminders offers to text or email in a simulator, which can do neither", file: file, line: line)
+    }
+
+    /// Photo labels: a label picked on one of a client's photos is on its
+    /// thumbnail and becomes a filter of their Photos page, which then shows
+    /// that photo alone. Labelling a photo while recording a stop's services
+    /// needs a camera or the photo library, and the Service Report prints
+    /// labels in a drawn PDF: both are for a device.
+    @MainActor func test_photo_labels() {
+        let app = launch(extra: QARecords.argument)
+        let label = "Damage"
+        let before = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Before photo")).firstMatch
+        let after = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "After photo")).firstMatch
+        // Labelled already, with another label: never under this one's filter.
+        let other = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "After photo, \(QARecords.photoLabel)")).firstMatch
+        let labelled = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Before photo, \(label)")).firstMatch
+        let filter = app.buttons["Filter Photos"].firstMatch
+        step("photos-unlabelled") {
+            openClient(DemoApp.aClient, in: app)
+            scroll(to: app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Photos · 3")).firstMatch, in: app).tap()
+            Shots.wait(for: app.navigationBars["Photos (3)"])
+            XCTAssertTrue(before.waitForExistence(timeout: 10) && after.exists && other.exists,
+                          "The sample client's photos aren't a Before, an After and an After labelled \(QARecords.photoLabel)")
+        }
+        step("filter-without-labels") {
+            filter.tap()
+            XCTAssertTrue(app.buttons["Before Only"].waitForExistence(timeout: 5), "The Photos filter didn't open")
+            XCTAssertTrue(app.buttons[QARecords.photoLabel].exists, "The filter doesn't offer the label a photo already has")
+            XCTAssertFalse(app.buttons[label].exists, "The filter offers \(label) before any photo has it")
+            app.buttons["All Photos"].tap()
+        }
+        step("label-picked") {
+            before.tap()
+            Shots.wait(for: app.navigationBars["Before Photo"])
+            let picker = app.buttons["Label"].firstMatch
+            Shots.wait(for: picker)
+            XCTAssertEqual(picker.value as? String, "None", "A photo with no label doesn't say None")
+            picker.tap()
+            Shots.tap(label, in: app)
+            let picked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", label), object: picker)
+            XCTAssertEqual(XCTWaiter.wait(for: [picked], timeout: 10), .completed, "The photo's page doesn't show the label picked")
+        }
+        step("label-on-thumbnail") {
+            Shots.tap("Done", in: app)
+            XCTAssertTrue(labelled.waitForExistence(timeout: 10), "The thumbnail doesn't carry the label")
+            XCTAssertTrue(after.exists && other.exists, "Another photo is gone or changed")
+            XCTAssertFalse(before.exists, "A photo still reads as unlabelled")
+        }
+        step("filter-offers-label") {
+            filter.tap()
+            XCTAssertTrue(app.buttons[label].waitForExistence(timeout: 5), "The Photos filter doesn't offer the label in use")
+        }
+        step("filtered-by-label") {
+            app.buttons[label].tap()
+            Shots.wait(for: app.navigationBars["Photos (1)"])
+            XCTAssertTrue(labelled.exists, "The labelled photo isn't shown under its own filter")
+            XCTAssertFalse(after.exists, "A photo without the label is shown under its filter")
+            XCTAssertFalse(other.exists, "A photo with another label is shown under this one's filter")
+            XCTAssertEqual(filter.value as? String, label, "The filter doesn't say which label is on")
+        }
+    }
+
+    /// The Service Report's period: the one picked is the one the Period row
+    /// names and the one counted, for a contract still running, This Year
+    /// and Last 30 Days (each once left the row blank and reported another
+    /// period). The PDF's own dates are drawn, and Make PDF asks the weather
+    /// service: not made here.
+    @MainActor func test_service_report_period() {
+        let app = launch(pro: true, extra: QARecords.argument)
+        step("report-on-the-contract") {
+            openClient(DemoApp.aClient, in: app)
+            scroll(to: app.buttons["Service Report"].firstMatch, in: app).tap()
+            Shots.wait(for: app.navigationBars["Service Report"])
+            // Nothing picked yet: the first offered, the contract.
+            expectPeriod(QARecords.contract, visits: QARecords.visitsInContract, in: app)
+        }
+        let periods = [("this-year", "This Year", QARecords.visitsThisYear()), ("last-30-days", "Last 30 Days", QARecords.visitsLast30Days),
+                       ("contract-again", QARecords.contract, QARecords.visitsInContract)]
+        for (name, period, visits) in periods {
+            step(name) {
+                periodRow(in: app).tap()
+                Shots.tap(period, in: app)
+                expectPeriod(period, visits: visits, in: app)
+            }
+        }
+    }
+
+    @MainActor
+    private func periodRow(in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Period")).firstMatch
+    }
+
+    /// The report's Period row names `period`, and Visits counts `visits`.
+    @MainActor
+    private func expectPeriod(_ period: String, visits: Int, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let row = periodRow(in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "The report has no Period row", file: file, line: line)
+        // Read once the menu has closed: "Period, This Year", or "Period"
+        // with the choice as its value.
+        var shown = ""
+        for _ in 0..<20 {
+            shown = [row.label, row.value as? String ?? ""].joined(separator: ", ")
+            if shown.contains(period), formValue("Visits", in: app) == "\(visits)" { break }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTAssertTrue(shown.contains(period), "The Period row doesn't say \(period): \"\(shown)\"", file: file, line: line)
+        XCTAssertEqual(formValue("Visits", in: app), "\(visits)", "Visits isn't \(period)'s count", file: file, line: line)
+    }
+
+    /// A pay link pasted whole after the provider's start ("venmo.com/u/")
+    /// is saved alone, not joined to it; a handle typed there still gets
+    /// the start. Typed, not pasted: the field ends up holding the same.
+    @MainActor func test_payment_link() {
+        let app = launch()
+        let link = "https://venmo.com/u/summitridge"
+        step("no-methods") {
+            openSettings(in: app)
+            scroll(to: app.buttons["Payment Methods"].firstMatch, in: app).tap()
+            Shots.wait(for: app.navigationBars["Payment Methods"])
+            XCTAssertTrue(DemoApp.shows("No Payment Methods", in: app), "The sample business already has a payment method")
+        }
+        step("link-after-the-prefix") {
+            typeIntoNewMethod(link, startsWith: "venmo.com/u/", in: app)
+            let field = app.textFields.matching(NSPredicate(format: "value == %@", "venmo.com/u/" + link)).firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 5), "The field doesn't hold the link after the provider's start, as a paste leaves it")
+        }
+        step("link-saved-alone") {
+            app.navigationBars["Add Payment Method"].buttons["Save"].tap()
+            Shots.wait(for: app.navigationBars["Payment Methods"])
+            XCTAssertTrue(app.staticTexts[link].waitForExistence(timeout: 10), "The method isn't saved as the link alone")
+            XCTAssertFalse(DemoApp.shows("venmo.com/u/https", in: app, timeout: 2), "The link was saved joined to the provider's start")
+        }
+        step("handle-keeps-the-prefix") {
+            typeIntoNewMethod("summitridge", startsWith: "venmo.com/u/", in: app)
+            app.navigationBars["Add Payment Method"].buttons["Save"].tap()
+            Shots.wait(for: app.navigationBars["Payment Methods"])
+            XCTAssertTrue(app.staticTexts["venmo.com/u/summitridge"].waitForExistence(timeout: 10), "A handle isn't saved after the provider's start")
+        }
+    }
+
+    /// From Payment Methods: Add, and `text` typed at the end of the Venmo
+    /// field, which starts filled with `prefix`.
+    @MainActor
+    private func typeIntoNewMethod(_ text: String, startsWith prefix: String, in app: XCUIApplication) {
+        app.buttons["Add Payment Method"].firstMatch.tap()
+        Shots.wait(for: app.navigationBars["Add Payment Method"])
+        let field = app.textFields.matching(NSPredicate(format: "value == %@", prefix)).firstMatch
+        Shots.wait(for: field)
+        // At its trailing end, so the cursor is after what's there.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        field.typeText(text)
+    }
+
+    /// The paywall offers Redeem Code (an offer code could otherwise only be
+    /// redeemed in the App Store app). Not tapped: redeeming needs the App
+    /// Store and a signed build.
+    @MainActor func test_paywall_redeem() {
+        let app = launch()
+        step("settings-plan") {
+            openSettings(in: app)
+            Shots.wait(for: app.buttons["See PlowR Pro"])
+        }
+        step("paywall") {
+            app.buttons["See PlowR Pro"].firstMatch.tap()
+            XCTAssertTrue(DemoApp.shows("Unlimited clients and routes", in: app, timeout: 20), "The paywall didn't open")
+            let redeem = app.buttons["Redeem Code"].firstMatch
+            for _ in 0..<3 where !redeem.waitForExistence(timeout: 5) { app.swipeUp() }
+            XCTAssertTrue(redeem.exists, "The paywall has no Redeem Code button")
+        }
+    }
+
+    /// The route's date: shown for a route started between midnight and
+    /// noon, with the day before on offer until a stop is recorded; not
+    /// shown for one started later. The simulator keeps the Mac's clock, so
+    /// each launch is given a time zone (`TZ`) where it is about 6 in the
+    /// morning, then about 6 in the evening. Where exactly the line stops
+    /// being offered (noon), and that a stop's job is kept on the chosen
+    /// day, are `RouteDateTests`' to prove, not this check's.
+    @MainActor func test_route_date() {
+        let morning = QAClock(hour: 6), evening = QAClock(hour: 18)
+        var app = launch(extra: ["-PlowRDemoRoute", "YES"], environment: ["TZ": morning.zoneName])
+        let today = "Route date: \(morning.spoken(daysAgo: 0))", dayBefore = "Route date: \(morning.spoken(daysAgo: 1))"
+        step("shown-in-the-morning", settled: false) {
+            Shots.answerSystemPrompts()
+            expectCurrentStop(1, DemoApp.routeStops[0], done: 0, in: app)
+            XCTAssertTrue(app.buttons[today].firstMatch.waitForExistence(timeout: 10),
+                          "A route started at about 6 AM doesn't show \"\(today)\" as a button")
+        }
+        step("two-days-offered", settled: false) {
+            app.buttons[today].firstMatch.tap()
+            XCTAssertTrue(app.buttons[morning.short(daysAgo: 1)].waitForExistence(timeout: 5), "The day before isn't offered")
+            XCTAssertTrue(app.buttons[morning.short(daysAgo: 0)].exists, "The day the route started isn't offered")
+        }
+        step("day-before-set", settled: false) {
+            app.buttons[morning.short(daysAgo: 1)].tap()
+            XCTAssertTrue(app.buttons[dayBefore].firstMatch.waitForExistence(timeout: 10), "The route's date isn't the day before once chosen")
+        }
+        step("kept-once-a-stop-is-recorded", settled: false) {
+            completeStop(in: app)
+            expectCurrentStop(2, DemoApp.routeStops[1], done: 1, in: app)
+            XCTAssertTrue(DemoApp.shows(dayBefore, in: app), "The route's date changed or went when a stop was completed")
+            XCTAssertFalse(app.buttons[dayBefore].firstMatch.exists, "The date can still be changed after a stop was recorded")
+        }
+        step("route-ended") {
+            Shots.tap("End Route", in: app)
+            Shots.wait(for: app.navigationBars["Route Recap"])
+            Shots.endRouteFromRecap(in: app, stopsLeft: true)
+        }
+        step("not-shown-in-the-evening", settled: false) {
+            app.terminate()
+            app = launch(extra: ["-PlowRDemoRoute", "YES"], environment: ["TZ": evening.zoneName])
+            Shots.answerSystemPrompts()
+            expectCurrentStop(1, DemoApp.routeStops[0], done: 0, in: app)
+            XCTAssertFalse(DemoApp.shows("Route date", in: app, timeout: 3), "A route started at about 6 PM shows a route date")
+        }
+    }
+
+    /// The Schedule's Invoiced chip: a visit says Invoiced once it's
+    /// invoiced, and stops saying so when that invoice is deleted (it once
+    /// went on saying it).
+    @MainActor func test_schedule_invoiced() {
+        let app = launch()
+        let visit = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", DemoApp.todaysVisit)).firstMatch
+        step("visit-not-invoiced") {
+            DemoApp.openTab("Schedule", in: app)
+            Shots.wait(for: app.navigationBars["Schedule"])
+            XCTAssertTrue(scroll(to: visit, in: app).exists, "Today's visit isn't on the Schedule")
+            XCTAssertEqual(visit.value as? String, "Scheduled", "Today's visit doesn't read as Scheduled and nothing more")
+        }
+        step("invoice-built") {
+            // Invoice is among the row's trailing actions.
+            visit.swipeLeft()
+            Shots.tap("Invoice", in: app)
+            Shots.wait(for: app.navigationBars["New Invoice"])
+            Shots.flip("Snow Plowing", in: app)
+            XCTAssertTrue(DemoApp.shows(QAInvoice.total, in: app), "The invoice being built doesn't total \(QAInvoice.total)")
+        }
+        step("visit-invoiced") {
+            Shots.tap("Save Invoice", in: app)
+            Shots.tap("Save Draft", in: app)
+            Shots.wait(for: app.navigationBars["Schedule"])
+            let invoiced = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Scheduled, Invoiced"), object: visit)
+            XCTAssertEqual(XCTWaiter.wait(for: [invoiced], timeout: 10), .completed, "The invoiced visit doesn't say Invoiced")
+            let another = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", QARecords.otherVisitToday)).firstMatch
+            XCTAssertTrue(another.exists, "Today's other visit isn't on the Schedule")
+            XCTAssertEqual(another.value as? String, "Scheduled", "A visit that wasn't invoiced says more than Scheduled")
+        }
+        step("invoice-deleted") {
+            DemoApp.openTab("Documents", in: app)
+            Shots.wait(for: app.navigationBars["Documents"])
+            invoiceRow(in: app).press(forDuration: 1.2)
+            Shots.tap("Delete", in: app)
+            // It asks first; the menu's item is gone, so the question's own button.
+            XCTAssertTrue(DemoApp.shows("Delete this", in: app, timeout: 5), "Nothing asked before deleting")
+            let buttons = app.buttons.matching(NSPredicate(format: "label == %@", "Delete"))
+            buttons.element(boundBy: buttons.count - 1).tap()
+            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"),
+                                                 object: app.buttons.matching(NSPredicate(format: "label CONTAINS %@", QAInvoice.total)).firstMatch)
+            XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 10), .completed, "The invoice wasn't deleted")
+        }
+        step("visit-not-invoiced-again") {
+            DemoApp.openTab("Schedule", in: app)
+            Shots.wait(for: app.navigationBars["Schedule"])
+            XCTAssertTrue(scroll(to: visit, in: app).exists, "Today's visit isn't on the Schedule")
+            XCTAssertEqual(visit.value as? String, "Scheduled", "The visit still says Invoiced after its invoice was deleted")
+        }
+    }
+
+    /// Clients → this client's page.
+    @MainActor
+    private func openClient(_ name: String, in app: XCUIApplication) {
+        Shots.wait(for: app.navigationBars["Home"], timeout: 30)
+        DemoApp.openTab("Clients", in: app)
+        Shots.wait(for: app.navigationBars["Clients"])
+        Shots.tap(name, in: app)
+        Shots.wait(for: app.navigationBars["Client"])
+    }
+
+    /// Home → Settings.
+    @MainActor
+    private func openSettings(in app: XCUIApplication) {
+        Shots.wait(for: app.navigationBars["Home"], timeout: 30)
+        Shots.tap("Settings", in: app)
+        Shots.wait(for: app.navigationBars["Settings"])
+    }
+
+    /// Swipes up until `element` can be tapped (a list holds only the rows
+    /// near the screen), failing if it never can.
+    @MainActor @discardableResult
+    private func scroll(to element: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        for _ in 0..<8 where !(element.waitForExistence(timeout: 2) && element.isHittable) { app.swipeUp() }
+        XCTAssertTrue(element.exists && element.isHittable, "Never reached: \(element)", file: file, line: line)
+        return element
+    }
+
+    /// What a form's row named so says: its value, the rest of its label
+    /// ("Visits, 4"), or the very next text.
+    @MainActor
+    private func formValue(_ name: String, in app: XCUIApplication) -> String? {
+        guard let snapshot = try? app.snapshot() else { return nil }
+        var texts: [(label: String, value: String)] = []
+        func gather(_ element: any XCUIElementSnapshot) {
+            if !element.label.isEmpty { texts.append((element.label, element.value as? String ?? "")) }
+            element.children.forEach { gather($0) }
+        }
+        gather(snapshot)
+        if let joined = texts.first(where: { $0.label.hasPrefix(name + ", ") }) { return String(joined.label.dropFirst(name.count + 2)) }
+        guard let title = texts.firstIndex(where: { $0.label == name }) else { return nil }
+        if !texts[title].value.isEmpty { return texts[title].value }
+        return title + 1 < texts.count ? texts[title + 1].label : nil
+    }
+
+    // MARK: Appearance (screenshots for reading)
+
+    /// The main screens in dark appearance. Asserts that each opens, and
+    /// that the screens with no map or document on them really are dark: a
+    /// run once saved twelve light screenshots under this name and passed.
+    /// (A simulator just created ignored the request, and asking again in
+    /// the same run didn't help: `scripts/qa_prepass.sh` now boots a new
+    /// one once, switching its appearance, before any run.)
+    @MainActor func test_dark_mode() {
+        XCUIDevice.shared.appearance = .dark
+        walkMainScreens(in: launch()) { screen in
+            guard ["home", "clients", "documents", "settings"].contains(screen) else { return }
+            let brightness = self.screenBrightness()
+            XCTAssertNotNil(brightness, "The \(screen) screen couldn't be measured")
+            XCTAssertLessThan(brightness ?? 1, 0.25, "The \(screen) screen isn't in dark appearance (brightness \(brightness ?? 1) of 1)")
+        }
+    }
+
+    /// The main screens at the largest accessibility text size. Asserts that
+    /// each opens, and that the size took, on Home only: the business's name
+    /// there is at least half as tall again as at the default size. A screen
+    /// that ignores the size is for the screenshots' reader.
     @MainActor func test_large_text() {
-        walkMainScreens(in: launch(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]))
+        var usual: CGFloat = 0
+        let first = launch()
+        step("home-default-size") {
+            Shots.wait(for: first.navigationBars["Home"], timeout: 30)
+            usual = businessNameHeight(in: first)
+            XCTAssertGreaterThan(usual, 0, "The business's name isn't on Home")
+        }
+        first.terminate()
+        walkMainScreens(in: launch(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])) { screen in
+            guard screen == "home" else { return }
+            let large = self.businessNameHeight(in: self.app ?? XCUIApplication())
+            XCTAssertGreaterThanOrEqual(large, usual * 1.5, "Home isn't at the largest text size: the business's name is \(large) points tall, \(usual) at the default size")
+        }
+    }
+
+    /// How tall Home draws the business's name.
+    @MainActor
+    private func businessNameHeight(in app: XCUIApplication) -> CGFloat {
+        let name = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", DemoApp.businessName)).firstMatch
+        return name.waitForExistence(timeout: 10) ? name.frame.height : 0
+    }
+
+    /// How bright the screen is, 0 (black) to 1 (white): the mean of its
+    /// pixels, drawn small in grey.
+    @MainActor
+    private func screenBrightness() -> Double? {
+        let side = 32
+        guard let image = XCUIScreen.main.screenshot().image.cgImage,
+              let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        guard let data = context.data else { return nil }
+        let pixels = UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt8.self), count: side * side)
+        return pixels.reduce(0.0) { $0 + Double($1) } / Double(side * side) / 255
     }
 
     // MARK: Service wording
@@ -639,13 +1060,14 @@ final class QAPrepassTests: XCTestCase {
     /// launch left it for `.asLeft`. `signedIn: false` launches without the
     /// sample sign-in, to see what the app does by itself.
     @MainActor
-    private func launch(kept: KeptStore = .none, signedIn: Bool = true, extra: [String] = []) -> XCUIApplication {
+    private func launch(kept: KeptStore = .none, signedIn: Bool = true, pro: Bool = false, extra: [String] = [],
+                        environment: [String: String] = [:]) -> XCUIApplication {
         var arguments = extra
         if kept != .none { arguments += ["-PlowRDemoKeepStore", "YES"] }
         if kept == .wiped { arguments += ["-PlowRDemoWipeStore", "YES"] }
         let app: XCUIApplication
         if signedIn {
-            app = Shots.launch(extra: arguments)
+            app = Shots.launch(pro: pro, extra: arguments, environment: environment)
         } else {
             app = XCUIApplication()
             app.launchArguments = ["-PlowRDemoOffline", "YES"] + arguments
@@ -762,12 +1184,16 @@ final class QAPrepassTests: XCTestCase {
     /// Home, each tab, a client, the route, an invoice, Settings and the
     /// route in progress, saved one by one.
     @MainActor
-    private func walkMainScreens(in app: XCUIApplication) {
-        step("home") { Shots.wait(for: app.navigationBars["Home"], timeout: 30) }
+    private func walkMainScreens(in app: XCUIApplication, check: @MainActor (String) -> Void = { _ in }) {
+        step("home") {
+            Shots.wait(for: app.navigationBars["Home"], timeout: 30)
+            check("home")
+        }
         step("home-lower") { app.swipeUp() }
         step("clients") {
             DemoApp.openTab("Clients", in: app)
             Shots.wait(for: app.navigationBars["Clients"])
+            check("clients")
         }
         step("client-page") {
             Shots.tap(DemoApp.aClient, in: app)
@@ -786,6 +1212,7 @@ final class QAPrepassTests: XCTestCase {
         step("documents") {
             DemoApp.openTab("Documents", in: app)
             Shots.wait(for: app.navigationBars["Documents"])
+            check("documents")
         }
         step("invoice") {
             // Its row may be below the fold at the largest text sizes.
@@ -803,6 +1230,7 @@ final class QAPrepassTests: XCTestCase {
             DemoApp.openTab("Home", in: app)
             Shots.tap("Settings", in: app)
             Shots.wait(for: app.navigationBars["Settings"])
+            check("settings")
         }
         step("settings-lower") { app.swipeUp() }
         step("route-running", settled: false) {
@@ -869,6 +1297,65 @@ private enum QAInvoice {
     static let wholeDollars = 53
     /// With Salting / Ice Melt ($25) added, for the preview checks.
     static let totalWithSalting = "$79.50"
+}
+
+/// What `-PlowRDemoQA YES` adds to the sample business (`DemoLaunch.seedQARecords`
+/// in the app), as the checks of 2.1's screens expect to read it.
+private enum QARecords {
+    static let argument = ["-PlowRDemoQA", "YES"]
+    /// Who Send Reminders lists. Marcus Hale: the sample's $254.40 invoice,
+    /// due 15 days ago, and another for $127.20, due 40 days ago; a third
+    /// for $42.40 isn't due yet and isn't in the total.
+    static let overdue = [(name: "Marcus Hale", owed: "$381.60", late: "2 overdue invoices, oldest 40 days late"),
+                          (name: "Tom Brewer", owed: "$95.40", late: "1 overdue invoice, 5 days late")]
+    /// Dana Whitfield's contract, begun 20 days ago and still running.
+    static let contract = "Season Plowing"
+    /// Their jobs, in days back from today: a day each side of the
+    /// contract's start (20 back) and of the last 30 days' (29 back).
+    static let jobsDaysBack = [3, 10, 17, 19, 21, 24, 29, 30, 60]
+    static let visitsInContract = jobsDaysBack.filter { $0 <= 20 }.count
+    static let visitsLast30Days = jobsDaysBack.filter { $0 <= 29 }.count
+    /// The label one of Dana Whitfield's photos already has.
+    static let photoLabel = "Ice"
+    /// Today's visit that `schedule-invoiced` leaves alone.
+    static let otherVisitToday = "Tom Brewer"
+    /// Those on or after January 1, by this Mac's calendar: the simulator's.
+    static func visitsThisYear(now: Date = .now, calendar: Calendar = .current) -> Int {
+        jobsDaysBack.filter { back in
+            calendar.date(byAdding: .day, value: -back, to: now).map { calendar.isDate($0, equalTo: now, toGranularity: .year) } ?? false
+        }.count
+    }
+}
+
+/// A time zone where it is about `hour` o'clock right now, for a launch
+/// whose screen depends on the hour (the route's date). The app is launched
+/// with `TZ` set to it; nothing in the app is changed to make this work.
+private struct QAClock {
+    let zoneName: String
+    private let calendar: Calendar
+
+    init(hour: Int, now: Date = .now) {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC") ?? .current
+        // Hours east of UTC, between -11 and 12.
+        var offset = (hour - utc.component(.hour, from: now) + 24) % 24
+        if offset > 12 { offset -= 24 }
+        // POSIX names run backwards: Etc/GMT-3 is three hours east.
+        zoneName = offset == 0 ? "Etc/GMT" : "Etc/GMT\(offset > 0 ? "-" : "+")\(abs(offset))"
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: zoneName) ?? .current
+        self.calendar = calendar
+    }
+
+    private func day(_ daysAgo: Int) -> Date { calendar.date(byAdding: .day, value: -daysAgo, to: .now) ?? .now }
+    private var style: Date.FormatStyle {
+        Date.FormatStyle(locale: Locale(identifier: "en_US"), calendar: calendar, timeZone: calendar.timeZone)
+    }
+
+    /// "Friday, December 11": how the route screen's date reads to a test.
+    func spoken(daysAgo: Int) -> String { day(daysAgo).formatted(style.weekday(.wide).month(.wide).day()) }
+    /// "Fri, Dec 11": a choice in the Route Date question.
+    func short(daysAgo: Int) -> String { day(daysAgo).formatted(style.weekday(.abbreviated).month(.abbreviated).day()) }
 }
 
 private enum QASignIn {

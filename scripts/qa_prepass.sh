@@ -190,6 +190,15 @@ ios = [r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS" and
 print(sorted(ios, key=lambda r: [int(x) for x in r["version"].split(".")])[-1]["identifier"])')"
     udid="$(xcrun simctl create "$QA_SIM" "$DEVICE_TYPE" "$runtime")"
     echo "Created simulator \"$QA_SIM\" ($udid)"
+    # A simulator on its first boot ignores a test's request for dark
+    # appearance (iOS 27.2, 2026-12-14: dark-mode saved light screenshots and
+    # passed). Booted once with its appearance switched, then shut down, it
+    # doesn't. dark-mode now fails if the screen isn't dark, whatever the cause.
+    xcrun simctl boot "$udid"
+    xcrun simctl bootstatus "$udid" -b >/dev/null
+    xcrun simctl ui "$udid" appearance dark
+    xcrun simctl ui "$udid" appearance light
+    xcrun simctl shutdown "$udid"
 fi
 SIM_OS="$(xcrun simctl list devices -j | python3 -c '
 import json, sys

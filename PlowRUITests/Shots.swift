@@ -13,8 +13,9 @@ enum Shots {
     /// The sample business, with Home's "iCloud sync may be off" card
     /// (an offline launch always has it) already hidden.
     @MainActor
-    static func launch(pro: Bool = false, extra: [String] = []) -> XCUIApplication {
-        let app = DemoApp.launch(extra: ["-iCloudWarningDismissed", "localOnly"] + (pro ? ["-PlowRDemoPro", "YES"] : []) + extra)
+    static func launch(pro: Bool = false, extra: [String] = [], environment: [String: String] = [:]) -> XCUIApplication {
+        let app = DemoApp.launch(extra: ["-iCloudWarningDismissed", "localOnly"] + (pro ? ["-PlowRDemoPro", "YES"] : []) + extra,
+                                 environment: environment)
         // The plan is read just after launch: a Pro screen tapped before that is still locked.
         if pro { Thread.sleep(forTimeInterval: 2) }
         return app

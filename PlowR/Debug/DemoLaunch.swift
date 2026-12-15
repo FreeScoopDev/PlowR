@@ -1,6 +1,7 @@
 #if DEBUG
 import Foundation
 import SwiftData
+import UIKit
 
 /// A sample business for screenshots and checking screens by eye, from the
 /// command line with no taps: launched with `-PlowRDemo YES`, PlowR signs in
@@ -62,6 +63,12 @@ enum DemoLaunch {
     /// user, but the sample business is not added. For looking at a kept
     /// store as it is: after Delete Account & Data it must hold nothing.
     static var skipsSeed: Bool { UserDefaults.standard.bool(forKey: "PlowRDemoNoSeed") }
+    /// `-PlowRDemoQA YES` (with `-PlowRDemo YES`): the sample business gets a
+    /// few more records when it's made (`seedQARecords`), which the QA
+    /// pre-pass's checks of Send Reminders, photo labels and the Service
+    /// Report read (`docs/qa-prepass.md`). Not in the plain demo: the App
+    /// Store and help screenshots show that one as it is.
+    static var addsQARecords: Bool { isOn && UserDefaults.standard.bool(forKey: "PlowRDemoQA") }
     /// `-PlowRDemoCanText YES` (with `-PlowRDemo YES`): the route screen's
     /// offers to text a client show in a simulator, which can't text
     /// (`MessageComposer.canSendText`). For looking at them only: Send Message
@@ -114,7 +121,10 @@ enum DemoLaunch {
         // build (whose data syncs to iCloud) gets nothing added.
         guard auth.userID == operatorID else { return }
         let mine = FetchDescriptor<Client>(predicate: #Predicate { $0.operatorID == "dev-user" })
-        if !skipsSeed, ((try? context.fetchCount(mine)) ?? 0) == 0 { seed(in: context, now: .now) }
+        if !skipsSeed, ((try? context.fetchCount(mine)) ?? 0) == 0 {
+            seed(in: context, now: .now)
+            if addsQARecords { seedQARecords(in: context, now: .now) }
+        }
         // `-PlowRDemoRoute YES`: the sample route running, for the route
         // screen, Live Activity and widget.
         if UserDefaults.standard.bool(forKey: "PlowRDemoRoute"), !ActiveRouteStore.shared.isActive,
@@ -147,5 +157,86 @@ enum DemoLaunch {
            tag: nil)
         try? context.save()
     }
+
+    /// What `-PlowRDemoQA YES` adds to the sample business, for the QA
+    /// pre-pass (the figures are in `QAPrepassTests`):
+    /// - Marcus Hale: a second overdue invoice ($127.20, due 40 days ago), so
+    ///   one client has two, and one not yet due ($42.40), which a reminder's
+    ///   total leaves out; Tom Brewer: one overdue ($95.40, due 5 days ago).
+    /// - Dana Whitfield: a Before and an After photo with no label and an
+    ///   After photo labelled Ice; jobs 19, 21, 29, 30 and 60 days back, on
+    ///   each side of where the report's periods begin; and a signed contract
+    ///   that began 20 days ago and is still running, covering their address.
+    @MainActor
+    static func seedQARecords(in context: ModelContext, now: Date) {
+        let calendar = Calendar.current
+        let day: (Int) -> Date = { calendar.date(byAdding: .day, value: $0, to: now) ?? now }
+        let mine = (try? context.fetch(FetchDescriptor<Client>(predicate: #Predicate { $0.operatorID == "dev-user" }))) ?? []
+        func client(_ index: Int) -> Client? { mine.first { $0.name == SampleData.clients[index].name } }
+
+        func sentInvoice(_ client: Client, _ price: Double, sent: Int, due: Int) {
+            let item = ProposalLineItem(serviceName: "Plow driveway", zoneLabel: "", quantity: 1, unitType: "flat",
+                                        unitPrice: price, sortOrder: 0)
+            context.insert(item)
+            let invoice = Proposal(operatorID: operatorID, client: client)
+            invoice.invoiceNumber = InvoiceNumbering.next(operatorID: operatorID, in: context)
+            invoice.createdAt = day(sent)
+            invoice.taxRate = 6
+            invoice.lineItems = [item]
+            invoice.invoiceSentAt = day(sent)
+            invoice.invoiceDueDate = day(due)
+            context.insert(invoice)
+        }
+        if let marcus = client(1) {
+            sentInvoice(marcus, 120, sent: -70, due: -40)
+            sentInvoice(marcus, 40, sent: -2, due: 28)
+        }
+        if let tom = client(4) { sentInvoice(tom, 90, sent: -35, due: -5) }
+
+        if let dana = client(0) {
+            let photos: [(isBefore: Bool, color: UIColor, label: String)] = [
+                (true, .systemGray, ""), (false, .systemTeal, ""), (false, .systemIndigo, PhotoLabel.ice.rawValue)]
+            for (isBefore, color, label) in photos {
+                let size = CGSize(width: 640, height: 480)
+                let image = UIGraphicsImageRenderer(size: size).image { drawing in
+                    color.setFill()
+                    drawing.fill(CGRect(origin: .zero, size: size))
+                }
+                guard let data = image.jpegData(compressionQuality: 0.8) else { continue }
+                let photo = StopPhoto(operatorID: operatorID, clientID: dana.id.uuidString, routeID: "",
+                                      isBefore: isBefore, imageData: data)
+                photo.caption = label
+                context.insert(photo)
+            }
+
+            for back in [19, 21, 29, 30, 60] {
+                let job = ServiceRecord(operatorID: operatorID, sourceKey: "demo-qa:\(dana.id.uuidString):\(back)", source: .route)
+                job.clientID = dana.id.uuidString
+                job.propertyID = dana.id.uuidString
+                job.clientName = dana.name
+                job.propertyAddress = dana.address
+                let start = calendar.date(bySettingHour: 8, minute: 10, second: 0, of: day(-back)) ?? day(-back)
+                job.startedAt = start
+                job.arrivedAt = start
+                job.performedAt = start.addingTimeInterval(30 * 60)
+                job.leftAt = job.performedAt
+                job.minutes = 30
+                job.lines = [ServiceRecord.Line(serviceID: "demo-0", name: "Plow driveway", unitType: "flat", price: 60)]
+                context.insert(job)
+            }
+
+            let contract = Contract(name: qaContractName, startDate: day(-20), endDate: day(100), operatorID: operatorID)
+            contract.clientID = dana.id.uuidString
+            contract.clientName = dana.name
+            contract.placeIDs = [dana.id.uuidString]
+            contract.signedAt = day(-21)
+            context.insert(contract)
+            contract.client = dana
+        }
+        try? context.save()
+    }
+
+    /// The running contract `seedQARecords` gives Dana Whitfield.
+    static let qaContractName = "Season Plowing"
 }
 #endif
