@@ -1,0 +1,201 @@
+DEFINE SCHEMA
+
+    RECORD TYPE CrewBusiness (
+        "___createTime"   TIMESTAMP,
+        "___createdBy"    REFERENCE,
+        "___etag"         STRING,
+        "___modTime"      TIMESTAMP,
+        "___modifiedBy"   REFERENCE,
+        "___recordID"     REFERENCE,
+        companyName       STRING,
+        crewActive        INT64,
+        format            INT64,
+        minimumAppVersion STRING,
+        phone             STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE CrewPhoto (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        caption         STRING,
+        capturedAt      TIMESTAMP,
+        format          INT64,
+        image           ASSET,
+        isBefore        INT64,
+        reportID        STRING,
+        takenAt         TIMESTAMP,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE CrewReceipt (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        format          INT64,
+        importedAt      TIMESTAMP,
+        problem         STRING,
+        reportID        STRING,
+        serviceRecordID STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE CrewRoute (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        createdAt       TIMESTAMP,
+        format          INT64,
+        name            STRING,
+        routeID         STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE CrewRun (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        completedCount  INT64,
+        currentStopID   STRING,
+        endedAt         TIMESTAMP,
+        format          INT64,
+        memberID        STRING,
+        memberName      STRING,
+        routeID         STRING,
+        runID           STRING,
+        startedAt       TIMESTAMP,
+        updatedAt       TIMESTAMP,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE CrewService (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        category        STRING,
+        format          INT64,
+        isActive        INT64,
+        name            STRING,
+        serviceID       STRING,
+        sortOrder       INT64,
+        unitLabel       STRING,
+        unitType        STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE CrewStop (
+        "___createTime"    TIMESTAMP,
+        "___createdBy"     REFERENCE,
+        "___etag"          STRING,
+        "___modTime"       TIMESTAMP,
+        "___modifiedBy"    REFERENCE,
+        "___recordID"      REFERENCE,
+        address            STRING,
+        clientID           STRING,
+        equipmentNotes     STRING,
+        expectedServiceIDs LIST<STRING>,
+        format             INT64,
+        isCustomStop       INT64,
+        latitude           DOUBLE,
+        longitude          DOUBLE,
+        name               STRING,
+        order              INT64,
+        phone              STRING,
+        placeNotes         STRING,
+        propertyID         STRING,
+        routeID            STRING,
+        stopID             STRING,
+        stopNotes          STRING,
+        targetMinutes      INT64,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE CrewStopReport (
+        "___createTime"     TIMESTAMP,
+        "___createdBy"      REFERENCE,
+        "___etag"           STRING,
+        "___modTime"        TIMESTAMP,
+        "___modifiedBy"     REFERENCE,
+        "___recordID"       REFERENCE,
+        address             STRING,
+        appVersion          STRING,
+        arrivedAt           TIMESTAMP,
+        cantServiceReason   STRING,
+        clientID            STRING,
+        clientName          STRING,
+        completedServiceIDs LIST<STRING>,
+        customItemNames     LIST<STRING>,
+        finishedAt          TIMESTAMP,
+        format              INT64,
+        leftAt              TIMESTAMP,
+        memberID            STRING,
+        memberName          STRING,
+        minutes             INT64,
+        notes               STRING,
+        outcome             STRING,
+        propertyID          STRING,
+        routeID             STRING,
+        runID               STRING,
+        startedAt           TIMESTAMP,
+        stopID              STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE Users (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        roles           LIST<INT64>,
+        GRANT WRITE TO "_creator",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE "cloudkit.share" (
+        "___createTime"               TIMESTAMP,
+        "___createdBy"                REFERENCE,
+        "___etag"                     STRING,
+        "___modTime"                  TIMESTAMP,
+        "___modifiedBy"               REFERENCE,
+        "___recordID"                 REFERENCE,
+        "cloudkit.thumbnailImageData" BYTES,
+        "cloudkit.title"              STRING,
+        "cloudkit.type"               STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );

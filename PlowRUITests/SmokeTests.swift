@@ -50,3 +50,24 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Home"].exists)
     }
 }
+
+/// The app delegate and scene delegate added for crew invites
+/// (`CrewSceneDelegate`) must leave links to SwiftUI: a request link still
+/// opens the New Lead screen over the tabs, as it did before.
+final class LinkTests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    @MainActor
+    func testARequestLinkStillOpensNewLead() throws {
+        let app = DemoApp.launch()
+        XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 30), "Home never showed")
+        // A request link, with invented details.
+        let link = "plowr://lead#n=Jamie%20Rivera&p=603-555-0199&a=14%20Elm%20St&s=Mowing&v=1"
+        app.open(try XCTUnwrap(URL(string: link)))
+        Shots.answerSystemPrompts()
+        XCTAssertTrue(app.navigationBars["New Lead"].waitForExistence(timeout: 15), "The link didn't open New Lead")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+}

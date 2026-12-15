@@ -6,6 +6,9 @@ import UIKit
 
 @main
 struct PlowRApp: App {
+    /// Only for a crew invite's link (CrewInvites): it names the scene
+    /// delegate that receives one. Everything else stays with SwiftUI.
+    @UIApplicationDelegateAdaptor(PlowRAppDelegate.self) private var appDelegate
     @State private var authManager = AuthManager()
     @Environment(\.scenePhase) private var scenePhase
     /// The store, or why it couldn't open (StoreOpening): a store that
@@ -114,6 +117,9 @@ struct PlowRApp: App {
             // front and in a background refresh (its handler must be in place
             // before launch ends).
             WeatherRefresh.shared.start(container: container)
+            // Crew sharing follows the store like the calendar; with its
+            // switch off (always, in a release build) it asks nothing.
+            CrewSync.shared.configure(context: container.mainContext)
         } else if !Self.isRunningUnderTests {
             // An offline demo launch keeps what is the app's own: job-site
             // areas and reminders.
@@ -330,6 +336,7 @@ struct PlowRApp: App {
                 ActiveRouteStore.shared.sceneBecameActive()
                 authManager.recheckIfSignedOut()
                 CalendarSync.shared.refresh()
+                CrewSync.shared.scheduleSync()
             }
             // The Undo offer ends: a delete it held back is done now, before
             // iOS can suspend the app, and before the reminders and the

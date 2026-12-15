@@ -3,6 +3,7 @@
 //  PlowRTests
 //
 
+import CloudKit
 import CoreLocation
 import Foundation
 import SwiftData
@@ -31,6 +32,19 @@ struct AccountEraserTests {
         func stopMonitoring(for region: CLRegion) { monitoredRegions.remove(region) }
     }
 
+    /// Crew sharing's zone and saved state, never reaching iCloud.
+    @MainActor
+    final class FakeCrewErasing: CrewErasing {
+        var zoneDeletes = 0
+        var localErases = 0
+        var zoneError: (any Error)?
+        func deleteZone() async throws {
+            zoneDeletes += 1
+            if let zoneError { throw zoneError }
+        }
+        func eraseLocalState() throws { localErases += 1 }
+    }
+
     /// Everything a real account has, in throwaway places.
     @MainActor
     final class Account {
@@ -56,6 +70,7 @@ struct AccountEraserTests {
         let tokens = MemoryTokenStore("this-install")
         let routeStore: ActiveRouteStore
         let surfaces = FakeRouteSurfaces()
+        let crew = FakeCrewErasing()
         let notifications = FakeNotifications()
         let regions = FakeRegions()
         let sites = FakeErasing()
@@ -181,7 +196,7 @@ struct AccountEraserTests {
                           regions: regions, sites: sites, routeStore: routeStore, clearWidget: { [unowned self] in widgetCleared = true },
                           stopImportPins: { [unowned self] in importPinsStopped = true },
                           eraseCalendar: { [unowned self] in calendarErased = true },
-                          restoredList: restoredList, restoreMarkers: markers, restoreTokens: tokens)
+                          restoredList: restoredList, restoreMarkers: markers, restoreTokens: tokens, crew: crew)
         }
 
         func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
@@ -524,6 +539,87 @@ struct AccountEraserTests {
         #expect(iCloud == .skipped)
         #expect(!shown)
         #expect(erased.failures.isEmpty)
+    }
+
+    // MARK: Crew sharing
+
+    @Test func deleteEverythingDeletesTheCrewZoneAndItsState() async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        let (erased, iCloud) = await account.eraser().eraseAllWaitingForICloud(nil)
+        #expect(iCloud == .skipped)
+        #expect(erased.failures.isEmpty)
+        #expect(account.crew.zoneDeletes == 1)
+        #expect(account.crew.localErases == 1)
+    }
+
+    @Test func removeFromThisDeviceLeavesTheCrewZone() throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        #expect(account.eraser().removeFromThisDevice().isEmpty)
+        #expect(account.crew.zoneDeletes == 0)
+        #expect(account.crew.localErases == 1)
+    }
+
+    /// A zone iCloud didn't confirm deleted is a failure like the others:
+    /// the preferences stay and nobody is signed out, so it can be retried.
+    @Test func aFailedCrewZoneDeleteIsReported() async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        account.crew.zoneError = URLError(.notConnectedToInternet)
+        let eraser = account.eraser()
+        let (erased, _) = await eraser.eraseAllWaitingForICloud(nil)
+        let steps = erased.failures.map(\.step)
+        #expect(steps == [AccountEraser.crewZoneStep])
+        // Everything else still went.
+        for model in PlowRApp.models { #expect(try count(model, in: account.context) == 0, "\(model)") }
+        #expect(account.crew.localErases == 1)
+        var signedOut = false
+        #expect(!eraser.finishErase(erased.failures, thenSignOut: { signedOut = true }).isEmpty)
+        #expect(!signedOut)
+        #expect(account.defaults.object(forKey: "userRole") != nil)
+    }
+
+    /// A zone delete iCloud didn't confirm is tried again at the retry,
+    /// even with crew sharing switched off and its state already erased.
+    @Test func aFailedCrewZoneDeleteIsTriedAgainWithTheSwitchOff() async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        account.defaults.set(true, forKey: CrewSync.switchKey)
+        let engine = FakeCrewEngine()
+        engine.deleteZoneError = CKError(.networkUnavailable)
+        let crew = CrewSync(dependencies: CrewSync.Dependencies(
+            defaults: account.defaults, files: CrewSyncFiles(root: account.folder.appending(path: "CrewSync")),
+            skipsCloudKit: { false }, syncOff: { false }, plan: { .pro }, makeEngine: { engine }))
+        var eraser = account.eraser()
+        eraser.crew = crew
+        let (first, _) = await eraser.eraseAllWaitingForICloud(nil)
+        #expect(first.failures.map(\.step) == [AccountEraser.crewZoneStep])
+
+        account.defaults.set(false, forKey: CrewSync.switchKey)
+        engine.deleteZoneError = nil
+        let (retry, _) = await eraser.eraseAllWaitingForICloud(nil)
+        #expect(engine.deleteZoneCalls == 2)
+        #expect(retry.failures.isEmpty)
+        // Confirmed: a third erase asks nothing.
+        _ = await eraser.eraseAllWaitingForICloud(nil)
+        #expect(engine.deleteZoneCalls == 2)
+    }
+
+    @Test func aCrewStateThatCantBeErasedIsReported() throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        let failing = FailingCrewState()
+        var eraser = account.eraser()
+        eraser.crew = failing
+        let steps = eraser.removeFromThisDevice().map(\.step)
+        #expect(steps == ["crew sharing"])
+    }
+
+    @MainActor
+    final class FailingCrewState: CrewErasing {
+        func deleteZone() async throws {}
+        func eraseLocalState() throws { throw CocoaError(.fileWriteNoPermission) }
     }
 
     @Test func signedOutOnlyWhenEverythingIsGone() throws {
