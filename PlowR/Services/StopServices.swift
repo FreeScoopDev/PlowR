@@ -14,7 +14,7 @@ enum StopServices {
     static func expected(for stop: RouteStop, client: Client?) -> [String] {
         if stop.hasOwnServices { return stop.expectedServiceIDs }
         guard let client else { return [] }
-        return Place.of(client, propertyID: stop.propertyID)?.expectedServiceIDs ?? []
+        return Place.expectedServiceIDs(of: client, propertyID: stop.propertyID) ?? []
     }
 
     /// `ids` for `stop`, where the user chose: its client's usual services on

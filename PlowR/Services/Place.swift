@@ -50,6 +50,17 @@ nonisolated struct Place: Equatable {
         return (client.properties ?? []).first { $0.id.uuidString == propertyID }.map { of($0) }
     }
 
+    /// The services `client`'s place with `propertyID` usually needs: the
+    /// client's own list for the main place, the property's for one of
+    /// theirs, nil when it's missing. The same answer as
+    /// `of(client, propertyID:)?.expectedServiceIDs`, without building the
+    /// place: that reads the measured zones (`pricingZones`), and the crew
+    /// projector must never read a zone.
+    static func expectedServiceIDs(of client: Client, propertyID: String) -> [String]? {
+        if isMain(propertyID, of: client) { return client.expectedServiceIDs }
+        return (client.properties ?? []).first { $0.id.uuidString == propertyID }?.expectedServiceIDs
+    }
+
     /// The measured zones work at `client`'s place with `propertyID` is
     /// priced by (ServiceLog.lines(for:), Record Services, the one tap):
     /// none for a missing place, never the main house's.

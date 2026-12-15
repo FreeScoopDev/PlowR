@@ -24,6 +24,32 @@ struct StopServicesTests {
         #expect(StopServices.expected(for: stop, client: h.client) == ["clear", "salt"])
     }
 
+    /// The zone-free rule (what the crew projector reads) answers as the
+    /// place does, for the main place, a property, an inactive property and
+    /// a missing one.
+    @Test func aPlacesServicesWithoutItsZonesMatchThePlace() throws {
+        let h = try Harness(stopCount: 1)
+        h.client.expectedServiceIDs = ["clear"]
+        let shop = Property(label: "Shop", address: "2 Elm St", operatorID: "op")
+        shop.expectedServiceIDs = ["salt"]
+        let closed = Property(label: "Closed", address: "3 Oak St", operatorID: "op")
+        closed.expectedServiceIDs = ["sweep"]
+        closed.isActive = false
+        h.context.insert(shop)
+        h.context.insert(closed)
+        shop.client = h.client
+        closed.client = h.client
+
+        let ids = ["", h.client.id.uuidString, shop.id.uuidString, closed.id.uuidString, UUID().uuidString]
+        for id in ids {
+            let fromPlace = Place.of(h.client, propertyID: id)?.expectedServiceIDs
+            let withoutZones = Place.expectedServiceIDs(of: h.client, propertyID: id)
+            #expect(withoutZones == fromPlace, "place \(id)")
+        }
+        #expect(Place.expectedServiceIDs(of: h.client, propertyID: shop.id.uuidString) == ["salt"])
+        #expect(Place.expectedServiceIDs(of: h.client, propertyID: UUID().uuidString) == nil)
+    }
+
     @Test func onlyThisRouteLeavesTheClientAndOtherRoutesAlone() throws {
         let h = try Harness(stopCount: 1)
         let stop = try #require(h.route.sortedStops.first)
