@@ -1,0 +1,162 @@
+import CloudKit
+import Foundation
+import Testing
+@testable import PlowR
+
+/// A crew record and its iCloud record, both ways (`CrewCloudRecord`), and
+/// the crew container's schema (`CrewSchema`). No iCloud: a `CKRecord` is
+/// made and read in memory.
+struct CrewCloudRecordTests {
+    static let zone = CKRecordZone.ID(zoneName: "PlowRCrew", ownerName: CKCurrentUserDefaultName)
+
+    /// One of each type, every optional field set.
+    static let samples: [CrewRecord] = [
+        CrewRecordTests.business.record, CrewRecordTests.route.record, CrewRecordTests.stop.record,
+        CrewRecordTests.service.record, CrewRecordTests.receipt.record, CrewRecordTests.run.record,
+        CrewRecordTests.report.record, CrewRecordTests.photo.record
+    ]
+
+    private func roundTrip(_ record: CrewRecord) throws -> CrewRecord {
+        let ck = CrewCloudRecord.ckRecord(from: record, zoneID: Self.zone)
+        return try #require(CrewCloudRecord.crewRecord(from: ck)).record
+    }
+
+    @Test func everyTypeRoundTrips() throws {
+        #expect(Self.samples.count == CrewRecordType.allCases.count)
+        for record in Self.samples {
+            let back = try roundTrip(record)
+            #expect(back == record, "\(record.type)")
+        }
+        let stop = try CrewStop(record: try roundTrip(CrewRecordTests.stop.record))
+        #expect(stop == CrewRecordTests.stop)
+    }
+
+    @Test func theICloudRecordHoldsExactlyTheRecordsFields() throws {
+        for record in Self.samples {
+            let ck = CrewCloudRecord.ckRecord(from: record, zoneID: Self.zone)
+            #expect(Set(ck.allKeys()) == Set(record.fields.keys), "\(record.type)")
+            #expect(ck.recordType == record.type)
+            #expect(ck.recordID.recordName == record.name)
+            #expect(ck.recordID.zoneID == Self.zone)
+        }
+    }
+
+    /// iCloud gives every number back as an `NSNumber` of a whole number
+    /// when the field is INT64, a yes/no included.
+    @Test func numbersAreReadByTheirField() throws {
+        let ck = CKRecord(recordType: CrewRecordType.service.rawValue,
+                          recordID: CKRecord.ID(recordName: "service-1", zoneID: Self.zone))
+        ck["format"] = NSNumber(value: Int64(1))
+        ck["serviceID"] = "1"
+        ck["isActive"] = NSNumber(value: Int64(1))
+        ck["sortOrder"] = NSNumber(value: Int64(7))
+        let record = try #require(CrewCloudRecord.crewRecord(from: ck)).record
+        #expect(record.fields["format"] == .whole(1))
+        #expect(record.fields["isActive"] == .bool(true))
+        #expect(record.fields["sortOrder"] == .whole(7))
+        let service = try CrewService(record: record)
+        #expect(service.isActive)
+        #expect(service.sortOrder == 7)
+    }
+
+    @Test func aWholeLatitudeIsStillADecimal() throws {
+        var stop = CrewRecordTests.stop
+        stop.latitude = 43
+        let ck = CrewCloudRecord.ckRecord(from: stop.record, zoneID: Self.zone)
+        ck["longitude"] = NSNumber(value: Int64(-71))
+        let record = try #require(CrewCloudRecord.crewRecord(from: ck)).record
+        #expect(record.fields["latitude"] == .decimal(43))
+        #expect(record.fields["longitude"] == .decimal(-71))
+    }
+
+    /// A `format` that isn't a whole number is refused, never read as 1.
+    @Test func aFormatThatIsntAWholeNumberIsRefused() throws {
+        let ck = CrewCloudRecord.ckRecord(from: CrewRecordTests.route.record, zoneID: Self.zone)
+        ck["format"] = NSNumber(value: 2.5)
+        let fraction = try #require(CrewCloudRecord.crewRecord(from: ck)).record
+        #expect(throws: CrewDecodeError.self) { try CrewRoute(record: fraction) }
+        ck["format"] = "1"
+        let text = try #require(CrewCloudRecord.crewRecord(from: ck)).record
+        #expect(throws: CrewDecodeError.self) { try CrewRoute(record: text) }
+        ck["format"] = NSNumber(value: 2.0)
+        let whole = try #require(CrewCloudRecord.crewRecord(from: ck)).record
+        #expect(whole.fields["format"] == .whole(2))
+    }
+
+    @Test func unknownFieldsAndTypesAreIgnored() throws {
+        let ck = CrewCloudRecord.ckRecord(from: CrewRecordTests.route.record, zoneID: Self.zone)
+        ck["addedLater"] = "something new"
+        let record = try #require(CrewCloudRecord.crewRecord(from: ck)).record
+        #expect(record.fields["addedLater"] == nil)
+        #expect(try CrewRoute(record: record) == CrewRecordTests.route)
+        let other = CKRecord(recordType: "CD_Client", recordID: CKRecord.ID(recordName: "x", zoneID: Self.zone))
+        #expect(CrewCloudRecord.crewRecord(from: other) == nil)
+    }
+
+    @Test func aPhotosPictureTravelsAsAFile() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "crew-photo-\(UUID().uuidString).jpg")
+        try Data([1, 2, 3]).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let ck = CrewCloudRecord.ckRecord(from: CrewRecordTests.photo.record, zoneID: Self.zone, imageFile: file)
+        #expect((ck[CrewSchema.imageField] as? CKAsset)?.fileURL == file)
+        let back = try #require(CrewCloudRecord.crewRecord(from: ck))
+        #expect(back.imageFile == file)
+        #expect(back.record == CrewRecordTests.photo.record)
+    }
+
+    /// Re-saving starts from iCloud's copy; a field the record lost goes.
+    @Test func aResaveUsesTheServerCopy() throws {
+        var run = CrewRecordTests.run
+        let base = CrewCloudRecord.ckRecord(from: run.record, zoneID: Self.zone)
+        run.endedAt = nil
+        let resave = CrewCloudRecord.ckRecord(from: run.record, zoneID: Self.zone, base: base)
+        #expect(resave === base)
+        #expect(resave["endedAt"] == nil)
+        // Another record's copy is never a base.
+        let other = CrewCloudRecord.ckRecord(from: CrewRecordTests.route.record, zoneID: Self.zone, base: base)
+        #expect(other !== base)
+    }
+
+    @Test func systemFieldsComeBackAsTheSameRecord() throws {
+        let ck = CrewCloudRecord.ckRecord(from: CrewRecordTests.route.record, zoneID: Self.zone)
+        let data = CrewCloudRecord.systemFields(of: ck)
+        let back = try #require(CrewCloudRecord.record(fromSystemFields: data))
+        #expect(back.recordID == ck.recordID)
+        #expect(back.recordType == ck.recordType)
+        #expect(back.allKeys().isEmpty)
+    }
+
+    // MARK: The schema
+
+    /// Every field a typed record writes is in the schema with its kind,
+    /// and the schema has nothing the records don't write.
+    @Test func theSchemaMatchesTheRecords() throws {
+        #expect(Set(CrewSchema.fields.keys) == Set(CrewRecordType.allCases.map(\.rawValue)))
+        for record in Self.samples {
+            let kinds = try #require(CrewSchema.fields[record.type])
+            var expected = kinds
+            expected[CrewSchema.imageField] = nil
+            #expect(Set(expected.keys) == Set(record.fields.keys), "\(record.type)")
+            for (key, value) in record.fields {
+                let kind: CrewSchema.Kind = switch value {
+                case .text: .text
+                case .whole: .whole
+                case .decimal: .decimal
+                case .bool: .bool
+                case .date: .date
+                case .textList: .textList
+                }
+                #expect(kinds[key] == kind, "\(record.type).\(key)")
+            }
+        }
+    }
+
+    @Test func theSchemaFileIsTheSchema() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let file = try String(contentsOf: root.appending(path: "cloudkit/crew-schema.ckdb"), encoding: .utf8)
+        #expect(file == CrewSchema.ckdb())
+        #expect(!file.contains("QUERYABLE"))
+        #expect(!file.contains("SEARCHABLE"))
+        #expect(!file.contains("SORTABLE"))
+    }
+}

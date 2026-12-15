@@ -102,6 +102,7 @@ struct ContentView: View {
         // Only the signed-in business's visits go in the calendar.
         .onChange(of: authManager.userID, initial: true) { _, userID in
             calendarSync.operatorID = userID
+            CrewSync.shared.operatorID = userID
             // Another business signed in (or the same after Delete Account &
             // Data): its own first run.
             setupFinished = false

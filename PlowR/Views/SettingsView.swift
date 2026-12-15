@@ -28,6 +28,7 @@ struct SettingsView: View {
     @State private var workOrderStore = ClientWorkOrderStore()
     @State private var sampleDataInserted = false
     @State private var schemaStatus: String?
+    @State private var crewSyncOn = CrewSync.shared.isSwitchOn
     /// iCloud sync on this device (DeviceSync): off only by Remove from This
     /// Device; turned back on here, from the next launch.
     @AppStorage(DeviceSync.offKey) private var syncOffHere = false
@@ -326,11 +327,20 @@ struct SettingsView: View {
                     Label(schemaStatus ?? "Set Up iCloud Schema", systemImage: "icloud.and.arrow.up")
                 }
                 .disabled(schemaStatus == "Setting Up…")
+                Toggle(isOn: Binding(get: { crewSyncOn }, set: { on in
+                    crewSyncOn = on
+                    CrewSync.shared.setSwitch(on)
+                })) {
+                    Label("Crew Sync", systemImage: "person.2.badge.gearshape")
+                }
+                if crewSyncOn {
+                    LabeledContent("Crew Sync Status", value: Self.crewStatusText(CrewSync.shared.status))
+                }
             } header: {
                 Text("Developer")
                     .foregroundStyle(PlowRColor.inkSecondary)
             } footer: {
-                SectionNote("Populate adds sample Claremont, NH clients for testing. Set Up iCloud Schema puts every record type and field into iCloud's Development database, to deploy to Production before a release (CloudKitSchemaSetup).")
+                SectionNote("Populate adds sample Claremont, NH clients for testing. Set Up iCloud Schema puts every record type and field into iCloud's Development database, to deploy to Production before a release (CloudKitSchemaSetup). Crew Sync keeps the crew zone in the crew container in step with your routes (CrewSync); Debug builds only.")
             }
             .listRowBackground(PlowRColor.surface)
             #endif
@@ -402,6 +412,21 @@ struct SettingsView: View {
             } catch {
                 schemaStatus = "Failed: \(error.localizedDescription)"
             }
+        }
+    }
+
+    /// Crew Sync's status in words, for the Developer section only.
+    static func crewStatusText(_ status: CrewSync.Status) -> String {
+        switch status {
+        case .off: "Off"
+        case .idle: "Up to date"
+        case .sending: "Sending…"
+        case .problem(.syncOffHere): "iCloud sync is off on this device"
+        case .problem(.notSignedIn): "Not signed in to iCloud"
+        case .problem(.needsPro): "Needs PlowR Pro"
+        case .problem(.iCloudFull): "iCloud is full"
+        case .problem(.zoneDeleted): "Zone deleted; turn off and on to start again"
+        case .problem(.couldNotSend(let code)): "iCloud refused a change (\(code))"
         }
     }
 

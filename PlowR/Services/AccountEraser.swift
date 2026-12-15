@@ -46,6 +46,7 @@ struct AccountEraser {
 
     /// Settings shows this step's reason: only the user can fix it.
     static let calendarStep = "calendar events"
+    static let crewZoneStep = "crew sharing in iCloud"
 
     var context: ModelContext
     var models: [any PersistentModel.Type] = PlowRApp.models
@@ -87,6 +88,9 @@ struct AccountEraser {
     var restoreMarkers: any BackupMarkerStore = BackupMarkers.appStore
     /// This install's token for those markers, in the Keychain.
     var restoreTokens: any BackupTokenStore = BackupMarkers.appTokens
+    /// Crew sharing: its zone in the crew container (Delete Everything) and
+    /// what it keeps on this device (both paths).
+    var crew: any CrewErasing = CrewSync.shared
     var now: () -> Date = { Date() }
 
     /// Removes everything it can. Returns the steps that failed; empty means
@@ -95,6 +99,10 @@ struct AccountEraser {
     /// Preferences go last, and only when every other step worked: removing
     /// them resets the app to its first screen, which would hide the message
     /// saying what's left, and the role kept there lets the user try again.
+    ///
+    /// Synchronous, so it can't wait for iCloud: it doesn't delete crew
+    /// sharing's zone (`deleteCrewZone`). The app's Delete Everything is
+    /// `eraseAllWaitingForICloud`, which does.
     func eraseAll() -> [Failure] {
         let erased = eraseAllButPreferences()
         return finishErase(erased.failures)
@@ -193,7 +201,13 @@ struct AccountEraser {
                                                      importSucceeded: wait.importSucceeded()) {
             return (Erased(failures: [], savedAt: nil, hadRecords: false), .notArrived)
         }
-        let erased = eraseAllButPreferences()
+        // The crew zone in iCloud first, while the engine can still be
+        // stopped before anything else saves. A delete iCloud didn't confirm
+        // is a failure like any other: the zone ends every crew member's
+        // share, and its records are the business's.
+        let crewFailures = await deleteCrewZone()
+        var erased = eraseAllButPreferences()
+        erased.failures = crewFailures + erased.failures
         guard let wait, let savedAt = erased.savedAt else { return (erased, .skipped) }
         // iCloud couldn't say whether this account is signed in: whether
         // the deletions reach it can't be known, so it's said at once.
@@ -203,6 +217,16 @@ struct AccountEraser {
         guard erased.hadRecords else { return (erased, .skipped) }
         waiting()
         return (erased, await wait.wait(forUploadAfter: savedAt))
+    }
+
+    /// Deletes crew sharing's zone in iCloud, if one may exist.
+    func deleteCrewZone() async -> [Failure] {
+        do {
+            try await crew.deleteZone()
+            return []
+        } catch {
+            return [Failure(step: Self.crewZoneStep, reason: error.localizedDescription)]
+        }
     }
 
     /// Whether the store holds any record. One that can't be counted counts.
@@ -255,6 +279,9 @@ struct AccountEraser {
         attempt("work orders") { try removeIfPresent(workOrdersFile) }
         attempt("restored records list") { try removeIfPresent(restoredList) }
         attempt("weather") { try weather.eraseAll() }
+        // Crew sharing's saved state and the crew's photos kept here; never
+        // its zone, which Delete Everything deletes in iCloud first.
+        attempt("crew sharing") { try crew.eraseLocalState() }
         // Documents and exported spreadsheets (CSVExport) left from sharing.
         attempt("shared files") {
             for file in try Self.sharedFiles(in: temporaryDirectory, fileManager: fileManager) {
