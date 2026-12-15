@@ -364,7 +364,7 @@ final class CrewSync: CrewEngineHandler {
                 // differs from what this device sent (crew wrote to it, or
                 // another owner device with older data did), it is put back.
                 state.serverFields[record.name] = CrewCloudRecord.systemFields(of: ck)
-                if let wanted = state.sent[record.name]?.record, wanted != record { resend.append(record.name) }
+                if let wanted = state.sent[record.name]?.record, !wanted.matchesServerCopy(record) { resend.append(record.name) }
             } else {
                 receive(record, imageFile: image)
             }
@@ -437,7 +437,9 @@ final class CrewSync: CrewEngineHandler {
                 guard let server = failure.serverRecord, isOwn(server.recordID.zoneID) else { continue }
                 state.serverFields[failure.name] = CrewCloudRecord.systemFields(of: server)
                 let theirs = CrewCloudRecord.crewRecord(from: server)?.record
-                if let wanted = state.sent[failure.name]?.record, wanted != theirs { resend.append(failure.name) }
+                if let wanted = state.sent[failure.name]?.record, !(theirs.map { wanted.matchesServerCopy($0) } ?? false) {
+                    resend.append(failure.name)
+                }
             case .zoneNotFound:
                 continue   // handled above
             case .unknownItem:

@@ -35,6 +35,22 @@ nonisolated struct CrewSyncState: Codable, Equatable {
     var sentRecords: [CrewRecord] { sent.values.map(\.record) }
 }
 
+/// Read field by field, each missing one at its default: a file written
+/// before a field was added keeps everything else (whether the zone was
+/// confirmed, whether publishing stopped after a zone delete).
+extension CrewSyncState {
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        engineState = try container.decodeIfPresent(Data.self, forKey: .engineState)
+        zoneSaved = try container.decodeIfPresent(Bool.self, forKey: .zoneSaved) ?? false
+        sent = try container.decodeIfPresent([String: CrewStoredRecord].self, forKey: .sent) ?? [:]
+        serverFields = try container.decodeIfPresent([String: Data].self, forKey: .serverFields) ?? [:]
+        inbox = try container.decodeIfPresent([String: CrewStoredRecord].self, forKey: .inbox) ?? [:]
+        stoppedAfterZoneDelete = try container.decodeIfPresent(Bool.self, forKey: .stoppedAfterZoneDelete) ?? false
+        pendingDeletes = try container.decodeIfPresent(Set<String>.self, forKey: .pendingDeletes) ?? []
+    }
+}
+
 /// A `CrewRecord` as it is kept in the state file.
 nonisolated struct CrewStoredRecord: Codable, Equatable {
     var type: String

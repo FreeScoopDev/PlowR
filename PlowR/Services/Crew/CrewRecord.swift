@@ -39,6 +39,22 @@ nonisolated struct CrewRecord: Equatable, Hashable {
         hasher.combine(comparedFields)
     }
 
+    /// Whether `other`, a copy that came back from iCloud, is this record:
+    /// as `==`, except that two dates within a millisecond are the same.
+    /// How iCloud turns a date into its milliseconds (from 1970 or from
+    /// 2001) isn't known, and one way gives back a cut date a millisecond
+    /// low. Only for comparing with iCloud's copy: not transitive, so never
+    /// for sets, dictionaries or `CrewDiff`, which use `==`.
+    func matchesServerCopy(_ other: CrewRecord) -> Bool {
+        guard type == other.type, name == other.name else { return false }
+        let mine = comparedFields, theirs = other.comparedFields
+        guard mine.count == theirs.count else { return false }
+        for (key, value) in mine {
+            guard let copy = theirs[key], CrewValue.sameAsServerCopy(value, copy) else { return false }
+        }
+        return true
+    }
+
     private var comparedFields: [String: CrewValue] {
         fields.filter { $0.value != .textList([]) }
     }
@@ -121,9 +137,18 @@ extension CrewValue {
     /// hundredth of a millisecond added first keeps a date that is already
     /// whole (read back from iCloud, a little under in floating point) on
     /// its own millisecond, so cutting it again changes nothing.
-    static func wholeMilliseconds(_ date: Date) -> Date {
+    nonisolated static func wholeMilliseconds(_ date: Date) -> Date {
         let milliseconds = (date.timeIntervalSince1970 * 1000 + 0.01).rounded(.down)
         return Date(timeIntervalSince1970: milliseconds / 1000)
+    }
+
+    /// Equal, or two dates less than 1.5 ms apart (whole milliseconds at
+    /// most one apart): `CrewRecord.matchesServerCopy` only.
+    nonisolated static func sameAsServerCopy(_ lhs: CrewValue, _ rhs: CrewValue) -> Bool {
+        if case .date(let left) = lhs, case .date(let right) = rhs {
+            return abs(left.timeIntervalSince(right)) < 0.0015
+        }
+        return lhs == rhs
     }
 }
 

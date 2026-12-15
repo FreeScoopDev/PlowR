@@ -235,7 +235,7 @@ struct CrewSyncTests {
         var count: Int { waiting.count }
     }
 
-    @Test func burstsOfSavesFoldIntoOnePass() async throws {
+    @Test(.timeLimit(.minutes(1))) func burstsOfSavesFoldIntoOnePass() async throws {
         let harness = try Harness()
         defer { harness.removeFiles() }
         try harness.business()
@@ -244,7 +244,12 @@ struct CrewSyncTests {
         let sync = harness.makeSync()
         for _ in 0..<5 { sync.scheduleSync() }
         // Six waits: signing in the business schedules one too.
-        while gate.count < 6 { await Task.yield() }
+        var spins = 0
+        while gate.count < 6 && spins < 10_000 {
+            await Task.yield()
+            spins += 1
+        }
+        try #require(gate.count == 6)
         gate.open()
         await sync.scheduledPass?.value
         #expect(harness.passes == 1)
@@ -408,10 +413,14 @@ struct CrewSyncTests {
         let engine = try #require(harness.engine)
         let first = try #require(engine.saves.first)
         let route = try #require(try harness.wanted().first { $0.type == CrewRecordType.route.rawValue })
+        let scheduled = sync.scheduledPass
 
         sync.handle(.sent(saved: [], failed: [CrewFailedSave(name: route.name, problem: .zoneNotFound, serverRecord: nil)],
                           deleted: [], failedDeletes: [:]))
         #expect(harness.saved().sent.isEmpty)
+        // A pass is on its way by itself.
+        #expect(sync.scheduledPass != nil)
+        #expect(sync.scheduledPass != scheduled)
         await sync.publishNow()
         #expect(engine.zoneSaves == 2)
         let again = try #require(engine.saves.last)
@@ -507,6 +516,65 @@ struct CrewSyncTests {
         // And the next pass finds nothing changed.
         await sync.publishNow()
         #expect(engine.saves.count == 1)
+    }
+
+    /// A raw date whose cut value, floored again to whole milliseconds
+    /// counted from 2001, comes back a millisecond low; and that copy.
+    private func dateCutLowFrom2001() throws -> (raw: Date, server: Date) {
+        for step in 0..<1000 {
+            let raw = Date(timeIntervalSince1970: 1_765_000_000 + Double(step) / 1000 + 0.0004)
+            let cut = CrewValue.wholeMilliseconds(raw)
+            let server = Date(timeIntervalSinceReferenceDate:
+                (cut.timeIntervalSinceReferenceDate * 1000).rounded(.down) / 1000)
+            if server != cut { return (raw, server) }
+        }
+        Issue.record("No date found that comes back a millisecond low")
+        throw CancellationError()
+    }
+
+    @Test func aDateCutAgainFrom2001IsTheSame() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        let (raw, server) = try dateCutLowFrom2001()
+        let route = try #require(try harness.context.fetch(FetchDescriptor<PlowRoute>()).first)
+        route.createdAt = raw
+        try harness.context.save()
+        let record = try #require(try harness.wanted().first { $0.type == CrewRecordType.route.rawValue })
+        let sync = harness.makeSync()
+        await sync.publishNow()
+        let engine = try #require(harness.engine)
+
+        sync.handle(.fetched(records: [iCloudCopy(of: record, createdAt: server)], deletions: []))
+        #expect(engine.saves.count == 1)
+        sync.handle(.sent(saved: [], failed: [CrewFailedSave(name: record.name, problem: .serverRecordChanged,
+                                                             serverRecord: iCloudCopy(of: record, createdAt: server))],
+                          deleted: [], failedDeletes: [:]))
+        #expect(engine.saves.count == 1)
+    }
+
+    @Test func aServerCopyAMillisecondOffMatches() {
+        let at = Date(timeIntervalSince1970: 1_765_000_000.123)
+        let one = CrewRecord(type: .route, name: "route-1", fields: ["createdAt": .date(at)])
+        let near = CrewRecord(type: .route, name: "route-1", fields: ["createdAt": .date(at.addingTimeInterval(0.001))])
+        let far = CrewRecord(type: .route, name: "route-1", fields: ["createdAt": .date(at.addingTimeInterval(0.002))])
+        #expect(one.matchesServerCopy(near))
+        #expect(!one.matchesServerCopy(far))
+        // Equality itself stays exact.
+        #expect(one != near)
+    }
+
+    @Test func aStateFileFromTheFirstBuildKeepsWhatItHas() throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        // As the first build wrote it: no `pendingDeletes`.
+        let json = #"{"zoneSaved":true,"stoppedAfterZoneDelete":true,"sent":{},"serverFields":{},"inbox":{}}"#
+        try FileManager.default.createDirectory(at: harness.files.folder(for: "op"), withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: harness.files.stateFile(for: "op"))
+        let state = harness.saved()
+        #expect(state.zoneSaved)
+        #expect(state.stoppedAfterZoneDelete)
+        #expect(state.pendingDeletes.isEmpty)
     }
 
     @Test func anEmptyListComingBackAbsentIsTheSame() async throws {
