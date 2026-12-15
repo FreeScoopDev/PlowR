@@ -16,7 +16,7 @@ it is not in the `PlowR` scheme.
 
 ## Running it
 
-    scripts/qa_prepass.sh <commit>                 # every check, about 25 minutes
+    scripts/qa_prepass.sh <commit>                 # every check, about 30 minutes
     scripts/qa_prepass.sh <commit> route-resume    # one check (or several)
     scripts/qa_prepass.sh --list                   # the checks
     scripts/qa_prepass.sh --prune                  # only delete old run folders
