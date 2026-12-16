@@ -103,7 +103,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: FreeScoopDev/app-toolkit
-          ref: 452ea4bcf8597dac4121dc66cccb60f2a9f6d7e7
+          ref: 41af306e4406774fe6f50c218c969cdaa4b2d29b
           path: toolkit
 
       # The newest Xcode 27 on the image: Xcode Cloud's Release Flow builds
