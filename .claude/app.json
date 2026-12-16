@@ -27,5 +27,41 @@
     "Any new persistent store is also removed by Delete Account & Data (App Review 5.1.1(v)).",
     "Money is never computed in more than one place, and invoice numbers must not collide across devices.",
     "Tests never touch real CloudKit (PlowRApp.isRunningUnderTests)."
-  ]
+  ],
+  "ship": {
+    "engine": "xcode",
+    "teamId": "7U83DJ2F97",
+    "bundleId": "Scoops.PlowR",
+    "appleId": "6796051098",
+    "testCommand": [
+      "scripts/test.sh",
+      "--unit-only"
+    ],
+    "xcode": {
+      "project": "PlowR.xcodeproj",
+      "scheme": "PlowR",
+      "appTarget": "PlowR",
+      "versionFile": "Versions.xcconfig",
+      "versionKey": "MARKETING_VERSION",
+      "buildKey": "CURRENT_PROJECT_VERSION",
+      "preflight": [
+        {
+          "command": [
+            "{toolkit}/bin/cloudkit-schema-check.sh",
+            ".",
+            "cloudkit/production-schema.ckdb"
+          ],
+          "ifExists": "cloudkit/production-schema.ckdb",
+          "requiredIfChanged": [
+            "PlowR/Models/**/*.swift",
+            "PlowR/PlowRApp.swift"
+          ]
+        },
+        [
+          "scripts/qa_prepass.sh",
+          "{commit}"
+        ]
+      ]
+    }
+  }
 }
