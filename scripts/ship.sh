@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Thin wrapper. Ships a PlowR version to App Store Connect with the shared
-# ship command, ~/.claude/toolkit/bin/ship.sh (its docs/ship.md), driven by
+# ship command, ~/.claude/toolkit/bin/ship.sh (its docs/ship.md; APP_TOOLKIT
+# points at another toolkit folder, as for scripts/test.sh), driven by
 # the "ship" section of .claude/app.json. Claude runs it; Joe never needs to.
 #
 #   scripts/ship.sh --rehearse    # on the release PR's branch: QA pre-pass,
@@ -15,5 +16,10 @@
 # --prepare-only) is the toolkit's; run it from a clean worktree, never Joe's
 # folder. Xcode Cloud Release Flow stays the fallback (docs/ci.md).
 set -euo pipefail
+TOOLKIT="${APP_TOOLKIT:-$HOME/.claude/toolkit}"
+if [[ ! -x "$TOOLKIT/bin/ship.sh" ]]; then
+  echo "Shared toolkit not found: no $TOOLKIT/bin/ship.sh (set APP_TOOLKIT to override)." >&2
+  exit 1
+fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-exec "$HOME/.claude/toolkit/bin/ship.sh" "$ROOT" "$@"
+exec "$TOOLKIT/bin/ship.sh" "$ROOT" "$@"

@@ -82,11 +82,28 @@ that ships (the app and `PlowRWidgetsExtension`) has the version and build
 from `Versions.xcconfig`, the bundle IDs and team match, export compliance
 (`ITSAppUsesNonExemptEncryption`) is NO, the app has its privacy manifest,
 and the App Store icon has no alpha channel. Then, in a copy of the commit:
-the CloudKit schema check, when `cloudkit/production-schema.ckdb` is in the
-commit (the release PR commits Joe's export of the Production schema
-there), and the QA pre-pass (`scripts/qa_prepass.sh <commit>`, about 30
+the CloudKit schema check against `cloudkit/production-schema.ckdb`, and
+the QA pre-pass (`scripts/qa_prepass.sh <commit>`, about 30
 minutes). Expect about 40 minutes for the checks and the unit tests, a few
 minutes for the archive, and the upload and processing on top.
+
+### The CloudKit schema export
+
+When a release changes the SwiftData models (any file under
+`PlowR/Models/`, or `PlowR/PlowRApp.swift`, which lists the models that
+sync) since the last `v*` tag, the release PR commits the Production
+schema's export as `cloudkit/production-schema.ckdb`, and the ship checks
+the models against it (the toolkit's `bin/cloudkit-schema-check.sh`). Joe
+exports it himself: CloudKit Console → the PlowR container → **Production**
+→ **Schema** → **Export Schema…**, saved as that file; Claude can't. Without
+the file, a ship of such a release **fails at preflight**
+(`... is required: no cloudkit/production-schema.ckdb in the commit, and N
+file(s) matching requiredIfChanged changed since v<last>`), and
+`--rehearse` on the release PR prints a `REHEARSAL WARNING` line saying so,
+so it shows before the merge. When no model file changed, the check is
+skipped and the run says so. (The `requiredIfChanged` rule is the toolkit's,
+`docs/ship.md`; the crew container's schema is separate and checked by
+`CrewCloudRecordTests` against `cloudkit/crew-schema.ckdb`.)
 
 ### The build number, and keeping the fallback ahead
 

@@ -88,6 +88,14 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   unit tests, archive, export, nothing uploaded), and ships after Joe merges
   it and says "ship it" (`scripts/ship.sh`, or `--prepare`), from a clean
   worktree of the merge commit. Release Flow is the fallback.
+  **Joe submits for review himself; Claude never does** (the ship command
+  has no submit step, and `--prepare` only fills in App Store Connect).
+  When the release changed the SwiftData models (`PlowR/Models/`, or the
+  model list in `PlowR/PlowRApp.swift`) since the last `v*` tag, the
+  release PR commits the Production schema's export as
+  `cloudkit/production-schema.ckdb`. Joe exports it from CloudKit Console
+  himself (Claude can't); without it the ship fails at preflight, and
+  `--rehearse` warns on the release PR.
   `docs/ci.md` ("How a release is built") has the details.
 - **`GENERATE_INFOPLIST_FILE = YES`** for the app, *and* there is a
   `PlowR/Info.plist`. Both feed the built plist. Since the Xcode 27 upgrade the

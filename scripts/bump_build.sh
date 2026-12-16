@@ -15,17 +15,23 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 FILE="$ROOT/Versions.xcconfig"
 VERSION=$(sed -n 's/^MARKETING_VERSION = \(.*\)$/\1/p' "$FILE")
 BUILD=$(sed -n 's/^CURRENT_PROJECT_VERSION = \(.*\)$/\1/p' "$FILE")
-case "$BUILD" in
-  '' | *[!0-9]* | *$'\n'*) echo "bump_build.sh: CURRENT_PROJECT_VERSION in $FILE isn't one whole number: '$BUILD'" >&2; exit 1 ;;
-esac
+# A build number here is 1 to 9 digits with no leading zero: App Store
+# Connect compares builds as numbers, a leading zero reads as another number
+# to people, and 9 digits keep the shell's arithmetic and tests exact.
+whole() { [[ "$1" =~ ^[1-9][0-9]{0,8}$ ]]; }
+whole "$BUILD" || { echo "bump_build.sh: CURRENT_PROJECT_VERSION in $FILE isn't a whole number from 1 to 999999999 with no leading zero: '$BUILD'" >&2; exit 1; }
+if [ $# -gt 1 ]; then echo "usage: scripts/bump_build.sh [--show | <whole number>]" >&2; exit 2; fi
 if [ "${1:-}" = "--show" ]; then
   echo "version $VERSION, build $BUILD"
   exit 0
 fi
-NEXT=${1:-$((BUILD + 1))}
-case "$NEXT" in
-  '' | *[!0-9]*) echo "usage: scripts/bump_build.sh [--show | <whole number>]" >&2; exit 2 ;;
-esac
+if [ $# -eq 1 ]; then
+  whole "$1" || { echo "bump_build.sh: '$1' isn't a whole number from 1 to 999999999 with no leading zero (usage: scripts/bump_build.sh [--show | <whole number>])" >&2; exit 2; }
+  NEXT=$1
+else
+  [ "$BUILD" -lt 999999999 ] || { echo "bump_build.sh: build $BUILD is the largest this script handles" >&2; exit 1; }
+  NEXT=$((BUILD + 1))
+fi
 if [ "$NEXT" -le "$BUILD" ]; then
   echo "bump_build.sh: $NEXT isn't above the current build $BUILD; a build number never goes down" >&2
   exit 2

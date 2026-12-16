@@ -10,5 +10,7 @@
   is now the build number that ships: it starts at 209, above Xcode Cloud's
   last build (206), and the release PR bumps it with the new
   `scripts/bump_build.sh`. Release Flow stays as the fallback; `docs/ci.md`
-  says how to keep its counter ahead of the local number. The app itself is
-  unchanged.
+  says how to keep its counter ahead of the local number. A release that
+  changed the SwiftData models since the last tag must carry Joe's export of
+  the Production CloudKit schema (`cloudkit/production-schema.ckdb`), or the
+  ship stops before building. The app itself is unchanged.
