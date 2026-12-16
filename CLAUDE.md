@@ -74,10 +74,21 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
 - **`Versions.xcconfig` owns the version numbers** for every target (app,
   widget, tests). The project's Debug and Release configurations are based on
   it and no target sets its own values, so bump `MARKETING_VERSION` there and
-  nowhere else. `CURRENT_PROJECT_VERSION` must stay defined (the generated
-  Info.plist reads it), but Xcode Cloud's Release Flow ignores it and numbers
-  builds itself; only a manual archive uses it. Nothing bumps it automatically
-  (the Archive-only `agvtool` script was removed in #2).
+  nowhere else. `CURRENT_PROJECT_VERSION` is the build number that ships
+  (since 2026-12-16; it started at 209, above Xcode Cloud's last build, 206):
+  the release PR bumps it with `scripts/bump_build.sh`, and `scripts/ship.sh`
+  archives with it. Xcode Cloud's Release Flow ignores it and numbers builds
+  from its own counter, so that counter is moved ahead before Release Flow is
+  used, and the next release PR bumps past a Release Flow build
+  (`docs/ci.md`, "The build number, and keeping the fallback ahead").
+- **How a release is built** (since 2026-12-16): on the Mac, by
+  `scripts/ship.sh`, a thin wrapper around the toolkit's shared ship command,
+  configured by `.claude/app.json`'s `ship` section. Claude rehearses on the
+  release PR's branch (`scripts/ship.sh --rehearse`: checks, QA pre-pass,
+  unit tests, archive, export, nothing uploaded), and ships after Joe merges
+  it and says "ship it" (`scripts/ship.sh`, or `--prepare`), from a clean
+  worktree of the merge commit. Release Flow is the fallback.
+  `docs/ci.md` ("How a release is built") has the details.
 - **`GENERATE_INFOPLIST_FILE = YES`** for the app, *and* there is a
   `PlowR/Info.plist`. Both feed the built plist. Since the Xcode 27 upgrade the
   usage strings, `NSSupportsLiveActivities` and `ITSAppUsesNonExemptEncryption`
@@ -529,7 +540,8 @@ PlowR's specifics:
   (`.github/workflows/tests.yml`, GitHub's `xcode-27` image with Xcode 27
   since 2026-11-25, as Release Flow, about 9 minutes, free on a
   public repo), plus the Linux guards in `guards.yml` and the critic-verdict
-  check. Xcode Cloud keeps **Release Flow** only: its monthly hours are
+  check. Xcode Cloud keeps **Release Flow** only, now the fallback release
+  path (`scripts/ship.sh` builds releases on the Mac): its monthly hours are
   shared by every app on the membership and ran out on 2026-10-10 with PR
   runs. `docs/ci.md` has the workflow settings and setup steps.
 - **GitHub Pages** deploys `docs/` to getplowr.app on every push to `main`;
@@ -541,6 +553,8 @@ Run the tests locally before pushing:
     scripts/test.sh --unit-only  # faster; NOT what CI runs
     scripts/test.sh --ui         # the UI tests only (PlowRUITests); CI never runs them
     scripts/lint.sh              # SwiftLint with the exclusions proved in effect
+    scripts/bump_build.sh        # build + 1 in Versions.xcconfig (the release PR)
+    scripts/ship.sh --rehearse   # the release dry run; no upload (docs/ci.md)
 
 These are thin wrappers around the toolkit's `bin/`, configured by
 `.claude/app.json`. CI does not use them, so a clone without the toolkit still

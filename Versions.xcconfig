@@ -1,20 +1,22 @@
 // Version numbers for every PlowR target (app, widget, tests). The project's
 // Debug and Release configurations are based on this file, and no target sets
-// its own values, so bump them here and nowhere else.
+// its own values, so bump them here and nowhere else. The ship command
+// (scripts/ship.sh) checks that every target that ships resolves to these.
 //
-// MARKETING_VERSION is the user-facing version ("1.2.0" in the App Store).
+// MARKETING_VERSION is the user-facing version ("2.1.0" in the App Store).
 //
-// CURRENT_PROJECT_VERSION is the build number. It must stay defined: the
-// generated Info.plist resolves CFBundleVersion from it.
-//
-// Who owns the build number:
-//   - Xcode Cloud Release Flow (docs/ci.md) IGNORES this value and
-//     auto-increments one counter shared by every Xcode Cloud workflow. Its
-//     number is the one that ships; read it off the finished build.
-//   - A manual Xcode archive uses THIS value verbatim. That should be rare.
-//     If App Store Connect refuses it as already used, raise it above the
-//     latest build there.
-//   - Nothing bumps it automatically (the Archive-only agvtool script that
-//     did was removed in #2).
+// CURRENT_PROJECT_VERSION is the build number (CFBundleVersion) of the
+// release being cut, and it is the number that ships:
+//   - The release PR bumps it with scripts/bump_build.sh (+1), and
+//     scripts/ship.sh archives and uploads with exactly this value. Its
+//     preflight stops if App Store Connect already holds this build number
+//     or a higher one.
+//   - It started at 209 on 2026-12-16, above Xcode Cloud's last build (206,
+//     version 2.1.0), so the first local ship is 210.
+//   - Xcode Cloud Release Flow (the fallback, docs/ci.md) IGNORES this value
+//     and numbers builds from its own counter. Before using it, set that
+//     counter above the highest build in App Store Connect; after it, the
+//     next release PR bumps this file past the build it made
+//     (scripts/bump_build.sh <number>). docs/ci.md has the steps.
 MARKETING_VERSION = 2.1.0
-CURRENT_PROJECT_VERSION = 1
+CURRENT_PROJECT_VERSION = 209
