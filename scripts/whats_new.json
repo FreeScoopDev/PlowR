@@ -9,6 +9,17 @@
   ],
   "releases": [
     {
+      "version": "2.1.1",
+      "status": "held",
+      "date": null,
+      "headline": "A fix for Delete Everything, and a backup one tap away",
+      "bullets": [
+        "Fixed: Delete Everything no longer closes PlowR while it waits for iCloud. A \"Deleting your data\u2026\" screen stays up until it's done and you're signed out.",
+        "Delete Account & Data has a Back Up to a File First row, and the last question before Delete Everything says a backup file is the only way to get your data back.",
+        "Fixed: deleting a draft invoice from Documents asks \"Delete this draft invoice?\"."
+      ]
+    },
+    {
       "version": "2.1",
       "status": "live",
       "date": "2026-12-15",
