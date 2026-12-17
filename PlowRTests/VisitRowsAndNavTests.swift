@@ -446,12 +446,12 @@ struct VisitRowsAndNavTests {
 @MainActor
 struct DeleteDataCopyTests {
     private var syncOn: String {
-        (DeleteDataCopy.exportLines + DeleteDataCopy.removeLines(syncOff: false)
+        (DeleteDataCopy.exportLines + DeleteDataCopy.backupLines + DeleteDataCopy.removeLines(syncOff: false)
             + DeleteDataCopy.deleteEverythingLines + [DeleteDataCopy.subscriptionNote]).joined(separator: " ")
     }
 
     private var syncOff: String {
-        (DeleteDataCopy.exportLines + DeleteDataCopy.removeLines(syncOff: true)
+        (DeleteDataCopy.exportLines + DeleteDataCopy.backupLines + DeleteDataCopy.removeLines(syncOff: true)
             + [DeleteDataCopy.subscriptionNoteOne]).joined(separator: " ")
     }
 
