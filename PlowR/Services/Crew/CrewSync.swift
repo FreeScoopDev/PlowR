@@ -328,6 +328,11 @@ final class CrewSync: CrewEngineHandler {
         case .zoneDeleted(let zoneName):
             // Only ever its own zone: another zone's deletion is not crew sync's.
             guard zoneName == Self.zoneName else { return }
+            // iCloud also tells an engine starting afresh about a zone of
+            // this name deleted long ago (seen on a phone): only a zone this
+            // device had confirmed was deleted. Otherwise it is made as usual
+            // (`sent` doesn't say: it fills when records are queued).
+            guard state.zoneSaved else { return }
             zoneWasDeleted()
         case .zoneSaved(let zoneName):
             guard zoneName == Self.zoneName else { return }

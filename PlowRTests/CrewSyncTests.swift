@@ -330,6 +330,7 @@ struct CrewSyncTests {
         try harness.business()
         let sync = harness.makeSync()
         await sync.publishNow()
+        sync.handle(.zoneSaved(zoneName: CrewSync.zoneName))
         let engine = try #require(harness.engine)
 
         sync.handle(.zoneDeleted(zoneName: CrewSync.zoneName))
@@ -349,6 +350,29 @@ struct CrewSyncTests {
         // Also after a relaunch.
         await harness.makeSync().publishNow()
         #expect(harness.engines.count == 1)
+    }
+
+    /// An engine starting afresh is told about a zone of this name deleted
+    /// in the past (found on a real phone): not a reason to stop.
+    @Test func aDeletionOfAZoneNeverConfirmedHereIsIgnored() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        let sync = harness.makeSync()
+        await sync.publishNow()
+        let engine = try #require(harness.engine)
+
+        sync.handle(.zoneDeleted(zoneName: CrewSync.zoneName))
+        #expect(sync.status != .problem(.zoneDeleted))
+        #expect(engine.stops == 0)
+        #expect(!harness.saved().stoppedAfterZoneDelete)
+        // Publishing carries on: the zone is confirmed and a change is sent.
+        sync.handle(.zoneSaved(zoneName: CrewSync.zoneName))
+        harness.service("Edging")
+        try harness.context.save()
+        await sync.publishNow()
+        #expect(harness.engines.count == 1)
+        #expect(engine.saves.count == 2)
     }
 
     @Test func anotherZonesEventsAreIgnored() async throws {
