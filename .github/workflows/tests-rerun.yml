@@ -4,8 +4,10 @@
 # Xcode 27, and some days no runner of it frees up in 15 minutes. GitHub then
 # cancels `Unit tests (iOS)` with no step run, the run fails, and the pull
 # request can't merge until someone presses Re-run. This presses it: up to
-# three tries in all, and only for a job that never started (the rules are in
-# scripts/ci_rerun_unstarted.sh; docs/ci.md).
+# six tries in all, ten minutes after each miss, and only for a job that never
+# started (the rules are in scripts/ci_rerun_unstarted.sh; docs/ci.md). Three
+# tries with no pause was not enough the day it was added: one pull request
+# needed four.
 #
 # `workflow_run` always uses this file and that script from main, never from
 # the pull request, and nothing from the pull request is checked out or run.
@@ -29,7 +31,8 @@ jobs:
     # Only a failed run can be one GitHub never started.
     if: github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Ten minutes of that is the pause before re-running.
+    timeout-minutes: 20
     steps:
       # main's copy of the script (the default for workflow_run).
       - name: Check out repo
@@ -40,4 +43,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          PAUSE_SECONDS: 600
         run: scripts/ci_rerun_unstarted.sh "$RUN_ID"
