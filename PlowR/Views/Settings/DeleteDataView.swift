@@ -4,7 +4,8 @@ import UIKit
 
 /// Settings → Delete Account & Data (App Review guideline 5.1.1(v)): three
 /// choices, each a row saying what it does, where a long action sheet used to
-/// say it all at once. Export My Data First opens Export Data; Remove from
+/// say it all at once. Export My Data First opens Export Data and Back Up to
+/// a File First opens the backup screen (the copy that loads back); Remove from
 /// This Device and Delete Everything each ask once more before they run.
 /// Delete Everything isn't offered while sync is off here (DeviceSync). The
 /// erasing itself is AccountEraser's, by its two paths, as before.
@@ -34,6 +35,11 @@ struct DeleteDataView: View {
                 NavigationLink { ExportDataView() } label: {
                     choiceRow("Export My Data First", systemImage: "square.and.arrow.up.on.square",
                               lines: DeleteDataCopy.exportLines)
+                }
+                // The copy PlowR can load back, one tap from where it's deleted.
+                NavigationLink { BackupView() } label: {
+                    choiceRow("Back Up to a File First", systemImage: "externaldrive.badge.plus",
+                              lines: DeleteDataCopy.backupLines)
                 }
             }
             .listRowBackground(PlowRColor.surface)
@@ -157,9 +163,15 @@ struct DeleteDataView: View {
 /// What Delete Account & Data says, kept apart from the screen so a test
 /// can check every fact the old action sheet gave is still said.
 enum DeleteDataCopy {
+    /// The backup row: what BackupView says a backup holds, shorter.
+    static let backupLines = [
+        "Saves your clients, routes, schedule, documents, payments, contracts, jobs, expenses, mileage, services and business profile in one file you keep.",
+        "PlowR can load it back with Restore from a File in Settings → Tools. Settings, your sign-in and your subscription aren't in it."
+    ]
+
     static let exportLines = [
         "Saves your clients, quotes, invoices, payments, contracts, schedule, jobs, expenses and mileage as spreadsheets, a copy to keep.",
-        "They can't be loaded back into PlowR: for that, use Back Up to a File in Settings → Tools.",
+        "They can't be loaded back into PlowR: for that, use Back Up to a File First, below.",
         "Routes, photos and settings aren't in them: share photos from each client's Photos page."
     ]
 
@@ -201,7 +213,7 @@ enum DeleteDataCopy {
         "Delete everything from this \(device), iCloud and your other devices?"
     }
 
-    static let deleteEverythingConfirmation = "This can't be undone."
+    static let deleteEverythingConfirmation = "This can't be undone. A backup file is the only way to get your data back."
 
     /// What's left after either path, here and on ErasingAccountView.
     static func left(_ failures: [AccountEraser.Failure]) -> String {

@@ -1162,6 +1162,13 @@ struct BackupWordingAndFilesTests {
         let lines = DeleteDataCopy.exportLines.joined(separator: " ")
         #expect(lines.contains("can't be loaded back into PlowR"))
         #expect(lines.contains("Back Up to a File"))
+        // The backup row says it loads back, and what isn't in it.
+        let backup = DeleteDataCopy.backupLines.joined(separator: " ")
+        #expect(backup.contains("Restore from a File"))
+        #expect(backup.contains("aren't in it"))
+        // Delete Everything's last question names the only way back.
+        #expect(DeleteDataCopy.deleteEverythingConfirmation.contains("can't be undone"))
+        #expect(DeleteDataCopy.deleteEverythingConfirmation.contains("backup file"))
         #expect(DeleteDataCopy.deleteEverythingLines.contains(DeleteDataCopy.backupFilesLine))
         #expect(DeleteDataCopy.removeLines(syncOff: true).contains(DeleteDataCopy.backupFilesLine))
         #expect(DeleteDataCopy.backupFilesLine.contains("PlowR can't reach them"))
