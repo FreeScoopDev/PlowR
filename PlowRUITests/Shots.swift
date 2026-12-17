@@ -49,6 +49,16 @@ enum Shots {
         row.tap()
     }
 
+    /// Scrolls down until a button with this label is on screen and can be
+    /// tapped. A list only builds the rows near the screen, so a row below
+    /// the bottom edge isn't there to find until it's scrolled to.
+    @MainActor
+    static func scroll(to label: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let button = app.buttons.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", label, label + ",")).firstMatch
+        for _ in 0..<8 where !button.exists || !button.isHittable { app.swipeUp() }
+        XCTAssertTrue(button.exists && button.isHittable, "Couldn't scroll to \(label)", file: file, line: line)
+    }
+
     /// Flips a switch. In a form the switch's element is the whole row, and a
     /// tap in its middle lands on the label: the control is at the trailing end.
     @MainActor

@@ -23,6 +23,8 @@ final class DeleteEverythingTests: XCTestCase {
         for _ in 0..<12 where !row.exists || !row.isHittable { app.swipeUp() }
         row.tap()
         Shots.wait(for: app.navigationBars["Delete Account & Data"])
+        // Below the bottom of the screen since Back Up to a File First was added.
+        Shots.scroll(to: "Delete Everything", in: app)
         Shots.tap("Delete Everything", in: app)
         XCTAssertTrue(DemoApp.shows("This can't be undone", in: app), "No confirmation before deleting")
         // The row is still behind the confirmation: its button is the last.
