@@ -7,18 +7,21 @@
 #   scripts/ci_rerun_unstarted.sh <run-id>            # re-run if it qualifies
 #   DRY_RUN=1 scripts/ci_rerun_unstarted.sh <run-id>  # say what it would do
 #   ATTEMPT=1 ...                                     # judge an earlier attempt
+#   PAUSE_SECONDS=600 ...                             # wait first (the workflow does)
 #
 # It re-runs only when ALL of these hold, and says which one didn't:
 #   - the run failed (a run a newer push replaced is "cancelled", not "failed");
 #   - a job was cancelled with no step run and no runner, and no job failed;
-#   - this was attempt 1 or 2 (three tries at most);
+#   - this was attempt 1 to 5 (six tries at most);
 #   - the run's commit is still the head of its pull request, or of main (a
 #     re-run of an older commit would cancel the newer run in its group).
+# With PAUSE_SECONDS it waits that long before re-running, to give GitHub's
+# runners time to free up, and checks the commit is still the head afterwards.
 # Needs `gh` with GH_TOKEN, and GH_REPO or a checkout to name the repository.
 set -euo pipefail
 
 RUN_ID="${1:?usage: ci_rerun_unstarted.sh <run-id>}"
-MAX_ATTEMPTS=3
+MAX_ATTEMPTS=6
 skip() { echo "Not re-running: $1"; exit 0; }
 
 run=$(gh api "repos/{owner}/{repo}/actions/runs/$RUN_ID")
@@ -41,6 +44,12 @@ failed=$(jq '[.[] | select(.conclusion == "failure" or .conclusion == "timed_out
 unstarted=$(jq '[.[] | select(.conclusion == "cancelled" and ((.steps // []) | length) == 0
                              and ((.runner_name // "") == ""))] | length' <<<"$jobs")
 (( unstarted > 0 )) || skip "no job was cancelled before it started."
+
+# The pause comes before the head check, so a push made meanwhile is seen.
+if [[ -z "${DRY_RUN:-}" && "${PAUSE_SECONDS:-0}" -gt 0 ]]; then
+  echo "Attempt $attempt never started. Waiting ${PAUSE_SECONDS}s before re-running."
+  sleep "$PAUSE_SECONDS"
+fi
 
 case "$event" in
   pull_request)
