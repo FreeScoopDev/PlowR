@@ -66,6 +66,7 @@ New entries go in `changelog.d/` (see its README) and are gathered here when a v
 - CI: a `Tests` run whose macOS job GitHub cancelled before it started (no `xcode-27` runner free in 15 minutes) is now re-run automatically, up to three tries, by a new `Tests re-run` workflow. A real test failure, a run a newer push replaced, and a run of an older commit are left alone (`scripts/ci_rerun_unstarted.sh`, docs/ci.md).
 - CI: the automatic re-run of a `Tests` run that GitHub never started now tries six times in all, not three, and waits ten minutes before each re-run so a runner has time to free up (`scripts/ci_rerun_unstarted.sh`, `.github/workflows/tests-rerun.yml`).
 - getplowr.app's What's new page lists PlowR 2.1, which is now on the App Store. Published with `scripts/whats_new.py --go-live`.
+- The QA pre-pass's `delete-account` check and the Delete Everything UI test scroll down to Delete Everything before tapping it. The new Back Up to a File First row pushed it below the bottom of the screen, where a list hasn't built it yet, so both failed with "Nothing to tap named Delete Everything" (found by the 2.1.1 release rehearsal). The app is unchanged.
 
 ## [2.1.0] - 2026-12-14
 
