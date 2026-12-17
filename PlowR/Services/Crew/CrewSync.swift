@@ -328,6 +328,14 @@ final class CrewSync: CrewEngineHandler {
         case .zoneDeleted(let zoneName):
             // Only ever its own zone: another zone's deletion is not crew sync's.
             guard zoneName == Self.zoneName else { return }
+            // iCloud also tells an engine starting afresh about a zone of
+            // this name deleted long ago (seen on a phone): only a zone this
+            // device knew it had was deleted. Otherwise it is made as usual.
+            guard knowsZone else {
+                Self.log.info("Crew sync ignored a deletion of a zone never confirmed here")
+                return
+            }
+            Self.log.info("Crew sync stopped: its zone was deleted")
             zoneWasDeleted()
         case .zoneSaved(let zoneName):
             guard zoneName == Self.zoneName else { return }
@@ -381,6 +389,11 @@ final class CrewSync: CrewEngineHandler {
         if !resend.isEmpty { engine?.queue(saves: resend, deletes: []) }
     }
 
+    /// Whether iCloud has shown this device that the zone exists: it
+    /// confirmed the zone's save, or gave back a record in it. (`sent`
+    /// doesn't say: it fills when records are queued.)
+    private var knowsZone: Bool { state.zoneSaved || !state.serverFields.isEmpty }
+
     /// The zone is gone from iCloud (deleted here, on another device, or in
     /// iCloud's settings): everything kept is wiped and publishing stops,
     /// or the zone would come back.
@@ -397,7 +410,7 @@ final class CrewSync: CrewEngineHandler {
         if zoneMissing {
             // iCloud had confirmed the zone: it was deleted since, and making
             // it again would undo another device's Delete Everything.
-            if state.zoneSaved { return zoneWasDeleted() }
+            if knowsZone { return zoneWasDeleted() }
             // Never confirmed: it may be made, and then everything goes again
             // from the next pass (not this send's: a zone save that just
             // failed waits for it too).
