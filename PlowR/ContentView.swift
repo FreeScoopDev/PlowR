@@ -15,6 +15,9 @@ struct ContentView: View {
     @State private var destinations = IncomingDestinations.shared
     /// Where a visit, or "no longer exists", shows: over any sheet open.
     @State private var destinationWindow = DestinationWindow.shared
+    /// Delete Everything under way, or ended with something left: the tabs
+    /// are covered (AccountErase).
+    @State private var accountErase = AccountErase.shared
     /// The sign-in alert was seen: the link waits quietly for the sign-in.
     @State private var signInAcknowledged = false
     @Query private var profiles: [BusinessProfile]
@@ -41,7 +44,11 @@ struct ContentView: View {
 
     var body: some View {
         Group {
-            if removalPending {
+            if accountErase.coversApp {
+                // In place of the tabs and any screen over them, so none
+                // can read a record the erase has deleted (AccountErase).
+                ErasingAccountView(erase: accountErase)
+            } else if removalPending {
                 // Remove from This Device finishes when PlowR next opens: the
                 // database can't be removed while it's open.
                 RemovedFromDeviceView()
@@ -125,6 +132,7 @@ struct ContentView: View {
         // A request that came in while another was open opens once it closes.
         .onChange(of: leadWindow.isShowing) { showLeadWindow() }
         .onChange(of: destinationWindow.isShowing) { showLeadWindow() }
+        .onChange(of: accountErase.coversApp) { showLeadWindow() }
         .alert(rootAlert?.title ?? "", isPresented: Binding(get: { rootAlert != nil },
                                                            set: { if !$0 { dismissRootAlert() } })) {
             Button("OK", role: .cancel) {}
@@ -151,7 +159,7 @@ struct ContentView: View {
 
     /// The tabs are what's on screen (not setup, sign-in or another role).
     private var showsTabs: Bool {
-        !removalPending && userRole == UserRole.business && authManager.isSignedIn && !needsSetup
+        !accountErase.coversApp && !removalPending && userRole == UserRole.business && authManager.isSignedIn && !needsSetup
             && !restoringFromSetup
     }
 
@@ -219,7 +227,9 @@ struct ContentView: View {
     /// The New Lead screen, or why a link can't be read, when one is due.
     private func showLeadWindow() {
         // One window at a time: a link that arrives while a visit is open waits for it.
-        guard let route, route.opensWindow, !leadWindow.isShowing, !destinationWindow.isShowing else { return }
+        guard let route, route.opensWindow, !leadWindow.isShowing, !destinationWindow.isShowing,
+              // Not into a store Delete Everything is emptying: it waits.
+              !accountErase.coversApp else { return }
         leadWindow.show(route, container: modelContext.container, authManager: authManager)
     }
 

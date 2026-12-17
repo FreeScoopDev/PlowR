@@ -15,12 +15,10 @@ struct DeleteDataView: View {
 
     /// The destructive choice waiting on its confirmation.
     @State private var confirming: Choice?
-    /// What Delete Account & Data couldn't remove, shown on this screen.
+    /// What Remove from This Device couldn't remove, shown on this screen.
+    /// Delete Everything says its own on the screen that covers the app
+    /// while it runs (AccountErase, ErasingAccountView).
     @State private var deleteFailures: [AccountEraser.Failure] = []
-    /// Delete Everything is waiting for iCloud to take the deletions.
-    @State private var removingFromICloud = false
-    @State private var unconfirmedErase: PendingErase?
-    @State private var iCloudDataNotArrived = false
 
     enum Choice: Identifiable {
         case removeFromThisDevice, deleteEverything
@@ -101,19 +99,6 @@ struct DeleteDataView: View {
                  ? DeleteDataCopy.removeConfirmation(syncOff: PlowRApp.isSyncTurnedOff)
                  : DeleteDataCopy.deleteEverythingConfirmation)
         }
-        .fullScreenCover(isPresented: $removingFromICloud) { RemovingFromICloudView() }
-        .alert("iCloud Hasn't Confirmed Yet", isPresented: Binding(
-            get: { unconfirmedErase != nil }, set: { if !$0 { finishUnconfirmedErase() } }
-        )) {
-            Button("OK") { finishUnconfirmedErase() }
-        } message: {
-            Text(ICloudDeleteWait.unconfirmedMessage)
-        }
-        .alert("Your iCloud Data Isn't Here Yet", isPresented: $iCloudDataNotArrived) {
-            Button("OK") {}
-        } message: {
-            Text(ICloudDeleteWait.notArrivedMessage)
-        }
     }
 
     private var confirmationTitle: String {
@@ -164,37 +149,12 @@ struct DeleteDataView: View {
         let eraser = AccountEraser(context: modelContext,
                                    archiveFolders: AccountEraser.archiveFolders(for: modelContext.container),
                                    routeStore: activeRoute)
-        // With iCloud on, it waits for iCloud to take the deletions before
-        // the preferences go and it signs out (ICloudDeleteWait); signed
-        // out only once everything is gone, so what's left can be retried.
-        Task {
-            let (erased, iCloud) = await eraser.eraseAllWaitingForICloud(ICloudDeleteWait.forApp()) {
-                removingFromICloud = true
-            }
-            removingFromICloud = false
-            if iCloud == .notArrived {
-                // Nothing was deleted: no preferences step, no sign-out.
-                iCloudDataNotArrived = true
-            } else if iCloud.unconfirmed {
-                // Said first, then the preferences step and the sign-out.
-                unconfirmedErase = PendingErase(eraser: eraser, failures: erased.failures)
-            } else {
-                deleteFailures = eraser.finishErase(erased.failures, thenSignOut: authManager.signOut)
-            }
-        }
-    }
-
-    /// Delete Everything, waiting on the user to read that iCloud hasn't
-    /// confirmed, before its preferences step and the sign-out.
-    struct PendingErase {
-        var eraser: AccountEraser
-        var failures: [AccountEraser.Failure]
-    }
-
-    private func finishUnconfirmedErase() {
-        guard let pending = unconfirmedErase else { return }
-        unconfirmedErase = nil
-        deleteFailures = pending.eraser.finishErase(pending.failures, thenSignOut: authManager.signOut)
+        // Run from the app's root, with the tabs (and this screen) covered
+        // until it has signed out: while it waits for iCloud, a screen left
+        // up could read a deleted record and stop the app (AccountErase).
+        let auth = authManager
+        AccountErase.shared.start(AccountErase.Job(eraser: eraser, wait: { AccountErase.appWait() },
+                                                   signOut: { auth.signOut() }))
     }
 }
 

@@ -395,6 +395,12 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   from This Device, never by itself, so a device with sync off holds only
   what was made on it since, none of it in iCloud, and turning sync back on
   can only add; Delete Everything isn't offered while it's off.
+  Delete Everything runs from the app's root (`AccountErase`, since
+  2026-12-17): ContentView shows `ErasingAccountView` in place of the tabs
+  from the moment it's chosen until it signs out, and for the rest of the
+  launch if something is left, because a screen left up during the wait
+  for iCloud read a deleted record and stopped the app. Never let a screen
+  that reads records stay up while it runs.
 - **Calendar events are matched to visits by their `plowr://visit/<id>`
   link**, not by an ID saved on the visit (`externalCalendarID` is unused): an
   event's ID is only good on the device that made it, and visits sync.

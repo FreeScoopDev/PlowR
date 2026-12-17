@@ -94,6 +94,22 @@ enum DemoLaunch {
         do { try csv.write(to: file, atomically: true, encoding: .utf8) } catch { return nil }
         return file
     }
+    /// `-PlowRDemoDeleteWait 5` (with `-PlowRDemoOffline YES`): Delete
+    /// Everything waits as if for iCloud, which confirms after that many
+    /// seconds. An offline launch has no iCloud, so without this it never
+    /// waits, and the wait is where the screens must not read the deleted
+    /// records (AccountErase). For `DeleteEverythingTests`.
+    @MainActor
+    static var deleteWait: ICloudDeleteWait? {
+        let seconds = UserDefaults.standard.double(forKey: "PlowRDemoDeleteWait")
+        guard isOffline, seconds > 0 else { return nil }
+        let begin = Date()
+        return ICloudDeleteWait(uploads: {
+            let now = Date()
+            guard now.timeIntervalSince(begin) >= seconds else { return SyncHealth.Uploads() }
+            return SyncHealth.Uploads(ended: [SyncEvent(kind: .exporting, started: now, ended: now, succeeded: true)])
+        })
+    }
     /// `-PlowRDemoNew YES`: a brand-new business instead (its own user, no
     /// data, setup not done), to see first-run setup.
     static var isNew: Bool { UserDefaults.standard.bool(forKey: "PlowRDemoNew") }
