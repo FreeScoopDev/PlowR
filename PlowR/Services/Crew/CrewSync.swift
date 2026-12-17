@@ -263,7 +263,12 @@ final class CrewSync: CrewEngineHandler {
         guard isAvailable, !dependencies.skipsCloudKit(), !erased, !operatorID.isEmpty, let context else {
             return turnOff()
         }
-        if dependencies.syncOff() { return stopEngine(.problem(.syncOffHere)) }
+        if dependencies.syncOff() {
+            // A setup can't wait for sync to be turned back on, perhaps
+            // days later: it has failed, and the owner taps again.
+            dropSetup()
+            return stopEngine(.problem(.syncOffHere))
+        }
         if !knowsZone {
             // What this launch's look already found: nothing more is asked
             // of iCloud, on every store save least of all.
@@ -295,12 +300,8 @@ final class CrewSync: CrewEngineHandler {
             // Signed out, switched off or another business while waiting.
             guard engine === self.engine, business == operatorID else { return }
             guard account == .available else {
-                // A setup can't wait for a sign-in that may come days
-                // later: it has failed, and the owner taps again.
-                if state.setupRequested && !knowsZone {
-                    state.setupRequested = false
-                    saveState()
-                }
+                // Nor for a sign-in that may come days later.
+                dropSetup()
                 status = .problem(.notSignedIn)
                 return
             }
@@ -346,6 +347,14 @@ final class CrewSync: CrewEngineHandler {
         }
     }
 
+    /// The owner's setup can't go on: nothing is made later without
+    /// another tap.
+    private func dropSetup() {
+        guard state.setupRequested else { return }
+        state.setupRequested = false
+        saveState()
+    }
+
     /// No zone and no setup in flight: why the owner's last try failed, or
     /// "turned off elsewhere" when this device heard its zone deleted, or
     /// plain "not set up".
@@ -360,10 +369,7 @@ final class CrewSync: CrewEngineHandler {
         case .couldNotAsk:
             look = .couldNotAsk
             // A setup that can't even ask has failed: the owner taps again.
-            if state.setupRequested {
-                state.setupRequested = false
-                saveState()
-            }
+            dropSetup()
             stopEngine(.problem(.couldNotReachICloud))
             return false
         case .noZone:
@@ -428,8 +434,9 @@ final class CrewSync: CrewEngineHandler {
                                            catalog: input.catalog, profile: input.profile, access: input.access,
                                            minimumAppVersion: Self.minimumAppVersion,
                                            isShared: { $0.sharedWithCrew })
-        // The zone is made only while the owner's own setup is in flight.
-        if !state.zoneSaved && !zoneSaveQueued && state.setupRequested {
+        // The zone is made only while the owner's own setup is in flight,
+        // and never once iCloud has shown the zone is there.
+        if !knowsZone && !zoneSaveQueued && state.setupRequested {
             engine.queueZoneSave()
             zoneSaveQueued = true
         }
@@ -557,6 +564,9 @@ final class CrewSync: CrewEngineHandler {
             if status == .sending { status = sendProblem.map { .problem($0) } ?? .idle }
             return
         }
+        // The zone is there (its save confirmed, or a record of it given
+        // back): the setup is over, so nothing asks for the zone again.
+        if knowsZone { state.setupRequested = false }
         saveState()
     }
 

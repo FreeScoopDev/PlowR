@@ -115,6 +115,83 @@ struct CrewOwnerRulesTests {
         #expect(engine.zoneSaves == 1)
     }
 
+    /// The owner tapped with iCloud sync off on this device: nothing is
+    /// made when sync comes back, until they tap again.
+    @Test func aSetupWithSyncOffHereFails() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        harness.syncOff = true
+        let sync = harness.makeSync()
+        await sync.startSharing()
+        #expect(sync.status == .problem(.syncOffHere))
+        #expect(!harness.saved().setupRequested)
+        #expect(harness.engines.isEmpty)
+
+        harness.syncOff = false
+        let relaunched = harness.makeSync()
+        await relaunched.publishNow()
+        let engine = try #require(harness.engine)
+        expectUntouched(engine)
+        #expect(relaunched.status == .notSetUp)
+    }
+
+    /// A device that iCloud has shown the zone to (a record given back)
+    /// never asks for the zone to be made, whatever is left of a setup: if
+    /// the zone was deleted since, that would bring it back.
+    @Test func aDeviceThatKnowsTheZoneNeverQueuesAZoneSave() async throws {
+        for setupRequested in [true, false] {
+            let harness = try Harness()
+            defer { harness.removeFiles() }
+            try harness.business()
+            var state = CrewSyncState()
+            state.serverFields["route-known"] = Data([1])
+            state.setupRequested = setupRequested
+            try harness.files.save(state, for: "op")
+            await harness.makeSync().publishNow()
+            let engine = try #require(harness.engine)
+            #expect(engine.startedWith.count == 1)
+            #expect(engine.looks == 0)
+            #expect(engine.zoneSaves == 0)
+        }
+    }
+
+    /// A record confirmed before the zone's own confirmation came ends the
+    /// setup just the same.
+    @Test func aConfirmedRecordEndsTheSetup() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        let sync = harness.makeSync()
+        await sync.startSharing()
+        let engine = try #require(harness.engine)
+        let route = try #require(try harness.wanted().first { $0.type == CrewRecordType.route.rawValue })
+        let confirmed = CrewCloudRecord.ckRecord(from: route, zoneID: zone)
+        sync.handle(.sent(saved: [confirmed], failed: [], deleted: [], failedDeletes: [:]))
+        #expect(!harness.saved().setupRequested)
+        harness.service("Edging")
+        try harness.context.save()
+        await sync.publishNow()
+        #expect(engine.zoneSaves == 1)
+    }
+
+    /// A zone save iCloud will take later (no network, busy) is not a
+    /// failed setup: it is asked again at the next pass.
+    @Test func aZoneSaveToRetryKeepsTheSetupGoing() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        let sync = harness.makeSync()
+        await sync.startSharing()
+        let engine = try #require(harness.engine)
+        sync.handle(.zoneSaveFailed(zoneName: CrewSync.zoneName, problem: .willRetry))
+        #expect(harness.saved().setupRequested)
+        #expect(engine.stops == 0)
+        await sync.publishNow()
+        #expect(harness.engines.count == 1)
+        #expect(engine.zoneSaves == 2)
+    }
+
     // MARK: Look before writing
 
     @Test func aZoneOfThisBusinessIsAdoptedAndNothingIsDeleted() async throws {
