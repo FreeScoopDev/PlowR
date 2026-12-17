@@ -46,8 +46,10 @@ struct AccountEraseTests {
         })
     }
 
-    // Chosen: covered at once, and nothing is deleted until the cover is up.
-    @Test func nothingIsDeletedBeforeTheCoverIsUp() throws {
+    // Chosen: covered at once, and nothing is deleted until the cover is
+    // up, however many turns the main actor takes; the cover's appearing
+    // (`coverShown`) is what starts it.
+    @Test func nothingIsDeletedBeforeTheCoverIsUp() async throws {
         let account = try Account()
         defer { account.removeFiles() }
         let erase = AccountErase()
@@ -55,8 +57,15 @@ struct AccountEraseTests {
         try #require(before > 0, "nothing to delete, so this test checks nothing")
         erase.start(job(account, wait: nil, signedOut: {}))
         #expect(erase.coversApp)
+        for _ in 0..<10 { await Task.yield() }
+        #expect(erase.running == nil)
         #expect(erase.phase == .starting)
         #expect(try records(in: account) == before)
+
+        erase.coverShown()
+        let running = try #require(erase.running)
+        await running.value
+        #expect(try records(in: account) == 0)
     }
 
     // The crash: covered all through the wait for iCloud, then signed out
@@ -87,7 +96,7 @@ struct AccountEraseTests {
     }
 
     // Something left: still signed in, and the tabs stay covered, saying
-    // what's left, until Try again works.
+    // what's left, until Try Again works.
     @Test func aPartFinishedEraseStaysCoveredUntilARetryWorks() async throws {
         let account = try Account()
         defer { account.removeFiles() }
@@ -131,17 +140,20 @@ struct AccountEraseTests {
         #expect(!erase.coversApp)
     }
 
-    // iCloud's data isn't here yet: nothing was deleted, so after OK the
-    // tabs come back.
-    @Test func notArrivedDeletesNothingAndUncovers() async throws {
+    // iCloud's data isn't here yet. That's only said with the store empty
+    // (ICloudDeleteWait.notArrivedYet), so there are no records to count:
+    // what's checked is that no step of the erase ran and no one was signed
+    // out. After OK the tabs come back.
+    @Test func notArrivedRunsNoStepAndUncovers() async throws {
         let account = try Account()
         defer { account.removeFiles() }
         let empty = try ModelContainer(for: Schema(PlowRApp.models),
                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
         empty.mainContext.autosaveEnabled = false   // see ActiveRouteStoreTests.Harness
+        var signedOut = false
         var job = job(account, wait: ICloudDeleteWait(uploads: { SyncHealth.Uploads() },
                                                       importSucceeded: { false }, sleep: { _ in }),
-                      signedOut: {})
+                      signedOut: { signedOut = true })
         job.eraser.context = empty.mainContext
         let erase = AccountErase()
         erase.start(job)
@@ -149,6 +161,10 @@ struct AccountEraseTests {
         await erase.running?.value
         #expect(erase.phase == .notArrived)
         #expect(erase.coversApp)
+        #expect(account.crew.zoneDeletes == 0)
+        #expect(!account.widgetCleared && !account.importPinsStopped)   // nothing ran
+        #expect(account.defaults.object(forKey: "userRole") != nil)
+        #expect(!signedOut)
         erase.acknowledgeNotArrived()
         #expect(erase.phase == .idle)
         #expect(!erase.coversApp)

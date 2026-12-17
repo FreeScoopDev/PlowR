@@ -18,7 +18,7 @@ import Observation
 ///
 /// When it ends: everything gone, the sign-out shows the sign-in screen;
 /// iCloud's data not here yet, nothing was deleted and the tabs come back;
-/// anything left, the cover stays, saying what's left, with Try again,
+/// anything left, the cover stays, saying what's left, with Try Again,
 /// until a retry works or PlowR is opened again. The tabs never come back
 /// over a part-finished erase in this launch: a record whose related
 /// records were deleted could still be on screen.

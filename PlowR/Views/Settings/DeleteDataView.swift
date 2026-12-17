@@ -69,14 +69,10 @@ struct DeleteDataView: View {
                 }
             } footer: {
                 if !deleteFailures.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Not everything was deleted. Left: \(deleteFailures.map(\.step).joined(separator: ", ")). You're still signed in, so you can try again.")
-                        // Only the user can fix this one, so say how.
-                        if let calendar = deleteFailures.first(where: { $0.step == AccountEraser.calendarStep }) {
-                            Text(calendar.reason)
-                        }
-                    }
-                    .foregroundStyle(PlowRColor.Status.overdue.text)
+                    // Remove from This Device never runs the calendar step,
+                    // so its reason (ErasingAccountView's) can't show here.
+                    Text(DeleteDataCopy.left(deleteFailures))
+                        .foregroundStyle(PlowRColor.Status.overdue.text)
                 }
             }
             .listRowBackground(PlowRColor.surface)
@@ -206,4 +202,9 @@ enum DeleteDataCopy {
     }
 
     static let deleteEverythingConfirmation = "This can't be undone."
+
+    /// What's left after either path, here and on ErasingAccountView.
+    static func left(_ failures: [AccountEraser.Failure]) -> String {
+        "Not everything was deleted. Left: \(failures.map(\.step).joined(separator: ", ")). You're still signed in, so you can try again."
+    }
 }

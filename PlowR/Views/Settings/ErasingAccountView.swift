@@ -46,40 +46,40 @@ struct ErasingAccountView: View {
     }
 
     private func failed(_ failures: [AccountEraser.Failure]) -> some View {
-        VStack(spacing: PlowRLayout.space4) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.largeTitle)
-                .foregroundStyle(PlowRColor.Status.overdue.text)
-            Text(ErasingCopy.left(failures))
-                .font(.subheadline)
-                .foregroundStyle(PlowRColor.ink)
-                .multilineTextAlignment(.center)
-            // Only the user can fix this one, so say how.
-            if let calendar = failures.first(where: { $0.step == AccountEraser.calendarStep }) {
-                Text(calendar.reason)
+        // Scrolls: at the largest text sizes it's taller than the screen.
+        ScrollView {
+            VStack(spacing: PlowRLayout.space4) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.largeTitle)
+                    .foregroundStyle(PlowRColor.Status.overdue.text)
+                Text(DeleteDataCopy.left(failures))
                     .font(.subheadline)
+                    .foregroundStyle(PlowRColor.ink)
+                    .multilineTextAlignment(.center)
+                // Only the user can fix this one, so say how.
+                if let calendar = failures.first(where: { $0.step == AccountEraser.calendarStep }) {
+                    Text(calendar.reason)
+                        .font(.subheadline)
+                        .foregroundStyle(PlowRColor.inkSecondary)
+                        .multilineTextAlignment(.center)
+                }
+                Button(ErasingCopy.tryAgain) { erase.retry() }
+                    .buttonStyle(.plowRAction)
+                Text(ErasingCopy.reopen)
+                    .font(.footnote)
                     .foregroundStyle(PlowRColor.inkSecondary)
                     .multilineTextAlignment(.center)
             }
-            Button(ErasingCopy.tryAgain) { erase.retry() }
-                .buttonStyle(.plowRAction)
-            Text(ErasingCopy.reopen)
-                .font(.footnote)
-                .foregroundStyle(PlowRColor.inkSecondary)
-                .multilineTextAlignment(.center)
+            .padding(PlowRLayout.space6)
+            .frame(maxWidth: .infinity)
         }
-        .padding(PlowRLayout.space6)
+        .defaultScrollAnchor(.center)
     }
 }
 
 /// What ErasingAccountView says, apart from the screen for a test.
 enum ErasingCopy {
     static let deleting = "Deleting your data…"
-    static let tryAgain = "Try again"
+    static let tryAgain = "Try Again"
     static let reopen = "To go back to PlowR without trying again, close it and open it again."
-
-    /// As Settings said it before.
-    static func left(_ failures: [AccountEraser.Failure]) -> String {
-        "Not everything was deleted. Left: \(failures.map(\.step).joined(separator: ", ")). You're still signed in, so you can try again."
-    }
 }
