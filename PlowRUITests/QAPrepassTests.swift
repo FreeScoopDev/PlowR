@@ -969,6 +969,8 @@ final class QAPrepassTests: XCTestCase {
             Shots.wait(for: app.navigationBars["Delete Account & Data"])
         }
         step("confirm") {
+            // Below the bottom of the screen since Back Up to a File First was added.
+            Shots.scroll(to: "Delete Everything", in: app)
             Shots.tap("Delete Everything", in: app)
             XCTAssertTrue(DemoApp.shows("This can't be undone", in: app), "No confirmation before deleting")
         }
