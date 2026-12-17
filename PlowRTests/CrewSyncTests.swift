@@ -17,6 +17,9 @@ final class FakeCrewEngine: CrewEngine {
     var deleteZoneCalls = 0
     var deleteZoneError: (any Error)?
     var stops = 0
+    /// What iCloud answers a look with, and how often it was asked.
+    var look = CrewZoneLook.noZone
+    var looks = 0
     /// Stopped when the zone was deleted (it must be stopped first).
     var stoppedBeforeZoneDelete = false
 
@@ -26,6 +29,10 @@ final class FakeCrewEngine: CrewEngine {
     /// As iCloud's own check: asked from a cancelled task it fails, which
     /// reads as no account.
     func accountStatus() async -> CrewAccountStatus { Task.isCancelled ? .unavailable : account }
+    func lookForZone() async -> CrewZoneLook {
+        looks += 1
+        return look
+    }
     func start(state: Data?, handler: any CrewEngineHandler) { startedWith.append(state) }
     func queueZoneSave() { zoneSaves += 1 }
     func queue(saves: [String], deletes: [String]) {
@@ -56,6 +63,8 @@ struct CrewSyncTests {
         var syncOff = false
         var plan: Access.Plan = .pro
         var passes = 0
+        /// What iCloud answers every engine's look with.
+        var look = CrewZoneLook.noZone
         /// A scheduled pass's wait: never over by itself in a test, unless
         /// a test opens a gate.
         var wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(600)) }
@@ -87,6 +96,7 @@ struct CrewSyncTests {
                 },
                 makeEngine: { [unowned self] in
                     let engine = FakeCrewEngine()
+                    engine.look = look
                     engines.append(engine)
                     return engine
                 },
@@ -140,6 +150,12 @@ struct CrewSyncTests {
 
         func saved() -> CrewSyncState { files.load(for: "op") }
 
+        /// This device already knows its zone (iCloud confirmed it at an
+        /// earlier launch): what `makeSync` then starts from.
+        func knowZone() throws {
+            try files.save(CrewSyncState(zoneSaved: true), for: "op")
+        }
+
         func removeFiles() {
             try? FileManager.default.removeItem(at: files.root)
             defaults.removePersistentDomain(forName: suite)
@@ -153,7 +169,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
 
         let engine = try #require(harness.engine)
         #expect(engine.startedWith.count == 1)
@@ -172,7 +188,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         sync.handle(.zoneSaved(zoneName: CrewSync.zoneName))
         let engine = try #require(harness.engine)
         let before = engine.saves.count
@@ -188,7 +204,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
 
         let stop = try #require(try harness.context.fetch(FetchDescriptor<RouteStop>()).first)
@@ -206,7 +222,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
 
         let route = try #require(try harness.context.fetch(FetchDescriptor<PlowRoute>()).first)
@@ -239,6 +255,7 @@ struct CrewSyncTests {
         let harness = try Harness()
         defer { harness.removeFiles() }
         try harness.business()
+        try harness.knowZone()
         let gate = Gate()
         harness.wait = { await gate.wait() }
         let sync = harness.makeSync()
@@ -274,7 +291,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
         let route = try #require(try harness.wanted().first { $0.type == CrewRecordType.route.rawValue })
 
@@ -296,7 +313,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
         let route = try #require(try harness.wanted().first { $0.type == CrewRecordType.route.rawValue })
         let sends = engine.saves.count
@@ -314,7 +331,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
         let route = try #require(try harness.wanted().first { $0.type == CrewRecordType.route.rawValue })
 
@@ -329,7 +346,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         sync.handle(.zoneSaved(zoneName: CrewSync.zoneName))
         let engine = try #require(harness.engine)
 
@@ -347,9 +364,16 @@ struct CrewSyncTests {
         await sync.publishNow()
         #expect(harness.engines.count == 1)
         #expect(engine.saves.count == 1)
-        // Also after a relaunch.
-        await harness.makeSync().publishNow()
-        #expect(harness.engines.count == 1)
+        // Also after a relaunch: it looks, finds no zone, and makes none.
+        let relaunched = harness.makeSync()
+        await relaunched.publishNow()
+        let second = try #require(harness.engine)
+        #expect(harness.engines.count == 2)
+        #expect(second.looks == 1)
+        #expect(second.startedWith.isEmpty)
+        #expect(second.zoneSaves == 0)
+        #expect(second.saves.isEmpty)
+        #expect(relaunched.status == .problem(.zoneDeleted))
     }
 
     /// An engine starting afresh is told about a zone of this name deleted
@@ -359,7 +383,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
 
         sync.handle(.zoneDeleted(zoneName: CrewSync.zoneName))
@@ -387,7 +411,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
         let route = try #require(try harness.wanted().first { $0.type == CrewRecordType.route.rawValue })
         sync.handle(.sent(saved: [serverCopy(of: route)], failed: [], deleted: [], failedDeletes: [:]))
@@ -403,7 +427,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
         let route = try #require(try harness.wanted().first { $0.type == CrewRecordType.route.rawValue })
 
@@ -430,7 +454,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         sync.handle(.zoneSaved(zoneName: CrewSync.zoneName))
         let engine = try #require(harness.engine)
         let route = try #require(try harness.wanted().first { $0.type == CrewRecordType.route.rawValue })
@@ -456,7 +480,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
         let first = try #require(engine.saves.first)
         let route = try #require(try harness.wanted().first { $0.type == CrewRecordType.route.rawValue })
@@ -482,7 +506,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
         let route = try #require(try harness.wanted().first { $0.type == CrewRecordType.route.rawValue })
         let scheduled = sync.scheduledPass
@@ -496,6 +520,15 @@ struct CrewSyncTests {
         #expect(engine.saves.count == 1)
         #expect(sync.scheduledPass == scheduled)
         #expect(sync.status == .problem(.iCloudFull))
+        // The owner's setup failed: nothing is made until they ask again,
+        // and the reason is still said.
+        #expect(!harness.saved().setupRequested)
+        await sync.publishNow()
+        #expect(harness.engines.count == 1)
+        #expect(sync.status == .problem(.iCloudFull))
+        await sync.startSharing()
+        #expect(harness.engines.count == 2)
+        #expect(harness.engine?.zoneSaves == 1)
     }
 
     @Test func iCloudFullIsSaidAndTheRecordIsOfferedAgain() async throws {
@@ -503,7 +536,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
         let route = try #require(try harness.wanted().first { $0.type == CrewRecordType.route.rawValue })
 
@@ -539,7 +572,7 @@ struct CrewSyncTests {
         try harness.business()
         let (route, truncated) = try routeWithFineDate(harness)
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
 
         sync.handle(.fetched(records: [iCloudCopy(of: route, createdAt: truncated)], deletions: []))
@@ -552,7 +585,7 @@ struct CrewSyncTests {
         try harness.business()
         let (route, truncated) = try routeWithFineDate(harness)
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
 
         let server = iCloudCopy(of: route, createdAt: truncated)
@@ -589,7 +622,7 @@ struct CrewSyncTests {
         try harness.context.save()
         let record = try #require(try harness.wanted().first { $0.type == CrewRecordType.route.rawValue })
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
 
         sync.handle(.fetched(records: [iCloudCopy(of: record, createdAt: server)], deletions: []))
@@ -629,7 +662,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
         let stop = try #require(try harness.wanted().first { $0.type == CrewRecordType.stop.rawValue })
         #expect(stop.fields["expectedServiceIDs"] == .textList([]))
@@ -647,7 +680,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
         let item = try #require(try harness.context.fetch(FetchDescriptor<ServiceItem>()).first)
         let name = CrewRecordType.service.name(item.id.uuidString)
@@ -678,7 +711,7 @@ struct CrewSyncTests {
         try harness.business()
         let sync = harness.makeSync()
         sync.scheduleSync()
-        await sync.publishNow()
+        await sync.startSharing()
         #expect(harness.engines.isEmpty)
         #expect(sync.status == .off)
         #expect(!harness.files.hasAny)
@@ -689,8 +722,11 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         harness.skips = true
-        await harness.makeSync().publishNow()
+        let sync = harness.makeSync()
+        await sync.publishNow()
+        await sync.startSharing()
         #expect(harness.engines.isEmpty)
+        #expect(!harness.files.hasAny)
     }
 
     @Test func withSyncOffHereItPublishesNothing() async throws {
@@ -699,7 +735,7 @@ struct CrewSyncTests {
         try harness.business()
         harness.syncOff = true
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         #expect(harness.engines.isEmpty)
         #expect(sync.status == .problem(.syncOffHere))
     }
@@ -725,7 +761,7 @@ struct CrewSyncTests {
 
         // Signed out while running: everything sent is forgotten, and the
         // crew's photos kept from that account go too.
-        await sync.publishNow()
+        await sync.startSharing()
         let picture = harness.files.root.appending(path: "incoming.jpg")
         try Data([0xFF, 0xD8]).write(to: picture)
         let photo = CrewPhoto(photoID: "p1", reportID: "report-r1-s1", isBefore: true, takenAt: Date())
@@ -747,8 +783,16 @@ struct CrewSyncTests {
         harness.plan = .lapsed
         let sync = harness.makeSync()
         await sync.publishNow()
-        #expect(harness.engines.isEmpty)
+        #expect(sync.status == .notSetUp)
+        // The owner's tap, not on Pro: said, and no zone is made.
+        await sync.startSharing()
         #expect(sync.status == .problem(.needsPro))
+        #expect(!harness.saved().setupRequested)
+        for engine in harness.engines {
+            #expect(engine.startedWith.isEmpty)
+            #expect(engine.zoneSaves == 0)
+            #expect(engine.saves.isEmpty)
+        }
     }
 
     @Test func aBusinessThatLapsesKeepsItsZoneUpToDate() async throws {
@@ -756,7 +800,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         harness.plan = .lapsed
         await sync.publishNow()
         // Crew see the business paused.
@@ -775,7 +819,7 @@ struct CrewSyncTests {
         // Before: published, iCloud confirmed the zone, the engine's state kept.
         do {
             let before = harness.makeSync()
-            await before.publishNow()
+            await before.startSharing()
             before.handle(.zoneSaved(zoneName: CrewSync.zoneName))
             before.handle(.stateUpdate(Data("engine state".utf8)))
         }
@@ -785,6 +829,8 @@ struct CrewSyncTests {
         let engine = try #require(harness.engines.last)
         #expect(harness.engines.count == 2)
         #expect(engine.startedWith == [Data("engine state".utf8)])
+        // A device that knows its zone has nothing to ask.
+        #expect(engine.looks == 0)
         #expect(engine.zoneSaves == 0)
         #expect(engine.saves.isEmpty)
     }
@@ -794,7 +840,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         sync.operatorID = "another"
         #expect(harness.files.load(for: "another").sent.isEmpty)
         #expect(!harness.files.load(for: "op").sent.isEmpty)
@@ -809,7 +855,7 @@ struct CrewSyncTests {
         let harness = try Harness()
         defer { harness.removeFiles() }
         try harness.business()
-        await harness.makeSync().publishNow()
+        await harness.makeSync().startSharing()
         #expect(FileManager.default.fileExists(atPath: harness.files.stateFile(for: "op").path))
         let values = try harness.files.root.resourceValues(forKeys: [.isExcludedFromBackupKey])
         #expect(values.isExcludedFromBackup == true)
@@ -822,7 +868,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let records = try harness.context.fetchCount(FetchDescriptor<ServiceRecord>())
 
         let zone = CKRecordZone.ID(zoneName: CrewSync.zoneName, ownerName: CKCurrentUserDefaultName)
@@ -864,7 +910,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
         try await sync.deleteZone()
         #expect(engine.deleteZoneCalls == 1)
@@ -892,7 +938,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
         engine.deleteZoneError = CKError(.networkUnavailable)
         await #expect(throws: CKError.self) { try await sync.deleteZone() }
@@ -908,7 +954,7 @@ struct CrewSyncTests {
         let harness = try Harness()
         defer { harness.removeFiles() }
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         let engine = try #require(harness.engine)
         engine.deleteZoneError = CKError(.networkUnavailable)
         await #expect(throws: CKError.self) { try await sync.deleteZone() }
@@ -919,7 +965,7 @@ struct CrewSyncTests {
         defer { harness.removeFiles() }
         try harness.business()
         let sync = harness.makeSync()
-        await sync.publishNow()
+        await sync.startSharing()
         #expect(harness.files.hasAny)
         try sync.eraseLocalState()
         #expect(!FileManager.default.fileExists(atPath: harness.files.root.path))

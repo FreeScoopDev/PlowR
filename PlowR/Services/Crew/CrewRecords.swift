@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // The typed values of the crew zone's records, one per record type. Each
@@ -13,6 +14,10 @@ nonisolated struct CrewBusiness: CrewRecordValue {
     static let recordType = CrewRecordType.business
     static let recordName = "business"
 
+    /// Which business the zone belongs to (`id(for:)`): an iCloud account
+    /// has one crew zone, and it holds one business. Empty on a record
+    /// written before the field existed.
+    var businessID: String
     var companyName: String
     var phone: String
     var crewActive: Bool
@@ -21,11 +26,21 @@ nonisolated struct CrewBusiness: CrewRecordValue {
     var recordName: String { Self.recordName }
 
     var fieldValues: [String: CrewValue] {
-        ["companyName": .text(companyName), "phone": .text(phone), "crewActive": .bool(crewActive),
-         "minimumAppVersion": .text(minimumAppVersion)]
+        ["businessID": .text(businessID), "companyName": .text(companyName), "phone": .text(phone),
+         "crewActive": .bool(crewActive), "minimumAppVersion": .text(minimumAppVersion)]
     }
 
-    init(companyName: String, phone: String, crewActive: Bool, minimumAppVersion: String) {
+    /// A business's ID as crew sharing writes it: 32 hex characters of a
+    /// digest of its `operatorID`. Never the `operatorID` itself, which is
+    /// the Sign in with Apple ID, and every helper can read the zone. Also
+    /// the name of the business's folder on this device (`CrewSyncFiles`).
+    static func id(for operatorID: String) -> String {
+        let digest = SHA256.hash(data: Data(operatorID.utf8)).map { String(format: "%02x", $0) }.joined()
+        return String(digest.prefix(32))
+    }
+
+    init(businessID: String, companyName: String, phone: String, crewActive: Bool, minimumAppVersion: String) {
+        self.businessID = businessID
         self.companyName = companyName
         self.phone = phone
         self.crewActive = crewActive
@@ -34,6 +49,7 @@ nonisolated struct CrewBusiness: CrewRecordValue {
 
     init(checked record: CrewRecord) throws {
         guard record.name == Self.recordName else { throw CrewDecodeError.missingField("name") }
+        businessID = record.text("businessID") ?? ""
         companyName = record.text("companyName") ?? ""
         phone = record.text("phone") ?? ""
         // Not said: not active. Crew never start a route on a guess.
