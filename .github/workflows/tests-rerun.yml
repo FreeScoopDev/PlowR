@@ -1,0 +1,43 @@
+# Re-runs `Tests` when GitHub cancelled its macOS job before it started.
+#
+# Why (2026-12-17): the `xcode-27` image is the only GitHub-hosted one with
+# Xcode 27, and some days no runner of it frees up in 15 minutes. GitHub then
+# cancels `Unit tests (iOS)` with no step run, the run fails, and the pull
+# request can't merge until someone presses Re-run. This presses it: up to
+# three tries in all, and only for a job that never started (the rules are in
+# scripts/ci_rerun_unstarted.sh; docs/ci.md).
+#
+# `workflow_run` always uses this file and that script from main, never from
+# the pull request, and nothing from the pull request is checked out or run.
+
+name: Tests re-run
+
+on:
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
+
+# Re-running a run needs actions: write. Nothing else is written.
+permissions:
+  contents: read
+  actions: write
+  pull-requests: read
+
+jobs:
+  rerun:
+    name: Re-run unstarted tests
+    # Only a failed run can be one GitHub never started.
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # main's copy of the script (the default for workflow_run).
+      - name: Check out repo
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Re-run if no runner picked it up
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: scripts/ci_rerun_unstarted.sh "$RUN_ID"
