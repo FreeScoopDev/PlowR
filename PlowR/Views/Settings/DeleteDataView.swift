@@ -28,7 +28,7 @@ struct DeleteDataView: View {
 
     /// Whether this device knows a crew zone (never in a release build):
     /// Delete Everything then ends crew sharing too, and says so.
-    private var crewZoneKnown: Bool { CrewFeature.isAvailable && CrewSync.shared.knowsZone }
+    private var crewZoneKnown: Bool { CrewSync.shared.mayUseICloud && CrewSync.shared.knowsZone }
 
     /// "iPhone" or "iPad", for the confirmations.
     private var device: String { UIDevice.current.model }
