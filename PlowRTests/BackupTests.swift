@@ -1168,9 +1168,9 @@ struct BackupWordingAndFilesTests {
         #expect(backup.contains("Restore from a File"))
         #expect(backup.contains("aren't in it"))
         // Delete Everything's last question names the only way back.
-        #expect(DeleteDataCopy.deleteEverythingConfirmation.contains("can't be undone"))
-        #expect(DeleteDataCopy.deleteEverythingConfirmation.contains("backup file"))
-        #expect(DeleteDataCopy.deleteEverythingLines.contains(DeleteDataCopy.backupFilesLine))
+        #expect(DeleteDataCopy.deleteEverythingConfirmation(crewZoneKnown: false).contains("can't be undone"))
+        #expect(DeleteDataCopy.deleteEverythingConfirmation(crewZoneKnown: false).contains("backup file"))
+        #expect(DeleteDataCopy.deleteEverythingLines(crewZoneKnown: false).contains(DeleteDataCopy.backupFilesLine))
         #expect(DeleteDataCopy.removeLines(syncOff: true).contains(DeleteDataCopy.backupFilesLine))
         #expect(DeleteDataCopy.backupFilesLine.contains("PlowR can't reach them"))
     }

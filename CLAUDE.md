@@ -401,6 +401,22 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   launch if something is left, because a screen left up during the wait
   for iCloud read a deleted record and stopped the app. Never let a screen
   that reads records stay up while it runs.
+- **Crew sharing is in no release build yet** (`CrewFeature.isAvailable`:
+  the Developer switch in Debug, a constant `false` in Release, turned on
+  only by the release that ships the whole feature). `CrewSync` owns the
+  crew zone in a second iCloud container; the zone is made only by the
+  owner's Continue tap on What Helpers See. The screens (Settings > Crew,
+  a route's Shared with Crew switch) go through `CrewModel`, and **nothing
+  is removed from a helper's phone without the owner's answer**: a screen
+  asks (`askTo…`, `unshare`), shows the `CrewConfirmation` it gets back,
+  and only `CrewModel.confirm` acts. A new action that takes crew data off
+  another device needs its own confirmation case, and a test that the ask
+  alone does nothing. Who is invited comes from the zone's share
+  (`CrewShares` over `CrewShareStore`; tests and the sample launch use
+  fakes). Debug: `-PlowRDemoCrew on` (or `new`, `full`, `six`,
+  `elsewhere`, `other`, `syncoff`, `signedout`) beside `-PlowRDemo YES
+  -PlowRDemoOffline YES -crewSyncDebugOn YES` shows the Crew screen from
+  sample data with no iCloud (`CrewDemo`).
 - **Calendar events are matched to visits by their `plowr://visit/<id>`
   link**, not by an ID saved on the visit (`externalCalendarID` is unused): an
   event's ID is only good on the device that made it, and visits sync.

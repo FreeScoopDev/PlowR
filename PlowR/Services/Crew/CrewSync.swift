@@ -49,7 +49,16 @@ final class CrewSync: CrewEngineHandler {
     /// above the app's version.
     static let minimumAppVersion = "2.2.0"
 
-    static let shared = CrewSync(dependencies: Dependencies())
+    static let shared = CrewSync(dependencies: appDependencies)
+
+    /// The app's own, except for a Debug launch that shows the Crew screen
+    /// from sample data (`CrewDemo`): a stand-in engine, and no iCloud.
+    private static var appDependencies: Dependencies {
+        #if DEBUG
+        if let demo = CrewDemo.current { return demo.syncDependencies }
+        #endif
+        return Dependencies()
+    }
 
     /// Where crew sharing stands, for Settings > Crew and Check PlowR later.
     enum Status: Equatable {
@@ -97,6 +106,11 @@ final class CrewSync: CrewEngineHandler {
 
     private(set) var status: Status = .off
 
+    /// Goes up each time a fetch brings the zone's share record, or its
+    /// deletion: the people invited may have changed, so the Crew screen
+    /// reads the share again. The record itself is never kept here.
+    private(set) var shareRevision = 0
+
     /// The signed-in business. Nothing is published while it's empty.
     @ObservationIgnored var operatorID = "" {
         didSet { if operatorID != oldValue { switchBusiness() } }
@@ -121,6 +135,9 @@ final class CrewSync: CrewEngineHandler {
     /// the switch is turned on again, so a save during the erase can't bring
     /// the zone back.
     @ObservationIgnored private var erased = false
+    /// Stop Sharing is deleting the zone: no pass runs meanwhile, or a store
+    /// save could start the engine again on a zone that is going.
+    @ObservationIgnored private var stopping = false
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     /// What iCloud said when this device, not knowing the zone, last asked
     /// about it this launch. Not kept: every launch asks once.
@@ -206,8 +223,66 @@ final class CrewSync: CrewEngineHandler {
     /// want and this device never sent: a route deleted while PlowR wasn't
     /// installed, say. Only counted. Deleting them takes them off every
     /// helper's phone, so that waits for the owner to confirm it.
-    var oldSharedItemCount: Int {
-        state.serverFields.keys.filter { state.sent[$0] == nil }.count
+    var oldSharedItemCount: Int { oldSharedItemNames.count }
+
+    private var oldSharedItemNames: [String] {
+        state.serverFields.keys.filter { state.sent[$0] == nil }.sorted()
+    }
+
+    /// Whether iCloud has confirmed both the zone and this business's
+    /// `business` record in it: what an invite waits for before it makes
+    /// the share.
+    var isSharingConfirmed: Bool {
+        state.zoneSaved && state.serverFields[CrewBusiness.recordName] != nil
+    }
+
+    /// The owner's setup is in flight: Continue was tapped and the zone's
+    /// save isn't confirmed yet.
+    var isSettingUp: Bool { state.setupRequested }
+
+    /// Remove from Crew Phones, after the owner confirmed it
+    /// (`CrewModel.confirm`): deletes the old shared items from the zone,
+    /// and so from every helper's phone. Each stays counted until iCloud
+    /// says it is gone; one iCloud refuses is asked again at the next pass.
+    func removeOldSharedItems() async {
+        guard isAvailable, !dependencies.skipsCloudKit(), !operatorID.isEmpty, knowsZone else { return }
+        let names = oldSharedItemNames
+        guard !names.isEmpty else { return }
+        state.pendingDeletes.formUnion(names)
+        saveState()
+        await publishNow()
+    }
+
+    /// Stop Sharing, after the owner confirmed it (`CrewModel.confirm`):
+    /// deletes the zone in iCloud, which takes the routes off every
+    /// helper's phone and ends the share. This device then forgets the zone
+    /// and is "not set up", as if it had never shared; the owner's other
+    /// devices hear of the deletion and say "turned off elsewhere". What
+    /// helpers already sent is kept. Throws when iCloud didn't confirm the
+    /// delete: nothing is forgotten then, and sharing carries on.
+    func stopSharing() async throws {
+        guard isAvailable, !dependencies.skipsCloudKit(), !operatorID.isEmpty, !stopping else { return }
+        pending?.cancel()
+        stopping = true
+        defer { stopping = false }
+        // The engine stops first, or a save it still holds could make the
+        // zone again after the delete.
+        let engine = self.engine ?? dependencies.makeEngine()
+        let before = status
+        stopEngine(.sending)
+        do {
+            try await engine.deleteZone()
+        } catch {
+            status = before
+            scheduleSync()
+            throw error
+        }
+        forgetZone()
+        state.stoppedAfterZoneDelete = false
+        setupFailure = nil
+        look = .noZone
+        saveState()
+        status = .notSetUp
     }
 
     // MARK: Running
@@ -263,6 +338,8 @@ final class CrewSync: CrewEngineHandler {
         guard isAvailable, !dependencies.skipsCloudKit(), !erased, !operatorID.isEmpty, let context else {
             return turnOff()
         }
+        // Stop Sharing is waiting for iCloud: it settles the status itself.
+        if stopping { return }
         if dependencies.syncOff() {
             // A setup can't wait for sync to be turned back on, perhaps
             // days later: it has failed, and the owner taps again.
@@ -588,6 +665,13 @@ final class CrewSync: CrewEngineHandler {
         }
         var resend: [String] = []
         for ck in records where isOwn(ck.recordID.zoneID) {
+            // The zone's share (who is invited): for the Crew screen's list,
+            // read from iCloud by `CrewShares`. Never an owner record or a
+            // helper's, and nothing of it is kept or put back.
+            if ck.recordType == CKRecord.SystemType.share {
+                shareRevision += 1
+                continue
+            }
             guard let (record, image) = CrewCloudRecord.crewRecord(from: ck) else { continue }
             if CrewRecordType.projectedTypes.contains(record.type) {
                 // An owner record iCloud has: kept to re-save from. If it
@@ -600,7 +684,11 @@ final class CrewSync: CrewEngineHandler {
             }
         }
         for deletion in deletions where deletion.zoneName == Self.zoneName {
-            if state.sent[deletion.name] != nil {
+            if deletion.type == CKRecord.SystemType.share {
+                // The share was deleted (the system sheet's own Stop
+                // Sharing): nobody is connected. Nothing more is deleted.
+                shareRevision += 1
+            } else if state.sent[deletion.name] != nil {
                 // An owner record deleted by someone else: put back, as new.
                 state.serverFields[deletion.name] = nil
                 resend.append(deletion.name)

@@ -29,6 +29,7 @@ struct SettingsView: View {
     @State private var sampleDataInserted = false
     @State private var schemaStatus: String?
     @State private var crewSyncOn = CrewFeature.isAvailable
+    private let crew = CrewModel.shared
     /// iCloud sync on this device (DeviceSync): off only by Remove from This
     /// Device; turned back on here, from the next launch.
     @AppStorage(DeviceSync.offKey) private var syncOffHere = false
@@ -92,6 +93,23 @@ struct SettingsView: View {
                     NavigationLink(destination: RequestLinkView()) {
                         Label("Request Link", systemImage: "link")
                             .labelStyle(.settingsLink)
+                    }
+                }
+                // Crew sharing: in no release build yet (CrewFeature). On
+                // Pro, or with sharing already set up (an owner whose plan
+                // ended must still reach Remove and Stop Sharing), the
+                // Crew screen; otherwise why it needs Pro.
+                if crew.isAvailable {
+                    if crew.opensCrewScreen(access: access) {
+                        NavigationLink(destination: CrewView()) {
+                            Label("Crew", systemImage: "person.2")
+                                .labelStyle(.settingsLink)
+                        }
+                    } else {
+                        Button { gate = ProGate.inviteCrew(access) } label: {
+                            Label("Crew", systemImage: "person.2")
+                        }
+                        .foregroundStyle(.primary)
                     }
                 }
             }
@@ -335,13 +353,6 @@ struct SettingsView: View {
                 }
                 if crewSyncOn {
                     LabeledContent("Crew Sync Status", value: Self.crewStatusText(CrewSync.shared.status))
-                    // Stands in for Continue on What Helpers See until the
-                    // Crew screen exists: the owner's tap that starts sharing.
-                    Button {
-                        Task { await CrewSync.shared.startSharing() }
-                    } label: {
-                        Label("Start Crew Sharing", systemImage: "person.2.badge.plus")
-                    }
                     Button {
                         CrewSync.shared.lookAgain()
                     } label: {
@@ -387,6 +398,9 @@ struct SettingsView: View {
             Text(Self.signOutMessage)
         }
         .proGateSheet($gate)
+        // What crew sync knows of the zone decides where the Crew row goes.
+        .onAppear { crew.refresh() }
+        .onChange(of: crew.sync.status) { crew.refresh() }
         .task { await readGetStarted() }
         // PlowR Pro's sheets, here on the Form, never on its section.
         .modifier(ProSettingsSection.Presentations(showingPaywall: $showingPaywall, showingManage: $showingManage,
@@ -438,7 +452,7 @@ struct SettingsView: View {
         case .problem(.notSignedIn): "Not signed in to iCloud"
         case .problem(.needsPro): "Needs PlowR Pro"
         case .problem(.iCloudFull): "iCloud is full"
-        case .problem(.zoneDeleted): "Turned off on another device; Start Crew Sharing to share again"
+        case .problem(.zoneDeleted): "Turned off on another device; invite a helper to share again"
         case .problem(.otherBusiness(let name)): "This iCloud account already shares \(name.isEmpty ? "another business" : name)"
         case .problem(.couldNotReachICloud): "Couldn't reach iCloud"
         case .problem(.couldNotSend(let code)): "iCloud refused a change (\(code))"

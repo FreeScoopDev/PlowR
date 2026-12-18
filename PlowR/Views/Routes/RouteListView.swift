@@ -12,6 +12,15 @@ struct RouteListView: View {
     @Query private var records: [ServiceRecord]
     @State private var showingCreateRoute = false
     @State private var routeToDelete: PlowRoute?
+    private let crew = CrewModel.shared
+
+    /// The delete question's wording. With crew sharing on and anyone
+    /// invited or joined, a shared route also leaves their phones, and the
+    /// question says so before the owner answers.
+    static func deleteMessage(reachesHelpers: Bool) -> String {
+        let base = "This will permanently delete the route and all its stops."
+        return reachesHelpers ? "\(base) \(CrewCopy.deleteRouteLine)" : base
+    }
 
     var routes: [PlowRoute] {
         allRoutes
@@ -103,6 +112,9 @@ struct RouteListView: View {
             CreateRouteView()
         }
         .proGateSheet($gate)
+        // Who is invited, for the delete question. Nothing is asked of
+        // iCloud unless this device knows a crew zone.
+        .task { if crew.isAvailable { await crew.refreshMembers() } }
         .confirmationDialog(
             "Delete \"\(routeToDelete?.name ?? "this route")\"?",
             isPresented: Binding(
@@ -119,7 +131,7 @@ struct RouteListView: View {
             }
             Button("Cancel", role: .cancel) { routeToDelete = nil }
         } message: {
-            Text("This will permanently delete the route and all its stops.")
+            Text(Self.deleteMessage(reachesHelpers: routeToDelete.map { crew.deletingReachesHelpers($0) } ?? false))
         }
     }
 
