@@ -26,6 +26,10 @@ struct DeleteDataView: View {
         var id: Self { self }
     }
 
+    /// Whether this device knows a crew zone (never in a release build):
+    /// Delete Everything then ends crew sharing too, and says so.
+    private var crewZoneKnown: Bool { CrewSync.shared.mayUseICloud && CrewSync.shared.knowsZone }
+
     /// "iPhone" or "iPad", for the confirmations.
     private var device: String { UIDevice.current.model }
 
@@ -57,7 +61,7 @@ struct DeleteDataView: View {
                 Section {
                     Button { confirming = .deleteEverything } label: {
                         choiceRow("Delete Everything", systemImage: PlowRSymbol.delete.name, destructive: true,
-                                  lines: DeleteDataCopy.deleteEverythingLines)
+                                  lines: DeleteDataCopy.deleteEverythingLines(crewZoneKnown: crewZoneKnown))
                     }
                 }
                 .listRowBackground(PlowRColor.surface)
@@ -99,7 +103,7 @@ struct DeleteDataView: View {
         } message: { choice in
             Text(choice == .removeFromThisDevice
                  ? DeleteDataCopy.removeConfirmation(syncOff: PlowRApp.isSyncTurnedOff)
-                 : DeleteDataCopy.deleteEverythingConfirmation)
+                 : DeleteDataCopy.deleteEverythingConfirmation(crewZoneKnown: crewZoneKnown))
         }
     }
 
@@ -186,11 +190,16 @@ enum DeleteDataCopy {
         ]
     }
 
-    static let deleteEverythingLines = [
-        "Permanently removes all your PlowR data: clients, routes, jobs, documents, contracts, photos and settings, from this device and from your iCloud, so also from your other devices.",
-        "Stay online with PlowR open for a minute afterwards so iCloud gets the deletion.",
-        backupFilesLine
-    ]
+    /// With a crew zone known on this device, it also says what happens to
+    /// helpers: deleting everything takes the routes off their phones too.
+    static func deleteEverythingLines(crewZoneKnown: Bool) -> [String] {
+        [
+            "Permanently removes all your PlowR data: clients, routes, jobs, documents, contracts, photos and settings, from this device and from your iCloud, so also from your other devices.",
+            crewZoneKnown ? CrewCopy.deleteEverythingLine : nil,
+            "Stay online with PlowR open for a minute afterwards so iCloud gets the deletion.",
+            backupFilesLine
+        ].compactMap { $0 }
+    }
 
     /// Backup files saved outside PlowR are the user's, and PlowR can't reach them.
     static let backupFilesLine = "Backup files you saved outside PlowR (in Files, iCloud Drive or elsewhere) are yours: PlowR can't reach them, so delete those yourself."
@@ -213,7 +222,10 @@ enum DeleteDataCopy {
         "Delete everything from this \(device), iCloud and your other devices?"
     }
 
-    static let deleteEverythingConfirmation = "This can't be undone. A backup file is the only way to get your data back."
+    static func deleteEverythingConfirmation(crewZoneKnown: Bool) -> String {
+        let base = "This can't be undone. A backup file is the only way to get your data back."
+        return crewZoneKnown ? "\(base) \(CrewCopy.deleteEverythingLine)" : base
+    }
 
     /// What's left after either path, here and on ErasingAccountView.
     static func left(_ failures: [AccountEraser.Failure]) -> String {

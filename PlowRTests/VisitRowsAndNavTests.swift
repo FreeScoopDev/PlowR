@@ -447,7 +447,7 @@ struct VisitRowsAndNavTests {
 struct DeleteDataCopyTests {
     private var syncOn: String {
         (DeleteDataCopy.exportLines + DeleteDataCopy.backupLines + DeleteDataCopy.removeLines(syncOff: false)
-            + DeleteDataCopy.deleteEverythingLines + [DeleteDataCopy.subscriptionNote]).joined(separator: " ")
+            + DeleteDataCopy.deleteEverythingLines(crewZoneKnown: false) + [DeleteDataCopy.subscriptionNote]).joined(separator: " ")
     }
 
     private var syncOff: String {
