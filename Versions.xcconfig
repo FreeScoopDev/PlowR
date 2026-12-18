@@ -18,5 +18,5 @@
 //     counter above the highest build in App Store Connect; after it, the
 //     next release PR bumps this file past the build it made
 //     (scripts/bump_build.sh <number>). docs/ci.md has the steps.
-MARKETING_VERSION = 2.1.0
-CURRENT_PROJECT_VERSION = 209
+MARKETING_VERSION = 2.1.1
+CURRENT_PROJECT_VERSION = 210
