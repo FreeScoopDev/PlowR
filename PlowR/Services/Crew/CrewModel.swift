@@ -208,6 +208,11 @@ final class CrewModel {
     /// Continue was tapped and the zone, the business record, or the share
     /// isn't ready yet.
     private(set) var isGettingReady = false
+    /// The Crew screen is up. An invitation that gets ready after the owner
+    /// left the screen is dropped, not shown at their next visit.
+    @ObservationIgnored var screenIsUp = false {
+        didSet { if !screenIsUp { invitation = nil } }
+    }
     /// Remove, Stop Sharing, or old items is waiting for iCloud.
     private(set) var isWorking = false
     /// Something failed: said once, in an alert.
@@ -250,11 +255,14 @@ final class CrewModel {
 
     // MARK: What the screens read
 
-    var isAvailable: Bool { sync.isAvailable }
+    /// Crew sharing exists in this build and may use iCloud in this
+    /// launch: never in a release build, under tests, or in the offline
+    /// demo, whatever crew state a file on this device holds.
+    var isAvailable: Bool { sync.mayUseICloud }
 
     /// Reads again what crew sync knows about the zone.
     func refresh() {
-        knowsZone = sync.isAvailable && sync.knowsZone
+        knowsZone = isAvailable && sync.knowsZone
         oldItemCount = knowsZone ? sync.oldSharedItemCount : 0
         if !knowsZone {
             members = []
@@ -263,11 +271,15 @@ final class CrewModel {
     }
 
     /// Reads the people invited from iCloud's copy of the share. A failure
-    /// keeps the last list.
+    /// keeps the last list on screen but no longer trusts it: another
+    /// device may have invited someone since, so questions are asked.
     func refreshMembers() async {
         refresh()
         guard knowsZone else { return }
-        guard let list = try? await shares.members() else { return }
+        guard let list = try? await shares.members() else {
+            membersKnown = false
+            return
+        }
         // Stop Sharing, or a zone deleted elsewhere, while iCloud answered.
         refresh()
         guard knowsZone else { return }
@@ -349,8 +361,12 @@ final class CrewModel {
             let copy = try await shares.shareForInvite(title: CrewCopy.shareTitle(companyName: companyName))
             members = CrewMembers.list(from: copy.participants)
             membersKnown = true
+            // The list as iCloud has it now may already be full (it couldn't
+            // be read before, or another device invited someone): the
+            // screen says so, and no sheet opens.
+            guard canInvite(access: access) else { return }
             if let invitation = shares.invitation(for: copy) {
-                self.invitation = invitation
+                if screenIsUp { self.invitation = invitation }
             } else {
                 await refreshMembers()
             }

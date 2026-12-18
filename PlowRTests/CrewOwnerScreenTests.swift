@@ -138,7 +138,9 @@ struct CrewOwnerScreenTests {
         #expect(model.canInvite(access: pro(harness)))
         #expect(CrewCopy.limitNote(memberCount: 4) == nil)
 
-        let (_, _, full) = try await sharing(try Harness(), people: [owner] + helpers(5))
+        let second = try Harness()
+        defer { second.removeFiles() }
+        let (_, _, full) = try await sharing(second, people: [owner] + helpers(5))
         #expect(full.members.count == 5)
         #expect(!full.canInvite(access: pro(harness)))
         #expect(CrewCopy.limitNote(memberCount: 5) == "PlowR Pro includes 5 helpers. Remove one to invite another.")
@@ -341,7 +343,9 @@ struct CrewOwnerScreenTests {
         #expect(route.sharedWithCrew)
 
         // Nobody invited: no question, switched off at once.
-        let (_, _, alone) = try await sharing(try Harness(), people: nil)
+        let spare1 = try Harness()
+        defer { spare1.removeFiles() }
+        let (_, _, alone) = try await sharing(spare1, people: nil)
         let other = PlowRoute(name: "Tuesday", operatorID: "op")
         #expect(alone.unshare(other) == nil)
         #expect(!other.sharedWithCrew)
@@ -394,7 +398,9 @@ struct CrewOwnerScreenTests {
         #expect(model.deletingReachesHelpers(shared))
         #expect(!model.deletingReachesHelpers(kept))
 
-        let (_, _, alone) = try await sharing(try Harness(), people: [owner])
+        let spare2 = try Harness()
+        defer { spare2.removeFiles() }
+        let (_, _, alone) = try await sharing(spare2, people: [owner])
         #expect(!alone.deletingReachesHelpers(shared))
 
         let plain = RouteListView.deleteMessage(reachesHelpers: false)
@@ -509,7 +515,9 @@ struct CrewOwnerScreenTests {
         #expect(harness.engines.allSatisfy { $0.zoneSaves == 0 })
         #expect(store.created.isEmpty)
 
-        let (_, fullStore, full) = try await sharing(try Harness(), people: [owner] + helpers(5))
+        let spare3 = try Harness()
+        defer { spare3.removeFiles() }
+        let (_, fullStore, full) = try await sharing(spare3, people: [owner] + helpers(5))
         let fetches = fullStore.fetches
         await full.continueInvite(companyName: "Summit Grounds", access: pro(harness))
         #expect(fullStore.fetches == fetches)
@@ -556,7 +564,9 @@ struct CrewOwnerScreenTests {
         #expect(ProGate.inviteCrew(pro(harness)) == nil)
 
         // A lapsed owner with a zone still gets in.
-        let (_, _, lapsed) = try await sharing(try Harness(), people: [owner, sam])
+        let spare4 = try Harness()
+        defer { spare4.removeFiles() }
+        let (_, _, lapsed) = try await sharing(spare4, people: [owner, sam])
         #expect(lapsed.opensCrewScreen(access: free))
     }
 
@@ -611,6 +621,77 @@ struct CrewOwnerScreenTests {
         #if !DEBUG
         #expect(!CrewFeature.isAvailable)
         #endif
+    }
+
+    /// Under tests and in the offline demo nothing is asked of iCloud, even
+    /// with crew state on the device that says a zone is known.
+    @Test func whereICloudIsSkippedTheShareIsNeverRead() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        try harness.knowZone()
+        harness.skips = true
+        let sync = harness.makeSync()
+        await sync.publishNow()
+        #expect(sync.knowsZone)
+        let store = FakeCrewShareStore()
+        store.participants = [owner, sam]
+        var storesMade = 0
+        let model = CrewModel(sync: sync, makeStore: {
+            storesMade += 1
+            return store
+        }, waitTries: 1, pause: {})
+        await model.appeared()
+        #expect(!model.isAvailable)
+        #expect(!model.knowsZone)
+        await model.refreshMembers()
+        await model.confirm(.removeMember(try member(sam)))
+        #expect(storesMade == 0)
+        #expect(store.fetches == 0)
+        #expect(harness.engines.isEmpty)
+    }
+
+    /// A list read as "nobody" isn't trusted after a read that failed:
+    /// another device may have invited someone since.
+    @Test func aFailedReadMakesTheListUnknownAgain() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        let (_, store, model) = try await sharing(harness, people: [owner])
+        let route = PlowRoute(name: "Monday", operatorID: "op")
+        #expect(!model.mayHaveHelpers)
+        store.fetchFails = true
+        await model.refreshMembers()
+        #expect(!model.membersKnown)
+        #expect(model.unshare(route) != nil)
+        #expect(route.sharedWithCrew)
+        #expect(model.deletingReachesHelpers(route))
+    }
+
+    /// The list couldn't be read, so Invite was on; iCloud's copy turns out
+    /// to be full: no sheet, and the screen shows the full list.
+    @Test func continueChecksTheLimitAgainstTheFreshList() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        try harness.knowZone()
+        let sync = harness.makeSync()
+        await sync.publishNow()
+        let business = try #require(try harness.wanted().first { $0.name == CrewBusiness.recordName })
+        sync.handle(.sent(saved: [CrewCloudRecord.ckRecord(from: business, zoneID: zone)], failed: [],
+                          deleted: [], failedDeletes: [:]))
+        let store = FakeCrewShareStore()
+        store.fetchFails = true
+        let model = makeModel(sync, store)
+        model.screenIsUp = true
+        await model.refreshMembers()
+        #expect(model.canInvite(access: pro(harness)))
+        store.fetchFails = false
+        store.participants = [owner] + helpers(5)
+        await model.continueInvite(companyName: "Summit Grounds", access: pro(harness))
+        #expect(model.members.count == 5)
+        #expect(store.invitations == 0)
+        #expect(store.created.isEmpty)
+        #expect(store.removed.isEmpty)
     }
 
     // MARK: The zone's share record in a fetch

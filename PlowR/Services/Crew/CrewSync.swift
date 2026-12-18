@@ -166,6 +166,12 @@ final class CrewSync: CrewEngineHandler {
     /// false in a release build.
     var isAvailable: Bool { CrewFeature.isAvailable(defaults: dependencies.defaults) }
 
+    /// Whether crew sharing may ask anything of iCloud in this launch:
+    /// available, and not under tests or in the offline demo. What the
+    /// screens' model asks before it reads the share, whatever state a
+    /// file on this device holds.
+    var mayUseICloud: Bool { isAvailable && !dependencies.skipsCloudKit() }
+
     #if DEBUG
     /// Settings > Developer. Makes crew sharing visible and nothing more:
     /// it never makes the zone, and it is no way back after a zone delete.

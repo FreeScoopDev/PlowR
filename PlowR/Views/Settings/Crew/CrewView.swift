@@ -12,6 +12,9 @@ struct CrewView: View {
     @Query(sort: \PlowRoute.createdAt) private var allRoutes: [PlowRoute]
     @Query private var profiles: [BusinessProfile]
     @State private var showingWhatHelpersSee = false
+    /// Continue was tapped: the invite starts once What Helpers See has
+    /// gone, so the system's sheet never opens over one still closing.
+    @State private var continueTapped = false
     @State private var showingPaywall = false
     @State private var confirmation: CrewConfirmation?
     @Bindable private var model = CrewModel.shared
@@ -62,13 +65,17 @@ struct CrewView: View {
         .onChange(of: model.sync.shareRevision) {
             Task { await model.refreshMembers() }
         }
-        .sheet(isPresented: $showingWhatHelpersSee) {
+        .onAppear { model.screenIsUp = true }
+        .onDisappear { model.screenIsUp = false }
+        .sheet(isPresented: $showingWhatHelpersSee, onDismiss: {
+            guard continueTapped else { return }
+            continueTapped = false
+            Task { await model.continueInvite(companyName: companyName, access: access) }
+        }, content: {
             NavigationStack {
-                WhatHelpersSeeView {
-                    Task { await model.continueInvite(companyName: companyName, access: access) }
-                }
+                WhatHelpersSeeView { continueTapped = true }
             }
-        }
+        })
         // The system's sheet adds the people; the list is read when it closes.
         .sheet(item: $model.invitation, onDismiss: {
             Task { await model.refreshMembers() }

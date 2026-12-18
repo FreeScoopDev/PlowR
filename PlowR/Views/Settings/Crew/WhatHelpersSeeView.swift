@@ -56,8 +56,8 @@ struct WhatHelpersSeeView: View {
         .safeAreaInset(edge: .bottom) {
             if let onContinue {
                 Button {
-                    dismiss()
                     onContinue()
+                    dismiss()
                 } label: {
                     Text("Continue").frame(maxWidth: .infinity)
                 }
