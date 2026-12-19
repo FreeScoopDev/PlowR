@@ -130,7 +130,15 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   WeatherKit or the calendar by itself must also stand down for
   `isOfflineDemo`. What a tap opens (the paywall, Restore Purchases, Manage
   Subscription) still asks StoreKit. `SmokeTests` fails if the app is ended (shown by
-  launching without the argument, 2026-12-09). Preferences and the Keychain
+  launching without the argument, 2026-12-09). iOS can also launch the app
+  by itself, in the background, with no arguments at all, and an unsigned
+  build is then ended the same way. The one such launch seen is handled:
+  in an offline demo launch an ended route's Live Activity is dismissed at
+  once (`SystemRouteSurfaces.endedLinger`; its 30 seconds ending between
+  two checks failed one with "Scoops.PlowR crashed", 2026-12-17). Job-site
+  areas (`SiteMonitor`) still run in an offline demo launch and could do
+  the same on a crossing; none has been seen. Anything new that asks iOS
+  to launch the app later needs the same care. Preferences and the Keychain
   sign-in are not reset between launches: only the store is.
   The help page's screenshots are UI tests too (`HelpScreenshotTests`,
   skipped unless `scripts/help_screenshots.sh` runs them): a screen that

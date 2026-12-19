@@ -72,9 +72,22 @@ final class SystemRouteSurfaces: RouteSurfaces {
         let ending = activity.map { [$0] } ?? Activity<PlowRRouteAttributes>.activities
             .filter { $0.attributes.routeID == progress.routeID.uuidString }
         activity = nil
+        let policy: ActivityUIDismissalPolicy = Self.endedLinger(offlineDemo: PlowRApp.isOfflineDemo)
+            .map { .after(.now + $0) } ?? .immediate
         for activity in ending {
-            Task { await activity.end(content, dismissalPolicy: .after(.now + 30)) }
+            Task { await activity.end(content, dismissalPolicy: policy) }
         }
+    }
+
+    /// How many seconds an ended route's Live Activity stays up, saying how
+    /// the route ended; nil for none. None in an offline demo launch (the UI
+    /// tests and the QA pre-pass, Debug only): when the time is up and the
+    /// app isn't running, iOS launches it in the background to say so, with
+    /// none of the launch's arguments. An unsigned build then opens iCloud
+    /// and is ended, and a check that launched the app at that moment got
+    /// that one and failed with "crashed".
+    static func endedLinger(offlineDemo: Bool) -> TimeInterval? {
+        offlineDemo ? nil : 30
     }
 
     /// What the Live Activity shows once the route is ended: "Route Complete"

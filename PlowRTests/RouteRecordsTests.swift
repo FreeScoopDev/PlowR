@@ -375,6 +375,14 @@ struct RouteRecordsTests {
         #expect(final.currentStopNumber == 3)
     }
 
+    /// An ended route's Live Activity stays up 30 seconds, except in an
+    /// offline demo launch: iOS would launch the app in the background when
+    /// the time is up, without the launch's arguments (the QA pre-pass).
+    @Test func anEndedRoutesLiveActivityLingersExceptInAnOfflineDemoLaunch() {
+        #expect(SystemRouteSurfaces.endedLinger(offlineDemo: false) == 30)
+        #expect(SystemRouteSurfaces.endedLinger(offlineDemo: true) == nil)
+    }
+
     @Test func everyStopDoneStillSaysRouteComplete() {
         let data = SystemRouteSurfaces.widgetData(progress(done: 10, of: 10), isActive: false)
         #expect(data.isComplete)
