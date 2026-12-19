@@ -336,7 +336,7 @@ struct PlowRApp: App {
                 ActiveRouteStore.shared.sceneBecameActive()
                 authManager.recheckIfSignedOut()
                 CalendarSync.shared.refresh()
-                CrewSync.shared.scheduleSync()
+                CrewSync.shared.appBecameActive()
             }
             // The Undo offer ends: a delete it held back is done now, before
             // iOS can suspend the app, and before the reminders and the

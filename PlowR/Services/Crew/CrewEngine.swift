@@ -12,6 +12,10 @@ import Foundation
 protocol CrewEngine: AnyObject {
     /// Whether an iCloud account can use the crew container now.
     func accountStatus() async -> CrewAccountStatus
+    /// Asks iCloud, without changing anything, whether the crew zone is
+    /// there and for its `business` record: what a device that doesn't know
+    /// the zone asks before it may write (`CrewSync`, "look before writing").
+    func lookForZone() async -> CrewZoneLook
     /// Starts syncing from `state` (the engine's last saved state, nil the
     /// first time). Events and requests for records go to `handler`.
     func start(state: Data?, handler: any CrewEngineHandler)
@@ -39,6 +43,16 @@ nonisolated enum CrewAccountStatus: Equatable {
     /// No iCloud account, or one that can't be used now (restricted, still
     /// signing in, or iCloud couldn't say).
     case unavailable
+}
+
+/// What iCloud said when asked about the crew zone.
+enum CrewZoneLook {
+    /// There is no crew zone in this iCloud account.
+    case noZone
+    /// The zone is there, with its `business` record if it has one.
+    case zone(business: CKRecord?)
+    /// iCloud couldn't be asked (offline, signed out, busy).
+    case couldNotAsk
 }
 
 /// Why iCloud didn't take a change.
@@ -118,6 +132,26 @@ final class CloudCrewEngine: CrewEngine, CKSyncEngineDelegate {
     func accountStatus() async -> CrewAccountStatus {
         let status = try? await container.accountStatus()
         return status == .available ? .available : .unavailable
+    }
+
+    func lookForZone() async -> CrewZoneLook {
+        let database = container.privateCloudDatabase
+        do {
+            _ = try await database.recordZone(for: zoneID)
+        } catch {
+            return Self.saysZoneIsGone(error) ? .noZone : .couldNotAsk
+        }
+        do {
+            return .zone(business: try await database.record(for: recordID(CrewBusiness.recordName)))
+        } catch {
+            if Self.saysZoneIsGone(error) { return .noZone }
+            return (error as? CKError)?.code == .unknownItem ? .zone(business: nil) : .couldNotAsk
+        }
+    }
+
+    private static func saysZoneIsGone(_ error: any Error) -> Bool {
+        guard let code = (error as? CKError)?.code else { return false }
+        return code == .zoneNotFound || code == .userDeletedZone
     }
 
     func start(state: Data?, handler: any CrewEngineHandler) {

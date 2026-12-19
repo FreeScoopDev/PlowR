@@ -9,13 +9,23 @@ import SwiftData
 /// `CrewProjector` says crew may see, and keeps what crew send back for the
 /// import that comes later. The only type that talks to the crew container.
 ///
-/// **Off in a release build.** Its switch is a Debug-only setting
-/// (Settings > Developer); with it off nothing is made: no engine, no
-/// container object, no request. Even on, it does nothing under tests or in
-/// the offline demo (`PlowRApp.skipsCloudKit`), on a device with iCloud sync
-/// turned off (`DeviceSync`: such a device holds only what was made on it),
-/// with nobody signed in to iCloud, or for a business not on Pro that has no
-/// zone yet.
+/// **Off in a release build** (`CrewFeature`): with crew sharing
+/// unavailable nothing is made: no engine, no container object, no request.
+/// Even available, it does nothing under tests or in the offline demo
+/// (`PlowRApp.skipsCloudKit`), on a device with iCloud sync turned off
+/// (`DeviceSync`: such a device holds only what was made on it), or with
+/// nobody signed in to iCloud.
+///
+/// **The zone is made only by the owner's own tap** (`startSharing`). A
+/// device that doesn't know the zone first looks (`CrewEngine.lookForZone`):
+/// a zone of this business is adopted, another business's stops this
+/// device (an iCloud account has one crew zone, holding one business), and
+/// with no zone it waits for the owner. So a reinstall, a new phone, or the
+/// Debug switch can't bring back a zone that was deleted elsewhere.
+///
+/// **It deletes nothing it wasn't told to.** A device that hears the zone
+/// was deleted stops and says so; records in the zone that it never sent
+/// are counted (`oldSharedItemCount`), never deleted by themselves.
 ///
 /// It runs after store saves and iCloud's changes, and when the app comes to
 /// the front, like `CalendarSync`: no screen calls it. Bursts of saves fold
@@ -25,24 +35,29 @@ import SwiftData
 final class CrewSync: CrewEngineHandler {
     static let containerID = "iCloud.com.Scoops.PlowR.crew"
     static let zoneName = "PlowRCrew"
-    /// The Debug switch, in standard preferences.
-    static let switchKey = "crewSyncDebugOn"
+    /// The Debug switch, in standard preferences (`CrewFeature`).
+    static let switchKey = CrewFeature.switchKey
     /// Set while a zone delete is owed (asked and not yet confirmed), in the
     /// same preferences: kept when the crew state is erased, so a retry of
     /// Delete Everything deletes the zone again whatever the switch says.
     static let zoneDeleteOwedKey = "crewZoneDeleteOwed"
     /// The oldest PlowR that can run a crew's routes, tied to the crew
     /// format, never to this build's version (an owner's update would
-    /// otherwise lock every helper out until they updated too). The first
-    /// version with crew mode sets it when crew mode ships.
+    /// otherwise lock every helper out until they updated too). A
+    /// placeholder until the release that turns crew sharing on sets it to
+    /// its own version; `CrewFeatureTests` fails that release if it is left
+    /// above the app's version.
     static let minimumAppVersion = "2.2.0"
 
     static let shared = CrewSync(dependencies: Dependencies())
 
     /// Where crew sharing stands, for Settings > Crew and Check PlowR later.
     enum Status: Equatable {
-        /// Switched off, signed out of PlowR, or never allowed here.
+        /// Unavailable (`CrewFeature`), signed out of PlowR, or never
+        /// allowed here.
         case off
+        /// No crew zone, and the owner hasn't started sharing.
+        case notSetUp
         case idle
         case sending
         case problem(Problem)
@@ -55,8 +70,15 @@ final class CrewSync: CrewEngineHandler {
         /// Not on Pro and nothing shared yet.
         case needsPro
         case iCloudFull
-        /// The zone was deleted elsewhere: stopped until turned on again.
+        /// The zone was deleted elsewhere: stopped until the owner starts
+        /// sharing again (`startSharing`).
         case zoneDeleted
+        /// The iCloud account's crew zone holds another business: this
+        /// device sends, puts back, and deletes nothing there.
+        case otherBusiness(companyName: String)
+        /// iCloud couldn't be asked whether the zone exists; asked again
+        /// when the app next comes to the front.
+        case couldNotReachICloud
         /// iCloud refused a change for another reason (its error code).
         case couldNotSend(code: Int)
     }
@@ -100,6 +122,17 @@ final class CrewSync: CrewEngineHandler {
     /// the zone back.
     @ObservationIgnored private var erased = false
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+    /// What iCloud said when this device, not knowing the zone, last asked
+    /// about it this launch. Not kept: every launch asks once.
+    private enum Look: Equatable {
+        case notYet
+        case noZone
+        case otherBusiness(companyName: String)
+        case couldNotAsk
+    }
+    @ObservationIgnored private var look = Look.notYet
+    /// Why the owner's last setup failed, said until they try again.
+    @ObservationIgnored private var setupFailure: Problem?
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
 
     init(dependencies: Dependencies) {
@@ -110,34 +143,72 @@ final class CrewSync: CrewEngineHandler {
         CKRecordZone.ID(zoneName: Self.zoneName, ownerName: CKCurrentUserDefaultName)
     }
 
-    // MARK: The switch
+    // MARK: The gate
 
-    /// Crew sync's switch: a stored setting only a Debug build reads. In a
-    /// release build it is always off.
-    var isSwitchOn: Bool {
-        #if DEBUG
-        return dependencies.defaults.bool(forKey: Self.switchKey)
-        #else
-        return false
-        #endif
-    }
+    /// Whether crew sharing exists in this build (`CrewFeature`): always
+    /// false in a release build.
+    var isAvailable: Bool { CrewFeature.isAvailable(defaults: dependencies.defaults) }
 
     #if DEBUG
-    /// Settings > Developer. On again after a zone delete or an erase starts afresh.
+    /// Settings > Developer. Makes crew sharing visible and nothing more:
+    /// it never makes the zone, and it is no way back after a zone delete.
     func setSwitch(_ on: Bool) {
         dependencies.defaults.set(on, forKey: Self.switchKey)
         if on {
             erased = false
-            if state.stoppedAfterZoneDelete {
-                state.stoppedAfterZoneDelete = false
-                saveState()
-            }
             scheduleSync()
         } else {
             turnOff()
         }
     }
     #endif
+
+    // MARK: The owner's part
+
+    /// The owner starts crew sharing for this business on this device:
+    /// Continue on What Helpers See, and the only thing that may make the
+    /// zone. It looks first; with no zone it makes one and publishes, a
+    /// zone of this business is adopted, and another business's stops it.
+    /// Also the way back after the zone was deleted elsewhere. What came of
+    /// it is in `status`.
+    func startSharing() async {
+        guard isAvailable, !dependencies.skipsCloudKit(), !operatorID.isEmpty else { return }
+        erased = false
+        setupFailure = nil
+        if !knowsZone {
+            state.setupRequested = true
+            look = .notYet
+            saveState()
+        }
+        await publishNow()
+    }
+
+    /// Asks iCloud about the zone again at the next pass: each time the
+    /// Crew screen appears. A device that knows its zone has nothing to ask.
+    func lookAgain() {
+        if !knowsZone { look = .notYet }
+        scheduleSync()
+    }
+
+    /// The app came to the front: a pass, and a look that couldn't be made
+    /// before is tried again.
+    func appBecameActive() {
+        if look == .couldNotAsk { look = .notYet }
+        scheduleSync()
+    }
+
+    /// Whether iCloud has shown this device that the zone exists: it
+    /// confirmed the zone's save, gave back a record in it, or answered a
+    /// look. (`sent` doesn't say: it fills when records are queued.)
+    var knowsZone: Bool { state.zoneSaved || !state.serverFields.isEmpty }
+
+    /// Owner records iCloud holds that this business's routes no longer
+    /// want and this device never sent: a route deleted while PlowR wasn't
+    /// installed, say. Only counted. Deleting them takes them off every
+    /// helper's phone, so that waits for the owner to confirm it.
+    var oldSharedItemCount: Int {
+        state.serverFields.keys.filter { state.sent[$0] == nil }.count
+    }
 
     // MARK: Running
 
@@ -156,9 +227,9 @@ final class CrewSync: CrewEngineHandler {
     }
 
     /// A pass once things settle: an edit or an iCloud import saves several
-    /// times in a row. Does nothing at all with the switch off.
+    /// times in a row. Does nothing at all with crew sharing unavailable.
     func scheduleSync() {
-        guard isSwitchOn else { return }
+        guard isAvailable else { return }
         pending?.cancel()
         let task = Task { [weak self, wait = dependencies.wait] in
             await wait()
@@ -189,11 +260,29 @@ final class CrewSync: CrewEngineHandler {
     }
 
     private func pass() async {
-        guard isSwitchOn, !dependencies.skipsCloudKit(), !erased, !operatorID.isEmpty, let context else {
+        guard isAvailable, !dependencies.skipsCloudKit(), !erased, !operatorID.isEmpty, let context else {
             return turnOff()
         }
-        if state.stoppedAfterZoneDelete { return stopEngine(.zoneDeleted) }
-        if dependencies.syncOff() { return stopEngine(.syncOffHere) }
+        if dependencies.syncOff() {
+            // A setup can't wait for sync to be turned back on, perhaps
+            // days later: it has failed, and the owner taps again.
+            dropSetup()
+            return stopEngine(.problem(.syncOffHere))
+        }
+        if !knowsZone {
+            // What this launch's look already found: nothing more is asked
+            // of iCloud, on every store save least of all.
+            switch look {
+            case .otherBusiness(let companyName):
+                return stopEngine(.problem(.otherBusiness(companyName: companyName)))
+            case .couldNotAsk:
+                return stopEngine(.problem(.couldNotReachICloud))
+            case .noZone where !state.setupRequested:
+                return stopEngine(notSetUp)
+            case .noZone, .notYet:
+                break
+            }
+        }
         let input: Input
         do {
             input = try Input(context: context, operatorID: operatorID, plan: dependencies.plan())
@@ -203,8 +292,6 @@ final class CrewSync: CrewEngineHandler {
             Self.log.error("Crew sync couldn't read the store: \(error.localizedDescription, privacy: .public)")
             return
         }
-        let hasZone = state.zoneSaved || !state.sent.isEmpty
-        guard input.access.canShareWithCrew || hasZone else { return stopEngine(.needsPro) }
 
         let engine = self.engine ?? makeEngine()
         if !engineStarted {
@@ -213,8 +300,29 @@ final class CrewSync: CrewEngineHandler {
             // Signed out, switched off or another business while waiting.
             guard engine === self.engine, business == operatorID else { return }
             guard account == .available else {
+                // Nor for a sign-in that may come days later.
+                dropSetup()
                 status = .problem(.notSignedIn)
                 return
+            }
+            if !knowsZone && look == .notYet {
+                let answer = await engine.lookForZone()
+                guard engine === self.engine, business == operatorID else { return }
+                guard settle(answer) else { return }
+            }
+            if !knowsZone {
+                // No zone: only the owner's own tap makes one, and only on Pro.
+                guard state.setupRequested else { return stopEngine(notSetUp) }
+                guard input.access.canShareWithCrew else {
+                    state.setupRequested = false
+                    setupFailure = .needsPro
+                    saveState()
+                    return stopEngine(notSetUp)
+                }
+                if state.stoppedAfterZoneDelete {
+                    state.stoppedAfterZoneDelete = false
+                    saveState()
+                }
             }
             engine.start(state: state.engineState, handler: self)
             engineStarted = true
@@ -239,11 +347,96 @@ final class CrewSync: CrewEngineHandler {
         }
     }
 
+    /// The owner's setup can't go on: nothing is made later without
+    /// another tap.
+    private func dropSetup() {
+        guard state.setupRequested else { return }
+        state.setupRequested = false
+        saveState()
+    }
+
+    /// No zone and no setup in flight: why the owner's last try failed, or
+    /// "turned off elsewhere" when this device heard its zone deleted, or
+    /// plain "not set up".
+    private var notSetUp: Status {
+        if let setupFailure { return .problem(setupFailure) }
+        return state.stoppedAfterZoneDelete ? .problem(.zoneDeleted) : .notSetUp
+    }
+
+    /// Acts on what a look found. False when the pass ends here.
+    private func settle(_ answer: CrewZoneLook) -> Bool {
+        switch answer {
+        case .couldNotAsk:
+            look = .couldNotAsk
+            // A setup that can't even ask has failed: the owner taps again.
+            dropSetup()
+            stopEngine(.problem(.couldNotReachICloud))
+            return false
+        case .noZone:
+            look = .noZone
+            return true
+        case .zone(let business):
+            if let business, let companyName = otherBusinessName(in: business) {
+                foundOtherBusiness(companyName: companyName)
+                saveState()
+                return false
+            }
+            // This business's zone (or one written before records said
+            // whose, or left unfinished): adopted. Nothing was sent from
+            // here, so the first pass saves and has nothing to delete.
+            state.zoneSaved = true
+            state.stoppedAfterZoneDelete = false
+            state.setupRequested = false
+            if let business {
+                state.serverFields[CrewBusiness.recordName] = CrewCloudRecord.systemFields(of: business)
+            }
+            saveState()
+            return true
+        }
+    }
+
+    /// The company name on `record` when it is the `business` record of a
+    /// business other than the one signed in; nil for any other record, for
+    /// this business's, and for one with no ID (adopted, and given one).
+    /// Read from the record itself, so a later format is still recognised.
+    private func otherBusinessName(in record: CKRecord) -> String? {
+        guard isOwn(record.recordID.zoneID), record.recordType == CrewRecordType.business.rawValue,
+              let theirs = record["businessID"] as? String, !theirs.isEmpty,
+              theirs != CrewBusiness.id(for: operatorID) else { return nil }
+        return (record["companyName"] as? String) ?? ""
+    }
+
+    /// The zone holds another business. This device stops and forgets what
+    /// it believed about the zone, so nothing is sent, put back, or deleted
+    /// there, and each launch looks again. The inbox is kept.
+    private func foundOtherBusiness(companyName: String) {
+        Self.log.info("Crew sync stopped: the zone holds another business")
+        look = .otherBusiness(companyName: companyName)
+        forgetZone()
+        stopEngine(.problem(.otherBusiness(companyName: companyName)))
+    }
+
+    /// Clears the bookkeeping about the zone, and only that: what crew sent
+    /// (the inbox and its photos) is the business's, and stays.
+    private func forgetZone() {
+        state.engineState = nil
+        state.zoneSaved = false
+        state.sent = [:]
+        state.serverFields = [:]
+        state.pendingDeletes = []
+        state.setupRequested = false
+        zoneSaveQueued = false
+        sendProblem = nil
+    }
+
     private func publish(_ input: Input, to engine: any CrewEngine) {
         let wanted = CrewProjector.records(operatorID: operatorID, routes: input.routes, clients: input.clients,
                                            catalog: input.catalog, profile: input.profile, access: input.access,
-                                           minimumAppVersion: Self.minimumAppVersion)
-        if !state.zoneSaved && !zoneSaveQueued {
+                                           minimumAppVersion: Self.minimumAppVersion,
+                                           isShared: { $0.sharedWithCrew })
+        // The zone is made only while the owner's own setup is in flight,
+        // and never once iCloud has shown the zone is there.
+        if !knowsZone && !zoneSaveQueued && state.setupRequested {
             engine.queueZoneSave()
             zoneSaveQueued = true
         }
@@ -272,24 +465,27 @@ final class CrewSync: CrewEngineHandler {
         return engine
     }
 
-    /// Stops the engine (nothing more sent or fetched) and says why.
-    private func stopEngine(_ problem: Problem?) {
+    /// Stops the engine (nothing more sent or fetched) and says where
+    /// crew sharing stands.
+    private func stopEngine(_ status: Status) {
         engine?.stop()
         engine = nil
         engineStarted = false
         zoneSaveQueued = false
-        status = problem.map { .problem($0) } ?? .off
+        self.status = status
     }
 
     private func turnOff() {
         pending?.cancel()
-        stopEngine(nil)
+        stopEngine(.off)
     }
 
     /// Another business signed in (or none): its own state, its own engine.
     private func switchBusiness() {
-        stopEngine(nil)
+        stopEngine(.off)
         sendProblem = nil
+        setupFailure = nil
+        look = .notYet
         state = operatorID.isEmpty ? CrewSyncState() : dependencies.files.load(for: operatorID)
         scheduleSync()
     }
@@ -322,8 +518,9 @@ final class CrewSync: CrewEngineHandler {
             // What was sent went to the other account's zone: start afresh.
             state = CrewSyncState(stoppedAfterZoneDelete: state.stoppedAfterZoneDelete)
             removeInboxPhotos()
-            stopEngine(.notSignedIn)
+            stopEngine(.problem(.notSignedIn))
             sendProblem = nil
+            look = .notYet
             if case .switchedAccounts = event { scheduleSync() }
         case .zoneDeleted(let zoneName):
             // Only ever its own zone: another zone's deletion is not crew sync's.
@@ -340,12 +537,21 @@ final class CrewSync: CrewEngineHandler {
         case .zoneSaved(let zoneName):
             guard zoneName == Self.zoneName else { return }
             state.zoneSaved = true
+            state.setupRequested = false
             zoneSaveQueued = false
         case .zoneSaveFailed(let zoneName, let problem):
             guard zoneName == Self.zoneName else { return }
             zoneSaveQueued = false
             zoneSaveFailedThisSend = true
             note(problem)
+            switch problem {
+            case .willRetry, .zoneNotFound, .unknownItem:
+                break   // asked again at the next pass
+            case .serverRecordChanged, .quotaExceeded, .notSignedIn, .other:
+                // The owner's setup failed: said (`note`), and nothing is
+                // made until the owner asks again.
+                if !knowsZone { setupFailed() }
+            }
         case .fetched(let records, let deletions):
             fetched(records, deletions: deletions)
         case .sent(let saved, let failed, let deleted, let failedDeletes):
@@ -358,12 +564,28 @@ final class CrewSync: CrewEngineHandler {
             if status == .sending { status = sendProblem.map { .problem($0) } ?? .idle }
             return
         }
+        // The zone is there (its save confirmed, or a record of it given
+        // back): the setup is over, so nothing asks for the zone again.
+        if knowsZone { state.setupRequested = false }
         saveState()
     }
 
     private func isOwn(_ zone: CKRecordZone.ID) -> Bool { zone.zoneName == Self.zoneName }
 
+    /// A setup that iCloud refused: the zone wasn't made, what was queued
+    /// for it is forgotten, and the reason stays in `status`.
+    private func setupFailed() {
+        setupFailure = sendProblem
+        forgetZone()
+        look = .noZone
+        stopEngine(notSetUp)
+    }
+
     private func fetched(_ records: [CKRecord], deletions: [CrewDeletedRecord]) {
+        // Another business's record in the zone: nothing here is put back.
+        if let companyName = records.lazy.compactMap({ self.otherBusinessName(in: $0) }).first {
+            return foundOtherBusiness(companyName: companyName)
+        }
         var resend: [String] = []
         for ck in records where isOwn(ck.recordID.zoneID) {
             guard let (record, image) = CrewCloudRecord.crewRecord(from: ck) else { continue }
@@ -384,36 +606,49 @@ final class CrewSync: CrewEngineHandler {
                 resend.append(deletion.name)
             } else if state.inbox.removeValue(forKey: deletion.name) != nil {
                 dependencies.files.removePhoto(named: deletion.name, for: operatorID)
+            } else {
+                // An old shared item, gone: no longer counted.
+                state.serverFields[deletion.name] = nil
             }
         }
         if !resend.isEmpty { engine?.queue(saves: resend, deletes: []) }
     }
 
-    /// Whether iCloud has shown this device that the zone exists: it
-    /// confirmed the zone's save, or gave back a record in it. (`sent`
-    /// doesn't say: it fills when records are queued.)
-    private var knowsZone: Bool { state.zoneSaved || !state.serverFields.isEmpty }
-
-    /// The zone is gone from iCloud (deleted here, on another device, or in
-    /// iCloud's settings): everything kept is wiped and publishing stops,
-    /// or the zone would come back.
+    /// The zone is gone from iCloud (deleted on another device, or in
+    /// iCloud's settings): the bookkeeping about it is cleared and
+    /// publishing stops, or the zone would come back. Nothing else is
+    /// deleted, here or anywhere: what crew sent stays for the import. The
+    /// way back is the owner's own tap (`startSharing`).
     private func zoneWasDeleted() {
-        state = CrewSyncState(stoppedAfterZoneDelete: true)
-        removeInboxPhotos()
-        stopEngine(.zoneDeleted)
+        forgetZone()
+        state.stoppedAfterZoneDelete = true
+        look = .noZone
+        stopEngine(.problem(.zoneDeleted))
     }
 
     private func sent(saved: [CKRecord], failed: [CrewFailedSave], deleted: [String],
                       failedDeletes: [String: CrewSendProblem]) {
+        // A refused save whose copy in iCloud is another business's record.
+        if let companyName = failed.lazy.compactMap(\.serverRecord)
+            .compactMap({ self.otherBusinessName(in: $0) }).first {
+            return foundOtherBusiness(companyName: companyName)
+        }
         let zoneMissing = failed.contains { $0.problem == .zoneNotFound }
             || failedDeletes.values.contains(.zoneNotFound)
         if zoneMissing {
             // iCloud had confirmed the zone: it was deleted since, and making
             // it again would undo another device's Delete Everything.
             if knowsZone { return zoneWasDeleted() }
-            // Never confirmed: it may be made, and then everything goes again
-            // from the next pass (not this send's: a zone save that just
-            // failed waits for it too).
+            // Never confirmed. Without the owner's setup in flight there is
+            // nothing to make: not set up.
+            guard state.setupRequested else {
+                forgetZone()
+                look = .noZone
+                return stopEngine(notSetUp)
+            }
+            // The owner's setup: the zone may be made, and then everything
+            // goes again from the next pass (not this send's: a zone save
+            // that just failed waits for it too).
             state.sent = [:]
             state.serverFields = [:]
             state.pendingDeletes = []
@@ -538,8 +773,8 @@ protocol CrewErasing {
 }
 
 extension CrewSync: CrewErasing {
-    /// Only where a zone can have been made: the switch is on, or a business
-    /// has crew state here. Never under tests or in the offline demo, and
+    /// Only where a zone can have been made: crew sharing is available, or
+    /// a business has crew state here. Never under tests or in the offline demo, and
     /// so never in a release build, where neither can be true.
     ///
     /// A delete iCloud didn't confirm stays owed (`zoneDeleteOwedKey`, which
@@ -548,13 +783,13 @@ extension CrewSync: CrewErasing {
     func deleteZone() async throws {
         let defaults = dependencies.defaults
         let owed = defaults.bool(forKey: Self.zoneDeleteOwedKey)
-        guard !dependencies.skipsCloudKit(), isSwitchOn || dependencies.files.hasAny || owed else { return }
+        guard !dependencies.skipsCloudKit(), isAvailable || dependencies.files.hasAny || owed else { return }
         pending?.cancel()
         erased = true
         // The engine stops first, or a save it still holds could make the
         // zone again after the delete.
         let engine = self.engine ?? dependencies.makeEngine()
-        stopEngine(nil)
+        stopEngine(.off)
         defaults.set(true, forKey: Self.zoneDeleteOwedKey)
         try await engine.deleteZone()
         defaults.removeObject(forKey: Self.zoneDeleteOwedKey)
@@ -565,6 +800,7 @@ extension CrewSync: CrewErasing {
         turnOff()
         state = CrewSyncState()
         sendProblem = nil
+        look = .notYet
         try dependencies.files.eraseAll()
     }
 }

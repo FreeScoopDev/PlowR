@@ -28,7 +28,7 @@ struct SettingsView: View {
     @State private var workOrderStore = ClientWorkOrderStore()
     @State private var sampleDataInserted = false
     @State private var schemaStatus: String?
-    @State private var crewSyncOn = CrewSync.shared.isSwitchOn
+    @State private var crewSyncOn = CrewFeature.isAvailable
     /// iCloud sync on this device (DeviceSync): off only by Remove from This
     /// Device; turned back on here, from the next launch.
     @AppStorage(DeviceSync.offKey) private var syncOffHere = false
@@ -335,12 +335,24 @@ struct SettingsView: View {
                 }
                 if crewSyncOn {
                     LabeledContent("Crew Sync Status", value: Self.crewStatusText(CrewSync.shared.status))
+                    // Stands in for Continue on What Helpers See until the
+                    // Crew screen exists: the owner's tap that starts sharing.
+                    Button {
+                        Task { await CrewSync.shared.startSharing() }
+                    } label: {
+                        Label("Start Crew Sharing", systemImage: "person.2.badge.plus")
+                    }
+                    Button {
+                        CrewSync.shared.lookAgain()
+                    } label: {
+                        Label("Check iCloud for Crew Zone", systemImage: "arrow.clockwise.icloud")
+                    }
                 }
             } header: {
                 Text("Developer")
                     .foregroundStyle(PlowRColor.inkSecondary)
             } footer: {
-                SectionNote("Populate adds sample Claremont, NH clients for testing. Set Up iCloud Schema puts every record type and field into iCloud's Development database, to deploy to Production before a release (CloudKitSchemaSetup). Crew Sync keeps the crew zone in the crew container in step with your routes (CrewSync); Debug builds only.")
+                SectionNote("Populate adds sample Claremont, NH clients for testing. Set Up iCloud Schema puts every record type and field into iCloud's Development database, to deploy to Production before a release (CloudKitSchemaSetup). Crew Sync makes crew sharing available in this Debug build and adopts a crew zone this business already has; it never makes one. Start Crew Sharing makes the zone, as the owner's Continue will (CrewSync).")
             }
             .listRowBackground(PlowRColor.surface)
             #endif
@@ -419,13 +431,16 @@ struct SettingsView: View {
     static func crewStatusText(_ status: CrewSync.Status) -> String {
         switch status {
         case .off: "Off"
+        case .notSetUp: "Not set up"
         case .idle: "Up to date"
         case .sending: "Sending…"
         case .problem(.syncOffHere): "iCloud sync is off on this device"
         case .problem(.notSignedIn): "Not signed in to iCloud"
         case .problem(.needsPro): "Needs PlowR Pro"
         case .problem(.iCloudFull): "iCloud is full"
-        case .problem(.zoneDeleted): "Zone deleted; turn off and on to start again"
+        case .problem(.zoneDeleted): "Turned off on another device; Start Crew Sharing to share again"
+        case .problem(.otherBusiness(let name)): "This iCloud account already shares \(name.isEmpty ? "another business" : name)"
+        case .problem(.couldNotReachICloud): "Couldn't reach iCloud"
         case .problem(.couldNotSend(let code)): "iCloud refused a change (\(code))"
         }
     }
