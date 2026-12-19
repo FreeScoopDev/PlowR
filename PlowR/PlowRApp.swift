@@ -124,6 +124,13 @@ struct PlowRApp: App {
             // An offline demo launch keeps what is the app's own: job-site
             // areas and reminders.
             SiteMonitor.shared.start()
+            #if DEBUG
+            // The sample crew (`-PlowRDemoCrew`) runs on a stand-in engine
+            // and asks nothing of iCloud, so it may follow the store.
+            if CrewDemo.current != nil {
+                CrewSync.shared.configure(context: container.mainContext)
+            }
+            #endif
             AppNotifications.shared.start(context: container.mainContext)
         }
     }

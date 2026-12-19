@@ -14,6 +14,7 @@ struct RouteDetailView: View {
     /// Every route, for PlowR Pro's free-tier route (this business's oldest).
     @Query private var allRoutes: [PlowRoute]
     @State private var gate: ProGate?
+    private let crew = CrewModel.shared
     @Query private var allServices: [ServiceItem]
     @Query private var allChecks: [TriggerCheck]
 
@@ -121,6 +122,16 @@ struct RouteDetailView: View {
                     .listRowBackground(PlowRColor.surface)
                 }
                 routeActionsSection
+                // Only with crew sharing set up on this device (and in no
+                // release build yet: CrewFeature).
+                if crew.knowsZone {
+                    Section {
+                        SharedWithCrewToggle(route: route) {
+                            Label("Shared with Crew", systemImage: "person.2")
+                        }
+                    }
+                    .listRowBackground(PlowRColor.surface)
+                }
                 Section(title: "Stops") {
                     ForEach(Array(route.sortedStops.enumerated()), id: \.element.id) { index, stop in
                         let isSkipped = !todaysRun.isIncluded(stop.id)
@@ -238,6 +249,9 @@ struct RouteDetailView: View {
         .sheet(isPresented: $showingEditRoute) {
             EditRouteView(route: route)
         }
+        // Who is invited, for the switch's question. Nothing is asked of
+        // iCloud unless this device knows a crew zone.
+        .task { if crew.isAvailable { await crew.refreshMembers() } }
         // Optimize Order needs two pinned stops; its tip waits for them.
         .onChange(of: canOptimize, initial: true) { _, ready in
             PlowRTips.update { PlowRTips.pinnedStopsReady = ready }
