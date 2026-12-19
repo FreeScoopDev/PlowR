@@ -85,8 +85,10 @@ A pass is also about this build only in this setting:
   at that moment failed at its first step with "Scoops.PlowR crashed"
   (2026-12-17), and every run left a crash report after its last check.
   This is the one background launch handled: job-site areas still run, and
-  a crossing while the app isn't running could launch it the same way
-  (never seen; no check moves the simulator's location);
+  a crossing while the app isn't running launches it the same way. No
+  check here moves the simulator's location, so none can cross; the help
+  screenshots have one test that does, and it ends its route before the
+  location is taken away (`HelpScreenshotTests.test_run_notify_next_client`);
 - the **sample business**, on the free plan, not a real account's data. The
   checks of 2.1's screens launch it with a few more records
   (`-PlowRDemoQA YES`, Debug only: a client with two overdue invoices and
