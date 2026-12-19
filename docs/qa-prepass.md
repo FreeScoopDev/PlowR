@@ -83,7 +83,10 @@ A pass is also about this build only in this setting:
   background to say so, with none of the launch's arguments, so the
   unsigned build opened iCloud and was ended; a check that launched the app
   at that moment failed at its first step with "Scoops.PlowR crashed"
-  (2026-12-17), and every run left a crash report after its last check;
+  (2026-12-17), and every run left a crash report after its last check.
+  This is the one background launch handled: job-site areas still run, and
+  a crossing while the app isn't running could launch it the same way
+  (never seen; no check moves the simulator's location);
 - the **sample business**, on the free plan, not a real account's data. The
   checks of 2.1's screens launch it with a few more records
   (`-PlowRDemoQA YES`, Debug only: a client with two overdue invoices and
