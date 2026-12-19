@@ -222,12 +222,17 @@ struct CrewView: View {
 
     // MARK: Shared rows
 
-    /// Every invite goes through What Helpers See first.
+    /// Every invite goes through What Helpers See first. When it can't be
+    /// used (the limit is reached) it is drawn grey: iOS left a disabled
+    /// row button in the ink colour here, which read as a button that did
+    /// nothing. The note under it says why.
     private var inviteButton: some View {
-        Button { showingWhatHelpersSee = true } label: {
+        let canInvite = model.canInvite(access: access)
+        return Button { showingWhatHelpersSee = true } label: {
             Label("Invite a Helper", systemImage: "person.badge.plus")
+                .foregroundStyle(canInvite ? AnyShapeStyle(.tint) : AnyShapeStyle(PlowRColor.inkSecondary.opacity(0.55)))
         }
-        .disabled(!model.canInvite(access: access))
+        .disabled(!canInvite)
     }
 
     private var whatHelpersSeeLink: some View {

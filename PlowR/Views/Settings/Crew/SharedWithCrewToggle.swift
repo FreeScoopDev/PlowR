@@ -32,12 +32,18 @@ struct SharedWithCrewToggle<Label: View>: View {
 extension View {
     /// The question asked before crew data leaves someone else's phone: a
     /// destructive button and a way out, and `onConfirm` only on a yes.
+    ///
+    /// An alert, not a confirmation dialog: on an iPhone the dialog is a
+    /// bubble with the destructive button alone (the way out is a tap
+    /// outside it, and the keep button's wording never shows), and it sat
+    /// over the row or the screen's title. These act on someone else's
+    /// phone, so both answers are on screen, in the middle of it.
     func crewConfirmation(_ confirmation: Binding<CrewConfirmation?>,
                           onConfirm: @escaping (CrewConfirmation) async -> Void) -> some View {
-        confirmationDialog(confirmation.wrappedValue?.title ?? "", isPresented: Binding(
+        alert(confirmation.wrappedValue?.title ?? "", isPresented: Binding(
             get: { confirmation.wrappedValue != nil },
             set: { if !$0 { confirmation.wrappedValue = nil } }
-        ), titleVisibility: .visible, presenting: confirmation.wrappedValue) { asked in
+        ), presenting: confirmation.wrappedValue) { asked in
             Button(asked.button, role: .destructive) {
                 Task { await onConfirm(asked) }
             }
