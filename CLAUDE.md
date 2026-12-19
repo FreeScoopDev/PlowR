@@ -136,8 +136,12 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   in an offline demo launch an ended route's Live Activity is dismissed at
   once (`SystemRouteSurfaces.endedLinger`; its 30 seconds ending between
   two checks failed one with "Scoops.PlowR crashed", 2026-12-17). Job-site
-  areas (`SiteMonitor`) still run in an offline demo launch and could do
-  the same on a crossing; none has been seen. Anything new that asks iOS
+  areas (`SiteMonitor`) still run in an offline demo launch, and a
+  crossing does the same: seen once, when a help screenshot test set the
+  simulator's location and left a route running, and handled in that test
+  (`test_run_notify_next_client` ends its route before the location is
+  taken away). A UI test that sets `XCUIDevice.shared.location` must end
+  its route first, the same way. Anything new that asks iOS
   to launch the app later needs the same care. Preferences and the Keychain
   sign-in are not reset between launches: only the store is.
   The help page's screenshots are UI tests too (`HelpScreenshotTests`,
