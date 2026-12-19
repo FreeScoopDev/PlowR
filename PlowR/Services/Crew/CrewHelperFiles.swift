@@ -1,0 +1,231 @@
+import Foundation
+
+/// What a helper's phone keeps of the crew it joined: `membership.json`,
+/// written only once the helper has joined.
+///
+/// Read field by field, each missing one at its default, so a file written
+/// before a field was added keeps everything else. A file that can't be read
+/// at all is no membership (`CrewHelperFiles.loadMembership`), and the copy
+/// it would have ended is deleted at launch (`removeOrphanStore`).
+nonisolated struct CrewMembership: Codable, Equatable {
+    /// The joined zone, by name and owner name.
+    var zone: CrewZoneIdentity
+    /// The business, from its `business` record as last fetched. Empty
+    /// until the first one arrives; then a record with another ID is another
+    /// business, which the copy never takes (`CrewMaterializer`).
+    var businessID = ""
+    var companyName = ""
+    var phone = ""
+    /// The owner's PlowR Pro: helpers may run routes only while it is on.
+    var crewActive = false
+    /// The oldest PlowR that can run the business's routes.
+    var minimumAppVersion = ""
+    var joinedAt: Date
+    /// A fetch of the joined zone has finished without error. Until then the
+    /// copy has not been read, which is never the same as "no routes".
+    var firstFetchDone = false
+    /// When the last fetch that finished without error ended.
+    var lastGoodFetchAt: Date?
+    /// The helper's sync engine's own saved state, as it last gave it.
+    var engineState: Data?
+    /// Set when the iCloud account signed out or switched; cleared by a good
+    /// fetch. An ending while it is set is said in the Apple Account's words.
+    var accountChanged = false
+    /// The app version that skipped a record of a higher format than it
+    /// knows. iCloud won't send that record again once the engine's state
+    /// has moved past it, so another version fetches from nothing
+    /// (`launchNeedsFullFetch`).
+    var skippedNewerFormatOn: String?
+    /// A `business` record with another business's ID arrived: the copy is
+    /// left alone until the zone holds this business again.
+    var otherBusinessSeen = false
+    /// Stops that arrived before their route, by record name: linked when the
+    /// route arrives, never shown before.
+    var heldStops: [String: CrewStoredRecord] = [:]
+    /// A fetch from nothing in progress: the records it has brought so far.
+    /// Kept here, because the engine saves its state as it goes, and a
+    /// relaunch midway resumes without bringing those again.
+    var fullFetch: CrewFullFetch?
+
+    init(zone: CrewZoneIdentity, joinedAt: Date) {
+        self.zone = zone
+        self.joinedAt = joinedAt
+    }
+
+    /// Whether the routes can't be shown on this version: a record was
+    /// skipped for its format on this version, or the business needs a newer
+    /// PlowR than `appVersion`.
+    func needsUpdate(appVersion: String) -> Bool {
+        if let skippedNewerFormatOn, skippedNewerFormatOn == appVersion { return true }
+        return !CrewVersion.meets(appVersion, minimum: minimumAppVersion)
+    }
+
+    /// At launch: a record skipped on another version may be readable now,
+    /// and iCloud won't send it again. Drops the engine's state, clears the
+    /// mark, and starts a fetch from nothing. Returns whether it did.
+    mutating func launchNeedsFullFetch(appVersion: String) -> Bool {
+        guard let skippedNewerFormatOn, skippedNewerFormatOn != appVersion else { return false }
+        self.skippedNewerFormatOn = nil
+        startFullFetch()
+        return true
+    }
+
+    /// Drops the engine's saved state, so the next fetch brings every record
+    /// and no deletions, and starts tracking what it brings. When it
+    /// finishes without error, `CrewMaterializer.finishFullFetch` removes
+    /// every row it didn't bring.
+    mutating func startFullFetch() {
+        engineState = nil
+        fullFetch = CrewFullFetch()
+    }
+}
+
+extension CrewMembership {
+    nonisolated init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        zone = try container.decode(CrewZoneIdentity.self, forKey: .zone)
+        joinedAt = try container.decodeIfPresent(Date.self, forKey: .joinedAt) ?? .distantPast
+        businessID = try container.decodeIfPresent(String.self, forKey: .businessID) ?? ""
+        companyName = try container.decodeIfPresent(String.self, forKey: .companyName) ?? ""
+        phone = try container.decodeIfPresent(String.self, forKey: .phone) ?? ""
+        crewActive = try container.decodeIfPresent(Bool.self, forKey: .crewActive) ?? false
+        minimumAppVersion = try container.decodeIfPresent(String.self, forKey: .minimumAppVersion) ?? ""
+        firstFetchDone = try container.decodeIfPresent(Bool.self, forKey: .firstFetchDone) ?? false
+        lastGoodFetchAt = try container.decodeIfPresent(Date.self, forKey: .lastGoodFetchAt)
+        engineState = try container.decodeIfPresent(Data.self, forKey: .engineState)
+        accountChanged = try container.decodeIfPresent(Bool.self, forKey: .accountChanged) ?? false
+        skippedNewerFormatOn = try container.decodeIfPresent(String.self, forKey: .skippedNewerFormatOn)
+        otherBusinessSeen = try container.decodeIfPresent(Bool.self, forKey: .otherBusinessSeen) ?? false
+        heldStops = try container.decodeIfPresent([String: CrewStoredRecord].self, forKey: .heldStops) ?? [:]
+        fullFetch = try container.decodeIfPresent(CrewFullFetch.self, forKey: .fullFetch)
+    }
+}
+
+/// What a fetch from nothing has brought so far, by record name.
+nonisolated struct CrewFullFetch: Codable, Equatable {
+    var brought: Set<String> = []
+}
+
+/// Where a helper's phone keeps its copy of a crew: one folder,
+/// `Application Support/CrewHelper/`, data protected (readable after the
+/// first unlock, for a sync in the background) and left out of device
+/// backups, so a backup restored after the owner removed someone can't
+/// bring the clients' details back. One crew at a time: one membership, one
+/// store.
+///
+/// The folder is made in one place, `prepare()`, which sets the protection
+/// and the backup exclusion every time: a wipe removes the folder, and the
+/// exclusion with it.
+nonisolated struct CrewHelperFiles {
+    let root: URL
+    var fileManager: FileManager = .default
+
+    static let membershipName = "membership.json"
+    static let storeName = "crew.store"
+
+    /// The app's: Application Support/CrewHelper.
+    static var app: CrewHelperFiles {
+        let support = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                     appropriateFor: nil, create: true))
+            ?? FileManager.default.temporaryDirectory
+        return CrewHelperFiles(root: support.appending(path: "CrewHelper", directoryHint: .isDirectory))
+    }
+
+    var membershipFile: URL { root.appending(path: Self.membershipName) }
+    var storeFile: URL { root.appending(path: Self.storeName) }
+
+    /// The store and the files SQLite keeps beside it.
+    var storeFiles: [URL] {
+        ["", "-shm", "-wal"].map { root.appending(path: Self.storeName + $0) }
+    }
+
+    /// Makes the folder if it isn't there, and sets its protection and
+    /// backup exclusion either way.
+    func prepare() throws {
+        let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+        if !fileManager.fileExists(atPath: root.path) {
+            try fileManager.createDirectory(at: root, withIntermediateDirectories: true, attributes: protection)
+        } else {
+            try fileManager.setAttributes(protection, ofItemAtPath: root.path)
+        }
+        var folder = root
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+    }
+
+    /// The membership, or nil when there is none or it can't be read.
+    func loadMembership() -> CrewMembership? {
+        guard let data = try? Data(contentsOf: membershipFile) else { return nil }
+        return try? JSONDecoder().decode(CrewMembership.self, from: data)
+    }
+
+    func save(_ membership: CrewMembership) throws {
+        try prepare()
+        let data = try JSONEncoder().encode(membership)
+        try data.write(to: membershipFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    /// Whether the helper's store is on this device.
+    var hasStore: Bool { storeFiles.contains { fileManager.fileExists(atPath: $0.path) } }
+
+    /// The copy and its membership: the store and its sidecar files, then
+    /// `membership.json`. Any other file in the folder stays. The store must
+    /// not be open.
+    func wipeCopy() throws {
+        try removeStore()
+        try removeIfPresent(membershipFile)
+    }
+
+    /// At launch, before anything opens it: a store with no readable
+    /// membership can never be ended, so it is deleted. Returns whether it
+    /// was. Other files in the folder stay.
+    @discardableResult
+    func removeOrphanStore() throws -> Bool {
+        guard hasStore, loadMembership() == nil else { return false }
+        try removeStore()
+        return true
+    }
+
+    /// Delete Account & Data, both paths: the whole folder.
+    func eraseAll() throws {
+        try removeIfPresent(root)
+    }
+
+    private func removeStore() throws {
+        for file in storeFiles { try removeIfPresent(file) }
+    }
+
+    private func removeIfPresent(_ url: URL) throws {
+        guard fileManager.fileExists(atPath: url.path) else { return }
+        try fileManager.removeItem(at: url)
+    }
+}
+
+/// What Delete Account & Data erases of crew on this device, through the
+/// one hook `AccountEraser` calls (`CrewErasing`): the owner's crew sharing
+/// (its zone, and its state here), and a helper's copy of a crew.
+@MainActor
+struct CrewErasers: CrewErasing {
+    /// The owner's side: `CrewSync`.
+    var owner: any CrewErasing
+    /// A helper's copy: nothing of it is in iCloud to delete.
+    var helper: CrewHelperFiles
+
+    /// The app's.
+    static var app: CrewErasers { CrewErasers(owner: CrewSync.shared, helper: .app) }
+
+    /// The owner's zone. A helper's copy has none.
+    func deleteZone() async throws {
+        try await owner.deleteZone()
+    }
+
+    /// Both sides; the helper's is tried even when the owner's fails, and
+    /// the first error is thrown.
+    func eraseLocalState() throws {
+        var failure: (any Error)?
+        do { try owner.eraseLocalState() } catch { failure = error }
+        do { try helper.eraseAll() } catch { failure = failure ?? error }
+        if let failure { throw failure }
+    }
+}
