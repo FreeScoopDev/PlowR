@@ -29,8 +29,9 @@ extension CLLocationManager: RegionMonitoring {}
 /// model (the list the schema is built from, so a new model can't be missed),
 /// every preference (the whole domain, so a new key can't be missed either),
 /// the work-orders file, the weather file, notifications, geofences, shared PDFs, database
-/// archives, the route in progress, the widget's copy of it and the "PlowR"
-/// calendar. `AccountEraserTests` writes each one and checks it's gone.
+/// archives, the route in progress, the widget's copy of it, the "PlowR"
+/// calendar, crew sharing's state, and a helper's copy of a crew.
+/// `AccountEraserTests` writes each one and checks it's gone.
 ///
 /// The iCloud copy goes too: the store is mirrored to the private database,
 /// so the deletes are exported there, and from there to the user's other
@@ -88,9 +89,10 @@ struct AccountEraser {
     var restoreMarkers: any BackupMarkerStore = BackupMarkers.appStore
     /// This install's token for those markers, in the Keychain.
     var restoreTokens: any BackupTokenStore = BackupMarkers.appTokens
-    /// Crew sharing: its zone in the crew container (Delete Everything) and
-    /// what it keeps on this device (both paths).
-    var crew: any CrewErasing = CrewSync.shared
+    /// Crew: the owner's zone in the crew container (Delete Everything), and
+    /// on this device (both paths) what the owner's crew sharing keeps and a
+    /// helper's copy of a crew (`CrewErasers`).
+    var crew: any CrewErasing = CrewErasers.app
     var now: () -> Date = { Date() }
 
     /// Removes everything it can. Returns the steps that failed; empty means
@@ -279,8 +281,9 @@ struct AccountEraser {
         attempt("work orders") { try removeIfPresent(workOrdersFile) }
         attempt("restored records list") { try removeIfPresent(restoredList) }
         attempt("weather") { try weather.eraseAll() }
-        // Crew sharing's saved state and the crew's photos kept here; never
-        // its zone, which Delete Everything deletes in iCloud first.
+        // Crew sharing's saved state and the crew's photos kept here, and a
+        // helper's copy of a crew (Application Support/CrewHelper); never the
+        // owner's zone, which Delete Everything deletes in iCloud first.
         attempt("crew sharing") { try crew.eraseLocalState() }
         // Documents and exported spreadsheets (CSVExport) left from sharing.
         attempt("shared files") {

@@ -71,6 +71,8 @@ struct AccountEraserTests {
         let routeStore: ActiveRouteStore
         let surfaces = FakeRouteSurfaces()
         let crew = FakeCrewErasing()
+        /// A helper's copy of a crew (Application Support/CrewHelper), here.
+        let helper: CrewHelperFiles
         let notifications = FakeNotifications()
         let regions = FakeRegions()
         let sites = FakeErasing()
@@ -106,6 +108,7 @@ struct AccountEraserTests {
             storeFolder = folder.appending(path: "store")
             workOrders = folder.appending(path: "clientWorkOrders.json")
             restoredList = folder.appending(path: BackupLedger.fileName)
+            helper = CrewHelperFiles(root: folder.appending(path: "CrewHelper", directoryHint: .isDirectory))
             self.container = container
             context = container.mainContext
             routeStore = ActiveRouteStore(defaults: defaults, surfaces: surfaces, now: { Date() })
@@ -196,7 +199,17 @@ struct AccountEraserTests {
                           regions: regions, sites: sites, routeStore: routeStore, clearWidget: { [unowned self] in widgetCleared = true },
                           stopImportPins: { [unowned self] in importPinsStopped = true },
                           eraseCalendar: { [unowned self] in calendarErased = true },
-                          restoredList: restoredList, restoreMarkers: markers, restoreTokens: tokens, crew: crew)
+                          restoredList: restoredList, restoreMarkers: markers, restoreTokens: tokens,
+                          crew: CrewErasers(owner: crew, helper: helper))
+        }
+
+        /// A helper's whole folder, as a joined phone has it: the membership,
+        /// the store and its sidecar files, and another file beside them.
+        func writeHelperCopy() throws {
+            try helper.save(CrewMembership(zone: CrewZoneIdentity(name: "PlowRCrew", ownerName: "_owner"),
+                                           joinedAt: Date()))
+            for file in helper.storeFiles { try Data([1]).write(to: file) }
+            try Data("{}".utf8).write(to: helper.root.appending(path: "ended.json"))
         }
 
         func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
@@ -551,6 +564,50 @@ struct AccountEraserTests {
         #expect(erased.failures.isEmpty)
         #expect(account.crew.zoneDeletes == 1)
         #expect(account.crew.localErases == 1)
+    }
+
+    // A helper's copy of a crew holds clients' names, addresses and notes:
+    // both paths remove the whole folder, and neither asks iCloud for it.
+    @Test func deleteEverythingRemovesAHelpersCopy() async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        try account.writeHelperCopy()
+        try #require(account.exists(account.helper.membershipFile), "the copy wasn't written")
+        let (erased, _) = await account.eraser().eraseAllWaitingForICloud(nil)
+        #expect(erased.failures.isEmpty)
+        #expect(!account.exists(account.helper.root))
+        #expect(account.crew.zoneDeletes == 1)
+    }
+
+    @Test func removeFromThisDeviceRemovesAHelpersCopy() throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        try account.writeHelperCopy()
+        try #require(account.exists(account.helper.storeFile), "the copy wasn't written")
+        #expect(account.eraser().removeFromThisDevice().isEmpty)
+        #expect(!account.exists(account.helper.root))
+        #expect(account.crew.zoneDeletes == 0)
+    }
+
+    /// The owner's state failing to go doesn't keep a helper's copy.
+    @Test func aHelpersCopyGoesEvenWhenTheOwnersStateCant() throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        try account.writeHelperCopy()
+        var eraser = account.eraser()
+        eraser.crew = CrewErasers(owner: FailingCrewState(), helper: account.helper)
+        #expect(eraser.removeFromThisDevice().map(\.step) == ["crew sharing"])
+        #expect(!account.exists(account.helper.root))
+    }
+
+    /// The app's eraser covers the app's helper folder, not only a test's.
+    @Test func theAppsEraserCoversTheAppsHelperFolder() throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        let eraser = AccountEraser(context: account.context, archiveFolders: [], routeStore: account.routeStore)
+        let crew = try #require(eraser.crew as? CrewErasers)
+        #expect(crew.helper.root == CrewHelperFiles.app.root)
+        #expect(crew.owner is CrewSync)
     }
 
     @Test func removeFromThisDeviceLeavesTheCrewZone() throws {
