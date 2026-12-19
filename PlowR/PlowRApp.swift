@@ -53,7 +53,7 @@ struct PlowRApp: App {
         // A helper's copy of a crew with no membership left to end it is
         // deleted before anything can open it (CrewHelperFiles). Local files
         // only; nothing is asked of iCloud.
-        if !Self.isRunningUnderTests { try? CrewHelperFiles.app.removeOrphanStore() }
+        if !Self.isRunningUnderTests { _ = try? CrewHelperFiles.app.removeOrphanStore() }
         let store = OpenedStore(open: { Self.makeContainer(schema: schema) },
                                 opened: { Self.startUp(with: $0) })
         store.tryOpening()

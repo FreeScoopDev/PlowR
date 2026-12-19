@@ -173,7 +173,7 @@ enum CrewCopy {
     static let couldNotStop = "PlowR couldn't reach iCloud, so sharing was not stopped. Check your connection, then try again."
 
     /// The share's title, as the invitation shows it.
-    static func shareTitle(companyName: String) -> String {
+    nonisolated static func shareTitle(companyName: String) -> String {
         let name = companyName.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? "PlowR crew" : "\(name) crew"
     }

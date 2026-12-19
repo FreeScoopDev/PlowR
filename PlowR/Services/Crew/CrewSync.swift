@@ -33,8 +33,9 @@ import SwiftData
 @MainActor
 @Observable
 final class CrewSync: CrewEngineHandler {
-    static let containerID = "iCloud.com.Scoops.PlowR.crew"
-    static let zoneName = "PlowRCrew"
+    // Nonisolated: the helper's side checks an invite against them (CrewInvite).
+    nonisolated static let containerID = "iCloud.com.Scoops.PlowR.crew"
+    nonisolated static let zoneName = "PlowRCrew"
     /// The Debug switch, in standard preferences (`CrewFeature`).
     static let switchKey = CrewFeature.switchKey
     /// Set while a zone delete is owed (asked and not yet confirmed), in the
