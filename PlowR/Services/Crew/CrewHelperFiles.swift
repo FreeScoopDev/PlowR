@@ -4,9 +4,12 @@ import Foundation
 /// written only once the helper has joined.
 ///
 /// Read field by field, each missing one at its default, so a file written
-/// before a field was added keeps everything else. A file that can't be read
-/// at all is no membership (`CrewHelperFiles.readMembership`), and the copy
-/// it would have ended is deleted at launch (`removeOrphanStore`).
+/// before a field was added keeps everything else. A file that is missing,
+/// or is read and isn't a membership, is no membership, and the copy it
+/// would have ended is deleted at launch (`removeOrphanStore`). A file that
+/// can't be read yet (a locked phone after a restart) is never "no
+/// membership": its copy is kept, and nothing is decided from it
+/// (`CrewMembershipRead.cannotReadYet`).
 nonisolated struct CrewMembership: Codable, Equatable {
     /// The joined zone, by name and owner name.
     var zone: CrewZoneIdentity
