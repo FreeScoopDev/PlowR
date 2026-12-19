@@ -41,6 +41,9 @@ struct CrewMaterializer {
         var skippedNewerFormat = false
         /// The zone's `business` record is another business's: nothing applied.
         var otherBusiness = false
+        /// The zone holds this business again after another's: what was held
+        /// back is not sent again, so the copy needs a fetch from nothing.
+        var businessReturned = false
     }
 
     static func operatorID(businessID: String) -> String { operatorPrefix + businessID }
@@ -51,10 +54,13 @@ struct CrewMaterializer {
     func apply(saved records: [CrewRecord], deleted names: [String],
                to membership: inout CrewMembership) throws -> Outcome {
         var outcome = Outcome()
+        let wasOtherBusiness = membership.otherBusinessSeen
+        // Every record a fetch from nothing brings counts, applied or held
+        // back: a row is removed at its end only if iCloud no longer has it.
+        for record in records { note(record, in: &membership) }
         // The business first: whether this batch may touch the copy at all,
         // and whose rows these are.
         for record in records where record.type == CrewRecordType.business.rawValue {
-            note(record, in: &membership)
             switch decode(CrewBusiness.self, record, &outcome) {
             case .some(let business):
                 if !business.businessID.isEmpty, !membership.businessID.isEmpty,
@@ -75,6 +81,7 @@ struct CrewMaterializer {
                 break
             }
         }
+        outcome.businessReturned = wasOtherBusiness && !membership.otherBusinessSeen
         if membership.otherBusinessSeen {
             outcome.otherBusiness = true
             if outcome.skippedNewerFormat { membership.skippedNewerFormatOn = appVersion }
@@ -84,15 +91,12 @@ struct CrewMaterializer {
         let operatorID = Self.operatorID(businessID: membership.businessID)
         var rows = try Rows(context)
         for record in records where record.type == CrewRecordType.service.rawValue {
-            note(record, in: &membership)
             if let service = decode(CrewService.self, record, &outcome) { upsert(service, operatorID, &rows) }
         }
         for record in records where record.type == CrewRecordType.route.rawValue {
-            note(record, in: &membership)
             if let route = decode(CrewRoute.self, record, &outcome) { upsert(route, operatorID, &rows) }
         }
         for record in records where record.type == CrewRecordType.stop.rawValue {
-            note(record, in: &membership)
             if let stop = decode(CrewStop.self, record, &outcome) { place(stop, record, &rows, &membership) }
         }
         // Stops held for a route that is here now.

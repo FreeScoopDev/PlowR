@@ -17,7 +17,10 @@ enum CrewHelperStore {
         try files.prepare()
         let configuration = ModelConfiguration(schema: Schema(models), url: files.storeFile,
                                                cloudKitDatabase: .none)
-        return try ModelContainer(for: Schema(models), configurations: configuration)
+        let container = try ModelContainer(for: Schema(models), configurations: configuration)
+        // Saves are explicit (CrewMaterializer saves each batch).
+        container.mainContext.autosaveEnabled = false
+        return container
     }
 
     /// A store in memory, for tests and the sample states. Autosave is off,

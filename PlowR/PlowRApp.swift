@@ -52,8 +52,11 @@ struct PlowRApp: App {
         Subscription.shared.start()
         // A helper's copy of a crew with no membership left to end it is
         // deleted before anything can open it (CrewHelperFiles). Local files
-        // only; nothing is asked of iCloud.
-        if !Self.isRunningUnderTests { _ = try? CrewHelperFiles.app.removeOrphanStore() }
+        // only; nothing is asked of iCloud. Not before the first unlock,
+        // when the membership can't be read (a later launch checks).
+        if !Self.isRunningUnderTests && UIApplication.shared.isProtectedDataAvailable {
+            _ = try? CrewHelperFiles.app.removeOrphanStore()
+        }
         let store = OpenedStore(open: { Self.makeContainer(schema: schema) },
                                 opened: { Self.startUp(with: $0) })
         store.tryOpening()

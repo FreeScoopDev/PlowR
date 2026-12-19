@@ -124,7 +124,7 @@ struct CrewHelperFilesTests {
         try files.save(membership)
         // A new value of the files, as a relaunch has.
         let reopened = CrewHelperFiles(root: files.root)
-        #expect(reopened.loadMembership() == membership)
+        #expect(reopened.readMembership() == .member(membership))
     }
 
     /// A file written before a field existed keeps everything else.
@@ -133,7 +133,7 @@ struct CrewHelperFilesTests {
         try files.prepare()
         let old = #"{"zone":{"name":"PlowRCrew","ownerName":"_test-owner"},"companyName":"Pat's","firstFetchDone":true}"#
         try Data(old.utf8).write(to: files.membershipFile)
-        let membership = try #require(files.loadMembership())
+        let membership = try #require(files.readMembership().membership)
         #expect(membership.zone == zone)
         #expect(membership.companyName == "Pat's")
         #expect(membership.firstFetchDone)
@@ -147,7 +147,48 @@ struct CrewHelperFilesTests {
         defer { cleanUp() }
         try files.prepare()
         try Data("not json".utf8).write(to: files.membershipFile)
-        #expect(files.loadMembership() == nil)
+        #expect(files.readMembership() == .unreadable)
+    }
+
+    @Test func noMembershipFileIsNone() {
+        #expect(files.readMembership() == .none)
+    }
+
+    /// Before the first unlock after a restart the protected membership is
+    /// there and can't be read: that is not "no membership", and the copy
+    /// stays.
+    @Test func aMembershipThatCantBeReadYetKeepsTheStore() throws {
+        defer { cleanUp() }
+        _ = try CrewHelperStore.container(in: files)
+        try files.save(CrewMembership(zone: zone, joinedAt: Date()))
+        var locked = files
+        locked.readData = { _ in throw CocoaError(.fileReadNoPermission) }
+        #expect(locked.readMembership() == .cannotReadYet)
+        #expect(try !locked.removeOrphanStore())
+        #expect(exists(files.storeFile))
+    }
+
+    /// After an iCloud sign-out only the zone, the company name, and the
+    /// mark are kept: held stops carry clients' details.
+    @Test func signingOutKeepsOnlyTheZoneTheNameAndTheMark() {
+        var membership = CrewMembership(zone: zone, joinedAt: Date(timeIntervalSince1970: 1_000))
+        membership.businessID = businessID
+        membership.companyName = "Pat's Lawn & Snow"
+        membership.phone = "603-555-0100"
+        membership.crewActive = true
+        membership.minimumAppVersion = "2.2.0"
+        membership.firstFetchDone = true
+        membership.lastGoodFetchAt = Date()
+        membership.engineState = Data([1])
+        membership.skippedNewerFormatOn = "2.2.0"
+        membership.otherBusinessSeen = true
+        membership.heldStops = ["stop-x": CrewStoredRecord(CrewRecord(type: .stop, name: "stop-x",
+                                                                     fields: ["name": .text("Pat Doe")]))]
+        membership.fullFetch = CrewFullFetch(brought: ["route-a"])
+        var expected = CrewMembership(zone: zone, joinedAt: Date(timeIntervalSince1970: 1_000))
+        expected.companyName = "Pat's Lawn & Snow"
+        expected.accountChanged = true
+        #expect(membership.signedOut() == expected)
     }
 
     @Test func theFolderIsProtectedAndLeftOutOfBackups() throws {
@@ -573,6 +614,21 @@ struct CrewMaterializerTests {
         #expect(try routes().map(\.name) == ["Back"])
     }
 
+    /// Records held back while the zone held another business still count
+    /// as brought: a fetch from nothing that sees this business come back
+    /// partway removes nothing iCloud still has.
+    @Test mutating func aFetchFromNothingKeepsWhatWasHeldBack() throws {
+        try apply([business(), route()])
+        membership.otherBusinessSeen = true
+        membership.startFullFetch()
+        let held = try apply([route(name: "Held back")])
+        #expect(held.otherBusiness)
+        let back = try apply([business()])
+        #expect(back.businessReturned)
+        try materializer.finishFullFetch(&membership)
+        #expect(try routes().map(\.id) == [routeID])
+    }
+
     @Test mutating func aShareRecordAndCrewRecordsAreIgnored() throws {
         let share = CrewRecord(type: "cloudkit.share", name: "cloudkit.zoneshare",
                                fields: ["cloudkit.title": .text("Pat's crew")])
@@ -637,7 +693,7 @@ struct CrewMaterializerTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let files = CrewHelperFiles(root: folder)
         try files.save(membership)
-        membership = try #require(files.loadMembership())
+        membership = try #require(files.readMembership().membership)
         try apply([stop(stopID).record])
         try materializer.finishFullFetch(&membership)
         #expect(try routes().count == 1)

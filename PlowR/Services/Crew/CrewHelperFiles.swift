@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Read field by field, each missing one at its default, so a file written
 /// before a field was added keeps everything else. A file that can't be read
-/// at all is no membership (`CrewHelperFiles.loadMembership`), and the copy
+/// at all is no membership (`CrewHelperFiles.readMembership`), and the copy
 /// it would have ended is deleted at launch (`removeOrphanStore`).
 nonisolated struct CrewMembership: Codable, Equatable {
     /// The joined zone, by name and owner name.
@@ -70,6 +70,18 @@ nonisolated struct CrewMembership: Codable, Equatable {
         return true
     }
 
+    /// The membership after the iCloud account signed out or switched: the
+    /// copy was the previous account's, so only the zone's identity, the
+    /// company name, and the "account changed" mark are kept. Held stops,
+    /// a fetch in progress, and the engine's state carry clients' details
+    /// or the old account's place, and go.
+    func signedOut() -> CrewMembership {
+        var kept = CrewMembership(zone: zone, joinedAt: joinedAt)
+        kept.companyName = companyName
+        kept.accountChanged = true
+        return kept
+    }
+
     /// Drops the engine's saved state, so the next fetch brings every record
     /// and no deletions, and starts tracking what it brings. When it
     /// finishes without error, `CrewMaterializer.finishFullFetch` removes
@@ -101,6 +113,25 @@ extension CrewMembership {
     }
 }
 
+/// What reading `membership.json` found. "Can't read yet" is never "none":
+/// before the first unlock after a restart the file is there and protected,
+/// and treating it as gone would delete a member's copy.
+nonisolated enum CrewMembershipRead: Equatable {
+    /// No file: this phone is on no crew.
+    case none
+    case member(CrewMembership)
+    /// The file is there and was read, but isn't a membership.
+    case unreadable
+    /// The file could not be read now (protected data not available yet,
+    /// or another read error). Nothing may be decided from it.
+    case cannotReadYet
+
+    var membership: CrewMembership? {
+        if case .member(let membership) = self { return membership }
+        return nil
+    }
+}
+
 /// What a fetch from nothing has brought so far, by record name.
 nonisolated struct CrewFullFetch: Codable, Equatable {
     var brought: Set<String> = []
@@ -119,6 +150,8 @@ nonisolated struct CrewFullFetch: Codable, Equatable {
 nonisolated struct CrewHelperFiles {
     let root: URL
     var fileManager: FileManager = .default
+    /// How a file is read: tests make it fail as a locked phone does.
+    var readData: (URL) throws -> Data = { try Data(contentsOf: $0) }
 
     static let membershipName = "membership.json"
     static let storeName = "crew.store"
@@ -154,10 +187,13 @@ nonisolated struct CrewHelperFiles {
         try folder.setResourceValues(values)
     }
 
-    /// The membership, or nil when there is none or it can't be read.
-    func loadMembership() -> CrewMembership? {
-        guard let data = try? Data(contentsOf: membershipFile) else { return nil }
-        return try? JSONDecoder().decode(CrewMembership.self, from: data)
+    /// The membership, if any, and whether it could be read at all.
+    func readMembership() -> CrewMembershipRead {
+        guard fileManager.fileExists(atPath: membershipFile.path) else { return .none }
+        let data: Data
+        do { data = try readData(membershipFile) } catch { return .cannotReadYet }
+        guard let membership = try? JSONDecoder().decode(CrewMembership.self, from: data) else { return .unreadable }
+        return .member(membership)
     }
 
     func save(_ membership: CrewMembership) throws {
@@ -177,12 +213,17 @@ nonisolated struct CrewHelperFiles {
         try removeIfPresent(membershipFile)
     }
 
-    /// At launch, before anything opens it: a store with no readable
-    /// membership can never be ended, so it is deleted. Returns whether it
-    /// was. Other files in the folder stay.
+    /// At launch, before anything opens it: a store whose membership is
+    /// missing, or was read and isn't one, can never be ended, so it is
+    /// deleted. A membership that can't be read yet (a locked phone) keeps
+    /// it. Returns whether it was deleted. Other files in the folder stay.
     @discardableResult
     func removeOrphanStore() throws -> Bool {
-        guard hasStore, loadMembership() == nil else { return false }
+        guard hasStore else { return false }
+        switch readMembership() {
+        case .member, .cannotReadYet: return false
+        case .none, .unreadable: break
+        }
         try removeStore()
         return true
     }
