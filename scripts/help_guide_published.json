@@ -1,5 +1,5 @@
 {
-  "version": "2.1.0",
+  "version": "2.1.1",
   "title": "PlowR Help",
   "lede": "Tips and how-tos for running your routes, clients and day.",
   "description": "How to use PlowR: setting up your business, adding clients, building routes with expected services, running a route and texting clients, tips and common questions.",
@@ -648,7 +648,7 @@
         {
           "id": "delete-data",
           "title": "How do I delete my data?",
-          "summary": "**Settings → Delete Account & Data**, at the bottom. Its screen says what each choice does: **Export My Data First** keeps spreadsheets; **Remove from This Device** takes PlowR's data off this device only and turns iCloud sync off here; **Delete Everything** removes it from this device, iCloud and your other devices. Remove and Delete Everything each ask once more before they run. Removing or deleting your data doesn't cancel PlowR Pro: do that in **Settings → PlowR Pro → Manage Subscription**.",
+          "summary": "**Settings → Delete Account & Data**, at the bottom. Its screen says what each choice does: **Export My Data First** keeps spreadsheets; **Back Up to a File First** makes the one file PlowR can load back; **Remove from This Device** takes PlowR's data off this device only and turns iCloud sync off here; **Delete Everything** removes it from this device, iCloud and your other devices. Remove and Delete Everything each ask once more before they run. Removing or deleting your data doesn't cancel PlowR Pro: do that in **Settings → PlowR Pro → Manage Subscription**.",
           "screens": ["settings"]
         },
         {

@@ -7,6 +7,67 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 New entries go in `changelog.d/` (see its README) and are gathered here when a version is cut.
 
+## [2.1.1] - 2026-12-17
+
+### Changed
+- Delete Account & Data now has a Back Up to a File First row, next to Export My Data First, so the copy PlowR can load back is one tap away. Delete Everything's last question also says a backup file is the only way to get your data back.
+
+### Fixed
+- Delete Everything no longer closes PlowR while it waits for iCloud to take the deletion. Home was still open behind Settings and could redraw quotes whose lines had just been deleted, which stopped the app part way, before the last step and the sign-out. Now, from the moment Delete Everything starts until it has signed out, a plain "Deleting your data…" screen takes the place of every tab, so nothing on screen can read what's being deleted. It says the same things as before: the wait for iCloud, "iCloud hasn't confirmed", "your iCloud data isn't here yet", and what was left if something couldn't be deleted. If something is left, that screen stays, with Try Again, until a retry works or PlowR is opened again.
+- Deleting a draft invoice from Documents asks "Delete this draft invoice?".
+  It asked "Delete this quote?" for quotes and draft invoices alike, which
+  read as if the wrong document was about to go.
+
+### Internal
+- Help gains two questions about what 2.1 added: which day a route started after midnight counts for (Route date), and where to enter an offer code for PlowR Pro (Redeem Code). Both were approved after the 2.1.0 build was cut, so the website has them now and the app's bundled help from the next version.
+- Crew sharing, step 1: the format of what a business will share with its crew, and nothing user-visible yet. A crew record value (`CrewRecord`, no iCloud code) with a typed value per record type, `CrewProjector` (pure: from the routes, their stops, the catalog and the profile, the records a crew zone should hold) and `CrewDiff` (what to save and delete since the last send). Money is left out by construction: the projector is never handed invoices, payments, contracts or zones, never reads a price or tax rate, and a test pins every owner record's field names and checks that no amount from a store full of them comes out. A stop's services are shared already resolved, so a crew phone needs no client record. `Access` gains `canShareWithCrew` (Pro only), `crewLimit` (5) and `seesMoney` (false only on a crew device), `ProGate.inviteCrew`, and `UserRole.crew`, which nothing sets yet.
+- Crew sharing, step 2: the sync that will carry it, switched off in every release build, so nobody sees anything new. `CrewSync` keeps a `PlowRCrew` zone in a second iCloud container (`iCloud.com.Scoops.PlowR.crew`, added to the entitlements) in step with what step 1's projector says crew may see, through `CKSyncEngine` behind a small protocol that tests drive with a fake. It runs after store saves, iCloud's changes and on coming to the front, folds bursts into one pass and sends nothing when nothing changed. Its switch is a Debug-only setting (Settings > Developer); off, it makes no engine, no container object and no request. Even on, it stands down under tests, in the offline demo, with iCloud sync off on the device, signed out of iCloud, or off Pro with nothing shared yet. Conflicts take iCloud's copy and put the business's fields back on it; only the crew zone's events count, and no other zone is ever deleted. Crew records fetched back are only kept for a later step, never written to the business's data. Its state (the engine's, what was last sent, iCloud's copies) is one data-protected file per business outside the store; Delete Everything deletes the zone in iCloud (a failure is reported like any other step) and both erase paths remove the state. A crew invite's link now reaches PlowR (`CKSharingSupported`, an app delegate and a scene delegate that take only the invite, leaving links to SwiftUI) and is only noted. The crew container's Development schema has the eight record types, with no indexes (`cloudkit/crew-schema.ckdb`). A zone iCloud had confirmed and later can't find counts as deleted (publishing stops rather than making it again, so another device's Delete Everything stays done); only a zone never confirmed is made again, with everything sent again. Dates in crew records are whole milliseconds, as iCloud keeps them, and an empty list compares equal to a missing one, so iCloud's copy of a record doesn't read as changed. A delete iCloud refused is asked again at the next pass, and a zone delete Delete Everything couldn't finish stays owed, so its retry deletes the zone even with the switch off.
+- Crew sync (still off in every release build): a "zone deleted" notice from iCloud only stops publishing when this device knew it had the zone. An engine starting afresh is also told about a zone of the same name deleted in the past, which stopped the sync before it sent anything (found on a real phone).
+- **Releases are built on the Mac, and the build number lives in the repo.**
+  Xcode Cloud's Release Flow archived whatever `main` was when Start Build
+  was pressed, and needed Joe in App Store Connect three times a release. Now
+  `scripts/ship.sh` (a thin wrapper around the shared ship command) checks
+  the release, runs the QA pre-pass and the unit tests, archives, exports,
+  uploads, waits for the build to process, and tags it, from the release
+  PR's merge commit only; `--rehearse` does the same on the release PR's
+  branch without uploading. `CURRENT_PROJECT_VERSION` in `Versions.xcconfig`
+  is now the build number that ships: it starts at 209, above Xcode Cloud's
+  last build (206), and the release PR bumps it with the new
+  `scripts/bump_build.sh`. Release Flow stays as the fallback; `docs/ci.md`
+  says how to keep its counter ahead of the local number. A release that
+  changed the SwiftData models since the last tag must carry Joe's export of
+  the Production CloudKit schema (`cloudkit/production-schema.ckdb`), or the
+  ship stops before building. The app itself is unchanged.
+- The Production CloudKit schema export is committed as `cloudkit/production-schema.ckdb` (exported 2026-12-17), so the ship check can confirm before every upload that Production has every field the app's models need. It must be exported again after any schema deploy to Production.
+- **The QA pre-pass covers what 2.1 added, and runs at every release.** Joe
+  rarely works through the QA cards by hand, so the steps a simulator can
+  make shouldn't wait for him. Seven new checks: Send Reminders (each overdue
+  client once, with their count and total, from both ways in), photo labels
+  (on the thumbnail and in the Photos filter), the Service Report's period
+  (a running contract, This Year, Last 30 Days), a pay link pasted whole into
+  a new payment method, the paywall's Redeem button, the route's date (a
+  morning and an evening start, by launching the app in a time zone where it
+  is that hour: no clock override was added), and the Schedule's Invoiced
+  chip. Each was shown to fail with the app broken on purpose.
+  `docs/qa-prepass.md` lists every 2.1 step as simulator or device only, and
+  says what happens at every release: the pre-pass runs on the release's
+  commit, its result goes on the Ship Card, and device-only steps are listed
+  as untested unless Joe ran them. The sample business gets the extra records
+  these checks read only with a new Debug-only launch argument
+  (`-PlowRDemoQA YES`); the app itself is unchanged.
+- **The pre-pass's dark-mode check can no longer pass in light mode.** On a
+  simulator created for that run it saved twelve light screenshots and
+  passed: a new simulator ignored the request for dark appearance, and the
+  check only asserted that screens opened. It now measures the screen and
+  fails unless Home, Clients, Documents and Settings are dark; the script
+  boots a new simulator once, switching its appearance, which is what makes
+  the request take; and `large-text` asserts the text really is larger than
+  at the default size.
+- CI: a `Tests` run whose macOS job GitHub cancelled before it started (no `xcode-27` runner free in 15 minutes) is now re-run automatically, up to three tries, by a new `Tests re-run` workflow. A real test failure, a run a newer push replaced, and a run of an older commit are left alone (`scripts/ci_rerun_unstarted.sh`, docs/ci.md).
+- CI: the automatic re-run of a `Tests` run that GitHub never started now tries six times in all, not three, and waits ten minutes before each re-run so a runner has time to free up (`scripts/ci_rerun_unstarted.sh`, `.github/workflows/tests-rerun.yml`).
+- getplowr.app's What's new page lists PlowR 2.1, which is now on the App Store. Published with `scripts/whats_new.py --go-live`.
+- The QA pre-pass's `delete-account` check and the Delete Everything UI test scroll down to Delete Everything before tapping it. The new Back Up to a File First row pushed it below the bottom of the screen, where a list hasn't built it yet, so both failed with "Nothing to tap named Delete Everything" (found by the 2.1.1 release rehearsal). The app is unchanged.
+
 ## [2.1.0] - 2026-12-14
 
 ### Added

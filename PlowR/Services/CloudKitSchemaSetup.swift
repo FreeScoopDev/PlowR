@@ -15,12 +15,23 @@ import SwiftData
 /// Apple's `initializeCloudKitSchema()` creates them all, from a throwaway
 /// store, without touching the app's own.
 enum CloudKitSchemaSetup {
+    /// The throwaway containers, kept until the app quits. A store with iCloud
+    /// options starts importing in the background the moment it loads, and
+    /// goes on after `initializeCloudKitSchema` returns. Removing the store
+    /// and its file then, as this used to, stopped the app a few seconds
+    /// after the schema was set up (an import saving into a store that was
+    /// gone). So nothing is torn down here: the files go at the next run.
+    @MainActor private static var kept: [NSPersistentCloudKitContainer] = []
+    private static let filePrefix = "SchemaSetup-"
+
+    @MainActor
     static func run() throws {
         guard let model = NSManagedObjectModel.makeManagedObjectModel(for: PlowRApp.models) else {
             throw CocoaError(.featureUnsupported)
         }
+        if kept.isEmpty { removeLeftovers() }
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("SchemaSetup-\(UUID().uuidString).store")
+            .appendingPathComponent("\(filePrefix)\(UUID().uuidString).store")
         let description = NSPersistentStoreDescription(url: url)
         description.cloudKitContainerOptions = NSPersistentCloudKitContainerOptions(containerIdentifier: PlowRApp.iCloudContainer)
         description.shouldAddStoreAsynchronously = false
@@ -29,13 +40,19 @@ enum CloudKitSchemaSetup {
         var loadError: Error?
         container.loadPersistentStores { _, error in loadError = error }
         if let loadError { throw loadError }
-        defer {
-            for store in container.persistentStoreCoordinator.persistentStores {
-                try? container.persistentStoreCoordinator.remove(store)
-            }
-            try? FileManager.default.removeItem(at: url)
-        }
+        kept.append(container)
         try container.initializeCloudKitSchema(options: [])
+    }
+
+    /// Deletes the throwaway stores earlier launches left behind (the store
+    /// and its `-wal`, `-shm` and support files). Only before this launch has
+    /// made one, so a store still in use is never touched.
+    private static func removeLeftovers() {
+        let folder = FileManager.default.temporaryDirectory
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names where name.hasPrefix(filePrefix) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
     }
 }
 #endif
