@@ -381,6 +381,52 @@ struct CrewOwnerScreenTests {
         #expect(!model.knowsNobodyIsInvited)
     }
 
+    /// The zone becoming known (the look found it, or an invite saved it
+    /// and then failed) reaches the screen as a status change only: the
+    /// list is read then, or "Checking who is invited…" would never end.
+    @Test func theZoneBecomingKnownReadsTheList() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        try harness.knowZone()
+        let sync = harness.makeSync()
+        await sync.publishNow()
+        let store = FakeCrewShareStore()
+        let model = makeModel(sync, store)
+        #expect(!model.knowsZone)
+        #expect(model.readOnZoneKnown == nil)
+        model.refresh()
+        #expect(model.knowsZone)
+        await model.readOnZoneKnown?.value
+        #expect(store.fetches == 1)
+        #expect(model.knowsNobodyIsInvited)
+
+        // Known already: another status change starts no second read.
+        model.refresh()
+        await settle()
+        #expect(store.fetches == 1)
+    }
+
+    /// A failed read is forgotten with the zone: the next zone's list is
+    /// "checking", not "couldn't check".
+    @Test func losingTheZoneForgetsAFailedRead() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        try harness.knowZone()
+        let sync = harness.makeSync()
+        await sync.publishNow()
+        let store = FakeCrewShareStore()
+        store.fetchFails = true
+        let model = makeModel(sync, store)
+        await model.refreshMembers()
+        #expect(model.membersReadFailed)
+        await model.confirm(.stopSharing(helperCount: nil))
+        model.refresh()
+        #expect(!model.knowsZone)
+        #expect(!model.membersReadFailed)
+    }
+
     /// The list couldn't be read (offline): the question is asked anyway.
     @Test func switchingOffAsksWhenTheListIsUnknown() async throws {
         let harness = try Harness()

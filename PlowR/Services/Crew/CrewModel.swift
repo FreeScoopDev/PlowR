@@ -216,6 +216,10 @@ final class CrewModel {
     private(set) var membersKnown = false
     /// The last read of the list failed (offline, usually).
     private(set) var membersReadFailed = false
+    /// The read `refresh()` started when the zone became known, kept so a
+    /// test can wait for it. Nil once no such read was ever started.
+    private(set) var readOnZoneKnown: Task<Void, Never>?
+    private var isReadingMembers = false
     /// Continue was tapped and the zone, the business record, or the share
     /// isn't ready yet.
     private(set) var isGettingReady = false
@@ -272,12 +276,21 @@ final class CrewModel {
     var isAvailable: Bool { sync.mayUseICloud }
 
     /// Reads again what crew sync knows about the zone.
+    ///
+    /// The moment the zone becomes known with the list unread, the list is
+    /// read: a zone found by the look, or saved by an invite that then
+    /// failed, reaches the screen by a status change alone, and without a
+    /// read the screen would say "Checking who is invited…" for good.
     func refresh() {
+        let knewZone = knowsZone
         knowsZone = isAvailable && sync.knowsZone
         oldItemCount = knowsZone ? sync.oldSharedItemCount : 0
         if !knowsZone {
             members = []
             membersKnown = false
+            membersReadFailed = false
+        } else if !knewZone, !membersKnown, !isReadingMembers {
+            readOnZoneKnown = Task { await refreshMembers() }
         }
     }
 
@@ -285,6 +298,8 @@ final class CrewModel {
     /// keeps the last list on screen but no longer trusts it: another
     /// device may have invited someone since, so questions are asked.
     func refreshMembers() async {
+        isReadingMembers = true
+        defer { isReadingMembers = false }
         refresh()
         guard knowsZone else { return }
         guard let list = try? await shares.members() else {
