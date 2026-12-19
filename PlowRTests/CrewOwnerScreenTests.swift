@@ -407,6 +407,29 @@ struct CrewOwnerScreenTests {
         #expect(store.fetches == 1)
     }
 
+    /// A read that failed isn't tried again by every status change: the
+    /// screen says it couldn't check until it is opened again.
+    @Test func aFailedReadIsNotRetriedByAStatusChange() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        try harness.knowZone()
+        let sync = harness.makeSync()
+        await sync.publishNow()
+        let store = FakeCrewShareStore()
+        store.fetchFails = true
+        let model = makeModel(sync, store)
+        await model.refreshMembers()
+        await settle()
+        // The read itself starts no second one beside it.
+        #expect(store.fetches == 1)
+        #expect(model.readOnZoneKnown == nil)
+        model.refresh()
+        await settle()
+        #expect(store.fetches == 1)
+        #expect(model.membersReadFailed)
+    }
+
     /// A failed read is forgotten with the zone: the next zone's list is
     /// "checking", not "couldn't check".
     @Test func losingTheZoneForgetsAFailedRead() async throws {
