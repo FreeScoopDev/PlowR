@@ -145,13 +145,17 @@ struct CrewView: View {
 
     @ViewBuilder private var sharingSections: some View {
         Section {
-            if model.members.isEmpty {
+            if model.knowsNobodyIsInvited {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(CrewCopy.noHelpers).foregroundStyle(PlowRColor.ink)
-                    Text(CrewCopy.nobodySeesYet)
+                    Text(CrewCopy.nobodyInvited)
                         .font(.footnote)
                         .foregroundStyle(PlowRColor.inkSecondary)
                 }
+            } else if model.members.isEmpty {
+                // Not read yet, or unreadable: the owner may have helpers.
+                Text(model.membersReadFailed ? CrewCopy.helpersUnread : CrewCopy.checkingHelpers)
+                    .foregroundStyle(PlowRColor.inkSecondary)
             }
             ForEach(model.members) { member in
                 Button { confirmation = model.askToRemove(member) } label: {
@@ -170,7 +174,9 @@ struct CrewView: View {
                 }
             }
         } header: {
-            SectionTitle(verbatim: CrewCopy.helpersTitle(count: model.members.count))
+            SectionTitle(verbatim: model.membersKnown || !model.members.isEmpty
+                ? CrewCopy.helpersTitle(count: model.members.count)
+                : CrewCopy.helpersTitleUnknown)
         }
         .listRowBackground(PlowRColor.surface)
 
@@ -228,14 +234,15 @@ struct CrewView: View {
     // MARK: Shared rows
 
     /// Every invite goes through What Helpers See first. When it can't be
-    /// used (the limit is reached) it is drawn grey: iOS left a disabled
-    /// row button in the ink colour here, which read as a button that did
-    /// nothing. The note under it says why.
+    /// used (the limit is reached, or the plan has ended) it is drawn grey:
+    /// iOS left a disabled label black here, which read as a button that
+    /// does nothing. At the limit the note under it says why; when paused,
+    /// the banner at the top does.
     private var inviteButton: some View {
         let canInvite = model.canInvite(access: access)
         return Button { showingWhatHelpersSee = true } label: {
             Label("Invite a Helper", systemImage: "person.badge.plus")
-                .foregroundStyle(canInvite ? AnyShapeStyle(.tint) : AnyShapeStyle(PlowRColor.inkSecondary.opacity(0.55)))
+                .foregroundStyle(canInvite ? AnyShapeStyle(.tint) : AnyShapeStyle(PlowRColor.inkDisabled))
         }
         .disabled(!canInvite)
     }

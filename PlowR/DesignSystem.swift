@@ -113,6 +113,9 @@ nonisolated extension PlowRColor {
     static let line = Color(lineUIColor)
     static let ink = Color(inkUIColor)
     static let inkSecondary = Color(inkSecondaryUIColor)
+    /// A control that can't be used right now. Deliberately below the
+    /// 4.5:1 that text tokens keep: a disabled control reads as off.
+    static let inkDisabled = inkSecondary.opacity(0.55)
     static let brand = Color(brandUIColor)
     static let onBrand = Color(onBrandUIColor)
     static let brandSoft = Color(brandSoftUIColor)

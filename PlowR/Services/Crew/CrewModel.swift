@@ -109,8 +109,14 @@ enum CrewCopy {
     static let sharedRoutesNote = "Helpers see the routes that are switched on. New routes are shared unless you switch them off."
     static let noHelpers = "No helpers yet."
     /// Under "No helpers yet.": the route switches and Stop Sharing below it
-    /// can read as "already sharing" when nobody is connected.
-    static let nobodySeesYet = "Nobody can see your routes until you invite a helper."
+    /// can read as "already sharing" when nobody is invited. It states the
+    /// rule, not who can see what today: a removed helper's phone keeps its
+    /// copy until it next connects, and a lapsed owner can't invite.
+    static let nobodyInvited = "Your routes are shared only with people you invite."
+    /// The list hasn't been read yet, or couldn't be: never "no helpers".
+    static let checkingHelpers = "Checking who is invited…"
+    static let helpersUnread = "Couldn't check who is invited. Check your connection, then open this screen again."
+    static let helpersTitleUnknown = "Helpers"
     static let gettingReady = "Getting ready…"
 
     static func otherBusiness(companyName: String) -> String {
@@ -208,6 +214,8 @@ final class CrewModel {
     /// Whether `members` was read from iCloud since the zone was known.
     /// Until it is, a question that depends on "anyone invited?" is asked.
     private(set) var membersKnown = false
+    /// The last read of the list failed (offline, usually).
+    private(set) var membersReadFailed = false
     /// Continue was tapped and the zone, the business record, or the share
     /// isn't ready yet.
     private(set) var isGettingReady = false
@@ -281,8 +289,10 @@ final class CrewModel {
         guard knowsZone else { return }
         guard let list = try? await shares.members() else {
             membersKnown = false
+            membersReadFailed = true
             return
         }
+        membersReadFailed = false
         // Stop Sharing, or a zone deleted elsewhere, while iCloud answered.
         refresh()
         guard knowsZone else { return }
@@ -327,6 +337,13 @@ final class CrewModel {
     /// with no question.
     var mayHaveHelpers: Bool {
         knowsZone && (!membersKnown || !members.isEmpty)
+    }
+
+    /// Whether the screen may say nobody is invited: only once iCloud's
+    /// list was read and is empty. An unread list starts out empty too, and
+    /// saying "no helpers" then would be false for an owner who has some.
+    var knowsNobodyIsInvited: Bool {
+        knowsZone && membersKnown && members.isEmpty
     }
 
     /// Whether deleting `route` also takes it off helpers' phones, for the

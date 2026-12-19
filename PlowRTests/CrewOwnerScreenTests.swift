@@ -351,6 +351,36 @@ struct CrewOwnerScreenTests {
         #expect(!other.sharedWithCrew)
     }
 
+    /// The screen says "no helpers" only once iCloud's list was read and is
+    /// empty: an unread list is empty too, and the owner may have helpers.
+    @Test func nobodyInvitedIsSaidOnlyOnceTheListWasRead() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        try harness.business()
+        try harness.knowZone()
+        let sync = harness.makeSync()
+        await sync.publishNow()
+        let store = FakeCrewShareStore()
+        store.fetchFails = true
+        let model = makeModel(sync, store)
+        #expect(!model.knowsNobodyIsInvited)
+        await model.refreshMembers()
+        #expect(!model.knowsNobodyIsInvited)
+        #expect(model.membersReadFailed)
+
+        store.fetchFails = false
+        await model.refreshMembers()
+        #expect(model.knowsNobodyIsInvited)
+        #expect(!model.membersReadFailed)
+
+        store.participants = [
+            CrewParticipant(id: "owner", isOwner: true, acceptance: .accepted, name: "Owner"),
+            CrewParticipant(id: "h1", acceptance: .pending, phone: "(603) 555-0142")
+        ]
+        await model.refreshMembers()
+        #expect(!model.knowsNobodyIsInvited)
+    }
+
     /// The list couldn't be read (offline): the question is asked anyway.
     @Test func switchingOffAsksWhenTheListIsUnknown() async throws {
         let harness = try Harness()
