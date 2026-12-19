@@ -108,6 +108,9 @@ enum CrewCopy {
     static let signedOut = "Sign in to iCloud in the Settings app to share routes with your crew."
     static let sharedRoutesNote = "Helpers see the routes that are switched on. New routes are shared unless you switch them off."
     static let noHelpers = "No helpers yet."
+    /// Under "No helpers yet.": the route switches and Stop Sharing below it
+    /// can read as "already sharing" when nobody is connected.
+    static let nobodySeesYet = "Nobody can see your routes until you invite a helper."
     static let gettingReady = "Getting ready…"
 
     static func otherBusiness(companyName: String) -> String {

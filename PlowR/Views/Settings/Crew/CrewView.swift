@@ -146,7 +146,12 @@ struct CrewView: View {
     @ViewBuilder private var sharingSections: some View {
         Section {
             if model.members.isEmpty {
-                Text(CrewCopy.noHelpers).foregroundStyle(PlowRColor.inkSecondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(CrewCopy.noHelpers).foregroundStyle(PlowRColor.ink)
+                    Text(CrewCopy.nobodySeesYet)
+                        .font(.footnote)
+                        .foregroundStyle(PlowRColor.inkSecondary)
+                }
             }
             ForEach(model.members) { member in
                 Button { confirmation = model.askToRemove(member) } label: {

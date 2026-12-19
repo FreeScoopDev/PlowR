@@ -9,14 +9,14 @@ import Foundation
 /// iCloud would, and the Helpers list comes from made-up people. Nothing
 /// reaches the crew container. Debug builds only.
 ///
-/// States: `new` (not set up), `on` (two helpers, three old shared items),
+/// States: `new` (not set up), `nohelpers` (sharing on, nobody invited), `on` (two helpers, three old shared items),
 /// `full` (five helpers), `six` (over the limit), `elsewhere` (turned off
 /// on another device), `other` (the zone holds another business), `syncoff`,
 /// and `signedout`. Without `-PlowRDemoPro YES`, `on` shows as paused.
 @MainActor
 final class CrewDemo {
     enum State: String {
-        case new, on, full, six, elsewhere, other, syncoff, signedout
+        case new, nohelpers, on, full, six, elsewhere, other, syncoff, signedout
     }
 
     /// The launch's sample crew, or nil for an ordinary launch.
@@ -39,7 +39,7 @@ final class CrewDemo {
         shareStore = DemoCrewShareStore(participants: Self.people(for: state))
         var saved = CrewSyncState()
         switch state {
-        case .on, .full, .six:
+        case .nohelpers, .on, .full, .six:
             saved.zoneSaved = true
             if state == .on {
                 for name in ["route-old-1", "stop-old-1", "stop-old-2"] { saved.serverFields[name] = Data() }
@@ -73,6 +73,7 @@ final class CrewDemo {
             CrewParticipant(id: "h6", acceptance: .pending, phone: "(603) 555-0177")
         ]
         switch state {
+        case .nohelpers: return [owner]
         case .on: return [owner] + helpers.prefix(2)
         case .full: return [owner] + helpers.prefix(5)
         case .six: return [owner] + helpers

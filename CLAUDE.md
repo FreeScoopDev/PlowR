@@ -413,7 +413,7 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   another device needs its own confirmation case, and a test that the ask
   alone does nothing. Who is invited comes from the zone's share
   (`CrewShares` over `CrewShareStore`; tests and the sample launch use
-  fakes). Debug: `-PlowRDemoCrew on` (or `new`, `full`, `six`,
+  fakes). Debug: `-PlowRDemoCrew on` (or `new`, `nohelpers`, `full`, `six`,
   `elsewhere`, `other`, `syncoff`, `signedout`) beside `-PlowRDemo YES
   -PlowRDemoOffline YES -crewSyncDebugOn YES` shows the Crew screen from
   sample data with no iCloud (`CrewDemo`).
