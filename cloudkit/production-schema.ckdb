@@ -352,6 +352,7 @@ DEFINE SCHEMA
         CD_name_ckAsset        ASSET,
         CD_operatorID          STRING QUERYABLE SEARCHABLE SORTABLE,
         CD_operatorID_ckAsset  ASSET,
+        CD_sharedWithCrew      INT64 QUERYABLE SORTABLE,
         "___createTime"        TIMESTAMP,
         "___createdBy"         REFERENCE,
         "___etag"              STRING,
