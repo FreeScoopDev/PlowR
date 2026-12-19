@@ -68,13 +68,24 @@ struct CrewProjectorTests {
         return try CrewBusiness(record: record)
     }
 
+    /// The rule `CrewSync` passes: the route's own Shared with Crew.
+    @Test func aRouteSwitchedOffIsLeftOutWithItsStops() throws {
+        let pat = client("Pat")
+        let shared = route("Monday", stops: [RouteStop(order: 0, client: pat)])
+        let kept = route("Private", stops: [RouteStop(order: 0, client: pat), RouteStop(order: 1, customName: "Depot")])
+        kept.sharedWithCrew = false
+        let records = project([shared, kept], clients: [pat], catalog: [], isShared: { $0.sharedWithCrew })
+        #expect(ofType(.route, records).map(\.name) == [CrewRecordType.route.name(shared.id.uuidString)])
+        #expect(try stops(records).map(\.routeID) == [shared.id.uuidString])
+    }
+
     // MARK: The money allowlist
 
     /// Every field name the projector may write, per owner type. Adding one
     /// fails this test until it's added here on purpose, after asking: can a
     /// crew member see money through it?
     static let allowedFields: [String: Set<String>] = [
-        "CrewBusiness": ["format", "companyName", "phone", "crewActive", "minimumAppVersion"],
+        "CrewBusiness": ["format", "businessID", "companyName", "phone", "crewActive", "minimumAppVersion"],
         "CrewRoute": ["format", "routeID", "name", "createdAt"],
         "CrewStop": ["format", "stopID", "routeID", "order", "clientID", "propertyID", "name", "phone",
                      "address", "latitude", "longitude", "isCustomStop", "targetMinutes", "stopNotes",

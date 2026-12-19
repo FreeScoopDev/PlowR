@@ -38,7 +38,8 @@ nonisolated extension Backup {
 
     private static var routes: BackupTable<PlowRoute> {
         BackupTable(title: "routes", id: \.id, operatorID: \.operatorID, properties: [
-            .init("id", \.id), .init("name", \.name), .init("operatorID", \.operatorID), .init("createdAt", \.createdAt)
+            .init("id", \.id), .init("name", \.name), .init("operatorID", \.operatorID), .init("createdAt", \.createdAt),
+            .init("sharedWithCrew", \.sharedWithCrew)
         ], rebuilt: ["stops"], make: { PlowRoute(name: "", operatorID: "") })
     }
 

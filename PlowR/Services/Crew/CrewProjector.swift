@@ -12,8 +12,8 @@ import Foundation
 /// otherwise only through `StopServices`, for the services a stop needs. `CrewProjectorTests` pins every owner type's field
 /// names and checks that no amount in a store full of them comes out.
 enum CrewProjector {
-    /// Which routes are shared with crew. Every one, for now (a nil rule):
-    /// the route's own switch comes later and only changes the rule passed in.
+    /// Which routes are shared with crew. `CrewSync` passes the route's own
+    /// `sharedWithCrew`; a nil rule shares every one.
     typealias RouteRule = (PlowRoute) -> Bool
 
     /// The owner records the zone should hold, in a stable order (by type,
@@ -40,7 +40,8 @@ enum CrewProjector {
         }
         let ownProfile = profile?.operatorID == operatorID ? profile : nil
 
-        var records = [business(profile: ownProfile, access: access, minimumAppVersion: minimumAppVersion).record]
+        var records = [business(operatorID: operatorID, profile: ownProfile, access: access,
+                                minimumAppVersion: minimumAppVersion).record]
         var neededServiceIDs = Set<String>()
         for route in routes where route.operatorID == operatorID && (isShared?(route) ?? true) {
             records.append(CrewRoute(routeID: route.id.uuidString, name: route.name,
@@ -58,8 +59,10 @@ enum CrewProjector {
         return sorted(records)
     }
 
-    static func business(profile: BusinessProfile?, access: Access, minimumAppVersion: String) -> CrewBusiness {
-        CrewBusiness(companyName: profile?.companyName ?? "", phone: profile?.phone ?? "",
+    static func business(operatorID: String, profile: BusinessProfile?, access: Access,
+                         minimumAppVersion: String) -> CrewBusiness {
+        CrewBusiness(businessID: CrewBusiness.id(for: operatorID), companyName: profile?.companyName ?? "",
+                     phone: profile?.phone ?? "",
                      crewActive: access.canShareWithCrew, minimumAppVersion: minimumAppVersion)
     }
 

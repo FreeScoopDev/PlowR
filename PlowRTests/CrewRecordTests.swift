@@ -7,7 +7,7 @@ import Testing
 struct CrewRecordTests {
     static let start = Date(timeIntervalSince1970: 1_800_000_000)
 
-    static let business = CrewBusiness(companyName: "Pat's Lawn & Snow", phone: "603-555-0100", crewActive: true,
+    static let business = CrewBusiness(businessID: CrewBusiness.id(for: "op"), companyName: "Pat's Lawn & Snow", phone: "603-555-0100", crewActive: true,
                                        minimumAppVersion: "2.2.0")
     static let route = CrewRoute(routeID: UUID().uuidString, name: "Monday", createdAt: start)
     static let stop = CrewStop(stopID: UUID().uuidString, routeID: UUID().uuidString, order: 3,

@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 /// What `CrewSync` keeps between launches for one business on this device:
@@ -24,12 +23,16 @@ nonisolated struct CrewSyncState: Codable, Equatable {
     /// in this version.
     var inbox: [String: CrewStoredRecord] = [:]
     /// The zone was deleted (Delete Everything or Stop Sharing on another
-    /// device, or in iCloud's settings): nothing is published until crew
-    /// sharing is turned on again, or the zone would come back.
+    /// device, or in iCloud's settings): nothing is published until the
+    /// owner starts sharing again, or the zone would come back.
     var stoppedAfterZoneDelete = false
     /// Owner records whose delete iCloud refused (not one it retries by
     /// itself): asked again at the next pass. They are no longer in `sent`.
     var pendingDeletes: Set<String> = []
+    /// The owner asked for crew sharing to start on this device (Continue
+    /// on What Helpers See) and the zone's save isn't confirmed yet. Only
+    /// while it is set may this device make the zone.
+    var setupRequested = false
 
     /// The records last sent, as crew records.
     var sentRecords: [CrewRecord] { sent.values.map(\.record) }
@@ -48,6 +51,7 @@ extension CrewSyncState {
         inbox = try container.decodeIfPresent([String: CrewStoredRecord].self, forKey: .inbox) ?? [:]
         stoppedAfterZoneDelete = try container.decodeIfPresent(Bool.self, forKey: .stoppedAfterZoneDelete) ?? false
         pendingDeletes = try container.decodeIfPresent(Set<String>.self, forKey: .pendingDeletes) ?? []
+        setupRequested = try container.decodeIfPresent(Bool.self, forKey: .setupRequested) ?? false
     }
 }
 
@@ -119,8 +123,7 @@ nonisolated struct CrewSyncFiles {
     }
 
     func folder(for operatorID: String) -> URL {
-        let digest = SHA256.hash(data: Data(operatorID.utf8)).map { String(format: "%02x", $0) }.joined()
-        return root.appending(path: String(digest.prefix(32)), directoryHint: .isDirectory)
+        root.appending(path: CrewBusiness.id(for: operatorID), directoryHint: .isDirectory)
     }
 
     func stateFile(for operatorID: String) -> URL {

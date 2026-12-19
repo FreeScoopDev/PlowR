@@ -34,7 +34,7 @@ nonisolated enum CrewSchema {
     /// Every crew type's fields, `format` included.
     static let fields: [String: [String: Kind]] = [
         CrewRecordType.business.rawValue: [
-            "format": .whole, "companyName": .text, "phone": .text, "crewActive": .bool,
+            "format": .whole, "businessID": .text, "companyName": .text, "phone": .text, "crewActive": .bool,
             "minimumAppVersion": .text
         ],
         CrewRecordType.route.rawValue: [

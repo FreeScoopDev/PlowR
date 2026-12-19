@@ -75,6 +75,7 @@ enum ClientStops {
     @discardableResult
     static func duplicate(_ route: PlowRoute, clients: [Client], in context: ModelContext) -> PlowRoute {
         let copy = PlowRoute(name: "\(route.name) (Copy)", operatorID: route.operatorID)
+        copy.sharedWithCrew = route.sharedWithCrew
         context.insert(copy)
         for (index, stop) in route.sortedStops.enumerated() {
             let stopCopy: RouteStop

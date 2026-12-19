@@ -182,7 +182,7 @@ struct BackupRoundTripTests {
         ctx.insert(client)
 
         route = PlowRoute(name: "North Loop", operatorID: "op")
-        route.createdAt = day(8)
+        route.createdAt = day(8); route.sharedWithCrew = false
         ctx.insert(route)
 
         stop = RouteStop(order: 3, client: client)
@@ -326,7 +326,8 @@ struct BackupRoundTripTests {
         .init("expectedServiceIDs", \.expectedServiceIDs)
     ]
     private static let routeFields: [Field<PlowRoute>] = [
-        .init("id", \.id), .init("name", \.name), .init("operatorID", \.operatorID), .init("createdAt", \.createdAt)
+        .init("id", \.id), .init("name", \.name), .init("operatorID", \.operatorID), .init("createdAt", \.createdAt),
+        .init("sharedWithCrew", \.sharedWithCrew)
     ]
     private static let stopFields: [Field<RouteStop>] = [
         .init("id", \.id), .init("order", \.order), .init("clientID", \.clientID), .init("clientName", \.clientName),
