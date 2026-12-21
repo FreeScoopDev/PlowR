@@ -129,6 +129,11 @@ enum DemoLaunch {
             return
         }
         guard isOn else { return }
+        // A helper's sample state on a phone with no business of its own.
+        if let helper = CrewHelperDemo.current, !helper.signsIn {
+            if auth.isSignedIn { auth.signOut() }
+            return
+        }
         if (UserDefaults.standard.string(forKey: UserRole.key) ?? "").isEmpty {
             UserDefaults.standard.set(UserRole.business, forKey: UserRole.key)
         }
