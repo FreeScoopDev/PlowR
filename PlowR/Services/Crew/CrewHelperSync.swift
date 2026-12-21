@@ -283,7 +283,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             let look = await check(membership.zone)
             guard era == started else { return .unavailable }
             guard look == .notThere else { return .onAnotherCrew(companyName: membership.companyName) }
-            guard end(.ended), let ending else { return .couldNotStore }
+            guard end(endReason(membership)), let ending else { return .couldNotStore }
             return .otherCrewEnded(ending)
         }
         switch invite.status {
@@ -382,7 +382,13 @@ final class CrewHelperSync: CrewHelperEngineHandler {
                 // A second time in one read would be a loop.
                 guard restarts == 0 else { return }
                 restarts += 1
-                await startOver()
+                startOver()
+            }
+            if !engineStarted {
+                // Whatever stopped the last engine (a start from nothing, a
+                // new invitation, the account changing), it has ended before
+                // the next begins: never two on one database.
+                await engine?.finishStopping()
                 guard era == started else { return }
             }
             guard startEngine() else { return }
@@ -443,7 +449,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         guard era == started else { return false }
         switch look {
         case .notThere:
-            end(membership.hasLeft ? .left : membership.accountChanged ? .accountChanged : .ended)
+            end(endReason(membership))
             return false
         case .couldNotAsk:
             problem = .couldNotReach
@@ -467,11 +473,10 @@ final class CrewHelperSync: CrewHelperEngineHandler {
 
     /// Drops the engine's state, so the next fetch brings everything and
     /// then replaces the copy.
-    private func startOver() async {
+    private func startOver() {
         stopEngine()
         restartOwed = false
         change { $0.startFullFetch() }
-        await engine?.finishStopping()
     }
 
     private func markRead() {
@@ -486,6 +491,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             }
             $0.accountChanged = false
             if $0.zoneCheck == .answeredThere { $0.zoneCheck = nil }
+            // Read again, so on the crew again (joined from another device).
+            $0.hasLeft = false
         }
     }
 
@@ -607,7 +614,10 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             case .left:
                 return self.end(.left) ? .left : .couldNotRemove
             case .notThere:
-                return self.end(membership.accountChanged ? .accountChanged : .ended) ? .hadEnded : .couldNotRemove
+                // Not there because they left before, and the copy stayed: still "left".
+                let reason = self.endReason(self.membership ?? membership)
+                guard self.end(reason) else { return .couldNotRemove }
+                return reason == .left ? .left : .hadEnded
             case .couldNotAsk:
                 return .notLeft
             }
@@ -616,6 +626,12 @@ final class CrewHelperSync: CrewHelperEngineHandler {
 
     /// The person has seen that it ended.
     func dismissEnding() { ending = nil }
+
+    /// Why a membership that iCloud says is gone ended: the person's own
+    /// leaving first, then the Apple Account changing, then the owner.
+    private func endReason(_ membership: CrewMembership) -> EndReason {
+        membership.hasLeft ? .left : membership.accountChanged ? .accountChanged : .ended
+    }
 
     /// Stops, wipes this phone's copy, and says why. If the files can't be
     /// removed the membership stays, so the next read tries again.

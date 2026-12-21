@@ -40,6 +40,8 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
     var holdsFetch = false
     var holdsLook = false
     var holdsAccept = false
+    var holdsStop = false
+    private(set) var stopWaits = 0
     private var held: CheckedContinuation<Void, Never>?
     var isHolding: Bool { held != nil }
 
@@ -103,7 +105,10 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
         handler = nil
     }
 
-    func finishStopping() async {}
+    func finishStopping() async {
+        stopWaits += 1
+        await hold(holdsStop)
+    }
 }
 
 /// A helper's sync (`CrewHelperSync`), through `FakeCrewHelperEngine`, with
@@ -1059,12 +1064,93 @@ struct CrewHelperSyncTests {
         #expect(await sync.leave() == .couldNotRemove)
         #expect(sync.membership != nil)
         #expect(sync.status == .stale(asOf: harness.now, .couldNotStore))
+        #expect(sync.membership?.hasLeft == true)
         stuck.isStuck = false
         harness.engine.look = .notThere
         await sync.refresh()
         // They left: never "the owner removed you".
         #expect(sync.status == .ended(.init(companyName: "Pat's Lawn & Snow", reason: .left)))
         #expect(!harness.hasFolderContent)
+    }
+
+    /// The natural next tap after "the copy is still here".
+    @Test func leavingAgainAfterAFailedWipeIsStillLeft() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let stuck = StuckFiles()
+        harness.files.fileManager = stuck
+        let sync = try await harness.joined()
+        sync.start()
+        await sync.refresh()
+        stuck.isStuck = true
+        #expect(await sync.leave() == .couldNotRemove)
+        stuck.isStuck = false
+        harness.engine.leaveAnswer = .notThere
+        #expect(await sync.leave() == .left)
+        #expect(!harness.hasFolderContent)
+        #expect(sync.status == .ended(.init(companyName: "Pat's Lawn & Snow", reason: .left)))
+    }
+
+    /// Back on the crew (joined from another device): a later ending is the owner's.
+    @Test func aCleanReadForgetsALeaveThatDidntTake() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = try await harness.joined {
+            $0.hasLeft = true
+            $0.zoneCheck = .owed
+        }
+        harness.engine.fetches = [.events(Self.fullRead())]
+        sync.start()
+        await sync.refresh()
+        #expect(sync.membership?.hasLeft == false)
+        harness.engine.look = .notThere
+        sync.handle(.zoneDeleted(Self.zone))
+        await until { sync.membership == nil }
+        #expect(sync.status == .ended(.init(companyName: "Pat's Lawn & Snow", reason: .ended)))
+    }
+
+    // MARK: One engine at a time
+
+    /// After "there", the next engine waits for the last to end; an erase
+    /// during that wait leaves nothing.
+    @Test func aStartFromNothingWaitsForTheLastEngine() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = try await harness.joined()
+        sync.start()
+        await sync.refresh()
+        let starts = harness.engine.startedWith.count
+        harness.engine.holdsStop = true
+        sync.handle(.zoneDeleted(Self.zone))
+        await until { harness.engine.isHolding }
+        #expect(harness.engine.startedWith.count == starts)
+        #expect(!harness.engine.isRunning)
+        try sync.eraseAll()
+        harness.engine.holdsStop = false
+        harness.engine.release()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(harness.engine.startedWith.count == starts)
+        #expect(!FileManager.default.fileExists(atPath: harness.files.root.path))
+    }
+
+    @Test func joiningAgainWaitsForTheLastEngine() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = try await harness.joined()
+        sync.start()
+        await sync.refresh()
+        let starts = harness.engine.startedWith.count
+        harness.engine.fetches = [.events(Self.fullRead())]
+        harness.engine.holdsStop = true
+        sync.received(Self.invite())
+        #expect(await sync.join() == .joined)
+        await until { harness.engine.isHolding }
+        #expect(harness.engine.startedWith.count == starts)
+        harness.engine.holdsStop = false
+        harness.engine.release()
+        await sync.refresh()
+        #expect(harness.engine.startedWith.count == starts + 1)
+        #expect(sync.status == .upToDate(asOf: harness.now))
     }
 
     @Test func turningTheSwitchOffDuringAReadStopsIt() async throws {
