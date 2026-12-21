@@ -83,6 +83,7 @@ struct CrewHelperDebugRows: View {
         case .ownLink: "This is your own crew"
         case .refused: "Not a PlowR crew invite"
         case .onAnotherCrew: "On another crew"
+        case .otherCrewEnded: "The other crew had ended; tap Join again"
         case .needsICloud: "Sign in to iCloud first"
         case .couldNotReach: "Couldn't reach iCloud"
         case .notAccepted: "iCloud refused the invite"
@@ -95,6 +96,7 @@ struct CrewHelperDebugRows: View {
         switch outcome {
         case .left: "Left"
         case .hadEnded: "Was already off the crew"
+        case .couldNotRemove: "Off the crew, but the copy is still here"
         case .notLeft: "Not left: couldn't reach iCloud"
         case .notAMember: "Not on a crew"
         }

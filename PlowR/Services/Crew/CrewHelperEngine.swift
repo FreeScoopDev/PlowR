@@ -12,13 +12,14 @@ import OSLog
 @MainActor
 protocol CrewHelperEngine: AnyObject {
     /// Whether an iCloud account can use the crew container now.
-    func accountStatus() async -> CrewAccountStatus
+    func accountStatus() async -> CrewHelperAccount
     /// Accepts the invite's share. The people on the share, which iCloud
     /// hands back, are never passed on.
     func accept(_ invite: CrewInvite) async -> CrewAcceptAnswer
     /// Starts reading `zone` from `state` (the engine's last saved state,
-    /// nil to read everything). Events go to `handler`.
-    func start(zone: CrewZoneIdentity, state: Data?, handler: any CrewHelperEngineHandler)
+    /// nil to read everything). Events go to `handler`. Returns false when
+    /// a state was given and can't be used, so everything is read.
+    func start(zone: CrewZoneIdentity, state: Data?, handler: any CrewHelperEngineHandler) -> Bool
     /// One fetch of the joined zone: returns when it has finished, after its
     /// events were handled, or throws a `CrewFetchProblem`.
     func fetchNow() async throws
@@ -56,6 +57,16 @@ enum CrewHelperEvent {
 nonisolated struct CrewHelperDeletion: Equatable {
     var zone: CrewZoneIdentity
     var name: String
+}
+
+/// Whether this phone has an iCloud account to read with.
+nonisolated enum CrewHelperAccount: Equatable {
+    case available
+    /// Nobody is signed in to iCloud, or the account isn't allowed to use it.
+    case none
+    /// iCloud couldn't say, or the account isn't ready just now. Not the
+    /// same as signed out: the routes stay, and it is asked again.
+    case couldNotSay
 }
 
 /// What accepting an invite came to.
@@ -202,9 +213,12 @@ final class CloudCrewHelperEngine: CrewHelperEngine, CKSyncEngineDelegate {
     private var zoneProblem: CrewFetchProblem?
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
 
-    func accountStatus() async -> CrewAccountStatus {
-        let status = try? await container.accountStatus()
-        return status == .available ? .available : .unavailable
+    func accountStatus() async -> CrewHelperAccount {
+        switch try? await container.accountStatus() {
+        case .available: .available
+        case .noAccount, .restricted: .none
+        default: .couldNotSay
+        }
     }
 
     func accept(_ invite: CrewInvite) async -> CrewAcceptAnswer {
@@ -223,13 +237,14 @@ final class CloudCrewHelperEngine: CrewHelperEngine, CKSyncEngineDelegate {
         }
     }
 
-    func start(zone: CrewZoneIdentity, state: Data?, handler: any CrewHelperEngineHandler) {
+    func start(zone: CrewZoneIdentity, state: Data?, handler: any CrewHelperEngineHandler) -> Bool {
         self.handler = handler
-        guard engine == nil else { return }
+        guard engine == nil else { return true }
         zoneID = zone.zoneID
         let serialization = state.flatMap { try? JSONDecoder().decode(CKSyncEngine.State.Serialization.self, from: $0) }
         engine = CKSyncEngine(CKSyncEngine.Configuration(database: container.sharedCloudDatabase,
                                                          stateSerialization: serialization, delegate: self))
+        return state == nil || serialization != nil
     }
 
     func fetchNow() async throws {

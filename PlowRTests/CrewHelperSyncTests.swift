@@ -14,7 +14,9 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
         case fails(CrewFetchProblem, after: [CrewHelperEvent] = [])
     }
 
-    var account: CrewAccountStatus = .available
+    var account: CrewHelperAccount = .available
+    /// Whether a saved state can be used.
+    var takesState = true
     var acceptAnswer: CrewAcceptAnswer = .accepted
     var look: CrewHelperLook = .there
     var leaveAnswer: CrewLeaveAnswer = .left
@@ -50,7 +52,7 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
         if on { await withCheckedContinuation { held = $0 } }
     }
 
-    func accountStatus() async -> CrewAccountStatus { account }
+    func accountStatus() async -> CrewHelperAccount { account }
 
     func accept(_ invite: CrewInvite) async -> CrewAcceptAnswer {
         accepts.append(invite)
@@ -58,12 +60,13 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
         return acceptAnswer
     }
 
-    func start(zone: CrewZoneIdentity, state: Data?, handler: any CrewHelperEngineHandler) {
+    func start(zone: CrewZoneIdentity, state: Data?, handler: any CrewHelperEngineHandler) -> Bool {
         startedWith.append(state)
         startedZones.append(zone)
         self.handler = handler
         isRunning = true
-        isFresh = state == nil
+        isFresh = state == nil || !takesState
+        return state == nil || takesState
     }
 
     func fetchNow() async throws {
@@ -120,6 +123,7 @@ struct CrewHelperSyncTests {
         var now = Date(timeIntervalSince1970: 10_000)
         var storeFails = false
         var skipsCloudKit = false
+        var writesFail = false
 
         init(available: Bool = true) throws {
             defaults = try #require(UserDefaults(suiteName: suite))
@@ -136,6 +140,7 @@ struct CrewHelperSyncTests {
                     if self.storeFails { throw CocoaError(.fileReadUnknown) }
                     return try CrewHelperStore.container(in: files)
                 },
+                willWrite: { if self.writesFail { throw CocoaError(.fileWriteOutOfSpace) } },
                 now: { self.now }))
         }
 
@@ -370,7 +375,7 @@ struct CrewHelperSyncTests {
     @Test func signedOutOfICloudAcceptsNothing() async throws {
         let harness = try Harness()
         defer { harness.finish() }
-        harness.engine.account = .unavailable
+        harness.engine.account = .none
         let sync = harness.sync()
         sync.received(Self.invite())
         #expect(await sync.join() == .needsICloud)
@@ -403,6 +408,20 @@ struct CrewHelperSyncTests {
         #expect(try routeNames(sync) == ["Monday north"])
     }
 
+    /// The owner erased everything and started another business in the same zone.
+    @Test func invitedAgainByADifferentBusinessReadsTheNewOne() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = try await harness.joined()
+        harness.engine.fetches = [.events([
+            Self.fetched([Self.business("ffffffffffffffffffffffffffffffff"), Self.route(UUID(), "New")]), Self.ended])]
+        sync.received(Self.invite())
+        #expect(await sync.join() == .joined)
+        await sync.refresh()
+        #expect(try routeNames(sync) == ["New"])
+        #expect(sync.status == .upToDate(asOf: harness.now))
+    }
+
     @Test func aSecondCrewIsRefusedWhileTheFirstIsThere() async throws {
         let harness = try Harness()
         defer { harness.finish() }
@@ -427,6 +446,12 @@ struct CrewHelperSyncTests {
         harness.engine.look = .notThere
         harness.engine.fetches = [.events([])]
         sync.received(Self.invite(zone: Self.otherZone, title: "Acme Grounds crew"))
+        // The first crew's ending is said first; nothing is accepted yet.
+        let ending = CrewHelperSync.Ending(companyName: "Pat's Lawn & Snow", reason: .ended)
+        #expect(await sync.join() == .otherCrewEnded(ending))
+        #expect(sync.status == .ended(ending))
+        #expect(harness.engine.accepts.count == 1)
+        #expect(sync.invite != nil)
         #expect(await sync.join() == .joined)
         #expect(sync.membership?.zone == Self.otherZone)
         #expect(sync.membership?.companyName == "Acme Grounds")
@@ -598,9 +623,12 @@ struct CrewHelperSyncTests {
         let sync = try await harness.joined()
         sync.start()
         await sync.refresh()
+        let read = harness.now
+        harness.now = read.addingTimeInterval(3_600)
         sync.handle(Self.fetched([Self.business("ffffffffffffffffffffffffffffffff"), Self.route(UUID(), "Theirs")]))
         sync.handle(Self.ended)
-        #expect(sync.status == .stale(asOf: harness.now, .otherBusiness))
+        // As old as it was: nothing of that fetch was kept.
+        #expect(sync.status == .stale(asOf: read, .otherBusiness))
         #expect(try routeNames(sync) == ["Monday", "Tuesday"])
         harness.engine.fetches = [.events(Self.fullRead([(Self.routeID, "Monday")]))]
         sync.handle(Self.fetched([Self.business()]))
@@ -608,6 +636,23 @@ struct CrewHelperSyncTests {
         #expect(harness.engine.startedWith.last == .some(nil))
         #expect(try routeNames(sync) == ["Monday"])
         #expect(sync.status == .upToDate(asOf: harness.now))
+    }
+
+    /// PlowR ended before the second read: the next launch still does it.
+    @Test func aBusinessThatReturnsIsReadAgainAfterARelaunch() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = try await harness.joined { $0.otherBusinessSeen = true }
+        sync.start()
+        harness.engine.holdsFetch = true
+        await until { harness.engine.isHolding }
+        sync.handle(Self.fetched([Self.business()]))
+        let kept = try #require(harness.files.readMembership().membership)
+        #expect(kept.engineState == nil)
+        #expect(kept.fullFetch != nil)
+        harness.engine.holdsFetch = false
+        harness.engine.release()
+        await sync.refresh()
     }
 
     @Test func aRecordForANewerPlowRIsReadAgainAfterAnUpdate() async throws {
@@ -810,7 +855,7 @@ struct CrewHelperSyncTests {
         let sync = try await harness.joined()
         sync.start()
         await sync.refresh()
-        harness.engine.account = .unavailable
+        harness.engine.account = .none
         sync.handle(.signedOut)
         #expect(!harness.files.hasStore)
         #expect(sync.status == .needsICloud)
@@ -857,6 +902,174 @@ struct CrewHelperSyncTests {
         sync.handle(.signedIn)
         #expect(sync.membership == before)
         #expect(harness.engine.fetchCount == fetches)
+    }
+
+    /// Each fresh engine says "signed in", and iCloud never shows the zone:
+    /// one read asks for no other.
+    @Test func signingInAgainDoesNotReadWithoutEnd() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = try await harness.joined()
+        sync.start()
+        await sync.refresh()
+        harness.engine.account = .none
+        sync.handle(.signedOut)
+        await sync.refresh()
+        harness.engine.account = .available
+        harness.engine.toldAFreshEngine = [.signedIn, .stateUpdate(Data([2]))]
+        harness.engine.fetches = [.events([])]
+        for _ in 0..<2 { await sync.refresh() }
+        let fetches = harness.engine.fetchCount
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(harness.engine.fetchCount == fetches)
+        #expect(sync.status == .unread(.notReadYet))
+    }
+
+    /// Not the same as signed out: the routes stay, and so does an invite.
+    @Test func iCloudThatCantSayKeepsTheRoutesAndTheInvite() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = try await harness.joined()
+        harness.engine.account = .couldNotSay
+        sync.start()
+        await sync.refresh()
+        #expect(sync.status == .stale(asOf: harness.now, .couldNotReach))
+        #expect(try routeNames(sync) == ["Monday", "Tuesday"])
+        let other = try Harness()
+        defer { other.finish() }
+        other.engine.account = .couldNotSay
+        let joining = other.sync()
+        joining.received(Self.invite())
+        #expect(await joining.join() == .couldNotReach)
+        #expect(joining.invite != nil)
+    }
+
+    // MARK: When this phone fails
+
+    /// What wasn't kept must be read again: the engine's state stays behind it.
+    @Test func recordsThatCouldntBeKeptAreReadAgain() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = try await harness.joined()
+        sync.start()
+        await sync.refresh()
+        let fetches = harness.engine.fetchCount
+        harness.writesFail = true
+        sync.handle(Self.fetched([Self.route(Self.routeID, "Monday south")]))
+        sync.handle(Self.ended)
+        sync.handle(.stateUpdate(Data([9])))
+        #expect(harness.files.readMembership().membership?.engineState != Data([9]))
+        #expect(sync.status == .stale(asOf: harness.now, .couldNotStore))
+        // Not at once, or a full disk would keep the phone reading.
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(harness.engine.fetchCount == fetches)
+        harness.writesFail = false
+        harness.engine.fetches = [.events(Self.fullRead([(Self.routeID, "Monday south")]))]
+        await sync.refresh()
+        #expect(harness.engine.startedWith.last == .some(nil))
+        #expect(try routeNames(sync) == ["Monday south"])
+        #expect(sync.status == .upToDate(asOf: harness.now))
+    }
+
+    @Test func aReadCopyWhoseStoreIsGoneIsNotEmpty() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = try await harness.joined()
+        try harness.files.removeStore()
+        harness.engine.fetches = [.events([])]
+        sync.start()
+        await sync.refresh()
+        #expect(sync.status == .unread(.notReadYet))
+        #expect(harness.engine.startedWith.last == .some(nil))
+    }
+
+    @Test func aStateTheEngineCantUseReplacesTheCopy() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = try await harness.joined()
+        harness.engine.takesState = false
+        harness.engine.fetches = [.events(Self.fullRead([(Self.routeID, "Monday")]))]
+        sync.start()
+        await sync.refresh()
+        #expect(try routeNames(sync) == ["Monday"])
+    }
+
+    /// Files that can't be removed: said so, and tried again.
+    final class StuckFiles: FileManager, @unchecked Sendable {
+        var isStuck = false
+        override func removeItem(at url: URL) throws {
+            if isStuck { throw CocoaError(.fileWriteNoPermission) }
+            try super.removeItem(at: url)
+        }
+    }
+
+    @Test func aCopyThatCantBeRemovedIsNotCalledLeft() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let stuck = StuckFiles()
+        harness.files.fileManager = stuck
+        let sync = try await harness.joined()
+        sync.start()
+        await sync.refresh()
+        stuck.isStuck = true
+        #expect(await sync.leave() == .couldNotRemove)
+        #expect(sync.membership != nil)
+        #expect(sync.status == .stale(asOf: harness.now, .couldNotStore))
+        stuck.isStuck = false
+        harness.engine.look = .notThere
+        await sync.refresh()
+        #expect(sync.membership == nil)
+        #expect(!harness.hasFolderContent)
+    }
+
+    @Test func turningTheSwitchOffDuringAReadStopsIt() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = try await harness.joined { $0.zoneCheck = .owed }
+        harness.engine.holdsLook = true
+        sync.start()
+        await until { harness.engine.isHolding }
+        harness.defaults.set(false, forKey: CrewFeature.switchKey)
+        sync.switchChanged()
+        #expect(sync.membership == nil)
+        #expect(sync.container == nil)
+        harness.engine.holdsLook = false
+        harness.engine.release()
+        let fetches = harness.engine.fetchCount
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!harness.engine.isRunning)
+        #expect(harness.engine.fetchCount == fetches)
+        // On again: the copy is still here.
+        #expect(harness.files.hasStore)
+        harness.defaults.set(true, forKey: CrewFeature.switchKey)
+        harness.engine.fetches = [.events(Self.fullRead())]
+        sync.switchChanged()
+        await sync.refresh()
+        #expect(try routeNames(sync) == ["Monday", "Tuesday"])
+    }
+
+    // MARK: Kept apart from a business
+
+    /// The whole of it, join to leave, beside a business on the same phone.
+    @Test func theBusinessesStoreIsNeverTouched() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let schema = Schema(PlowRApp.models)
+        let own = try ModelContainer(for: schema, configurations: ModelConfiguration(
+            schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        own.mainContext.autosaveEnabled = false
+        own.mainContext.insert(PlowRoute(name: "My own", operatorID: "me"))
+        try own.mainContext.save()
+        let sync = try await harness.joined()
+        sync.start()
+        await sync.refresh()
+        let crew = try #require(sync.container)
+        #expect(Set(crew.schema.entities.map(\.name)) == ["PlowRoute", "RouteStop", "ServiceItem"])
+        let rows = try crew.mainContext.fetch(FetchDescriptor<PlowRoute>())
+        #expect(rows.count == 2)
+        #expect(rows.allSatisfy { $0.operatorID.hasPrefix("crew:") })
+        #expect(await sync.leave() == .left)
+        #expect(try own.mainContext.fetch(FetchDescriptor<PlowRoute>()).map(\.name) == ["My own"])
     }
 
     // MARK: Delete Account & Data

@@ -37,6 +37,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         var appVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         var makeEngine: @MainActor () -> any CrewHelperEngine = { CloudCrewHelperEngine() }
         var openStore: @MainActor (CrewHelperFiles) throws -> ModelContainer = { try CrewHelperStore.container(in: $0) }
+        /// Runs before each change to the copy: tests make one fail, as a full disk does.
+        var willWrite: () throws -> Void = {}
         var now: () -> Date = { Date() }
     }
 
@@ -89,6 +91,9 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         case ownLink
         case refused(CrewInvite.Refusal)
         case onAnotherCrew(companyName: String)
+        /// This phone was on another crew, which has ended without its
+        /// hearing: that is said first, and the invite still waits for Join.
+        case otherCrewEnded(Ending)
         case needsICloud
         case couldNotReach
         /// iCloud refused the invite.
@@ -102,6 +107,9 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         case left
         /// Already off the crew.
         case hadEnded
+        /// Off the crew, but this phone's copy couldn't be removed. It is
+        /// tried again at the next read.
+        case couldNotRemove
         /// iCloud couldn't be asked: still on the crew, nothing wiped.
         case notLeft
         case notAMember
@@ -190,7 +198,11 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         if mayUseICloud {
             start()
         } else {
+            // Whatever is under way finds its crew gone and does nothing
+            // more. The files stay: turned on again, they are read again.
             stopEngine()
+            container = nil
+            forget()
             dropInvite()
         }
     }
@@ -234,11 +246,15 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         guard mayUseICloud, let invite else { return .unavailable }
         let outcome = await serially { await self.join(invite) }
         // Kept only where Join can work the second time.
-        if outcome != .couldNotReach, outcome != .couldNotStore, self.invite == invite { dropInvite() }
+        switch outcome {
+        case .couldNotReach, .couldNotStore, .otherCrewEnded: break
+        default: if self.invite == invite { dropInvite() }
+        }
         return outcome
     }
 
     private func join(_ invite: CrewInvite) async -> JoinOutcome {
+        guard mayUseICloud else { return .unavailable }
         if let refusal = invite.refusal { return .refused(refusal) }
         if invite.isOwner { return .ownLink }
         switch dependencies.files.readMembership() {
@@ -250,20 +266,20 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             return .alreadyOn
         }
         let engine = currentEngine()
-        var started = era
-        guard await engine.accountStatus() == .available else {
-            dropIdleEngine()
-            return .needsICloud
-        }
+        let started = era
+        let account = await engine.accountStatus()
         guard era == started else { return .unavailable }
+        guard account == .available else {
+            dropIdleEngine()
+            return account == .none ? .needsICloud : .couldNotReach
+        }
         // On another crew: unless that one has ended and this phone hadn't heard.
         if let membership, membership.zone != invite.zone {
             let look = await check(membership.zone)
             guard era == started else { return .unavailable }
-            guard look == .notThere, end(.ended) else {
-                return look == .notThere ? .couldNotStore : .onAnotherCrew(companyName: membership.companyName)
-            }
-            started = era
+            guard look == .notThere else { return .onAnotherCrew(companyName: membership.companyName) }
+            guard end(.ended), let ending else { return .couldNotStore }
+            return .otherCrewEnded(ending)
         }
         switch invite.status {
         case .accepted: break
@@ -286,13 +302,13 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     }
 
     /// Accepted: writes the membership and starts reading. The same zone
-    /// again (re-invited) keeps its copy until the new read replaces it.
+    /// again (re-invited) keeps its copy until the new read replaces it, but
+    /// nothing else: the owner may have started a different business in it.
     private func store(_ invite: CrewInvite) -> JoinOutcome {
-        var joined = membership ?? CrewMembership(zone: invite.zone, joinedAt: dependencies.now())
-        joined.joinedAt = dependencies.now()
-        joined.accountChanged = false
-        joined.zoneCheck = nil
-        if let name = invite.companyName, joined.companyName.isEmpty { joined.companyName = name }
+        var joined = CrewMembership(zone: invite.zone, joinedAt: dependencies.now())
+        joined.companyName = invite.companyName ?? ""
+        joined.firstFetchDone = membership?.firstFetchDone ?? false
+        joined.lastGoodFetchAt = membership?.lastGoodFetchAt
         joined.startFullFetch()
         do {
             try dependencies.files.save(joined)
@@ -343,8 +359,9 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         let started = era
         let account = await currentEngine().accountStatus()
         guard era == started else { return }
-        noAccount = account != .available
-        if noAccount { return }
+        noAccount = account == .none
+        if account == .couldNotSay { problem = .couldNotReach }
+        guard account == .available else { return }
 
         var restarts = 0
         var asked = false
@@ -364,7 +381,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             let resumed = self.membership?.engineState != nil
             await fetch()
             guard era == started, let now = self.membership else { return }
-            if !zoneRead, !fetchFailed, now.zoneCheck != .owed {
+            if !zoneRead, !fetchFailed, !restartOwed, now.zoneCheck != .owed {
                 // iCloud had nothing new to say. For a copy that was read
                 // before, that is a good answer.
                 if now.fullFetch == nil, now.firstFetchDone {
@@ -452,8 +469,12 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         problem = nil
         noAccount = false
         change {
-            $0.firstFetchDone = true
-            $0.lastGoodFetchAt = dependencies.now()
+            // Held back while the zone is another business's: the copy is
+            // as old as it was.
+            if !$0.otherBusinessSeen {
+                $0.firstFetchDone = true
+                $0.lastGoodFetchAt = dependencies.now()
+            }
             $0.accountChanged = false
             if $0.zoneCheck == .answeredThere { $0.zoneCheck = nil }
         }
@@ -469,8 +490,10 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         case .switchedAccounts:
             accountWentAway(signedOut: false)
         case .signedIn:
-            // Also said to every engine that starts fresh.
-            if membership.accountChanged { requestRefresh() }
+            // Said to every engine that starts fresh, too, so it asks for a
+            // read only where a read found nobody signed in: anything more
+            // and each start from nothing would ask for the next.
+            if noAccount, !passRunning { requestRefresh() }
         case .stateUpdate(let state):
             guard !restartOwed else { return }
             change { $0.engineState = state }
@@ -502,30 +525,33 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         // A share record, and any type PlowR doesn't know, is no crew record.
         let crew = records.compactMap { CrewCloudRecord.crewRecord(from: $0)?.record }
         guard !crew.isEmpty || !deleted.isEmpty else { return }
-        write { materializer, membership in
+        let written = write { materializer, membership in
             let outcome = try materializer.apply(saved: crew, deleted: deleted, to: &membership)
             // What was held back while the zone was another business's isn't sent again.
-            if outcome.businessReturned { restartOwed = true }
+            // Said in the same save, so a relaunch reads everything too.
+            if outcome.businessReturned {
+                membership.startFullFetch()
+                restartOwed = true
+            }
         }
-        if restartOwed { readAgainSoon() }
+        if written, restartOwed { readAgainSoon() }
     }
 
     private func finishFetch() {
-        guard write({ try $0.finishFullFetch(&$1) }) else {
-            readAgainSoon()
-            return
-        }
+        guard write({ try $0.finishFullFetch(&$1) }) else { return }
         zoneRead = true
         markRead()
     }
 
     /// Changes the copy. If that fails, the engine's state must not move
-    /// past what wasn't kept: everything is read again.
+    /// past what wasn't kept: everything is read again, at the next read and
+    /// not at once, or a full disk would keep the phone reading.
     @discardableResult
     private func write(_ body: (CrewMaterializer, inout CrewMembership) throws -> Void) -> Bool {
         guard var changed = membership, let container else { return false }
         let context = container.mainContext
         do {
+            try dependencies.willWrite()
             try body(CrewMaterializer(context: context, appVersion: dependencies.appVersion), &changed)
         } catch {
             context.rollback()
@@ -547,11 +573,13 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         guard let membership else { return }
         stopEngine()
         container = nil
-        do { try dependencies.files.removeStore() } catch { Self.log.error("A helper's copy couldn't be removed") }
         begin(membership.signedOut())
         noAccount = signedOut
         copyRevision += 1
+        // The membership first: a store gone from under one that says "read"
+        // would open as a crew with no routes.
         save()
+        do { try dependencies.files.removeStore() } catch { Self.log.error("A helper's copy couldn't be removed") }
         requestRefresh()
     }
 
@@ -562,17 +590,15 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         guard mayUseICloud else { return .notAMember }
         load()
         return await serially {
-            guard let membership = self.membership else { return .notAMember }
+            guard self.mayUseICloud, let membership = self.membership else { return .notAMember }
             let started = self.era
             let answer = await self.currentEngine().leave(membership.zone)
             guard self.era == started else { return .notAMember }
             switch answer {
             case .left:
-                self.end(.left)
-                return .left
+                return self.end(.left) ? .left : .couldNotRemove
             case .notThere:
-                self.end(membership.accountChanged ? .accountChanged : .ended)
-                return .hadEnded
+                return self.end(membership.accountChanged ? .accountChanged : .ended) ? .hadEnded : .couldNotRemove
             case .couldNotAsk:
                 return .notLeft
             }
@@ -625,8 +651,17 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// open: records it brought would otherwise be lost.
     @discardableResult
     private func startEngine() -> Bool {
-        guard let membership else { return false }
+        guard mayUseICloud, membership != nil else { return false }
         if container == nil {
+            // A copy that was read and isn't there (PlowR was ended halfway
+            // through a wipe) is one to read again, never one with no routes.
+            if membership?.firstFetchDone == true, !dependencies.files.hasStore {
+                change {
+                    $0.firstFetchDone = false
+                    $0.lastGoodFetchAt = nil
+                    $0.startFullFetch()
+                }
+            }
             do {
                 container = try dependencies.openStore(dependencies.files)
             } catch {
@@ -635,9 +670,12 @@ final class CrewHelperSync: CrewHelperEngineHandler {
                 return false
             }
         }
-        if !engineStarted {
+        if !engineStarted, let membership {
             engineStarted = true
-            currentEngine().start(zone: membership.zone, state: membership.engineState, handler: self)
+            // A state it can't use: it reads everything, so the copy is replaced.
+            if !currentEngine().start(zone: membership.zone, state: membership.engineState, handler: self) {
+                change { $0.startFullFetch() }
+            }
         }
         return true
     }

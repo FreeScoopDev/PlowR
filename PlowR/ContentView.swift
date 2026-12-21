@@ -90,6 +90,17 @@ struct ContentView: View {
                         .background(PlowRColor.ground)
                 } else {
                     SignInView()
+                        #if DEBUG
+                        // A helper's phone may never sign in: the stand-in
+                        // Join is here too, with the crew switch on.
+                        .safeAreaInset(edge: .bottom) {
+                            if CrewFeature.isAvailable {
+                                VStack(alignment: .leading, spacing: PlowRLayout.space2) { CrewHelperDebugRows() }
+                                    .padding(PlowRLayout.space4)
+                                    .background(PlowRColor.surface)
+                            }
+                        }
+                        #endif
                 }
             }
         }
