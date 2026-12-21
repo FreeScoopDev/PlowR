@@ -64,9 +64,20 @@ final class CrewJoinModel {
         }
     }
 
+    /// OK on "you're no longer on <Other>'s crew": seen, so not said again,
+    /// and the invite is asked about.
+    func acknowledgeEnding() {
+        guard case .message(.crewEnded) = step else { return }
+        sync.dismissEnding()
+        step = sync.invite == invite ? .asking : .closed
+        if step == .closed { onClose() }
+    }
+
     /// Not Now, OK, or a swipe: the invite goes (the link can be tapped
     /// again), and nothing else happens.
     func dismiss() {
+        // A crew's ending on screen has been seen.
+        if case .message(.crewEnded) = step { sync.dismissEnding() }
         if sync.invite == invite { sync.dropInvite() }
         step = .closed
         onClose()

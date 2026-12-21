@@ -316,6 +316,8 @@ struct CrewJoinView: View {
                 if message.offersJoin {
                     Button("Join") { Task { await model.joinAgain() } }.buttonStyle(.plowRAction)
                     notNow
+                } else if case .crewEnded = message {
+                    Button("OK") { model.acknowledgeEnding() }.buttonStyle(.plowRAction)
                 } else {
                     Button("OK") { model.dismiss() }.buttonStyle(.plowRAction)
                 }

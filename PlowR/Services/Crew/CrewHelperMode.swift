@@ -43,6 +43,9 @@ enum CrewJoinMessage: Equatable {
     case couldNotStore
     /// Joined, and stayed in the business: its route is running.
     case finishRouteFirst
+    /// The crew this phone was on had ended without its hearing, and is now
+    /// off it: said first, then the invite is asked about (OK).
+    case crewEnded(CrewEnding)
 
     /// Whether the message offers Join again (and Not Now) rather than OK.
     var offersJoin: Bool { self == .couldNotReach || self == .couldNotStore }
@@ -121,9 +124,9 @@ enum CrewJoinFlow {
         case .ownLink: return (.message(.ownLink), .none)
         case .refused: return (.message(.notPlowR), .none)
         case .onAnotherCrew(let other): return (.message(.onAnotherCrew(other: other)), .none)
-        // The other crew had ended and is gone from this phone: the
-        // invite is asked about as a first one.
-        case .otherCrewEnded: return (.asking, .none)
+        // The other crew had ended and is gone from this phone: that is
+        // said, then the invite is asked about as a first one.
+        case .otherCrewEnded(let ending): return (.message(.crewEnded(ending)), .none)
         case .needsICloud: return (.message(.signInToICloud), .none)
         case .couldNotReach: return (.message(.couldNotReach), .none)
         case .notAccepted: return (.message(.refused), .none)
@@ -176,6 +179,7 @@ enum CrewJoinCopy {
         case .notPlowR: "PlowR can't use this invite"
         case .couldNotStore: "Couldn't join yet"
         case .finishRouteFirst: "Finish or end your route first."
+        case .crewEnded(let ending): CrewEndingCopy.title(ending)
         }
     }
 
@@ -198,6 +202,8 @@ enum CrewJoinCopy {
         case .finishRouteFirst:
             // Joined: crew mode is a switch away in Settings.
             nil
+        case .crewEnded(let ending):
+            CrewEndingCopy.text(ending)
         }
     }
 }

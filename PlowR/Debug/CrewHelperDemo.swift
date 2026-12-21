@@ -15,13 +15,18 @@ import SwiftData
 /// `othercrew`, `refused`, `nocloud`, `offline`, `notplowr` (the join
 /// window's answers; the three that need a Join are tapped at once),
 /// `reading`, `unread`, `empty`, `on` (two routes), `stale`, `lapsed`,
-/// `update`, and `signedout` (crew mode's Routes). An invite state with
+/// `update`, and `signedout` (crew mode's Routes); `ended` (the ended
+/// message), `business` (business mode on a crew: Settings' row),
+/// `leave` (the Leave Crew question), `cantleave` (Leave with no iCloud),
+/// `delete` (the helper's delete screen, with a business signed in), and
+/// `signin` (the sign-in screen's way back). An invite state with
 /// `-crewSyncDebugOn NO` shows the "Update PlowR" alert instead.
 @MainActor
 final class CrewHelperDemo {
     enum State: String {
         case invite, invitebusiness, ownlink, othercrew, refused, nocloud, offline, notplowr
         case reading, unread, empty, on, stale, lapsed, update, signedout
+        case ended, business, leave, cantleave, delete, signin
     }
 
     /// The launch's sample state, or nil for an ordinary launch.
@@ -52,8 +57,21 @@ final class CrewHelperDemo {
                                            makeEngine: { DemoCrewHelperEngine(state: state) })
     }
 
-    /// Only `invitebusiness` has a business signed in.
-    var signsIn: Bool { state == .invitebusiness }
+    /// The states with a business signed in.
+    var signsIn: Bool { [.invitebusiness, .business, .delete].contains(state) }
+
+    /// Crew mode opens on Settings.
+    var startsInSettings: Bool { [.leave, .cantleave, .delete].contains(state) }
+
+    private var settingsActionTaken = false
+
+    /// Whether Settings should act out the state (ask to leave, tap Leave,
+    /// open the delete screen): once a launch.
+    func takeSettingsAction() -> Bool {
+        guard startsInSettings, !settingsActionTaken else { return false }
+        settingsActionTaken = true
+        return true
+    }
 
     /// The join window's answers that need a Join tap get one at once.
     var joinsAtOnce: Bool { [.refused, .nocloud, .offline].contains(state) }
@@ -67,7 +85,8 @@ final class CrewHelperDemo {
     func start() {
         let sync = CrewHelperSync.shared
         switch state {
-        case .reading, .unread, .empty, .on, .lapsed, .update, .signedout:
+        case .reading, .unread, .empty, .on, .lapsed, .update, .signedout, .business, .leave, .cantleave, .delete,
+             .signin:
             var membership = CrewMembership(zone: Self.zone, joinedAt: Date())
             membership.companyName = Self.company
             membership.startFullFetch()
@@ -79,10 +98,13 @@ final class CrewHelperDemo {
             membership.companyName = "Maple Ridge Property Care"
             membership.startFullFetch()
             try? files.save(membership)
+        case .ended:
+            try? files.save(CrewEnding(companyName: Self.company, reason: .ended))
         case .invite, .invitebusiness, .ownlink, .refused, .nocloud, .offline, .notplowr:
             break
         }
-        let role = isInvite && state != .othercrew ? UserRole.business : UserRole.crew
+        let business: [State] = [.ended, .business, .signin]
+        let role = (isInvite && state != .othercrew) || business.contains(state) ? UserRole.business : UserRole.crew
         UserDefaults.standard.set(role, forKey: UserRole.key)
         sync.start()
         guard isInvite else { return }
@@ -210,7 +232,7 @@ private final class DemoCrewHelperEngine: CrewHelperEngine {
 
     func lookForZone(_ zone: CrewZoneIdentity) async -> CrewHelperLook { .there }
 
-    func leave(_ zone: CrewZoneIdentity) async -> CrewLeaveAnswer { .left }
+    func leave(_ zone: CrewZoneIdentity) async -> CrewLeaveAnswer { state == .cantleave ? .couldNotAsk : .left }
 
     func stop() { handler = nil }
 

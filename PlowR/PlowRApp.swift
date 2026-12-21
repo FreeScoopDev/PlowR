@@ -11,6 +11,9 @@ struct PlowRApp: App {
     @UIApplicationDelegateAdaptor(PlowRAppDelegate.self) private var appDelegate
     @State private var authManager = AuthManager()
     @Environment(\.scenePhase) private var scenePhase
+    /// The role, watched so every switch between the business and crew mode
+    /// (by any path) runs what checks for the business again (RoleChangeWork).
+    @AppStorage(UserRole.key) private var storedRole = ""
     /// The store, or why it couldn't open (StoreOpening): a store that
     /// can't open shows StoreProblemView instead of stopping the app.
     @State private var store: OpenedStore
@@ -330,6 +333,16 @@ struct PlowRApp: App {
         .onChange(of: authManager.userID) {
             lookUpImportPins()
             if !Self.isRunningUnderTests { AppNotifications.shared.rebuild(for: authManager) }
+        }
+        // Into crew mode or back, by any path: the business's reminders,
+        // weather alert, and import pins check the role only when they
+        // next run, so they run now.
+        .onChange(of: storedRole) { old, new in
+            guard !Self.isRunningUnderTests else { return }
+            RoleChangeWork.run(from: old, to: new, RoleChangeWork.Steps(
+                reminders: { AppNotifications.shared.rebuild(for: authManager) },
+                weather: { WeatherRefresh.shared.roleChanged() },
+                importPins: { lookUpImportPins() }))
         }
         // The launch's sign-in check answered: a launch that ends signed out
         // (userID never changes then) clears the reminders left from before.
