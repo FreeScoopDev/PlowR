@@ -348,6 +348,7 @@ struct SettingsView: View {
                 Toggle(isOn: Binding(get: { crewSyncOn }, set: { on in
                     crewSyncOn = on
                     CrewSync.shared.setSwitch(on)
+                    CrewHelperSync.shared.switchChanged()
                 })) {
                     Label("Crew Sync", systemImage: "person.2.badge.gearshape")
                 }
@@ -358,6 +359,7 @@ struct SettingsView: View {
                     } label: {
                         Label("Check iCloud for Crew Zone", systemImage: "arrow.clockwise.icloud")
                     }
+                    CrewHelperDebugRows()
                 }
             } header: {
                 Text("Developer")

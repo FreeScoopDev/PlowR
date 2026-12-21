@@ -26,6 +26,20 @@ enum CrewFeature {
         return releaseValue
         #endif
     }
+
+    #if DEBUG
+    /// `-PlowRStoreCrewSwitch YES` (or NO) stores the setting, for a test
+    /// phone where nobody is signed in, so Settings can't be reached. Unlike
+    /// `-crewSyncDebugOn YES` it outlives the launch.
+    static func storeSwitch(fromLaunch arguments: [String], defaults: UserDefaults = .standard) {
+        guard let index = arguments.firstIndex(of: "-PlowRStoreCrewSwitch"), index + 1 < arguments.count else { return }
+        switch arguments[index + 1] {
+        case "YES": defaults.set(true, forKey: switchKey)
+        case "NO": defaults.set(false, forKey: switchKey)
+        default: break
+        }
+    }
+    #endif
 }
 
 /// App versions compared number by number, so 2.10.0 is above 2.9.0. A

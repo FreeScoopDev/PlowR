@@ -49,6 +49,12 @@ nonisolated struct CrewMembership: Codable, Equatable {
     /// Kept here, because the engine saves its state as it goes, and a
     /// relaunch midway resumes without bringing those again.
     var fullFetch: CrewFullFetch?
+    /// Where a check of the joined zone stands (`CrewHelperSync`, "check
+    /// before wiping"). Kept, because the engine tells of a deletion once.
+    var zoneCheck: CrewZoneCheck?
+    /// The person left, and the copy couldn't be removed then: when it goes,
+    /// that is what is said, not that the owner ended it.
+    var hasLeft = false
 
     init(zone: CrewZoneIdentity, joinedAt: Date) {
         self.zone = zone
@@ -113,6 +119,8 @@ extension CrewMembership {
         otherBusinessSeen = try container.decodeIfPresent(Bool.self, forKey: .otherBusinessSeen) ?? false
         heldStops = try container.decodeIfPresent([String: CrewStoredRecord].self, forKey: .heldStops) ?? [:]
         fullFetch = try container.decodeIfPresent(CrewFullFetch.self, forKey: .fullFetch)
+        zoneCheck = try container.decodeIfPresent(CrewZoneCheck.self, forKey: .zoneCheck)
+        hasLeft = try container.decodeIfPresent(Bool.self, forKey: .hasLeft) ?? false
     }
 }
 
@@ -133,6 +141,15 @@ nonisolated enum CrewMembershipRead: Equatable {
         if case .member(let membership) = self { return membership }
         return nil
     }
+}
+
+/// A check of whether the joined zone is still there.
+nonisolated enum CrewZoneCheck: String, Codable, Equatable {
+    /// iCloud said something that may mean it is gone: ask before acting.
+    case owed
+    /// Asked, and it is there: deletions heard before a fetch finishes
+    /// without error are old ones, and start no other check.
+    case answeredThere
 }
 
 /// What a fetch from nothing has brought so far, by record name.
@@ -236,7 +253,8 @@ nonisolated struct CrewHelperFiles {
         try removeIfPresent(root)
     }
 
-    private func removeStore() throws {
+    /// The store alone, when the iCloud account changed. It must not be open.
+    func removeStore() throws {
         for file in storeFiles { try removeIfPresent(file) }
     }
 
@@ -246,6 +264,14 @@ nonisolated struct CrewHelperFiles {
     }
 }
 
+/// Removes everything of a helper's copy from this device.
+@MainActor
+protocol CrewHelperErasing {
+    func eraseAll() throws
+}
+
+extension CrewHelperFiles: CrewHelperErasing {}
+
 /// What Delete Account & Data erases of crew on this device, through the
 /// one hook `AccountEraser` calls (`CrewErasing`): the owner's crew sharing
 /// (its zone, and its state here), and a helper's copy of a crew.
@@ -253,11 +279,12 @@ nonisolated struct CrewHelperFiles {
 struct CrewErasers: CrewErasing {
     /// The owner's side: `CrewSync`.
     var owner: any CrewErasing
-    /// A helper's copy: nothing of it is in iCloud to delete.
-    var helper: CrewHelperFiles
+    /// A helper's copy: nothing of it is in iCloud to delete. The app's is
+    /// `CrewHelperSync`, which stops before its folder goes.
+    var helper: any CrewHelperErasing
 
     /// The app's.
-    static var app: CrewErasers { CrewErasers(owner: CrewSync.shared, helper: .app) }
+    static var app: CrewErasers { CrewErasers(owner: CrewSync.shared, helper: CrewHelperSync.shared) }
 
     /// The owner's zone. A helper's copy has none.
     func deleteZone() async throws {

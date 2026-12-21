@@ -606,7 +606,9 @@ struct AccountEraserTests {
         defer { account.removeFiles() }
         let eraser = AccountEraser(context: account.context, archiveFolders: [], routeStore: account.routeStore)
         let crew = try #require(eraser.crew as? CrewErasers)
-        #expect(crew.helper.root == CrewHelperFiles.app.root)
+        // The sync itself, which stops before its folder goes; its folder is the app's.
+        #expect(crew.helper as? CrewHelperSync === CrewHelperSync.shared)
+        #expect(CrewHelperSync.Dependencies().files.root == CrewHelperFiles.app.root)
         #expect(crew.owner is CrewSync)
     }
 
