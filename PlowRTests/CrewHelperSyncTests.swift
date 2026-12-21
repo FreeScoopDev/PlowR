@@ -41,6 +41,7 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
     var holdsLook = false
     var holdsAccept = false
     var holdsAccount = false
+    var holdsLeave = false
     /// Refuses, as iCloud's engine does, an accept without that invite's
     /// held metadata.
     var needsHeld = false
@@ -104,6 +105,7 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
 
     func leave(_ zone: CrewZoneIdentity) async -> CrewLeaveAnswer {
         leaves.append(zone)
+        await hold(holdsLeave)
         return leaveAnswer
     }
 
@@ -139,6 +141,10 @@ struct CrewHelperSyncTests {
         var storeFails = false
         var skipsCloudKit = false
         var writesFail = false
+        /// How long a question to iCloud, and a stop, is waited on.
+        var timeout: Duration = .seconds(60)
+        var stopTimeout: Duration = .seconds(10)
+        var leavesWithSwitchOff = true
 
         init(available: Bool = true) throws {
             defaults = try #require(UserDefaults(suiteName: suite))
@@ -156,7 +162,8 @@ struct CrewHelperSyncTests {
                     return try CrewHelperStore.container(in: files)
                 },
                 willWrite: { if self.writesFail { throw CocoaError(.fileWriteOutOfSpace) } },
-                now: { self.now }))
+                now: { self.now }, timeout: timeout, stopTimeout: stopTimeout,
+                leavesWithSwitchOff: leavesWithSwitchOff))
         }
 
         /// A phone that joined and has read two routes, reopened.

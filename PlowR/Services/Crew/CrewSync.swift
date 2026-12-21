@@ -865,6 +865,14 @@ protocol CrewErasing {
     func deleteZone() async throws
     /// Both paths: everything crew sharing keeps on this device.
     func eraseLocalState() throws
+    /// Delete Everything, first: takes this person off a crew they help on
+    /// (`CrewErasers`). Throws when iCloud didn't confirm.
+    func leaveHelpersCrew() async throws
+}
+
+extension CrewErasing {
+    /// The owner's side helps on no crew.
+    func leaveHelpersCrew() async throws {}
 }
 
 extension CrewSync: CrewErasing {

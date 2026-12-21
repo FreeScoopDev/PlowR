@@ -48,6 +48,9 @@ struct AccountEraser {
     /// Settings shows this step's reason: only the user can fix it.
     static let calendarStep = "calendar events"
     static let crewZoneStep = "crew sharing in iCloud"
+    /// A crew this phone helps on, left in iCloud. Not confirmed, the leave
+    /// stays owed (`leave-owed.json`) and is tried again at each launch.
+    static let crewLeaveStep = "leaving the crew in iCloud"
 
     var context: ModelContext
     var models: [any PersistentModel.Type] = PlowRApp.models
@@ -203,11 +206,15 @@ struct AccountEraser {
                                                      importSucceeded: wait.importSucceeded()) {
             return (Erased(failures: [], savedAt: nil, hadRecords: false), .notArrived)
         }
-        // The crew zone in iCloud first, while the engine can still be
+        // A crew this phone helps on is left first, then the existing
+        // steps; a leave iCloud didn't confirm is a failure like any other
+        // (the copy still goes below, and the leave stays owed).
+        var crewFailures = await leaveHelpersCrew()
+        // The crew zone in iCloud next, while the engine can still be
         // stopped before anything else saves. A delete iCloud didn't confirm
         // is a failure like any other: the zone ends every crew member's
         // share, and its records are the business's.
-        let crewFailures = await deleteCrewZone()
+        crewFailures += await deleteCrewZone()
         var erased = eraseAllButPreferences()
         erased.failures = crewFailures + erased.failures
         guard let wait, let savedAt = erased.savedAt else { return (erased, .skipped) }
@@ -228,6 +235,16 @@ struct AccountEraser {
             return []
         } catch {
             return [Failure(step: Self.crewZoneStep, reason: error.localizedDescription)]
+        }
+    }
+
+    /// Leaves a crew this phone helps on, if it is on one or owes a leave.
+    func leaveHelpersCrew() async -> [Failure] {
+        do {
+            try await crew.leaveHelpersCrew()
+            return []
+        } catch {
+            return [Failure(step: Self.crewLeaveStep, reason: error.localizedDescription)]
         }
     }
 

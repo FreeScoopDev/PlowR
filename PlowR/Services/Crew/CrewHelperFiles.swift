@@ -175,6 +175,10 @@ nonisolated struct CrewHelperFiles {
 
     static let membershipName = "membership.json"
     static let storeName = "crew.store"
+    /// Only between an ending and its message being seen (`CrewEnding`).
+    static let endedName = "ended.json"
+    /// Only while a leave iCloud didn't confirm is owed: the zone, nothing else.
+    static let leaveOwedName = "leave-owed.json"
 
     /// The app's: Application Support/CrewHelper.
     static var app: CrewHelperFiles {
@@ -186,6 +190,8 @@ nonisolated struct CrewHelperFiles {
 
     var membershipFile: URL { root.appending(path: Self.membershipName) }
     var storeFile: URL { root.appending(path: Self.storeName) }
+    var endedFile: URL { root.appending(path: Self.endedName) }
+    var leaveOwedFile: URL { root.appending(path: Self.leaveOwedName) }
 
     /// The store and the files SQLite keeps beside it.
     var storeFiles: [URL] {
@@ -225,13 +231,50 @@ nonisolated struct CrewHelperFiles {
     /// Whether the helper's store is on this device.
     var hasStore: Bool { storeFiles.contains { fileManager.fileExists(atPath: $0.path) } }
 
-    /// The copy and its membership: the store and its sidecar files, then
+    /// The copy and its membership, in the order an ending takes: the store
+    /// and its sidecar files, then what is said about the ending
+    /// (`ending`, when there is one; a failure to write it doesn't stop the
+    /// wipe, and the message is still shown in this launch), then
     /// `membership.json`. Any other file in the folder stays. The store must
     /// not be open.
-    func wipeCopy() throws {
+    func wipeCopy(saying ending: CrewEnding? = nil) throws {
         try removeStore()
+        if let ending { try? save(ending) }
         try removeIfPresent(membershipFile)
     }
+
+    // MARK: The ending, until it is seen
+
+    func save(_ ending: CrewEnding) throws {
+        try prepare()
+        try JSONEncoder().encode(ending).write(to: endedFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    /// The ending not yet seen, if any. A file that can't be read now is
+    /// none for now: it is read again at the next look.
+    func readEnding() -> CrewEnding? {
+        guard fileManager.fileExists(atPath: endedFile.path), let data = try? readData(endedFile) else { return nil }
+        return try? JSONDecoder().decode(CrewEnding.self, from: data)
+    }
+
+    func removeEnding() throws { try removeIfPresent(endedFile) }
+
+    // MARK: A leave owed
+
+    /// Written before a leave is tried; removed when iCloud says "left" or
+    /// "not there". Holds the zone's identity and nothing else.
+    func saveLeaveOwed(_ zone: CrewZoneIdentity) throws {
+        try prepare()
+        try JSONEncoder().encode(zone).write(to: leaveOwedFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    /// The zone a leave is owed for, if any.
+    func readLeaveOwed() -> CrewZoneIdentity? {
+        guard fileManager.fileExists(atPath: leaveOwedFile.path), let data = try? readData(leaveOwedFile) else { return nil }
+        return try? JSONDecoder().decode(CrewZoneIdentity.self, from: data)
+    }
+
+    func removeLeaveOwed() throws { try removeIfPresent(leaveOwedFile) }
 
     /// At launch, before anything opens it: a store whose membership is
     /// missing, or was read and isn't one, can never be ended, so it is
@@ -248,9 +291,15 @@ nonisolated struct CrewHelperFiles {
         return true
     }
 
-    /// Delete Account & Data, both paths: the whole folder.
+    /// Every erase path: the whole folder, except a leave still owed
+    /// (`leave-owed.json`), which is kept until iCloud confirms it.
     func eraseAll() throws {
-        try removeIfPresent(root)
+        guard fileManager.fileExists(atPath: leaveOwedFile.path) else {
+            try removeIfPresent(root)
+            return
+        }
+        let items = try fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        for item in items where item.lastPathComponent != Self.leaveOwedName { try removeIfPresent(item) }
     }
 
     /// The store alone, when the iCloud account changed. It must not be open.
@@ -264,10 +313,34 @@ nonisolated struct CrewHelperFiles {
     }
 }
 
-/// Removes everything of a helper's copy from this device.
+/// An ending of a helper's membership, kept in `ended.json` until the
+/// person has seen it said: the company's name and why.
+nonisolated struct CrewEnding: Codable, Equatable {
+    enum Reason: String, Codable, Equatable {
+        /// The owner removed this helper or stopped sharing.
+        case ended
+        case left
+        /// The Apple Account on this phone changed.
+        case accountChanged
+    }
+
+    var companyName: String
+    var reason: Reason
+}
+
+/// Removes everything of a helper's copy from this device, and (Delete
+/// Everything) takes this person off the crew in iCloud first.
 @MainActor
 protocol CrewHelperErasing {
     func eraseAll() throws
+    /// Leaves the crew this phone is on, or the one a leave is owed for.
+    /// Throws when iCloud didn't confirm: the leave stays owed.
+    func leaveCrew() async throws
+}
+
+extension CrewHelperErasing {
+    /// Files alone can't leave anything.
+    func leaveCrew() async throws {}
 }
 
 extension CrewHelperFiles: CrewHelperErasing {}
@@ -289,6 +362,11 @@ struct CrewErasers: CrewErasing {
     /// The owner's zone. A helper's copy has none.
     func deleteZone() async throws {
         try await owner.deleteZone()
+    }
+
+    /// The crew this phone helps on (Delete Everything): left in iCloud.
+    func leaveHelpersCrew() async throws {
+        try await helper.leaveCrew()
     }
 
     /// Both sides; the helper's is tried even when the owner's fails, and
