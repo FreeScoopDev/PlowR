@@ -63,6 +63,11 @@ struct PlowRApp: App {
         // A phone on someone's crew reads their routes, whether or not the
         // business's own store opens. Off in a release build (CrewFeature).
         if !Self.skipsCloudKit { CrewHelperSync.shared.start() }
+        #if DEBUG
+        // The helper's sample states (`-PlowRDemoHelper`): a stand-in engine,
+        // its own folder, and no iCloud.
+        if !Self.isRunningUnderTests, let demo = CrewHelperDemo.current { demo.start() }
+        #endif
         let store = OpenedStore(open: { Self.makeContainer(schema: schema) },
                                 opened: { Self.startUp(with: $0) })
         store.tryOpening()

@@ -18,6 +18,12 @@ struct ContentView: View {
     /// Delete Everything under way, or ended with something left: the tabs
     /// are covered (AccountErase).
     @State private var accountErase = AccountErase.shared
+    /// A helper's crew (crew mode), and where a crew invite opens.
+    @State private var helperSync = CrewHelperSync.shared
+    @State private var joinWindow = CrewJoinWindow.shared
+    /// The phone has been unlocked since it started: a crew file that still
+    /// can't be read then isn't waiting on the lock (CrewModeGate).
+    @State private var protectedDataAvailable = UIApplication.shared.isProtectedDataAvailable
     /// The sign-in alert was seen: the link waits quietly for the sign-in.
     @State private var signInAcknowledged = false
     @Query private var profiles: [BusinessProfile]
@@ -54,6 +60,14 @@ struct ContentView: View {
                 RemovedFromDeviceView()
             } else if UserRole.resolved(userRole) == UserRole.client {
                 ClientHomeView()
+            } else if crewGate == .crewMode {
+                // A helper's phone on a business's crew: its own screens,
+                // on the helper's store only.
+                CrewModeView()
+            } else if crewGate == .waiting {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(PlowRColor.ground)
             } else {
                 if authManager.isSignedIn {
                     if restoringFromSetup {
@@ -117,6 +131,21 @@ struct ContentView: View {
         .onChange(of: userRole, initial: true) { _, role in
             if role.isEmpty { userRole = UserRole.resolved(role) }
         }
+        // Crew with no crew behind it (ended, crew sharing off, the files
+        // gone): the business, written so every check for it agrees.
+        .onChange(of: crewGate, initial: true) { _, gate in
+            if let role = gate.roleToStore { userRole = role }
+        }
+        // A crew invite, or the "Update PlowR" alert, opens over whatever
+        // is up once nothing is erasing the app.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            _ = helperSync.joinedZone()
+            protectedDataAvailable = true
+        }
+        .onChange(of: helperSync.invite, initial: true) { showJoinWindow() }
+        .onChange(of: joinWindow.queue) { showJoinWindow() }
+        .onChange(of: accountErase.coversApp) { showJoinWindow() }
+        .onChange(of: removalPending) { showJoinWindow() }
         // Only the signed-in business's visits go in the calendar.
         .onChange(of: authManager.userID, initial: true) { _, userID in
             calendarSync.operatorID = userID
@@ -166,6 +195,23 @@ struct ContentView: View {
                 signInAcknowledged = false
             }
         }
+    }
+
+    /// Whether the stored role shows crew mode, or falls back (CrewModeGate).
+    private var crewGate: CrewModeGate {
+        let available = CrewFeature.isAvailable
+        let onCrew: Bool? = helperSync.membership != nil ? true : helperSync.membershipNotReadYet ? nil : false
+        return CrewModeGate.decide(role: userRole, crewAvailable: available, onCrew: onCrew,
+                                   protectedDataAvailable: protectedDataAvailable)
+    }
+
+    /// The join screen (or the update alert), unless the app is being erased.
+    private func showJoinWindow() {
+        guard !accountErase.coversApp, !removalPending else { return }
+        let activeRoute = activeRoute
+        joinWindow.showIfDue(sync: helperSync, businessSignedIn: authManager.isSignedIn,
+                             businessRouteRunning: { activeRoute.isActive },
+                             setRole: { UserDefaults.standard.set($0, forKey: UserRole.key) })
     }
 
     /// The tabs are what's on screen (not setup, sign-in or another role).

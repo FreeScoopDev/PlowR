@@ -27,7 +27,16 @@ import SwiftData
 @MainActor
 @Observable
 final class CrewHelperSync: CrewHelperEngineHandler {
-    static let shared = CrewHelperSync(dependencies: Dependencies())
+    static let shared = CrewHelperSync(dependencies: appDependencies)
+
+    /// The app's, or in a Debug sample launch (`-PlowRDemoHelper`) a
+    /// stand-in engine and a folder of its own (`CrewHelperDemo`).
+    private static var appDependencies: Dependencies {
+        #if DEBUG
+        if let demo = CrewHelperDemo.current { return demo.dependencies }
+        #endif
+        return Dependencies()
+    }
 
     /// What it needs from the app; tests pass their own.
     struct Dependencies {
@@ -118,6 +127,10 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     // MARK: State
 
     private(set) var membership: CrewMembership?
+    /// The last read of `membership.json` found a file that can't be read
+    /// yet (a locked phone after a restart): whether this phone is on a
+    /// crew isn't known, so nothing may be decided from it.
+    private(set) var membershipNotReadYet = false
     /// The invite last tapped, waiting for Join. In memory only.
     private(set) var invite: CrewInvite?
     private(set) var ending: Ending?
@@ -130,6 +143,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     private var noAccount = false
     /// Reads asked for and not finished. Each one ends, whatever happens.
     private var openReads = 0
+    /// What accepting the waiting invite needs (`CrewHeldInvite`).
+    @ObservationIgnored private(set) var held: CrewHeldInvite?
 
     @ObservationIgnored private let dependencies: Dependencies
     @ObservationIgnored private var engine: (any CrewHelperEngine)?
@@ -211,7 +226,10 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// Reads the membership, unless one is here. A file that can't be read
     /// yet (a locked phone) decides nothing: it is tried again.
     private func load() {
-        guard membership == nil, ending == nil, var found = dependencies.files.readMembership().membership else { return }
+        guard membership == nil, ending == nil else { return }
+        let read = dependencies.files.readMembership()
+        membershipNotReadYet = read == .cannotReadYet
+        guard var found = read.membership else { return }
         // The previous account's copy, if it couldn't be removed when that
         // account went (nothing has been read since).
         if found.accountChanged, found.engineState == nil, dependencies.files.hasStore {
@@ -234,23 +252,72 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// An invite was tapped. Nothing is stored or asked: it waits for Join.
     /// Returns whether it was kept.
     @discardableResult
-    func received(_ invite: CrewInvite) -> Bool {
+    func received(_ invite: CrewInvite, held: CrewHeldInvite? = nil) -> Bool {
         guard mayUseICloud else { return false }
         self.invite = invite
+        self.held = held
         return true
     }
 
     /// Not Now, or the invite is dealt with. The link can be tapped again.
     func dropInvite() {
         invite = nil
-        CrewInviteMetadata.drop()
+        held = nil
     }
 
-    /// Join, after the person tapped it: the only thing that accepts.
+    /// The zone of the crew this phone is on, read from its file if it
+    /// hasn't been: what the join window decides its first step from.
+    func joinedZone() -> CrewZoneIdentity? {
+        guard mayUseICloud else { return nil }
+        load()
+        return membership?.zone
+    }
+
+    #if DEBUG
+    /// Join the invite waiting, after the person tapped it (the Debug rows).
     func join() async -> JoinOutcome {
-        guard mayUseICloud, let invite else { return .unavailable }
-        let outcome = await serially { await self.join(invite) }
-        // Kept only where Join can work the second time.
+        guard let invite else { return .unavailable }
+        return await join(invite)
+    }
+    #endif
+
+    /// Join `shown`, the invite the person saw and tapped Join on: the only
+    /// thing that accepts. If another link was tapped since, the invite
+    /// waiting is that one, and nothing is joined: an invite is accepted
+    /// only from the screen that showed it.
+    func join(_ shown: CrewInvite) async -> JoinOutcome {
+        guard mayUseICloud, invite == shown else { return .unavailable }
+        let outcome = await serially { () -> JoinOutcome in
+            // Checked again in turn: a link tapped while waiting replaces it.
+            guard self.invite == shown else { return .unavailable }
+            // Read before anything is awaited: a link tapped meanwhile
+            // replaces what is held, not what this Join accepts with.
+            let held = self.held
+            return await self.attemptJoin(shown, held: held)
+        }
+        return finish(shown, outcome)
+    }
+
+    /// Before the join screen asks about `shown`: whatever stands in its way
+    /// (this phone's own crew, already on it, on another crew), or nil when
+    /// nothing does and the screen can ask. Never accepts and never stores;
+    /// iCloud is asked only about a crew this phone is already on.
+    func lookBeforeJoin(_ shown: CrewInvite) async -> JoinOutcome? {
+        guard mayUseICloud, invite == shown else { return .unavailable }
+        let outcome = await serially { () -> JoinOutcome? in
+            guard self.invite == shown else { return .unavailable }
+            return await self.obstacle(shown)
+        }
+        guard let outcome else { return nil }
+        return finish(shown, outcome)
+    }
+
+    /// Whether a read is asked for or under way: the Routes screen's spinner
+    /// shows only then.
+    var isReading: Bool { openReads > 0 }
+
+    /// The invite is dropped, except where Join can work the second time.
+    private func finish(_ invite: CrewInvite, _ outcome: JoinOutcome) -> JoinOutcome {
         switch outcome {
         case .couldNotReach, .couldNotStore, .otherCrewEnded: break
         default: if self.invite == invite { dropInvite() }
@@ -258,38 +325,19 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         return outcome
     }
 
-    private func join(_ invite: CrewInvite) async -> JoinOutcome {
-        guard mayUseICloud else { return .unavailable }
-        if let refusal = invite.refusal { return .refused(refusal) }
-        if invite.isOwner { return .ownLink }
-        switch dependencies.files.readMembership() {
-        case .cannotReadYet: return .couldNotStore
-        case .none, .member, .unreadable: load()
-        }
-        if membership?.zone == invite.zone, invite.status == .accepted {
-            requestRefresh()
-            return .alreadyOn
-        }
-        let engine = currentEngine()
+    private func attemptJoin(_ invite: CrewInvite, held: CrewHeldInvite?) async -> JoinOutcome {
+        if let obstacle = await obstacle(invite) { return obstacle }
         let started = era
-        let account = await engine.accountStatus()
+        let account = await currentEngine().accountStatus()
         guard era == started else { return .unavailable }
         guard account == .available else {
             dropIdleEngine()
             return account == .none ? .needsICloud : .couldNotReach
         }
-        // On another crew: unless that one has ended and this phone hadn't heard.
-        if let membership, membership.zone != invite.zone {
-            let look = await check(membership.zone)
-            guard era == started else { return .unavailable }
-            guard look == .notThere else { return .onAnotherCrew(companyName: membership.companyName) }
-            guard end(endReason(membership)), let ending else { return .couldNotStore }
-            return .otherCrewEnded(ending)
-        }
         switch invite.status {
         case .accepted: break
         case .pending:
-            let answer = await currentEngine().accept(invite)
+            let answer = await currentEngine().accept(invite, held: held)
             guard era == started else { return .unavailable }
             if answer != .accepted {
                 dropIdleEngine()
@@ -304,6 +352,33 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             return .notAccepted
         }
         return store(invite)
+    }
+
+    /// What stands in the way of joining from `invite`, or nil. Accepts
+    /// nothing: a crew this phone is on already is all it asks iCloud about.
+    private func obstacle(_ invite: CrewInvite) async -> JoinOutcome? {
+        guard mayUseICloud else { return .unavailable }
+        if let refusal = invite.refusal { return .refused(refusal) }
+        if invite.isOwner { return .ownLink }
+        switch dependencies.files.readMembership() {
+        case .cannotReadYet: return .couldNotStore
+        case .none, .member, .unreadable: load()
+        }
+        if membership?.zone == invite.zone, invite.status == .accepted {
+            requestRefresh()
+            return .alreadyOn
+        }
+        // On another crew: unless that one has ended and this phone hadn't heard.
+        guard let membership, membership.zone != invite.zone else { return nil }
+        let started = era
+        let account = await currentEngine().accountStatus()
+        guard era == started else { return .unavailable }
+        guard account == .available else { return account == .none ? .needsICloud : .couldNotReach }
+        let look = await check(membership.zone)
+        guard era == started else { return .unavailable }
+        guard look == .notThere else { return .onAnotherCrew(companyName: membership.companyName) }
+        guard end(endReason(membership)), let ending else { return .couldNotStore }
+        return .otherCrewEnded(ending)
     }
 
     /// Accepted: writes the membership and starts reading. The same zone
