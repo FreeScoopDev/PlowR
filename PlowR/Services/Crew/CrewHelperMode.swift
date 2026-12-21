@@ -235,8 +235,9 @@ enum CrewModeGate: Equatable {
 
     /// `onCrew` is nil when the membership can't be read. Before the first
     /// unlock that waits; once protected data is available and it still
-    /// can't be read, the business shows, with the role and every file left
-    /// as they are, so a later read that works brings crew mode back.
+    /// can't be read, the business shows and its role is written, so every
+    /// check for exactly the business agrees. No file is touched: the crew's
+    /// files stay where they are.
     static func decide(role: String, crewAvailable: Bool, onCrew: Bool?,
                        protectedDataAvailable: Bool) -> CrewModeGate {
         guard role == UserRole.crew else { return .notCrew(writeBusiness: false) }
@@ -244,7 +245,7 @@ enum CrewModeGate: Equatable {
         switch onCrew {
         case true?: return .crewMode
         case false?: return .notCrew(writeBusiness: true)
-        case nil: return protectedDataAvailable ? .notCrew(writeBusiness: false) : .waiting
+        case nil: return protectedDataAvailable ? .notCrew(writeBusiness: true) : .waiting
         }
     }
 }

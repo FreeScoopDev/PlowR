@@ -40,6 +40,10 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
     var holdsFetch = false
     var holdsLook = false
     var holdsAccept = false
+    var holdsAccount = false
+    /// Refuses, as iCloud's engine does, an accept without that invite's
+    /// held metadata.
+    var needsHeld = false
     var holdsStop = false
     private(set) var stopWaits = 0
     private var held: CheckedContinuation<Void, Never>?
@@ -54,10 +58,14 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
         if on { await withCheckedContinuation { held = $0 } }
     }
 
-    func accountStatus() async -> CrewHelperAccount { account }
+    func accountStatus() async -> CrewHelperAccount {
+        await hold(holdsAccount)
+        return account
+    }
 
-    func accept(_ invite: CrewInvite) async -> CrewAcceptAnswer {
+    func accept(_ invite: CrewInvite, held: CrewHeldInvite?) async -> CrewAcceptAnswer {
         accepts.append(invite)
+        if needsHeld, held?.invite != invite { return .refused }
         await hold(holdsAccept)
         return acceptAnswer
     }

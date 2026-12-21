@@ -13,9 +13,10 @@ import OSLog
 protocol CrewHelperEngine: AnyObject {
     /// Whether an iCloud account can use the crew container now.
     func accountStatus() async -> CrewHelperAccount
-    /// Accepts the invite's share. The people on the share, which iCloud
-    /// hands back, are never passed on.
-    func accept(_ invite: CrewInvite) async -> CrewAcceptAnswer
+    /// Accepts the invite's share, from what was held when it was tapped
+    /// (`held`, which must be that invite's). The people on the share,
+    /// which iCloud hands back, are never passed on.
+    func accept(_ invite: CrewInvite, held: CrewHeldInvite?) async -> CrewAcceptAnswer
     /// Starts reading `zone` from `state` (the engine's last saved state,
     /// nil to read everything). Events go to `handler`. Returns false when
     /// a state was given and can't be used, so everything is read.
@@ -141,21 +142,18 @@ nonisolated enum CrewFetchProblem: Error, Equatable {
     }
 }
 
-/// The metadata of the invite last tapped, which only accepting it needs.
-/// In memory, one at a time, and dropped once the invite is dealt with: it
-/// names the people on the share, so nothing else ever holds it.
-@MainActor
-enum CrewInviteMetadata {
-    private static var held: (invite: CrewInvite, metadata: CKShare.Metadata)?
+/// What accepting a tapped invite needs: its metadata, kept with the invite
+/// in `CrewHelperSync` and dropped with it. A Join reads it at the start of
+/// its turn, so a link tapped while it waits can't take it away. It names
+/// the people on the share, so nothing else ever holds it.
+final class CrewHeldInvite {
+    let invite: CrewInvite
+    let metadata: CKShare.Metadata?
 
-    static func hold(_ metadata: CKShare.Metadata, for invite: CrewInvite) { held = (invite, metadata) }
-
-    static func metadata(for invite: CrewInvite) -> CKShare.Metadata? {
-        guard let held, held.invite == invite else { return nil }
-        return held.metadata
+    init(_ invite: CrewInvite, metadata: CKShare.Metadata?) {
+        self.invite = invite
+        self.metadata = metadata
     }
-
-    static func drop() { held = nil }
 }
 
 extension CrewInvite {
@@ -225,8 +223,8 @@ final class CloudCrewHelperEngine: CrewHelperEngine, CKSyncEngineDelegate {
         }
     }
 
-    func accept(_ invite: CrewInvite) async -> CrewAcceptAnswer {
-        guard let metadata = CrewInviteMetadata.metadata(for: invite) else { return .refused }
+    func accept(_ invite: CrewInvite, held: CrewHeldInvite?) async -> CrewAcceptAnswer {
+        guard let held, held.invite == invite, let metadata = held.metadata else { return .refused }
         do {
             // The share it returns lists every helper: dropped here.
             _ = try await container.accept(metadata)

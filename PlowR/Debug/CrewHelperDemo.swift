@@ -178,7 +178,7 @@ private final class DemoCrewHelperEngine: CrewHelperEngine {
         }
     }
 
-    func accept(_ invite: CrewInvite) async -> CrewAcceptAnswer { state == .refused ? .refused : .accepted }
+    func accept(_ invite: CrewInvite, held: CrewHeldInvite?) async -> CrewAcceptAnswer { state == .refused ? .refused : .accepted }
 
     func start(zone: CrewZoneIdentity, state: Data?, handler: any CrewHelperEngineHandler) -> Bool {
         self.zone = zone

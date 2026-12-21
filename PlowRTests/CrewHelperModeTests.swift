@@ -61,21 +61,25 @@ struct CrewHelperModeTests {
         let harness = try Harness()
         defer { harness.finish() }
         let sync = harness.sync()
-        var held: [CrewInvite] = [], preferred = 0
-        CrewInvites.take(Self.invite(), into: sync, hold: { held.append($0) }, prefer: { preferred += 1 })
+        var preferred = 0
+        let held = CrewHeldInvite(Self.invite(), metadata: nil)
+        CrewInvites.take(Self.invite(), held: held, into: sync, prefer: { preferred += 1 })
         #expect(sync.invite == Self.invite())
-        #expect(held == [Self.invite()])
+        #expect(sync.held === held)
         #expect(preferred == 1)
+        sync.dropInvite()
+        #expect(sync.held == nil)
     }
 
     @Test func anInviteTheSyncDoesNotKeepIsNotHeld() throws {
         let harness = try Harness(available: false)
         defer { harness.finish() }
         let sync = harness.sync()
-        var held = 0, preferred = 0
-        CrewInvites.take(Self.invite(), into: sync, hold: { _ in held += 1 }, prefer: { preferred += 1 })
+        var preferred = 0
+        CrewInvites.take(Self.invite(), held: CrewHeldInvite(Self.invite(), metadata: nil), into: sync,
+                         prefer: { preferred += 1 })
         #expect(sync.invite == nil)
-        #expect(held == 0)
+        #expect(sync.held == nil)
         #expect(preferred == 0)
     }
 
@@ -131,6 +135,27 @@ struct CrewHelperModeTests {
         // The invite tapped since still waits for its own screen.
         #expect(sync.invite == tappedSince)
         #expect(await sync.lookBeforeJoin(shown) == .unavailable)
+    }
+
+    @Test func aLinkTappedWhileJoinWaitsDoesNotTakeWhatItAcceptsWith() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = harness.sync()
+        let shown = Self.invite(), tappedSince = Self.invite(zone: Self.otherZone, title: "Cedar Works crew")
+        harness.engine.needsHeld = true
+        sync.received(shown, held: CrewHeldInvite(shown, metadata: nil))
+        let window = Window(shown, sync: sync)
+        harness.engine.holdsAccount = true
+        let joining = Task { await window.model.join(.join) }
+        await until { harness.engine.isHolding }
+        harness.engine.holdsAccount = false
+        sync.received(tappedSince, held: CrewHeldInvite(tappedSince, metadata: nil))
+        harness.engine.release()
+        await joining.value
+        #expect(harness.engine.accepts == [shown])
+        #expect(window.model.step != .message(.refused))
+        #expect(window.role == UserRole.crew)
+        #expect(sync.membership?.zone == Self.zone)
     }
 
     @Test func aMembershipEndedWhileCheckingAsksAndAcceptsNothing() async throws {
@@ -526,10 +551,23 @@ struct CrewHelperModeTests {
         #expect(CrewModeGate.waiting.roleToStore == nil)
     }
 
-    @Test func aMembershipStillUnreadableAfterUnlockShowsTheBusinessAndKeepsTheRole() {
+    @Test func aMembershipStillUnreadableAfterUnlockWritesTheBusinessAndRemovesNothing() throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        try harness.files.save(CrewMembership(zone: Self.zone, joinedAt: Date()))
+        harness.files.readData = { _ in throw CocoaError(.fileReadNoPermission) }
+        let sync = harness.sync()
+        #expect(sync.joinedZone() == nil)
+        #expect(sync.membershipNotReadYet)
         let gate = CrewModeGate.decide(role: UserRole.crew, crewAvailable: true, onCrew: nil, protectedDataAvailable: true)
-        #expect(gate == .notCrew(writeBusiness: false))
-        #expect(gate.roleToStore == nil)
+        #expect(gate == .notCrew(writeBusiness: true))
+        #expect(gate.roleToStore == UserRole.business)
+        // Still locked: nothing is decided, and nothing is written.
+        let locked = CrewModeGate.decide(role: UserRole.crew, crewAvailable: true, onCrew: nil, protectedDataAvailable: false)
+        #expect(locked == .waiting)
+        #expect(locked.roleToStore == nil)
+        #expect(hasMembership(harness))
+        #expect(harness.engine.leaves.isEmpty)
     }
 
     @Test func aLockedMembershipDecidesNothing() throws {

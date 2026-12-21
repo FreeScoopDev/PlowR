@@ -19,19 +19,17 @@ enum CrewInvites {
         arrived(isAvailable: CrewFeature.isAvailable,
                 askToUpdate: { CrewJoinWindow.shared.askToUpdate(in: scene) },
                 take: {
-                    take(CrewInvite(metadata), into: CrewHelperSync.shared,
-                         hold: { CrewInviteMetadata.hold(metadata, for: $0) },
+                    let invite = CrewInvite(metadata)
+                    take(invite, held: CrewHeldInvite(invite, metadata: metadata), into: CrewHelperSync.shared,
                          prefer: { CrewJoinWindow.shared.prefer(scene) })
                 })
     }
 
-    /// With crew sharing on: the invite waits in `sync` for Join, its
-    /// metadata is held for the accept, and its window is the one to open
-    /// in. Nothing is held for an invite the sync didn't keep.
-    static func take(_ invite: CrewInvite, into sync: CrewHelperSync,
-                     hold: (CrewInvite) -> Void, prefer: () -> Void) {
-        guard sync.received(invite) else { return }
-        hold(invite)
+    /// With crew sharing on: the invite waits in `sync` for Join, with what
+    /// accepting it needs, and its window is the one to open in. Nothing is
+    /// kept for an invite the sync doesn't take.
+    static func take(_ invite: CrewInvite, held: CrewHeldInvite, into sync: CrewHelperSync, prefer: () -> Void) {
+        guard sync.received(invite, held: held) else { return }
         prefer()
     }
 

@@ -143,6 +143,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     private var noAccount = false
     /// Reads asked for and not finished. Each one ends, whatever happens.
     private var openReads = 0
+    /// What accepting the waiting invite needs (`CrewHeldInvite`).
+    @ObservationIgnored private(set) var held: CrewHeldInvite?
 
     @ObservationIgnored private let dependencies: Dependencies
     @ObservationIgnored private var engine: (any CrewHelperEngine)?
@@ -250,16 +252,17 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// An invite was tapped. Nothing is stored or asked: it waits for Join.
     /// Returns whether it was kept.
     @discardableResult
-    func received(_ invite: CrewInvite) -> Bool {
+    func received(_ invite: CrewInvite, held: CrewHeldInvite? = nil) -> Bool {
         guard mayUseICloud else { return false }
         self.invite = invite
+        self.held = held
         return true
     }
 
     /// Not Now, or the invite is dealt with. The link can be tapped again.
     func dropInvite() {
         invite = nil
-        CrewInviteMetadata.drop()
+        held = nil
     }
 
     /// The zone of the crew this phone is on, read from its file if it
@@ -270,11 +273,13 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         return membership?.zone
     }
 
+    #if DEBUG
     /// Join the invite waiting, after the person tapped it (the Debug rows).
     func join() async -> JoinOutcome {
         guard let invite else { return .unavailable }
         return await join(invite)
     }
+    #endif
 
     /// Join `shown`, the invite the person saw and tapped Join on: the only
     /// thing that accepts. If another link was tapped since, the invite
@@ -285,7 +290,10 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         let outcome = await serially { () -> JoinOutcome in
             // Checked again in turn: a link tapped while waiting replaces it.
             guard self.invite == shown else { return .unavailable }
-            return await self.attemptJoin(shown)
+            // Read before anything is awaited: a link tapped meanwhile
+            // replaces what is held, not what this Join accepts with.
+            let held = self.held
+            return await self.attemptJoin(shown, held: held)
         }
         return finish(shown, outcome)
     }
@@ -317,7 +325,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         return outcome
     }
 
-    private func attemptJoin(_ invite: CrewInvite) async -> JoinOutcome {
+    private func attemptJoin(_ invite: CrewInvite, held: CrewHeldInvite?) async -> JoinOutcome {
         if let obstacle = await obstacle(invite) { return obstacle }
         let started = era
         let account = await currentEngine().accountStatus()
@@ -329,7 +337,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         switch invite.status {
         case .accepted: break
         case .pending:
-            let answer = await currentEngine().accept(invite)
+            let answer = await currentEngine().accept(invite, held: held)
             guard era == started else { return .unavailable }
             if answer != .accepted {
                 dropIdleEngine()
