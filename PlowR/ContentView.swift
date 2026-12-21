@@ -328,8 +328,7 @@ struct ContentView: View {
 
         var title: String {
             switch self {
-            case .refusal(.finishRouteFirst): CrewSettingsCopy.finishRouteFirst
-            case .refusal: CrewModeCopy.storeProblem(company: nil)
+            case .refusal(let outcome): CrewRoleSwitch.refusal(outcome) ?? ""
             case .ending(let ending): CrewEndingCopy.title(ending)
             case .notice(let notice): CrewNoticeCopy.title(notice)
             case .link(let title, _): title
@@ -355,7 +354,7 @@ struct ContentView: View {
             return .link(title: "Sign In to Add This Request",
                          message: "This request is for your business's PlowR. Sign in, and it opens.")
         case .notBusiness where UserRole.resolved(userRole) == UserRole.crew && authManager.isSignedIn:
-            // Crew mode on a phone whose own business is signed in (Joe's 10a).
+            // Crew mode on a phone whose own business is signed in.
             return .link(title: CrewSettingsCopy.requestTitle, message: CrewSettingsCopy.requestText)
         case .notBusiness:
             return .link(title: "A Request for a Business",

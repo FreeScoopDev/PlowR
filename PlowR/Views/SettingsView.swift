@@ -15,7 +15,7 @@ struct SettingsView: View {
     @Environment(ActiveRouteStore.self) private var activeRoute
     /// A crew this phone helps on (crew sharing): the switch to its routes.
     private let helperSync = CrewHelperSync.shared
-    @State private var crewSwitchRefused = false
+    @State private var crewSwitchRefusal: String?
     @State private var showingSignOutConfirmation = false
     @State private var gate: ProGate?
     @State private var showingPaywall = false
@@ -333,7 +333,7 @@ struct SettingsView: View {
             } header: {
                 SectionTitle("Account")
             } footer: {
-                // Joe's 10a: what crew mode pauses.
+                // What crew mode pauses, said where the switch is.
                 if let helperCrew { SectionNote(verbatim: CrewSettingsCopy.crewRoutesFooter(company: helperCrew)) }
             }
             .id(Self.accountSection)
@@ -416,7 +416,8 @@ struct SettingsView: View {
         #endif
         }
         .navigationTitle("Settings")
-        .alert(CrewSettingsCopy.finishRouteFirst, isPresented: $crewSwitchRefused) {
+        .alert(crewSwitchRefusal ?? "", isPresented: Binding(
+            get: { crewSwitchRefusal != nil }, set: { if !$0 { crewSwitchRefusal = nil } })) {
             Button("OK", role: .cancel) {}
         }
         .toolbar {
@@ -452,12 +453,14 @@ struct SettingsView: View {
 
     /// To crew mode, unless a business route is running.
     private func switchToCrew() {
-        switch CrewRoleSwitch.toCrew(onCrew: helperSync.membership != nil, businessRouteRunning: activeRoute.isActive) {
-        case .switched(let role):
+        // Read again from its file: it may have become readable since.
+        let outcome = CrewRoleSwitch.toCrew(onCrew: helperSync.joinedZone() != nil,
+                                            businessRouteRunning: activeRoute.isActive)
+        if case .switched(let role) = outcome {
             dismiss()
             userRole = role
-        case .finishRouteFirst, .cantOpenCrew:
-            crewSwitchRefused = true
+        } else {
+            crewSwitchRefusal = CrewRoleSwitch.refusal(outcome)
         }
     }
 

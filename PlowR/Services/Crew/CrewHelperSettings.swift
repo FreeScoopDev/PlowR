@@ -31,27 +31,47 @@ enum CrewRoleSwitch {
     /// Business, which then shows the sign-in screen). A helper runs no
     /// route yet, so nothing stands in the way.
     static func toBusiness() -> Outcome { .switched(to: UserRole.business) }
+
+    /// What a refused switch says, wherever it was asked: nil when it wasn't.
+    static func refusal(_ outcome: Outcome) -> String? {
+        switch outcome {
+        case .switched: nil
+        case .finishRouteFirst: CrewSettingsCopy.finishRouteFirst
+        case .cantOpenCrew: CrewModeCopy.storeProblem(company: nil)
+        }
+    }
 }
 
-/// What runs again whenever the stored role changes, either way and by any
-/// path (joining, a switch, an ending, a fallback): the business's
-/// reminders, its weather alert, and its import's map pins each check for
-/// the business only when they next run, so they are run at once
-/// (`NotificationPlanner`'s operator reads the role then: pending reminders
-/// go on the way into crew mode and come back on the way out).
-enum RoleChangeWork {
-    struct Steps {
-        var reminders: () -> Void
-        var weather: () -> Void
-        var importPins: () -> Void
-    }
+/// What is told that the role changed: the weather refresh (tests pass
+/// their own).
+@MainActor
+protocol RoleChangeListener: AnyObject {
+    func roleChanged()
+}
 
-    /// Runs every step when the role really changed.
-    static func run(from old: String, to new: String, _ steps: Steps) {
+extension WeatherRefresh: RoleChangeListener {}
+
+/// What runs again whenever the stored role changes, either way and by any
+/// path: the app's one hook on the stored role (`PlowRApp`) calls it, and
+/// joining, a switch, an ending, and a fallback all change the role by
+/// writing it there. The business's reminders, its weather alert, and its
+/// import's map pins each check for the business only when they next run,
+/// so they are run at once: pending reminders go on the way into crew mode
+/// and come back on the way out.
+@MainActor
+struct RoleChangeWork {
+    let auth: AuthManager
+    var reminders: AppNotifications = .shared
+    var weather: any RoleChangeListener = WeatherRefresh.shared
+    var importPins: () -> Void
+
+    /// Runs everything when the role really changed; the reminders are
+    /// planned for `new`, not for whatever the preferences hold yet.
+    func roleChanged(from old: String, to new: String) {
         guard UserRole.resolved(old) != UserRole.resolved(new) else { return }
-        steps.reminders()
-        steps.weather()
-        steps.importPins()
+        reminders.rebuild(for: auth, role: new)
+        weather.roleChanged()
+        importPins()
     }
 }
 
@@ -162,7 +182,7 @@ enum CrewSettingsCopy {
         ].compactMap { $0 }
     }
 
-    /// Joe's 8a: the label can't be read as deleting everything.
+    /// So "Leave Crew & Delete" can't be read as deleting the business too.
     static let ownBusinessNotDeleted = "Your own business is not deleted. To delete it, switch to My Business first."
 
     static let leaving = "Leaving…"
@@ -171,7 +191,7 @@ enum CrewSettingsCopy {
 
     static func crewRoutesRow(company: String?) -> String { "\(CrewCompany.capitalized(company))'s Crew Routes" }
 
-    /// Joe's 10a.
+    /// What pauses in crew mode, said before switching.
     static func crewRoutesFooter(company: String?) -> String {
         "Your own reminders, Siri shortcuts, and weather alerts are paused while you're looking at \(CrewCompany.name(company))'s routes."
     }
@@ -193,7 +213,7 @@ enum CrewSettingsCopy {
         return known.isEmpty ? "Back to Your Crew" : "Back to \(known)'s Crew"
     }
 
-    // A request link in crew mode, with a business signed in (Joe's 10a).
+    // A request link in crew mode, with a business signed in.
 
     static let requestTitle = "Switch to Your Business First"
     static let requestText = "This request is for your own business. Switch to My Business in Settings, then tap the link again."
@@ -218,7 +238,8 @@ enum CrewEndingCopy {
         case .left:
             return "Their routes are off this phone. \(CrewSettingsCopy.comeBack(company: company))"
         case .accountChanged:
-            return "The Apple Account on this phone is not on \(CrewCompany.name(company))'s crew. If you changed accounts, sign in to iCloud with the one that joined, then tap the invite link again."
+            return "The Apple Account on this phone is not on \(CrewCompany.name(company))'s crew. If you changed accounts, sign in to iCloud with the one that joined, then tap the invite link again. "
+                + "That account may still be on \(CrewCompany.name(company))'s crew: to leave it, do the same, then choose Leave Crew."
         }
     }
 }

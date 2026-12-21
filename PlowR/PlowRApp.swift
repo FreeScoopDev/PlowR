@@ -339,10 +339,7 @@ struct PlowRApp: App {
         // next run, so they run now.
         .onChange(of: storedRole) { old, new in
             guard !Self.isRunningUnderTests else { return }
-            RoleChangeWork.run(from: old, to: new, RoleChangeWork.Steps(
-                reminders: { AppNotifications.shared.rebuild(for: authManager) },
-                weather: { WeatherRefresh.shared.roleChanged() },
-                importPins: { lookUpImportPins() }))
+            RoleChangeWork(auth: authManager, importPins: { lookUpImportPins() }).roleChanged(from: old, to: new)
         }
         // The launch's sign-in check answered: a launch that ends signed out
         // (userID never changes then) clears the reminders left from before.

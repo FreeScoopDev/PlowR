@@ -19,7 +19,7 @@ struct CrewSettingsTab: View {
     var body: some View {
         NavigationStack {
             List {
-                Section(title: "Crew") {
+                Section(title: LocalizedStringKey(CrewSettingsCopy.crewSection)) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(CrewCompany.capitalized(company)).font(.headline).foregroundStyle(PlowRColor.ink)
                         if !phone.isEmpty {
@@ -157,7 +157,7 @@ struct CrewSettingsTab: View {
 
 /// The helper's Delete Account & Data: Leave Crew & Delete. No business data
 /// is involved; on a phone with a business signed in it says that business
-/// is not deleted (Joe's 8a).
+/// is not deleted, so the label can't be read as deleting it.
 struct CrewDeleteDataView: View {
     let sync: CrewHelperSync
     @Environment(AuthManager.self) private var authManager

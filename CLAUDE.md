@@ -438,7 +438,8 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   `ended.json` until its message is seen, and writes the business role.
   Every role change runs reminders, weather, and import pins again
   (`RoleChangeWork`, `PlowRApp`). Every erase path removes the folder but
-  a `leave-owed.json` still owed. Debug: `-PlowRDemoHelper <state>`
+  a `leave-owed.json` still owed (a list; a leave marked as another
+  Apple Account's is never tried, after an account change). Debug: `-PlowRDemoHelper <state>`
   (`CrewHelperDemo` lists them).
 - **Calendar events are matched to visits by their `plowr://visit/<id>`
   link**, not by an ID saved on the visit (`externalCalendarID` is unused): an

@@ -1,3 +1,4 @@
+import CloudKit
 import Foundation
 import SwiftData
 import Testing
@@ -125,7 +126,7 @@ struct CrewHelperSettingsTests {
         #expect(await sync.leave() == .notLeft)
         #expect(harness.files.hasStore)
         #expect(harness.files.readEnding() == nil)
-        #expect(harness.files.readLeaveOwed() == nil)
+        #expect(harness.files.readLeavesOwed().isEmpty)
         #expect(harness.defaults.string(forKey: UserRole.key) == UserRole.crew)
         #expect(CrewLeaveResult.make(.notLeft).title(company: Self.company) == "Couldn't reach iCloud")
         #expect(CrewLeaveResult.make(.notLeft).text(company: Self.company)
@@ -170,9 +171,10 @@ struct CrewHelperSettingsTests {
         #expect(await sync.leaveAndDelete() == .leaveOwed)
         #expect(folder(harness) == [CrewHelperFiles.leaveOwedName])
         let data = try Data(contentsOf: harness.files.leaveOwedFile)
-        let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(Set(json.keys) == ["name", "ownerName"])
-        #expect(harness.files.readLeaveOwed() == Self.zone)
+        let json = try #require(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        #expect(json.count == 1)
+        #expect(Set(json.first?.keys ?? [:].keys) == ["name", "ownerName", "otherAccount"])
+        #expect(harness.files.readLeavesOwed() == [CrewOwedLeave(Self.zone)])
         #expect(sync.notice == .leaveOwed(companyName: Self.company))
         #expect(harness.defaults.string(forKey: UserRole.key) == UserRole.business)
     }
@@ -190,7 +192,7 @@ struct CrewHelperSettingsTests {
         try owe(harness)
         let sync = harness.sync()
         sync.start()
-        await until { harness.files.readLeaveOwed() == nil }
+        await until { harness.files.readLeavesOwed().isEmpty }
         #expect(harness.engine.leaves == [Self.zone])
         #expect(harness.engine.fetchCount == 0)
         #expect(harness.engine.startedWith.isEmpty)
@@ -203,7 +205,7 @@ struct CrewHelperSettingsTests {
         try owe(harness)
         harness.engine.leaveAnswer = .notThere
         harness.sync().appBecameActive()
-        await until { harness.files.readLeaveOwed() == nil }
+        await until { harness.files.readLeavesOwed().isEmpty }
         #expect(harness.engine.leaves == [Self.zone])
     }
 
@@ -217,10 +219,10 @@ struct CrewHelperSettingsTests {
         sync.start()
         await until { harness.engine.leaves.count == 1 }
         try await Task.sleep(for: .milliseconds(50))
-        #expect(harness.files.readLeaveOwed() == Self.zone)
+        #expect(harness.files.readLeavesOwed() == [CrewOwedLeave(Self.zone)])
         harness.engine.leaveAnswer = .left
         sync.appBecameActive()
-        await until { harness.files.readLeaveOwed() == nil }
+        await until { harness.files.readLeavesOwed().isEmpty }
         #expect(harness.engine.leaves.count == 2)
     }
 
@@ -233,7 +235,7 @@ struct CrewHelperSettingsTests {
         let sync = harness.sync()
         sync.received(CrewHelperSyncTests.invite())
         #expect(await sync.join() == .joined)
-        #expect(harness.files.readLeaveOwed() == nil)
+        #expect(harness.files.readLeavesOwed().isEmpty)
         sync.appBecameActive()
         await sync.refresh()
         #expect(harness.engine.leaves.isEmpty)
@@ -245,7 +247,190 @@ struct CrewHelperSettingsTests {
         let joining = other.sync()
         joining.received(CrewHelperSyncTests.invite())
         #expect(await joining.join() == .joined)
-        #expect(other.files.readLeaveOwed() == Self.otherZone)
+        #expect(other.files.readLeavesOwed() == [CrewOwedLeave(Self.otherZone)])
+    }
+
+    /// Back by the same link while a leave of that crew is owed: the leave
+    /// isn't tried (it would take them off again), and Join clears it.
+    @Test func anOwedLeaveIsNotTriedWhileItsInviteWaits() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        try owe(harness)
+        let sync = harness.sync()
+        #expect(sync.received(CrewHelperSyncTests.invite(status: .accepted)))
+        sync.appBecameActive()
+        sync.start()
+        try await Task.sleep(for: .milliseconds(50))
+        harness.engine.fetches = [.events(CrewHelperSyncTests.fullRead())]
+        #expect(await sync.join() == .joined)
+        #expect(harness.engine.leaves.isEmpty)
+        #expect(harness.files.readLeavesOwed().isEmpty)
+        await sync.refresh()
+        #expect(sync.membership != nil)
+        #expect(harness.engine.leaves.isEmpty)
+    }
+
+    /// The link tapped while the owed leave was being asked, and it went
+    /// through: the invite's "accepted" is out of date, so Join accepts again.
+    @Test func anInviteReadBeforeAnOwedLeaveWentThroughIsAcceptedAgain() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        try owe(harness)
+        harness.engine.holdsLeave = true
+        let sync = harness.sync()
+        sync.start()
+        await until { harness.engine.isHolding }
+        #expect(sync.received(CrewHelperSyncTests.invite(status: .accepted)))
+        harness.engine.holdsLeave = false
+        harness.engine.release()
+        harness.engine.fetches = [.events(CrewHelperSyncTests.fullRead())]
+        #expect(await sync.join() == .joined)
+        #expect(harness.engine.leaves == [Self.zone])
+        #expect(harness.engine.accepts.count == 1, "accepted again after leaving")
+        #expect(harness.files.readLeavesOwed().isEmpty)
+    }
+
+    /// Two crews owed: each is tried, and each answer clears only its own.
+    @Test func everyOwedLeaveIsKeptAndTriedOnItsOwn() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        try harness.files.saveLeaveOwed(Self.zone)
+        try harness.files.saveLeaveOwed(Self.otherZone)
+        try harness.files.saveLeaveOwed(Self.zone)
+        #expect(harness.files.readLeavesOwed() == [CrewOwedLeave(Self.zone), CrewOwedLeave(Self.otherZone)])
+        harness.engine.leaveAnswers = [Self.otherZone: .couldNotAsk]
+        let sync = harness.sync()
+        sync.start()
+        await until { harness.engine.leaves.count == 2 }
+        await until { harness.files.readLeavesOwed() == [CrewOwedLeave(Self.otherZone)] }
+        harness.engine.leaveAnswers = [:]
+        sync.appBecameActive()
+        await until { harness.files.readLeavesOwed().isEmpty }
+        #expect(harness.engine.leaves == [Self.zone, Self.otherZone, Self.otherZone])
+    }
+
+    /// The first shape of the file, one crew alone, still reads.
+    @Test func aSingleOwedLeaveFileStillReads() throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        try FileManager.default.createDirectory(at: harness.files.root, withIntermediateDirectories: true)
+        try JSONEncoder().encode(Self.zone).write(to: harness.files.leaveOwedFile)
+        #expect(harness.files.readLeavesOwed() == [CrewOwedLeave(Self.zone)])
+    }
+
+    // MARK: A leave owed by another Apple Account
+
+    /// iCloud's notice that the account changed: every leave owed is marked
+    /// as the other account's, never tried, and not taken as done by "not
+    /// there" (which the new account would hear).
+    @Test func anAccountChangeMarksTheOwedLeaveAndItIsNeverTried() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        try owe(harness)
+        harness.engine.leaveAnswer = .couldNotAsk
+        let sync = harness.sync()
+        sync.start()
+        await until { harness.engine.leaves.count == 1 }
+        harness.notices.post(name: .CKAccountChanged, object: nil)
+        await until { harness.files.readLeavesOwed() == [CrewOwedLeave(Self.zone, otherAccount: true)] }
+        harness.engine.leaveAnswer = .notThere
+        sync.appBecameActive()
+        sync.start()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(harness.engine.leaves.count == 1)
+        #expect(harness.files.readLeavesOwed() == [CrewOwedLeave(Self.zone, otherAccount: true)])
+        // The helper's own delete can't clear it either.
+        #expect(await sync.leaveAndDelete() == .notAMember)
+        #expect(harness.files.readLeavesOwed() == [CrewOwedLeave(Self.zone, otherAccount: true)])
+    }
+
+    /// With a crew read, the engine's account change marks it too.
+    @Test func theEnginesAccountChangeMarksTheOwedLeave() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = try await onCrew(harness)
+        try harness.files.saveLeaveOwed(Self.otherZone)
+        sync.handle(.switchedAccounts)
+        #expect(harness.files.readLeavesOwed() == [CrewOwedLeave(Self.otherZone, otherAccount: true)])
+    }
+
+    /// Joining that crew again clears another account's leave; so does
+    /// Delete Everything, which can't ask for it.
+    @Test func anotherAccountsLeaveIsClearedByRejoiningOrDeleteEverything() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        try harness.files.saveLeavesOwed([CrewOwedLeave(Self.zone, otherAccount: true)])
+        harness.engine.fetches = [.events(CrewHelperSyncTests.fullRead())]
+        let sync = harness.sync()
+        sync.received(CrewHelperSyncTests.invite())
+        #expect(await sync.join() == .joined)
+        #expect(harness.files.readLeavesOwed().isEmpty)
+
+        let other = try Harness()
+        defer { other.finish() }
+        try other.files.saveLeavesOwed([CrewOwedLeave(Self.zone, otherAccount: true)])
+        try await other.sync().leaveCrew()
+        #expect(other.engine.leaves.isEmpty)
+        #expect(other.files.readLeavesOwed().isEmpty)
+    }
+
+    // MARK: Left, whatever came after
+
+    /// iCloud said "left" but the copy couldn't be wiped: when the crew
+    /// later reads as gone, it is because they left.
+    @Test func leftButNotWipedStillEndsAsLeft() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let failing = FailingRemoval()
+        harness.files.fileManager = failing
+        let sync = try await onCrew(harness)
+        failing.store = harness.files.storeFile
+        #expect(await sync.leave() == .couldNotRemove)
+        #expect(harness.files.readMembership().membership?.hasLeft == true)
+        failing.store = nil
+        harness.engine.look = .notThere
+        sync.handle(.zoneDeleted(Self.zone))
+        await until { sync.ending != nil }
+        #expect(sync.ending?.reason == .left)
+    }
+
+    /// A leave that timed out may still go through: if the crew then reads
+    /// as gone, it says they left, not that the owner removed them.
+    @Test func aLeaveThatTimedOutThenGoneEndsAsLeft() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        harness.timeout = .milliseconds(100)
+        let sync = try await onCrew(harness)
+        harness.engine.holdsLeave = true
+        #expect(await sync.leave() == .notLeft)
+        harness.engine.holdsLeave = false
+        harness.engine.release()
+        #expect(harness.files.readMembership().membership?.hasLeft == true)
+        harness.engine.look = .notThere
+        sync.handle(.zoneDeleted(Self.zone))
+        await until { sync.ending != nil }
+        #expect(sync.ending?.reason == .left)
+    }
+
+    /// Leave Crew & Delete: "left", and the wipe failed: still marked left.
+    @Test func leaveAndDeleteMarksLeftBeforeTheWipe() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let failing = FailingRemoval()
+        harness.files.fileManager = failing
+        let sync = try await onCrew(harness)
+        failing.store = harness.files.storeFile
+        #expect(await sync.leaveAndDelete() == .couldNotRemove)
+        #expect(harness.files.readMembership().membership?.hasLeft == true)
+    }
+
+    /// Removing the store fails, as a full or locked disk can.
+    final class FailingRemoval: FileManager, @unchecked Sendable {
+        var store: URL?
+        override func removeItem(at url: URL) throws {
+            if let store, url == store || url == store.deletingLastPathComponent() { throw CocoaError(.fileWriteNoPermission) }
+            try super.removeItem(at: url)
+        }
     }
 
     /// Never under tests or in the offline demo; with crew sharing off,
@@ -272,7 +457,7 @@ struct CrewHelperSettingsTests {
         defer { debugOff.finish() }
         try owe(debugOff)
         debugOff.sync().start()
-        await until { debugOff.files.readLeaveOwed() == nil }
+        await until { debugOff.files.readLeavesOwed().isEmpty }
         #expect(debugOff.engine.leaves == [Self.zone])
     }
 
@@ -352,26 +537,30 @@ struct CrewHelperSettingsTests {
         #expect(CrewRoleSwitch.toCrew(onCrew: true, businessRouteRunning: true) == .finishRouteFirst)
         #expect(CrewRoleSwitch.toCrew(onCrew: false, businessRouteRunning: false) == .cantOpenCrew)
         #expect(CrewRoleSwitch.toBusiness() == .switched(to: UserRole.business))
+        // Each refusal says its own reason.
+        #expect(CrewRoleSwitch.refusal(.finishRouteFirst) == "Finish or end your route first.")
+        #expect(CrewRoleSwitch.refusal(.cantOpenCrew) == CrewModeCopy.storeProblem(company: nil))
+        #expect(CrewRoleSwitch.refusal(.switched(to: UserRole.crew)) == nil)
     }
 
-    /// Every switch, either way, runs the business's reminders, weather, and
-    /// import pins again; a role written again unchanged runs nothing.
-    @Test func everySwitchRunsTheBusinesssWorkAgain() {
-        var ran: [String] = []
-        let steps = RoleChangeWork.Steps(reminders: { ran.append("reminders") }, weather: { ran.append("weather") },
-                                         importPins: { ran.append("pins") })
-        RoleChangeWork.run(from: UserRole.business, to: UserRole.crew, steps)
-        #expect(ran == ["reminders", "weather", "pins"])
-        RoleChangeWork.run(from: UserRole.crew, to: UserRole.business, steps)
-        #expect(ran.count == 6)
-        RoleChangeWork.run(from: "", to: UserRole.business, steps)
-        RoleChangeWork.run(from: UserRole.crew, to: UserRole.crew, steps)
-        #expect(ran.count == 6)
+    /// Records being told the role changed, in place of the weather refresh.
+    final class Listener: RoleChangeListener {
+        var told = 0
+        func roleChanged() { told += 1 }
     }
 
-    /// In crew mode the planner's operator is nobody, so pending reminders
-    /// go; back in the business they come back. Weather has no owner then.
-    @Test func remindersGoInCrewModeAndComeBackInTheBusiness() async throws {
+    /// A sign-in kept nowhere.
+    struct NoSavedSignIn: SavedSignIn {
+        func save(_ userID: String) {}
+        func load() -> String? { nil }
+        func delete() {}
+    }
+
+    /// The app's one hook on the stored role runs this: every switch, either
+    /// way, plans the business's reminders for the new role (they go in crew
+    /// mode and come back in the business), tells the weather, and looks up
+    /// import pins; a role written again unchanged runs nothing.
+    @Test func everySwitchRunsTheBusinesssWorkAgain() async throws {
         let container = try ModelContainer(for: Schema(PlowRApp.models),
                                            configurations: ModelConfiguration(isStoredInMemoryOnly: true,
                                                                               cloudKitDatabase: .none))
@@ -386,19 +575,32 @@ struct CrewHelperSettingsTests {
         context.insert(invoice)
         try context.save()
         let center = FakeNotificationCenter(pending: [])
+        let reminders = AppNotifications()
+        reminders.use(context: context, center: center)
+        let auth = AuthManager(saved: NoSavedSignIn())
+        auth.signIn(userID: "op", fullName: nil)
+        let weather = Listener()
+        var pins = 0
+        let work = RoleChangeWork(auth: auth, reminders: reminders, weather: weather, importPins: { pins += 1 })
 
-        func rebuild(role: String) async {
-            let operatorID = AppNotifications.operatorID(isChecking: false, isSignedIn: true, userID: "op",
-                                                         role: role, removalPending: false) ?? "?"
-            await NotificationPlanner.apply(NotificationPlanner.wanted(operatorID: operatorID, in: context),
-                                            signedOut: operatorID.isEmpty, to: center)
-        }
-        await rebuild(role: UserRole.business)
+        work.roleChanged(from: "", to: UserRole.business)
+        await reminders.finished()
+        #expect(center.pending.isEmpty, "no role to the business is no change: nothing ran")
+        #expect(weather.told == 0 && pins == 0)
+
+        reminders.rebuild(for: auth, role: UserRole.business)
+        await reminders.finished()
         #expect(!center.pending.isEmpty)
-        await rebuild(role: UserRole.crew)
-        #expect(center.pending.isEmpty)
-        await rebuild(role: UserRole.business)
-        #expect(!center.pending.isEmpty)
+        work.roleChanged(from: UserRole.business, to: UserRole.crew)
+        await reminders.finished()
+        #expect(center.pending.isEmpty, "into crew mode: the business's reminders go")
+        #expect(weather.told == 1 && pins == 1)
+        work.roleChanged(from: UserRole.crew, to: UserRole.business)
+        await reminders.finished()
+        #expect(!center.pending.isEmpty, "back in the business: they come back")
+        #expect(weather.told == 2 && pins == 2)
+        work.roleChanged(from: UserRole.crew, to: UserRole.crew)
+        #expect(weather.told == 2 && pins == 2)
         #expect(WeatherRefresh.owner(role: UserRole.crew, signedInID: "op") == nil)
         #expect(WeatherRefresh.owner(role: UserRole.business, signedInID: "op") == "op")
     }
@@ -451,7 +653,7 @@ struct CrewHelperSettingsTests {
         #expect(CrewEndingCopy.title(CrewEnding(companyName: "Pat", reason: .left)) == "You left Pat's crew")
     }
 
-    /// Joe's 7a and 8a: no "your name stays"; the business line only with one.
+    /// No "your name stays" (not promised); the business line only with one.
     @Test func theHelpersDeleteScreenSaysWhatItDoes() {
         let alone = CrewSettingsCopy.deleteLines(company: "Pat", businessSignedIn: false)
         let withBusiness = CrewSettingsCopy.deleteLines(company: "Pat", businessSignedIn: true)
@@ -461,13 +663,13 @@ struct CrewHelperSettingsTests {
         #expect(withBusiness.last == "Your own business is not deleted. To delete it, switch to My Business first.")
     }
 
-    /// Joe's 10a: the Apple Account message, the switch row's footer, and
+    /// The Apple Account message, the switch row's footer, and
     /// the request link in crew mode.
     @Test func theTenAWordsAreAsDecided() {
         let account = CrewEnding(companyName: "Pat", reason: .accountChanged)
         #expect(CrewEndingCopy.title(account) == "Pat's routes are off this phone")
         #expect(CrewEndingCopy.text(account)
-            == "The Apple Account on this phone is not on Pat's crew. If you changed accounts, sign in to iCloud with the one that joined, then tap the invite link again.")
+            == "The Apple Account on this phone is not on Pat's crew. If you changed accounts, sign in to iCloud with the one that joined, then tap the invite link again. That account may still be on Pat's crew: to leave it, do the same, then choose Leave Crew.")
         let ended = CrewEnding(companyName: "Pat", reason: .ended)
         #expect(CrewEndingCopy.title(ended) == "You're no longer on Pat's crew")
         #expect(CrewEndingCopy.text(ended) == "Pat removed you or stopped sharing. Their routes are off this phone.")
