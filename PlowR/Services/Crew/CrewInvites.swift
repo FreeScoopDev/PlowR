@@ -19,11 +19,20 @@ enum CrewInvites {
         arrived(isAvailable: CrewFeature.isAvailable,
                 askToUpdate: { CrewJoinWindow.shared.askToUpdate(in: scene) },
                 take: {
-                    let invite = CrewInvite(metadata)
-                    guard CrewHelperSync.shared.received(invite) else { return }
-                    CrewInviteMetadata.hold(metadata, for: invite)
-                    CrewJoinWindow.shared.prefer(scene)
+                    take(CrewInvite(metadata), into: CrewHelperSync.shared,
+                         hold: { CrewInviteMetadata.hold(metadata, for: $0) },
+                         prefer: { CrewJoinWindow.shared.prefer(scene) })
                 })
+    }
+
+    /// With crew sharing on: the invite waits in `sync` for Join, its
+    /// metadata is held for the accept, and its window is the one to open
+    /// in. Nothing is held for an invite the sync didn't keep.
+    static func take(_ invite: CrewInvite, into sync: CrewHelperSync,
+                     hold: (CrewInvite) -> Void, prefer: () -> Void) {
+        guard sync.received(invite) else { return }
+        hold(invite)
+        prefer()
     }
 
     /// The rule, apart from CloudKit: with crew sharing off the invite is

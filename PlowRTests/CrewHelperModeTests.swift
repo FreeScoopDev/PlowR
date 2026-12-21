@@ -38,6 +38,12 @@ struct CrewHelperModeTests {
         }
     }
 
+    /// Waits, at most a few seconds, for something asked for elsewhere.
+    private func until(_ what: () -> Bool) async {
+        for _ in 0..<2_000 where !what() { try? await Task.sleep(for: .milliseconds(2)) }
+        #expect(what())
+    }
+
     private func hasMembership(_ harness: Harness) -> Bool {
         FileManager.default.fileExists(atPath: harness.files.membershipFile.path)
     }
@@ -49,6 +55,102 @@ struct CrewHelperModeTests {
         CrewInvites.arrived(isAvailable: false, askToUpdate: { asked += 1 }, take: { taken += 1 })
         #expect(asked == 1)
         #expect(taken == 0)
+    }
+
+    @Test func aTakenInviteWaitsIsHeldAndPrefersItsWindow() throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = harness.sync()
+        var held: [CrewInvite] = [], preferred = 0
+        CrewInvites.take(Self.invite(), into: sync, hold: { held.append($0) }, prefer: { preferred += 1 })
+        #expect(sync.invite == Self.invite())
+        #expect(held == [Self.invite()])
+        #expect(preferred == 1)
+    }
+
+    @Test func anInviteTheSyncDoesNotKeepIsNotHeld() throws {
+        let harness = try Harness(available: false)
+        defer { harness.finish() }
+        let sync = harness.sync()
+        var held = 0, preferred = 0
+        CrewInvites.take(Self.invite(), into: sync, hold: { _ in held += 1 }, prefer: { preferred += 1 })
+        #expect(sync.invite == nil)
+        #expect(held == 0)
+        #expect(preferred == 0)
+    }
+
+    // MARK: The window's queue
+
+    @Test func theUpdateAlertShowsOnceHoweverOftenItIsAsked() {
+        var queue = CrewWindowQueue()
+        queue.askToUpdate()
+        queue.askToUpdate()
+        #expect(queue.next(waiting: nil, joining: false) == .showUpdateAlert)
+        queue.askToUpdate()
+        #expect(queue.next(waiting: nil, joining: false) == .nothing)
+        queue.finished()
+        #expect(queue.next(waiting: nil, joining: false) == .nothing)
+        #expect(!queue.updateOwed)
+    }
+
+    @Test func theUpdateAlertIsOwedAgainOnlyAfterItCloses() {
+        var queue = CrewWindowQueue()
+        queue.askToUpdate()
+        _ = queue.next(waiting: nil, joining: false)
+        queue.finished()
+        queue.askToUpdate()
+        #expect(queue.next(waiting: nil, joining: false) == .showUpdateAlert)
+    }
+
+    @Test func aDifferentInviteReplacesTheJoinScreenUnlessJoining() {
+        let first = Self.invite(), second = Self.invite(zone: Self.otherZone)
+        var queue = CrewWindowQueue()
+        #expect(queue.next(waiting: first, joining: false) == .showJoin(first))
+        #expect(queue.next(waiting: first, joining: false) == .nothing)
+        #expect(queue.next(waiting: nil, joining: false) == .nothing)
+        #expect(queue.next(waiting: second, joining: true) == .nothing)
+        #expect(queue.next(waiting: second, joining: false) == .replace)
+        queue.finished()
+        #expect(queue.next(waiting: second, joining: false) == .showJoin(second))
+    }
+
+    // MARK: Join acts only on the invite shown
+
+    @Test func joinNeverAcceptsAnInviteOtherThanTheOneShown() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = harness.sync()
+        let shown = Self.invite(), tappedSince = Self.invite(zone: Self.otherZone, title: "Cedar Works crew")
+        sync.received(shown)
+        let window = Window(shown, sync: sync)
+        sync.received(tappedSince)
+        await window.model.join(.join)
+        #expect(harness.engine.accepts.isEmpty)
+        #expect(window.role == nil)
+        #expect(sync.membership == nil)
+        // The invite tapped since still waits for its own screen.
+        #expect(sync.invite == tappedSince)
+        #expect(await sync.lookBeforeJoin(shown) == .unavailable)
+    }
+
+    @Test func aMembershipEndedWhileCheckingAsksAndAcceptsNothing() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let joined = try await harness.joined()
+        joined.start()
+        await joined.refresh()
+        let other = Self.invite(zone: Self.otherZone)
+        joined.received(other)
+        let window = Window(other, sync: joined)
+        #expect(window.model.step == .checking)
+        harness.engine.look = .notThere
+        joined.handle(.zoneDeleted(Self.zone))
+        await until { joined.membership == nil }
+        let accepts = harness.engine.accepts.count
+        await window.model.begin()
+        #expect(window.model.step == .asking)
+        #expect(harness.engine.accepts.count == accepts)
+        #expect(window.role == nil)
     }
 
     @Test func withCrewOnAnInviteIsTakenAndNoUpdateIsAsked() {
@@ -64,7 +166,7 @@ struct CrewHelperModeTests {
         let sync = harness.sync()
         #expect(!sync.received(Self.invite()))
         #expect(sync.joinedZone() == nil)
-        #expect(await sync.lookBeforeJoin() == .unavailable)
+        #expect(await sync.lookBeforeJoin(Self.invite()) == .unavailable)
         #expect(harness.enginesMade == 0)
         #expect(!harness.hasFolderContent)
     }
@@ -166,6 +268,15 @@ struct CrewHelperModeTests {
         #expect(notOffering.filter { $0.offersJoin }.isEmpty)
     }
 
+    /// One text for every cause of "couldn't store" (a crew file not
+    /// readable yet, another crew's copy not removed, the new membership not
+    /// saved): it names none of them, so it's true of each.
+    @Test func couldNotJoinYetIsTrueOfEveryCause() {
+        #expect(CrewJoinCopy.title(.couldNotStore, company: "Pat") == "Couldn't join yet")
+        #expect(CrewJoinCopy.text(.couldNotStore, company: "Pat")
+            == "PlowR couldn't get this phone ready for the crew. Tap Join to try again.")
+    }
+
     // MARK: The window's model, on the fake engine
 
     @Test func nothingIsAcceptedOrStoredBeforeJoin() async throws {
@@ -194,7 +305,7 @@ struct CrewHelperModeTests {
         let sync = harness.sync()
         for invite in [Self.invite(), Self.invite(status: .accepted)] {
             sync.received(invite)
-            #expect(await sync.lookBeforeJoin() == nil)
+            #expect(await sync.lookBeforeJoin(invite) == nil)
             #expect(sync.invite == invite)
         }
         #expect(harness.engine.accepts.isEmpty)
@@ -395,13 +506,30 @@ struct CrewHelperModeTests {
     // MARK: The role
 
     @Test func crewWithNoCrewFallsBackAndWritesTheBusiness() {
-        #expect(CrewModeGate.decide(role: UserRole.crew, crewAvailable: true, onCrew: false) == .notCrew(writeBusiness: true))
-        #expect(CrewModeGate.decide(role: UserRole.crew, crewAvailable: false, onCrew: true) == .notCrew(writeBusiness: true))
-        #expect(CrewModeGate.decide(role: UserRole.crew, crewAvailable: true, onCrew: true) == .crewMode)
-        #expect(CrewModeGate.decide(role: UserRole.crew, crewAvailable: true, onCrew: nil) == .waiting)
-        for role in [UserRole.business, UserRole.client, ""] {
-            #expect(CrewModeGate.decide(role: role, crewAvailable: true, onCrew: true) == .notCrew(writeBusiness: false))
+        func decide(_ role: String = UserRole.crew, available: Bool = true, onCrew: Bool?,
+                    unlocked: Bool = false) -> CrewModeGate {
+            CrewModeGate.decide(role: role, crewAvailable: available, onCrew: onCrew, protectedDataAvailable: unlocked)
         }
+        #expect(decide(onCrew: false) == .notCrew(writeBusiness: true))
+        #expect(decide(available: false, onCrew: true) == .notCrew(writeBusiness: true))
+        #expect(decide(onCrew: true) == .crewMode)
+        #expect(decide(onCrew: nil) == .waiting)
+        for role in [UserRole.business, UserRole.client, ""] {
+            #expect(decide(role, onCrew: true) == .notCrew(writeBusiness: false))
+        }
+    }
+
+    @Test func onlyAFallbackWithNoCrewBehindItStoresTheBusiness() {
+        #expect(CrewModeGate.notCrew(writeBusiness: true).roleToStore == UserRole.business)
+        #expect(CrewModeGate.notCrew(writeBusiness: false).roleToStore == nil)
+        #expect(CrewModeGate.crewMode.roleToStore == nil)
+        #expect(CrewModeGate.waiting.roleToStore == nil)
+    }
+
+    @Test func aMembershipStillUnreadableAfterUnlockShowsTheBusinessAndKeepsTheRole() {
+        let gate = CrewModeGate.decide(role: UserRole.crew, crewAvailable: true, onCrew: nil, protectedDataAvailable: true)
+        #expect(gate == .notCrew(writeBusiness: false))
+        #expect(gate.roleToStore == nil)
     }
 
     @Test func aLockedMembershipDecidesNothing() throws {
@@ -432,6 +560,30 @@ struct CrewHelperModeTests {
         #expect(main(.needsICloud) == .needsICloud)
         #expect(main(.notAMember) == .none)
         #expect(main(.ended(.init(companyName: "", reason: .ended))) == .none)
+    }
+
+    @Test func withoutTheCopyOpenTheSpinnerShowsOnlyForARealRead() {
+        for status: CrewHelperSync.Status in [.upToDate(asOf: Self.six40), .stale(asOf: Self.six40, .couldNotReach)] {
+            for routes in [0, 2] {
+                let reading = CrewRoutesScreen.make(status: status, routeCount: routes, crewActive: true,
+                                                    storeOpen: false, reading: true)
+                #expect(reading.main == .reading)
+                let stuck = CrewRoutesScreen.make(status: status, routeCount: routes, crewActive: true,
+                                                  storeOpen: false, reading: false)
+                #expect(stuck.main == .unread)
+                #expect(stuck.storeProblem)
+            }
+        }
+        let open = CrewRoutesScreen.make(status: .upToDate(asOf: Self.six40), routeCount: 2, crewActive: true,
+                                         storeOpen: true, reading: false)
+        #expect(open.main == .routes)
+        #expect(!open.storeProblem)
+        let couldNotStore = CrewRoutesScreen.make(status: .unread(.couldNotStore), routeCount: 0, crewActive: true)
+        #expect(couldNotStore.main == .unread)
+        #expect(couldNotStore.storeProblem)
+        #expect(!CrewRoutesScreen.make(status: .unread(.couldNotReach), routeCount: 0, crewActive: true).storeProblem)
+        #expect(CrewModeCopy.storeProblem(company: "Pat's")
+            == "Couldn't open Pat's's routes on this phone. Try again in a moment.")
     }
 
     @Test func knownEmptyOnlyAfterAFinishedRead() {
@@ -566,14 +718,22 @@ struct CrewHelperModeTests {
         context.insert(mowing)
         context.insert(edging)
         context.insert(stop)
-        let facts = CrewStopFacts(stop, services: [mowing, edging])
+        let facts = CrewStopFacts(stop, services: [mowing, edging], canCall: { _ in true }, canText: true)
         #expect(facts.notes.map { $0.label } == ["Route Notes"])
         #expect(facts.serviceNames == ["Edging"])
         #expect(facts.callURL == nil)
         #expect(facts.messageURL == nil)
         stop.clientPhone = "603-555-0100"
-        let withPhone = CrewStopFacts(stop, services: [mowing, edging])
+        let withPhone = CrewStopFacts(stop, services: [mowing, edging], canCall: { _ in true }, canText: true)
         #expect(withPhone.callURL?.absoluteString == "tel:6035550100")
         #expect(withPhone.messageURL?.absoluteString == "sms:6035550100")
+        // A device that can't place a call, or can't send a text, isn't offered one.
+        var asked: [String] = []
+        let noPhone = CrewStopFacts(stop, services: [], canCall: { asked.append($0); return false }, canText: false)
+        #expect(asked == ["603-555-0100"])
+        #expect(noPhone.callURL == nil)
+        #expect(noPhone.messageURL == nil)
+        #expect(MapLinks.textLink("Cell: 603-555-0100") == URL(string: "sms:6035550100"))
+        #expect(MapLinks.textLink("none") == nil)
     }
 }

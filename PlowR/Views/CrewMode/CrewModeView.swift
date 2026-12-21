@@ -36,7 +36,8 @@ struct CrewRoutesTab: View {
 
     private var screen: CrewRoutesScreen {
         CrewRoutesScreen.make(status: sync.status, routeCount: routeCount,
-                              crewActive: sync.membership?.crewActive ?? true)
+                              crewActive: sync.membership?.crewActive ?? true,
+                              storeOpen: sync.container != nil, reading: sync.isReading)
     }
 
     var body: some View {
@@ -157,8 +158,11 @@ private struct CrewRoutesState: View {
     var body: some View {
         Group {
             switch screen.main {
-            case .reading, .routes, .empty, .none:
-                // Routes or empty without an open store: the store is on its way.
+            case .none, .routes, .empty:
+                // Nothing to say yet (routes and empty show only with the
+                // store open, in the stack above).
+                Color.clear
+            case .reading:
                 VStack(spacing: PlowRLayout.space3) {
                     ProgressView()
                     Text(CrewModeCopy.reading(company: company)).foregroundStyle(PlowRColor.inkSecondary)
@@ -168,9 +172,11 @@ private struct CrewRoutesState: View {
                 ContentUnavailableView {
                     Image(systemName: PlowRSymbol.warning.name)
                 } description: {
-                    Text(CrewModeCopy.unread(company: company))
+                    Text(screen.storeProblem ? CrewModeCopy.storeProblem(company: company)
+                                             : CrewModeCopy.unread(company: company))
                 } actions: {
-                    Button(CrewModeCopy.tryAgain) { Task { await sync.refresh() } }.plowRProminent()
+                    Button(CrewModeCopy.tryAgain) { Task { await sync.refresh() } }
+                        .buttonStyle(.plowRAction)
                 }
             case .needsUpdate:
                 ContentUnavailableView {
@@ -181,7 +187,7 @@ private struct CrewRoutesState: View {
                     Button(CrewUpdateCopy.openAppStore) {
                         if let url = CrewUpdateCopy.appStoreURL { openURL(url) }
                     }
-                    .plowRProminent()
+                    .buttonStyle(.plowRAction)
                 }
             case .needsICloud:
                 ContentUnavailableView {
@@ -251,7 +257,8 @@ struct CrewStopView: View {
     var body: some View {
         List {
             if let stop = stops.first {
-                content(CrewStopFacts(stop, services: services))
+                content(CrewStopFacts(stop, services: services, canCall: { MapLinks.canCall(phone: $0) },
+                                      canText: MessageComposer.canSendText))
             }
         }
         .plowRGrouped()
@@ -326,13 +333,15 @@ struct CrewStopFacts {
     /// The expected services' names, in the catalog's order.
     let serviceNames: [String]
 
-    init(_ stop: RouteStop, services: [ServiceItem]) {
+    /// `canCall` and `canText` say what this device can do, as the
+    /// business's screens ask it: Call only where a call can be placed,
+    /// Message only where a text can be sent.
+    init(_ stop: RouteStop, services: [ServiceItem], canCall: (String) -> Bool, canText: Bool) {
         name = stop.clientName
         address = stop.clientAddress
         mapsURL = stop.clientAddress.isEmpty && stop.latitude == 0 && stop.longitude == 0 ? nil : stop.appleMapsDirectionsURL
-        callURL = MapLinks.callLink(stop.clientPhone)
-        let digits = MapLinks.dialable(stop.clientPhone)
-        messageURL = digits.isEmpty ? nil : URL(string: "sms:\(digits)")
+        callURL = canCall(stop.clientPhone) ? MapLinks.callLink(stop.clientPhone) : nil
+        messageURL = canText ? MapLinks.textLink(stop.clientPhone) : nil
         let candidates = [
             Note(label: "Stop Notes", symbol: PlowRSymbol.stopNote.name, text: stop.stopNotes),
             Note(label: "Route Notes", symbol: PlowRSymbol.routeNotes.name, text: stop.placeNotes),

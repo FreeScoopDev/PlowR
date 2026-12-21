@@ -2,7 +2,7 @@ import Foundation
 
 /// The join window's state for one invite: what it shows (`CrewJoinFlow`)
 /// and what its buttons do. Only `join(_:)` can accept, and only through
-/// `CrewHelperSync.join()`; opening, looking, Not Now, and OK accept and
+/// `CrewHelperSync.join(_:)`, for this model's own invite; opening, looking, Not Now, and OK accept and
 /// store nothing.
 @MainActor
 @Observable
@@ -40,7 +40,7 @@ final class CrewJoinModel {
     /// On opening: looks at the crew this phone is on, if it is on one.
     func begin() async {
         guard step == .checking else { return }
-        apply(CrewJoinFlow.afterLook(await sync.lookBeforeJoin(), businessSignedIn: businessSignedIn))
+        apply(CrewJoinFlow.afterLook(await sync.lookBeforeJoin(invite), businessSignedIn: businessSignedIn))
     }
 
     /// A join button. The only way an invite is accepted.
@@ -48,7 +48,7 @@ final class CrewJoinModel {
         guard step == .asking || step.offersJoin else { return }
         self.choice = choice
         step = .joining
-        let outcome = await sync.join()
+        let outcome = await sync.join(invite)
         apply(CrewJoinFlow.after(outcome, choice: choice, businessSignedIn: businessSignedIn,
                                  businessRouteRunning: businessRouteRunning()))
     }

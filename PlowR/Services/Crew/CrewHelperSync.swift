@@ -270,21 +270,43 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         return membership?.zone
     }
 
-    /// Join, after the person tapped it: the only thing that accepts.
+    /// Join the invite waiting, after the person tapped it (the Debug rows).
     func join() async -> JoinOutcome {
-        guard mayUseICloud, let invite else { return .unavailable }
-        return finish(invite, await serially { await self.join(invite) })
+        guard let invite else { return .unavailable }
+        return await join(invite)
     }
 
-    /// Before the join screen asks: whatever stands in the way of the
-    /// invite (this phone's own crew, already on it, on another crew), or
-    /// nil when nothing does and the screen can ask. Never accepts and never
-    /// stores; iCloud is asked only about a crew this phone is already on.
-    func lookBeforeJoin() async -> JoinOutcome? {
-        guard mayUseICloud, let invite else { return .unavailable }
-        guard let outcome = await serially({ await self.obstacle(invite) }) else { return nil }
-        return finish(invite, outcome)
+    /// Join `shown`, the invite the person saw and tapped Join on: the only
+    /// thing that accepts. If another link was tapped since, the invite
+    /// waiting is that one, and nothing is joined: an invite is accepted
+    /// only from the screen that showed it.
+    func join(_ shown: CrewInvite) async -> JoinOutcome {
+        guard mayUseICloud, invite == shown else { return .unavailable }
+        let outcome = await serially { () -> JoinOutcome in
+            // Checked again in turn: a link tapped while waiting replaces it.
+            guard self.invite == shown else { return .unavailable }
+            return await self.attemptJoin(shown)
+        }
+        return finish(shown, outcome)
     }
+
+    /// Before the join screen asks about `shown`: whatever stands in its way
+    /// (this phone's own crew, already on it, on another crew), or nil when
+    /// nothing does and the screen can ask. Never accepts and never stores;
+    /// iCloud is asked only about a crew this phone is already on.
+    func lookBeforeJoin(_ shown: CrewInvite) async -> JoinOutcome? {
+        guard mayUseICloud, invite == shown else { return .unavailable }
+        let outcome = await serially { () -> JoinOutcome? in
+            guard self.invite == shown else { return .unavailable }
+            return await self.obstacle(shown)
+        }
+        guard let outcome else { return nil }
+        return finish(shown, outcome)
+    }
+
+    /// Whether a read is asked for or under way: the Routes screen's spinner
+    /// shows only then.
+    var isReading: Bool { openReads > 0 }
 
     /// The invite is dropped, except where Join can work the second time.
     private func finish(_ invite: CrewInvite, _ outcome: JoinOutcome) -> JoinOutcome {
@@ -295,7 +317,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         return outcome
     }
 
-    private func join(_ invite: CrewInvite) async -> JoinOutcome {
+    private func attemptJoin(_ invite: CrewInvite) async -> JoinOutcome {
         if let obstacle = await obstacle(invite) { return obstacle }
         let started = era
         let account = await currentEngine().accountStatus()

@@ -37,7 +37,9 @@ enum CrewJoinMessage: Equatable {
     case refused
     /// Not a crew invite PlowR made.
     case notPlowR
-    /// This phone couldn't keep the crew. Has Join, to try again.
+    /// This phone couldn't get ready for the crew: its crew file can't be
+    /// read yet, another crew's ended copy couldn't be removed, or the new
+    /// membership couldn't be saved. Has Join, to try again.
     case couldNotStore
     /// Joined, and stayed in the business: its route is running.
     case finishRouteFirst
@@ -192,7 +194,7 @@ enum CrewJoinCopy {
         case .notPlowR:
             "Ask the person who sent it to invite you again from Settings > Crew."
         case .couldNotStore:
-            "PlowR couldn't save the crew on this phone. Tap Join to try again."
+            "PlowR couldn't get this phone ready for the crew. Tap Join to try again."
         case .finishRouteFirst:
             // Joined: crew mode is a switch away in Settings.
             nil
@@ -222,17 +224,27 @@ enum CrewModeGate: Equatable {
     /// (reminders, Siri, links) agrees.
     case notCrew(writeBusiness: Bool)
     /// The role is crew, and whether this phone is on a crew can't be read
-    /// yet (a locked phone): nothing is decided.
+    /// yet, before the first unlock: nothing is decided.
     case waiting
 
-    /// `onCrew` is nil when the membership can't be read yet.
-    static func decide(role: String, crewAvailable: Bool, onCrew: Bool?) -> CrewModeGate {
+    /// The role to store for this answer: the business when crew mode has
+    /// nothing behind it, nil to leave the stored role as it is.
+    var roleToStore: String? {
+        self == .notCrew(writeBusiness: true) ? UserRole.business : nil
+    }
+
+    /// `onCrew` is nil when the membership can't be read. Before the first
+    /// unlock that waits; once protected data is available and it still
+    /// can't be read, the business shows, with the role and every file left
+    /// as they are, so a later read that works brings crew mode back.
+    static func decide(role: String, crewAvailable: Bool, onCrew: Bool?,
+                       protectedDataAvailable: Bool) -> CrewModeGate {
         guard role == UserRole.crew else { return .notCrew(writeBusiness: false) }
         guard crewAvailable else { return .notCrew(writeBusiness: true) }
         switch onCrew {
         case true?: return .crewMode
         case false?: return .notCrew(writeBusiness: true)
-        case nil: return .waiting
+        case nil: return protectedDataAvailable ? .notCrew(writeBusiness: false) : .waiting
         }
     }
 }
@@ -244,7 +256,8 @@ struct CrewRoutesScreen: Equatable {
     enum Main: Equatable {
         /// The first read is under way.
         case reading
-        /// The first read failed: nothing to show.
+        /// The first read failed, or the copy can't be opened: nothing to
+        /// show, and Try Again.
         case unread
         /// Read, and the business shares no route.
         case empty
@@ -262,9 +275,24 @@ struct CrewRoutesScreen: Equatable {
     var lapsed = false
     /// The last read was good, at this time.
     var upToDateAt: Date?
+    /// The copy on this phone couldn't be opened (said instead of "check
+    /// your connection").
+    var storeProblem = false
 
     /// "Known empty" only after a read that finished: before it, never.
-    static func make(status: CrewHelperSync.Status, routeCount: Int, crewActive: Bool) -> CrewRoutesScreen {
+    /// The routes (or "none shared") need the copy open: without it, a read
+    /// under way shows the spinner, and anything else the could-not-read
+    /// look with Try Again, never a spinner with nothing behind it.
+    static func make(status: CrewHelperSync.Status, routeCount: Int, crewActive: Bool,
+                     storeOpen: Bool = true, reading: Bool = false) -> CrewRoutesScreen {
+        var screen = base(status: status, routeCount: routeCount, crewActive: crewActive)
+        if case .unread(.couldNotStore) = status { screen.storeProblem = true }
+        guard !storeOpen, screen.main == .routes || screen.main == .empty else { return screen }
+        if reading { return CrewRoutesScreen(main: .reading) }
+        return CrewRoutesScreen(main: .unread, storeProblem: true)
+    }
+
+    private static func base(status: CrewHelperSync.Status, routeCount: Int, crewActive: Bool) -> CrewRoutesScreen {
         switch status {
         case .ended, .notAMember: return CrewRoutesScreen(main: .none)
         case .needsICloud: return CrewRoutesScreen(main: .needsICloud)
@@ -298,6 +326,11 @@ enum CrewModeCopy {
     }
 
     static let tryAgain = "Try Again"
+
+    /// The copy on this phone couldn't be opened: no connection is involved.
+    static func storeProblem(company: String?) -> String {
+        "Couldn't open \(CrewCompany.name(company))'s routes on this phone. Try again in a moment."
+    }
 
     static func empty(company: String?) -> String { "\(CrewCompany.capitalized(company)) hasn't shared any routes yet." }
     static let emptyDetail = "Routes show up here when they do."

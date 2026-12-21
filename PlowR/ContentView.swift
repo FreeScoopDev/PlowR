@@ -21,6 +21,9 @@ struct ContentView: View {
     /// A helper's crew (crew mode), and where a crew invite opens.
     @State private var helperSync = CrewHelperSync.shared
     @State private var joinWindow = CrewJoinWindow.shared
+    /// The phone has been unlocked since it started: a crew file that still
+    /// can't be read then isn't waiting on the lock (CrewModeGate).
+    @State private var protectedDataAvailable = UIApplication.shared.isProtectedDataAvailable
     /// The sign-in alert was seen: the link waits quietly for the sign-in.
     @State private var signInAcknowledged = false
     @Query private var profiles: [BusinessProfile]
@@ -131,13 +134,16 @@ struct ContentView: View {
         // Crew with no crew behind it (ended, crew sharing off, the files
         // gone): the business, written so every check for it agrees.
         .onChange(of: crewGate, initial: true) { _, gate in
-            if gate == .notCrew(writeBusiness: true) { userRole = UserRole.business }
+            if let role = gate.roleToStore { userRole = role }
         }
         // A crew invite, or the "Update PlowR" alert, opens over whatever
         // is up once nothing is erasing the app.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            _ = helperSync.joinedZone()
+            protectedDataAvailable = true
+        }
         .onChange(of: helperSync.invite, initial: true) { showJoinWindow() }
-        .onChange(of: joinWindow.updateOwed) { showJoinWindow() }
-        .onChange(of: joinWindow.isShowing) { showJoinWindow() }
+        .onChange(of: joinWindow.queue) { showJoinWindow() }
         .onChange(of: accountErase.coversApp) { showJoinWindow() }
         .onChange(of: removalPending) { showJoinWindow() }
         // Only the signed-in business's visits go in the calendar.
@@ -195,7 +201,8 @@ struct ContentView: View {
     private var crewGate: CrewModeGate {
         let available = CrewFeature.isAvailable
         let onCrew: Bool? = helperSync.membership != nil ? true : helperSync.membershipNotReadYet ? nil : false
-        return CrewModeGate.decide(role: userRole, crewAvailable: available, onCrew: onCrew)
+        return CrewModeGate.decide(role: userRole, crewAvailable: available, onCrew: onCrew,
+                                   protectedDataAvailable: protectedDataAvailable)
     }
 
     /// The join screen (or the update alert), unless the app is being erased.

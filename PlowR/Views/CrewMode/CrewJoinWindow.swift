@@ -18,10 +18,12 @@ final class CrewJoinWindow: NSObject, UIAdaptivePresentationControllerDelegate {
     /// iPad may have several).
     @ObservationIgnored private weak var preferredScene: UIWindowScene?
     @ObservationIgnored private var closing = false
-    /// Observed: when it closes, an invite that came in meanwhile opens.
-    private(set) var isShowing = false
-    /// An invite arrived with crew sharing off: the update alert is owed.
-    private(set) var updateOwed = false
+    /// What is owed and what is up. Observed: when it changes, ContentView
+    /// asks again (`showIfDue`).
+    private(set) var queue = CrewWindowQueue()
+
+    /// Whether the window is up.
+    var isShowing: Bool { queue.showing != .none }
 
     /// The scene an invite arrived in.
     func prefer(_ scene: UIWindowScene?) {
@@ -31,17 +33,24 @@ final class CrewJoinWindow: NSObject, UIAdaptivePresentationControllerDelegate {
     /// With crew sharing off: the alert is owed, and shown when it can be.
     func askToUpdate(in scene: UIWindowScene?) {
         prefer(scene)
-        updateOwed = true
+        queue.askToUpdate()
     }
 
-    /// Shows what is owed, if anything and nothing else is up: the update
-    /// alert, or the join screen for the invite waiting for Join.
+    /// Shows what is owed, if anything: the update alert, or the join
+    /// screen for the invite waiting for Join. A join screen for another
+    /// invite than the one now waiting closes, and the new one opens after.
     func showIfDue(sync: CrewHelperSync, businessSignedIn: Bool, businessRouteRunning: @escaping () -> Bool,
                    setRole: @escaping (String) -> Void) {
-        guard window == nil else { return }
-        if updateOwed {
+        // Without a scene nothing can show: what is owed stays owed.
+        guard !closing, scene != nil else { return }
+        switch queue.next(waiting: sync.invite, joining: model?.step == .joining) {
+        case .nothing:
+            return
+        case .replace:
+            close()
+        case .showUpdateAlert:
             showUpdateAlert()
-        } else if let invite = sync.invite {
+        case .showJoin(let invite):
             let model = CrewJoinModel(invite: invite, sync: sync, businessSignedIn: businessSignedIn,
                                       businessRouteRunning: businessRouteRunning, setRole: setRole)
             #if DEBUG
@@ -60,8 +69,16 @@ final class CrewJoinWindow: NSObject, UIAdaptivePresentationControllerDelegate {
     }
 
     private func show(_ model: CrewJoinModel, joinsAtOnce: Bool) {
-        guard let scene else { return }
-        model.onClose = { [weak self] in self?.close() }
+        guard let scene else {
+            queue.finished()
+            return
+        }
+        // A screen that was replaced may still finish its look: it closes
+        // only itself, never the screen that replaced it.
+        model.onClose = { [weak self, weak model] in
+            guard let self, let model, self.model === model else { return }
+            self.close()
+        }
         self.model = model
         let host = UIHostingController(rootView: CrewJoinView(model: model, joinsAtOnce: joinsAtOnce)
             .tint(PlowRColor.accent))
@@ -70,7 +87,10 @@ final class CrewJoinWindow: NSObject, UIAdaptivePresentationControllerDelegate {
     }
 
     private func showUpdateAlert() {
-        guard let scene else { return }
+        guard let scene else {
+            queue.finished()
+            return
+        }
         let alert = UIAlertController(title: CrewUpdateCopy.title, message: CrewUpdateCopy.text, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: CrewUpdateCopy.notNow, style: .cancel) { [weak self] _ in
             self?.finish()
@@ -89,7 +109,6 @@ final class CrewJoinWindow: NSObject, UIAdaptivePresentationControllerDelegate {
         window.rootViewController = UIViewController()
         window.makeKeyAndVisible()
         self.window = window
-        isShowing = true
         window.rootViewController?.present(controller, animated: true)
     }
 
@@ -112,8 +131,7 @@ final class CrewJoinWindow: NSObject, UIAdaptivePresentationControllerDelegate {
         self.window = nil
         model = nil
         closing = false
-        updateOwed = false
-        isShowing = false
+        queue.finished()
     }
 
     /// Swiped down: Not Now.
@@ -131,6 +149,56 @@ final class CrewJoinWindow: NSObject, UIAdaptivePresentationControllerDelegate {
     nonisolated func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
         MainActor.assumeIsolated { model?.step != .joining }
     }
+}
+
+/// What the join window owes and shows, apart from UIKit: the update alert
+/// is shown once however often it is asked for while owed or up, and a join
+/// screen gives way to a different invite tapped since (unless a Join is
+/// under way, whose answer is for the invite it shows).
+struct CrewWindowQueue: Equatable {
+    enum Showing: Equatable {
+        case none
+        case updateAlert
+        case join(CrewInvite)
+    }
+
+    enum Next: Equatable {
+        case nothing
+        case showUpdateAlert
+        case showJoin(CrewInvite)
+        /// The join screen shows another invite than the one waiting: close it.
+        case replace
+    }
+
+    private(set) var updateOwed = false
+    private(set) var showing = Showing.none
+
+    /// An invite arrived with crew sharing off.
+    mutating func askToUpdate() {
+        if showing != .updateAlert { updateOwed = true }
+    }
+
+    mutating func next(waiting: CrewInvite?, joining: Bool) -> Next {
+        switch showing {
+        case .none:
+            if updateOwed {
+                updateOwed = false
+                showing = .updateAlert
+                return .showUpdateAlert
+            }
+            guard let waiting else { return .nothing }
+            showing = .join(waiting)
+            return .showJoin(waiting)
+        case .updateAlert:
+            return .nothing
+        case .join(let shown):
+            guard let waiting, waiting != shown, !joining else { return .nothing }
+            return .replace
+        }
+    }
+
+    /// The window closed.
+    mutating func finished() { showing = .none }
 }
 
 /// The join screen, and what Join came to.
@@ -170,10 +238,12 @@ struct CrewJoinView: View {
     }
 
     private var asking: some View {
+        // Scrolls when the text is taller than the screen (larger text
+        // sizes); at the default size it all fits above the buttons.
         ScrollView {
-            VStack(alignment: .leading, spacing: PlowRLayout.space4) {
+            VStack(alignment: .leading, spacing: PlowRLayout.space3) {
                 Text(CrewJoinCopy.title(company: model.company))
-                    .font(PlowRFont.screenTitle)
+                    .font(PlowRFont.title)
                     .foregroundStyle(PlowRColor.ink)
                     .accessibilityAddTraits(.isHeader)
                 Text(CrewJoinCopy.intro(company: model.company))
@@ -184,13 +254,16 @@ struct CrewJoinView: View {
                 if model.businessSignedIn {
                     Text(CrewJoinCopy.ownBusiness(company: model.company))
                         .foregroundStyle(PlowRColor.ink)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(PlowRLayout.space3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(PlowRColor.surface, in: RoundedRectangle(cornerRadius: 12))
                 }
             }
-            .padding(PlowRLayout.space4)
+            .padding(.horizontal, PlowRLayout.space4)
+            .padding(.vertical, PlowRLayout.space3)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: PlowRLayout.space2) {
                 ForEach(Array(model.choices.enumerated()), id: \.offset) { index, choice in
@@ -202,11 +275,19 @@ struct CrewJoinView: View {
                             .buttonStyle(.plowRSecondary)
                     }
                 }
-                Button("Not Now") { model.dismiss() }
-                    .frame(minHeight: PlowRLayout.minTapTarget)
+                notNow
             }
-            .padding(PlowRLayout.space4)
+            .padding(.horizontal, PlowRLayout.space4)
+            .padding(.vertical, PlowRLayout.space3)
             .background(PlowRColor.ground)
+        }
+    }
+
+    /// Not Now: plain text at the minimum tap height, the whole row tappable.
+    private var notNow: some View {
+        Button { model.dismiss() } label: {
+            Text("Not Now").frame(maxWidth: .infinity, minHeight: PlowRLayout.minTapTarget)
+                .contentShape(Rectangle())
         }
     }
 
@@ -231,12 +312,15 @@ struct CrewJoinView: View {
         } description: {
             if let text = CrewJoinCopy.text(message, company: model.company) { Text(text) }
         } actions: {
-            if message.offersJoin {
-                Button("Join") { Task { await model.joinAgain() } }.plowRProminent()
-                Button("Not Now") { model.dismiss() }
-            } else {
-                Button("OK") { model.dismiss() }.plowRProminent()
+            VStack(spacing: PlowRLayout.space2) {
+                if message.offersJoin {
+                    Button("Join") { Task { await model.joinAgain() } }.buttonStyle(.plowRAction)
+                    notNow
+                } else {
+                    Button("OK") { model.dismiss() }.buttonStyle(.plowRAction)
+                }
             }
+            .padding(.horizontal, PlowRLayout.space4)
         }
     }
 }

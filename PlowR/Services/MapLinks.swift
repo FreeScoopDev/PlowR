@@ -130,6 +130,12 @@ nonisolated enum MapLinks {
         return number.isEmpty ? nil : URL(string: "tel:\(number)")
     }
 
+    /// A Messages link to the number, or nil when it has nothing to dial.
+    static func textLink(_ phone: String) -> URL? {
+        let number = dialable(phone)
+        return number.isEmpty ? nil : URL(string: "sms:\(number)")
+    }
+
     /// What to dial for a number as someone typed it: its digits (0 to 9
     /// only), with a leading "+" kept so a number from abroad still reaches
     /// its country. It starts at the first digit or "+", so "Cell: 555-0100"
