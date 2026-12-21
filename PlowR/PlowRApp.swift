@@ -44,6 +44,9 @@ struct PlowRApp: App {
 
     init() {
         let schema = Schema(Self.models)
+        #if DEBUG
+        CrewFeature.storeSwitch(fromLaunch: ProcessInfo.processInfo.arguments)
+        #endif
         // iCloud sync's events, watched from before the store opens (first-run
         // setup waits for the first import, CloudImportWait; SyncHealth keeps
         // whether uploads get through).
@@ -57,6 +60,9 @@ struct PlowRApp: App {
         if !Self.isRunningUnderTests && UIApplication.shared.isProtectedDataAvailable {
             _ = try? CrewHelperFiles.app.removeOrphanStore()
         }
+        // A phone on someone's crew reads their routes, whether or not the
+        // business's own store opens. Off in a release build (CrewFeature).
+        if !Self.skipsCloudKit { CrewHelperSync.shared.start() }
         let store = OpenedStore(open: { Self.makeContainer(schema: schema) },
                                 opened: { Self.startUp(with: $0) })
         store.tryOpening()
@@ -326,6 +332,7 @@ struct PlowRApp: App {
             if !Self.isRunningUnderTests { AppNotifications.shared.rebuild(for: authManager) }
         }
         .onChange(of: scenePhase) { _, phase in
+            if phase == .active { CrewHelperSync.shared.appBecameActive() }
             // The store that couldn't open is tried again on coming back;
             // until it opens, none of the work below runs.
             guard let container = store.container else {

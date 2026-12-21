@@ -1,0 +1,6 @@
+### Internal
+- Crew sharing, the helper's side (still off in every release build, behind `CrewFeature`; no screen yet, only rows under Settings > Developer in a Debug build): a phone can now join a crew from an invite and read the owner's shared routes. `CrewHelperSync` is a type of its own, apart from the owner's `CrewSync`, and everything it asks of iCloud goes through `CrewHelperEngine`, which has no way to save or delete a route: a helper's phone writes only its own joining and leaving. Nothing is accepted or stored before the person taps Join.
+- Hearing from iCloud that a crew is gone never wipes a helper's copy by itself, because iCloud also reports old deletions to a phone that has just joined again. PlowR asks iCloud directly first; no answer keeps the copy and asks again later, also after a relaunch.
+- A crew that hasn't been read yet is never taken for one with no routes: the copy counts as read only once iCloud says the crew's own fetch ended without error, and a copy that couldn't be refreshed says how old it is.
+- An invite that starts PlowR from closed is now received, not only one tapped while it runs.
+- Delete Account & Data stops a helper's sync before it removes the folder, so a read still under way can't write it back.

@@ -1,0 +1,694 @@
+import CloudKit
+import Foundation
+import OSLog
+import SwiftData
+
+/// Crew sharing's sync on a helper's side: joins a crew from an invite,
+/// keeps this phone's copy of the owner's shared routes in step with
+/// iCloud, and ends it. It only reads: the owner's side, which publishes and
+/// deletes, is `CrewSync`, a type of its own.
+///
+/// **Off in a release build** (`CrewFeature`). Available, it makes no engine
+/// and asks iCloud nothing until someone taps Join or this phone is already
+/// on a crew; never under tests or in the offline demo
+/// (`PlowRApp.skipsCloudKit`).
+///
+/// **Check before wiping.** iCloud reports old zone deletions to an engine
+/// that starts fresh, so hearing "deleted" ends nothing: it asks iCloud
+/// directly. Not there ends the membership; there reads everything again,
+/// once; no answer changes nothing and asks again next time.
+///
+/// **"Not read yet" is not "no routes."** `CrewMembership.firstFetchDone` is
+/// set only when iCloud said the zone's own fetch ended without error.
+///
+/// Work runs one piece at a time (`serially`). Events and erasing don't
+/// wait their turn, so every piece checks after each wait that the
+/// membership it began with is still the one here (`era`).
+@MainActor
+@Observable
+final class CrewHelperSync: CrewHelperEngineHandler {
+    static let shared = CrewHelperSync(dependencies: Dependencies())
+
+    /// What it needs from the app; tests pass their own.
+    struct Dependencies {
+        var defaults: UserDefaults = .standard
+        var files: CrewHelperFiles = .app
+        var skipsCloudKit: () -> Bool = { PlowRApp.skipsCloudKit }
+        var appVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        var makeEngine: @MainActor () -> any CrewHelperEngine = { CloudCrewHelperEngine() }
+        var openStore: @MainActor (CrewHelperFiles) throws -> ModelContainer = { try CrewHelperStore.container(in: $0) }
+        var now: () -> Date = { Date() }
+    }
+
+    /// Where this phone stands, for crew mode's screens.
+    enum Status: Equatable {
+        case notAMember
+        /// Joined, and the first read is under way.
+        case reading
+        /// Joined, and the first read hasn't worked: there is nothing to show.
+        case unread(Problem)
+        case upToDate(asOf: Date)
+        /// A later read failed: the copy is from `asOf`.
+        case stale(asOf: Date, Problem)
+        /// The routes need a newer PlowR.
+        case needsUpdate
+        case needsICloud
+        case ended(Ending)
+    }
+
+    enum Problem: Error, Equatable {
+        case couldNotReach
+        /// The fetch ended, and iCloud didn't say the zone was read.
+        case notReadYet
+        /// The zone now holds another business (`CrewMaterializer`).
+        case otherBusiness
+        /// This phone couldn't open or change its copy.
+        case couldNotStore
+        case iCloud(code: Int)
+    }
+
+    enum EndReason: Equatable {
+        /// The owner removed this helper or stopped sharing.
+        case ended
+        case left
+        /// The Apple Account on this phone changed.
+        case accountChanged
+    }
+
+    /// A membership that ended, until the person has seen it said.
+    struct Ending: Equatable {
+        var companyName: String
+        var reason: EndReason
+    }
+
+    /// What tapping Join came to.
+    enum JoinOutcome: Equatable {
+        case joined
+        /// On this crew already, on this phone.
+        case alreadyOn
+        case ownLink
+        case refused(CrewInvite.Refusal)
+        case onAnotherCrew(companyName: String)
+        case needsICloud
+        case couldNotReach
+        /// iCloud refused the invite.
+        case notAccepted
+        case couldNotStore
+        /// Crew sharing is off, or this phone's crew was erased meanwhile.
+        case unavailable
+    }
+
+    enum LeaveOutcome: Equatable {
+        case left
+        /// Already off the crew.
+        case hadEnded
+        /// iCloud couldn't be asked: still on the crew, nothing wiped.
+        case notLeft
+        case notAMember
+    }
+
+    // MARK: State
+
+    private(set) var membership: CrewMembership?
+    /// The invite last tapped, waiting for Join. In memory only.
+    private(set) var invite: CrewInvite?
+    private(set) var ending: Ending?
+    /// A direct question to iCloud about the zone is waiting for its answer.
+    private(set) var isChecking = false
+    /// Goes up whenever the copy may have changed.
+    private(set) var copyRevision = 0
+
+    private var problem: Problem?
+    private var noAccount = false
+    /// Reads asked for and not finished. Each one ends, whatever happens.
+    private var openReads = 0
+
+    @ObservationIgnored private let dependencies: Dependencies
+    @ObservationIgnored private var engine: (any CrewHelperEngine)?
+    @ObservationIgnored private var engineStarted = false
+    /// The helper's store, open only while this phone is on a crew.
+    @ObservationIgnored private(set) var container: ModelContainer?
+    /// Goes up whenever the membership is replaced or dropped.
+    @ObservationIgnored private var era = 0
+    /// The engine must start over from nothing; what it still says is ignored.
+    @ObservationIgnored private var restartOwed = false
+    /// iCloud said, in this fetch, that the zone was read without error.
+    @ObservationIgnored private var zoneRead = false
+    /// This fetch went wrong. `problem` stays what it was until a fetch
+    /// ends, so an old copy never reads as up to date during one.
+    @ObservationIgnored private var fetchFailed = false
+    @ObservationIgnored private var passRunning = false
+    @ObservationIgnored private var tail: Task<Void, Never>?
+    @ObservationIgnored private var waitingRefresh: Task<Void, Never>?
+    private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
+
+    init(dependencies: Dependencies) {
+        self.dependencies = dependencies
+    }
+
+    /// Whether anything here may ask iCloud.
+    private var mayUseICloud: Bool {
+        CrewFeature.isAvailable(defaults: dependencies.defaults) && !dependencies.skipsCloudKit()
+    }
+
+    /// First match wins: ended, iCloud, an update, reading or unread, then
+    /// the routes with how old they are.
+    var status: Status {
+        if let ending { return .ended(ending) }
+        guard let membership else { return .notAMember }
+        if noAccount { return .needsICloud }
+        if membership.needsUpdate(appVersion: dependencies.appVersion) { return .needsUpdate }
+        guard membership.firstFetchDone, let asOf = membership.lastGoodFetchAt else {
+            return openReads > 0 ? .reading : .unread(problem ?? .notReadYet)
+        }
+        if membership.otherBusinessSeen { return .stale(asOf: asOf, .otherBusiness) }
+        if let problem { return .stale(asOf: asOf, problem) }
+        return .upToDate(asOf: asOf)
+    }
+
+    // MARK: Starting
+
+    /// At launch: with a membership, the engine is up at once, so a push
+    /// that woke the app finds it, and a read is asked for.
+    func start() {
+        guard mayUseICloud else { return }
+        load()
+        guard let membership else { return }
+        if !membership.accountChanged { startEngine() }
+        requestRefresh()
+    }
+
+    func appBecameActive() {
+        guard mayUseICloud else { return }
+        load()
+        if membership != nil { requestRefresh() }
+    }
+
+    #if DEBUG
+    /// The Developer switch changed.
+    func switchChanged() {
+        if mayUseICloud {
+            start()
+        } else {
+            stopEngine()
+            dropInvite()
+        }
+    }
+    #endif
+
+    /// Reads the membership, unless one is here. A file that can't be read
+    /// yet (a locked phone) decides nothing: it is tried again.
+    private func load() {
+        guard membership == nil, ending == nil, var found = dependencies.files.readMembership().membership else { return }
+        let refetch = found.launchNeedsFullFetch(appVersion: dependencies.appVersion)
+        begin(found)
+        if refetch { save() }
+    }
+
+    private func begin(_ membership: CrewMembership) {
+        era += 1
+        self.membership = membership
+        problem = nil
+        restartOwed = false
+    }
+
+    // MARK: The invite
+
+    /// An invite was tapped. Nothing is stored or asked: it waits for Join.
+    /// Returns whether it was kept.
+    @discardableResult
+    func received(_ invite: CrewInvite) -> Bool {
+        guard mayUseICloud else { return false }
+        self.invite = invite
+        return true
+    }
+
+    /// Not Now, or the invite is dealt with. The link can be tapped again.
+    func dropInvite() {
+        invite = nil
+        CrewInviteMetadata.drop()
+    }
+
+    /// Join, after the person tapped it: the only thing that accepts.
+    func join() async -> JoinOutcome {
+        guard mayUseICloud, let invite else { return .unavailable }
+        let outcome = await serially { await self.join(invite) }
+        // Kept only where Join can work the second time.
+        if outcome != .couldNotReach, outcome != .couldNotStore, self.invite == invite { dropInvite() }
+        return outcome
+    }
+
+    private func join(_ invite: CrewInvite) async -> JoinOutcome {
+        if let refusal = invite.refusal { return .refused(refusal) }
+        if invite.isOwner { return .ownLink }
+        switch dependencies.files.readMembership() {
+        case .cannotReadYet: return .couldNotStore
+        case .none, .member, .unreadable: load()
+        }
+        if membership?.zone == invite.zone, invite.status == .accepted {
+            requestRefresh()
+            return .alreadyOn
+        }
+        let engine = currentEngine()
+        var started = era
+        guard await engine.accountStatus() == .available else {
+            dropIdleEngine()
+            return .needsICloud
+        }
+        guard era == started else { return .unavailable }
+        // On another crew: unless that one has ended and this phone hadn't heard.
+        if let membership, membership.zone != invite.zone {
+            let look = await check(membership.zone)
+            guard era == started else { return .unavailable }
+            guard look == .notThere, end(.ended) else {
+                return look == .notThere ? .couldNotStore : .onAnotherCrew(companyName: membership.companyName)
+            }
+            started = era
+        }
+        switch invite.status {
+        case .accepted: break
+        case .pending:
+            let answer = await currentEngine().accept(invite)
+            guard era == started else { return .unavailable }
+            if answer != .accepted {
+                dropIdleEngine()
+                switch answer {
+                case .noAccount: return .needsICloud
+                case .couldNotReach: return .couldNotReach
+                case .refused, .accepted: return .notAccepted
+                }
+            }
+        case .removed, .unknown:
+            dropIdleEngine()
+            return .notAccepted
+        }
+        return store(invite)
+    }
+
+    /// Accepted: writes the membership and starts reading. The same zone
+    /// again (re-invited) keeps its copy until the new read replaces it.
+    private func store(_ invite: CrewInvite) -> JoinOutcome {
+        var joined = membership ?? CrewMembership(zone: invite.zone, joinedAt: dependencies.now())
+        joined.joinedAt = dependencies.now()
+        joined.accountChanged = false
+        joined.zoneCheck = nil
+        if let name = invite.companyName, joined.companyName.isEmpty { joined.companyName = name }
+        joined.startFullFetch()
+        do {
+            try dependencies.files.save(joined)
+        } catch {
+            dropIdleEngine()
+            return .couldNotStore
+        }
+        stopEngine()
+        ending = nil
+        noAccount = false
+        begin(joined)
+        requestRefresh()
+        return .joined
+    }
+
+    // MARK: Reading
+
+    /// Reads now, and returns when that is done: pull to refresh.
+    func refresh() async {
+        guard mayUseICloud else { return }
+        load()
+        guard membership != nil else { return }
+        await requestRefresh().value
+    }
+
+    /// Asks for a read. One already waiting to begin serves for both.
+    @discardableResult
+    private func requestRefresh() -> Task<Void, Never> {
+        if let waitingRefresh { return waitingRefresh }
+        openReads += 1
+        let task = Task {
+            await self.serially {
+                self.waitingRefresh = nil
+                self.passRunning = true
+                await self.pass()
+                self.passRunning = false
+                self.openReads -= 1
+            }
+        }
+        waitingRefresh = task
+        return task
+    }
+
+    /// One read: the account, a check if one is owed, a fetch, and at most
+    /// one start from nothing when the first try calls for it.
+    private func pass() async {
+        guard mayUseICloud, membership != nil else { return }
+        let started = era
+        let account = await currentEngine().accountStatus()
+        guard era == started else { return }
+        noAccount = account != .available
+        if noAccount { return }
+
+        var restarts = 0
+        var asked = false
+        while era == started, let membership {
+            let owed = membership.zoneCheck == .owed || (membership.accountChanged && membership.zoneCheck == nil)
+            if owed || (membership.zoneCheck == .answeredThere && !asked) {
+                asked = true
+                guard await settleCheck(owed: owed), era == started else { return }
+            }
+            if restartOwed {
+                // A second time in one read would be a loop.
+                guard restarts == 0 else { return }
+                restarts += 1
+                startOver()
+            }
+            guard startEngine() else { return }
+            let resumed = self.membership?.engineState != nil
+            await fetch()
+            guard era == started, let now = self.membership else { return }
+            if !zoneRead, !fetchFailed, now.zoneCheck != .owed {
+                // iCloud had nothing new to say. For a copy that was read
+                // before, that is a good answer.
+                if now.fullFetch == nil, now.firstFetchDone {
+                    markRead()
+                } else if resumed {
+                    // A read from nothing that a relaunch cut short, after
+                    // its last record: iCloud won't say it ended, so begin again.
+                    restartOwed = true
+                } else {
+                    problem = .notReadYet
+                }
+            }
+            guard restartOwed || self.membership?.zoneCheck == .owed, restarts == 0 else { return }
+        }
+    }
+
+    private func fetch() async {
+        zoneRead = false
+        fetchFailed = false
+        let started = era
+        do {
+            try await currentEngine().fetchNow()
+        } catch {
+            guard era == started else { return }
+            note(error as? CrewFetchProblem ?? .other(code: (error as NSError).code))
+        }
+    }
+
+    private func note(_ failure: CrewFetchProblem) {
+        fetchFailed = true
+        switch failure {
+        case .zoneNotThere:
+            problem = .couldNotReach
+            // After a "there", the next read asks again; no second start
+            // from nothing for the same answer.
+            if membership?.zoneCheck == nil { change { $0.zoneCheck = .owed } }
+        case .couldNotReach: problem = .couldNotReach
+        case .notSignedIn:
+            problem = .couldNotReach
+            noAccount = true
+        case .other(let code): problem = .iCloud(code: code)
+        }
+    }
+
+    /// Asks iCloud whether the zone is there, and acts on it. Returns
+    /// whether reading may go on.
+    private func settleCheck(owed: Bool) async -> Bool {
+        guard let membership else { return false }
+        let started = era
+        let look = await check(membership.zone)
+        guard era == started else { return false }
+        switch look {
+        case .notThere:
+            end(membership.accountChanged ? .accountChanged : .ended)
+            return false
+        case .couldNotAsk:
+            problem = .couldNotReach
+            // Kept, so a relaunch asks too: the engine won't say it again.
+            if membership.zoneCheck == nil { change { $0.zoneCheck = .owed } }
+            return false
+        case .there:
+            if owed {
+                change { $0.zoneCheck = .answeredThere }
+                restartOwed = true
+            }
+            return true
+        }
+    }
+
+    private func check(_ zone: CrewZoneIdentity) async -> CrewHelperLook {
+        isChecking = true
+        defer { isChecking = false }
+        return await currentEngine().lookForZone(zone)
+    }
+
+    /// Drops the engine's state, so the next fetch brings everything and
+    /// then replaces the copy.
+    private func startOver() {
+        stopEngine()
+        restartOwed = false
+        change { $0.startFullFetch() }
+    }
+
+    private func markRead() {
+        problem = nil
+        noAccount = false
+        change {
+            $0.firstFetchDone = true
+            $0.lastGoodFetchAt = dependencies.now()
+            $0.accountChanged = false
+            if $0.zoneCheck == .answeredThere { $0.zoneCheck = nil }
+        }
+    }
+
+    // MARK: Events
+
+    func handle(_ event: CrewHelperEvent) {
+        guard let membership else { return }
+        switch event {
+        case .signedOut:
+            accountWentAway(signedOut: true)
+        case .switchedAccounts:
+            accountWentAway(signedOut: false)
+        case .signedIn:
+            // Also said to every engine that starts fresh.
+            if membership.accountChanged { requestRefresh() }
+        case .stateUpdate(let state):
+            guard !restartOwed else { return }
+            change { $0.engineState = state }
+        case .zoneDeleted(let zone):
+            guard !restartOwed, zone == membership.zone, membership.zoneCheck != .answeredThere else { return }
+            change { $0.zoneCheck = .owed }
+            readAgainSoon()
+        case .fetched(let records, let deletions):
+            guard !restartOwed else { return }
+            apply(records.filter { CrewZoneIdentity($0.recordID.zoneID) == membership.zone },
+                  deletions.filter { $0.zone == membership.zone }.map(\.name))
+        case .zoneFetchEnded(let zone, let failure):
+            guard !restartOwed, zone == membership.zone else { return }
+            if let failure {
+                note(failure)
+                if self.membership?.zoneCheck == .owed { readAgainSoon() }
+            } else {
+                finishFetch()
+            }
+        }
+    }
+
+    /// Asks for a read, unless one is running that will see to it.
+    private func readAgainSoon() {
+        if !passRunning { requestRefresh() }
+    }
+
+    private func apply(_ records: [CKRecord], _ deleted: [String]) {
+        // A share record, and any type PlowR doesn't know, is no crew record.
+        let crew = records.compactMap { CrewCloudRecord.crewRecord(from: $0)?.record }
+        guard !crew.isEmpty || !deleted.isEmpty else { return }
+        write { materializer, membership in
+            let outcome = try materializer.apply(saved: crew, deleted: deleted, to: &membership)
+            // What was held back while the zone was another business's isn't sent again.
+            if outcome.businessReturned { restartOwed = true }
+        }
+        if restartOwed { readAgainSoon() }
+    }
+
+    private func finishFetch() {
+        guard write({ try $0.finishFullFetch(&$1) }) else {
+            readAgainSoon()
+            return
+        }
+        zoneRead = true
+        markRead()
+    }
+
+    /// Changes the copy. If that fails, the engine's state must not move
+    /// past what wasn't kept: everything is read again.
+    @discardableResult
+    private func write(_ body: (CrewMaterializer, inout CrewMembership) throws -> Void) -> Bool {
+        guard var changed = membership, let container else { return false }
+        let context = container.mainContext
+        do {
+            try body(CrewMaterializer(context: context, appVersion: dependencies.appVersion), &changed)
+        } catch {
+            context.rollback()
+            fetchFailed = true
+            problem = .couldNotStore
+            restartOwed = true
+            Self.log.error("A helper's copy couldn't be saved")
+            return false
+        }
+        membership = changed
+        save()
+        copyRevision += 1
+        return true
+    }
+
+    /// The copy was the previous account's: it goes at once, and only the
+    /// zone, the company's name, and the mark stay.
+    private func accountWentAway(signedOut: Bool) {
+        guard let membership else { return }
+        stopEngine()
+        container = nil
+        do { try dependencies.files.removeStore() } catch { Self.log.error("A helper's copy couldn't be removed") }
+        begin(membership.signedOut())
+        noAccount = signedOut
+        copyRevision += 1
+        save()
+        requestRefresh()
+    }
+
+    // MARK: Ending
+
+    /// Leave Crew, after the person confirmed it: iCloud first, then the copy.
+    func leave() async -> LeaveOutcome {
+        guard mayUseICloud else { return .notAMember }
+        load()
+        return await serially {
+            guard let membership = self.membership else { return .notAMember }
+            let started = self.era
+            let answer = await self.currentEngine().leave(membership.zone)
+            guard self.era == started else { return .notAMember }
+            switch answer {
+            case .left:
+                self.end(.left)
+                return .left
+            case .notThere:
+                self.end(membership.accountChanged ? .accountChanged : .ended)
+                return .hadEnded
+            case .couldNotAsk:
+                return .notLeft
+            }
+        }
+    }
+
+    /// The person has seen that it ended.
+    func dismissEnding() { ending = nil }
+
+    /// Stops, wipes this phone's copy, and says why. If the files can't be
+    /// removed the membership stays, so the next read tries again.
+    @discardableResult
+    private func end(_ reason: EndReason) -> Bool {
+        guard let membership else { return true }
+        stopEngine()
+        container = nil
+        copyRevision += 1
+        do {
+            try dependencies.files.wipeCopy()
+        } catch {
+            problem = .couldNotStore
+            change { $0.zoneCheck = .owed }
+            Self.log.error("A helper's copy couldn't be removed")
+            return false
+        }
+        forget()
+        ending = Ending(companyName: membership.companyName, reason: reason)
+        return true
+    }
+
+    private func forget() {
+        era += 1
+        membership = nil
+        problem = nil
+        noAccount = false
+        restartOwed = false
+        engine = nil
+    }
+
+    // MARK: The engine and the files
+
+    private func currentEngine() -> any CrewHelperEngine {
+        if let engine { return engine }
+        let made = dependencies.makeEngine()
+        engine = made
+        return made
+    }
+
+    /// Starts the engine if it isn't running. It runs only with the store
+    /// open: records it brought would otherwise be lost.
+    @discardableResult
+    private func startEngine() -> Bool {
+        guard let membership else { return false }
+        if container == nil {
+            do {
+                container = try dependencies.openStore(dependencies.files)
+            } catch {
+                problem = .couldNotStore
+                Self.log.error("A helper's copy couldn't be opened")
+                return false
+            }
+        }
+        if !engineStarted {
+            engineStarted = true
+            currentEngine().start(zone: membership.zone, state: membership.engineState, handler: self)
+        }
+        return true
+    }
+
+    private func stopEngine() {
+        engine?.stop()
+        engineStarted = false
+    }
+
+    /// A join that came to nothing leaves no engine on a phone on no crew.
+    private func dropIdleEngine() {
+        if membership == nil { engine = nil }
+    }
+
+    private func change(_ body: (inout CrewMembership) -> Void) {
+        guard var changed = membership else { return }
+        body(&changed)
+        membership = changed
+        save()
+    }
+
+    /// A save that fails leaves an older file, whose engine state is older
+    /// too: what came since is only read again.
+    private func save() {
+        guard let membership else { return }
+        do { try dependencies.files.save(membership) } catch { Self.log.error("A crew membership couldn't be saved") }
+    }
+
+    /// Runs `work` once everything asked for before it is done. Its own
+    /// task, so a caller that goes away doesn't cancel it halfway.
+    private func serially<Value>(_ work: @escaping @MainActor () async -> Value) async -> Value {
+        let before = tail
+        let task = Task { @MainActor in
+            await before?.value
+            return await work()
+        }
+        tail = Task { _ = await task.value }
+        return await task.value
+    }
+}
+
+extension CrewHelperSync: CrewHelperErasing {
+    /// Delete Account & Data, both paths: stops first, so nothing still
+    /// under way can write the folder back, then removes the folder.
+    func eraseAll() throws {
+        stopEngine()
+        container = nil
+        forget()
+        ending = nil
+        dropInvite()
+        copyRevision += 1
+        try dependencies.files.eraseAll()
+    }
+}

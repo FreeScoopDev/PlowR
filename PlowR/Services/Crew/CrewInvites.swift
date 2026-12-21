@@ -3,16 +3,19 @@ import OSLog
 import UIKit
 
 /// Where a crew invite arrives: someone tapped a crew share's link and iOS
-/// opened PlowR with it (`CKSharingSupported` in Info.plist). Accepting it
-/// comes later with crew mode; for now it is only noted, in a Debug log.
+/// opened PlowR with it (`CKSharingSupported` in Info.plist). It only waits
+/// here for the person's own Join (`CrewHelperSync`); with crew sharing off
+/// (every release build, `CrewFeature`) nothing is read from it or kept.
 enum CrewInvites {
     /// The one entry point, from the scene delegate (or the app delegate,
     /// where iOS uses it).
     static func received(_ metadata: CKShare.Metadata) {
         #if DEBUG
-        Logger(subsystem: "Scoops.PlowR", category: "Crew")
-            .debug("A crew invite arrived; this build doesn't accept invites yet.")
+        Logger(subsystem: "Scoops.PlowR", category: "Crew").debug("A crew invite arrived.")
         #endif
+        guard CrewFeature.isAvailable else { return }
+        let invite = CrewInvite(metadata)
+        if CrewHelperSync.shared.received(invite) { CrewInviteMetadata.hold(metadata, for: invite) }
     }
 }
 
@@ -41,12 +44,19 @@ final class PlowRAppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// Receives a crew invite for a window. It implements that one method and
-/// nothing else on purpose: SwiftUI keeps handling everything else for the
+/// Receives a crew invite for a window: while PlowR runs, or in what a
+/// launch hands the scene when it wasn't running. Nothing else on purpose: SwiftUI keeps handling everything else for the
 /// scene, including links (`onOpenURL`, `onContinueUserActivity`). A method
 /// added here for URLs or user activities would take them from SwiftUI
 /// (`CrewInviteTests` checks none is).
 final class CrewSceneDelegate: NSObject, UIWindowSceneDelegate {
+    /// Reads the invite and nothing else: no window is made, and links and
+    /// activities in `connectionOptions` are left to SwiftUI.
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        if let metadata = connectionOptions.cloudKitShareMetadata { CrewInvites.received(metadata) }
+    }
+
     func windowScene(_ windowScene: UIWindowScene, userDidAcceptCloudKitShareWith cloudKitShareMetadata: CKShare.Metadata) {
         CrewInvites.received(cloudKitShareMetadata)
     }

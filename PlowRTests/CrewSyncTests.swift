@@ -997,12 +997,13 @@ struct CrewInviteTests {
     @Test func theSceneDelegateTakesOnlyInvites() {
         #expect(CrewSceneDelegate.instancesRespond(
             to: #selector(UIWindowSceneDelegate.windowScene(_:userDidAcceptCloudKitShareWith:))))
+        // A cold launch's invite comes in here; the method reads only that.
+        #expect(CrewSceneDelegate.instancesRespond(to: #selector(UISceneDelegate.scene(_:willConnectTo:options:))))
         // Each of these would take links, activities or restoration from SwiftUI.
         let taken: [Selector] = [
             #selector(UISceneDelegate.scene(_:openURLContexts:)),
             #selector(UISceneDelegate.scene(_:continue:)),
             #selector(UISceneDelegate.scene(_:willContinueUserActivityWithType:)),
-            #selector(UISceneDelegate.scene(_:willConnectTo:options:)),
             #selector(UISceneDelegate.stateRestorationActivity(for:)),
             #selector(UIWindowSceneDelegate.windowScene(_:performActionFor:completionHandler:))
         ]
