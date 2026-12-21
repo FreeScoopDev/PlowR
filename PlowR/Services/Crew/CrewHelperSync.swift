@@ -58,6 +58,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         /// in a Debug build, whose switch Delete Everything resets; never in
         /// a release build, which can't have joined a crew.
         var leavesWithSwitchOff: Bool = CrewHelperSync.isDebugBuild
+        /// Where iCloud says the Apple Account changed (`CKAccountChanged`).
+        var notices: NotificationCenter = .default
     }
 
     nonisolated static var isDebugBuild: Bool {
@@ -193,6 +195,10 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     @ObservationIgnored private var tail: Task<Void, Never>?
     @ObservationIgnored private var waitingRefresh: Task<Void, Never>?
     @ObservationIgnored private var retryingLeave = false
+    /// Crews this phone left in iCloud during this launch. An invite read as
+    /// already accepted before that leave is accepted again at Join.
+    @ObservationIgnored private var leftThisLaunch: Set<CrewZoneIdentity> = []
+    @ObservationIgnored private var watchingAccount = false
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
 
     init(dependencies: Dependencies) {
@@ -233,6 +239,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// At launch: with a membership, the engine is up at once, so a push
     /// that woke the app finds it, and a read is asked for.
     func start() {
+        watchAccount()
         retryOwedLeave()
         guard mayUseICloud else { return }
         loadEnding()
@@ -383,7 +390,11 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             dropIdleEngine()
             return account == .none ? .needsICloud : .couldNotReach
         }
-        switch invite.status {
+        var status = invite.status
+        // Left since the link was read (a leave owed went through): its
+        // "accepted" is out of date, and Join must accept again.
+        if status == .accepted, leftThisLaunch.contains(invite.zone), membership?.zone != invite.zone { status = .pending }
+        switch status {
         case .accepted: break
         case .pending:
             let engine = currentEngine()
@@ -452,7 +463,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         }
         // Back on this crew: a leave still owed for it would take them off
         // again, and an old ending is over.
-        if dependencies.files.readLeaveOwed() == invite.zone { try? dependencies.files.removeLeaveOwed() }
+        try? dependencies.files.removeEveryLeaveOwed(for: invite.zone)
+        leftThisLaunch.remove(invite.zone)
         try? dependencies.files.removeEnding()
         stopEngine()
         ending = nil
@@ -739,6 +751,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// The copy was the previous account's: it goes at once, and only the
     /// zone, the company's name, and the mark stay.
     private func accountWentAway(signedOut: Bool) {
+        accountChangedWithLeavesOwed()
         guard let membership else { return }
         stopEngine()
         container = nil
@@ -760,6 +773,9 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         load()
         return await serially {
             guard self.mayUseICloud, let membership = self.membership else { return .notAMember }
+            // Before asking: a leave that times out may still go through,
+            // and the crew then reads as gone because they left.
+            self.change { $0.hasLeft = true }
             let started = self.era
             let answer = await self.askToLeave(membership.zone)
             guard self.era == started else { return .notAMember }
@@ -767,11 +783,13 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             case .left:
                 return self.end(.left) ? .left : .couldNotRemove
             case .notThere:
-                // Not there because they left before, and the copy stayed: still "left".
-                let reason = self.endReason(self.membership ?? membership)
+                // Not there because they left before, and the copy stayed:
+                // still "left". As it stood before this leave was asked.
+                let reason = self.endReason(membership)
                 guard self.end(reason) else { return .couldNotRemove }
                 return reason == .left ? .left : .hadEnded
             case .couldNotAsk:
+                // Still marked: a read that finds the crew there clears it.
                 return .notLeft
             }
         }
@@ -795,7 +813,10 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         load()
         let company = membership?.companyName ?? ""
         let left = await serially { () -> Bool? in
-            guard let zone = self.membership?.zone ?? self.dependencies.files.readLeaveOwed() else { return nil }
+            guard let zone = self.membership?.zone ?? self.retryableLeaves().first else { return nil }
+            // Before asking, as in Leave Crew: if the copy then can't be
+            // wiped, the crew still reads as gone because they left.
+            if self.membership != nil { self.change { $0.hasLeft = true } }
             return await self.leaveOrOwe(zone)
         }
         guard let left else { return .notAMember }
@@ -823,27 +844,58 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         let answer = await askToLeave(zone)
         dropIdleEngine()
         guard answer != .couldNotAsk else { return false }
-        try? dependencies.files.removeLeaveOwed()
+        try? dependencies.files.removeLeaveOwed(zone)
+        leftThisLaunch.insert(zone)
         return true
     }
 
-    /// A leave iCloud didn't confirm, tried again at each launch and each
+    /// The leaves owed that may be tried now: the signed-in account's own,
+    /// and none for a crew whose invite is waiting (the person is coming
+    /// back: leaving now would take them off again).
+    private func retryableLeaves() -> [CrewZoneIdentity] {
+        dependencies.files.readLeavesOwed().filter { !$0.otherAccount && $0.zone != invite?.zone }.map(\.zone)
+    }
+
+    /// Leaves iCloud didn't confirm, tried again at each launch and each
     /// time the app comes to the front, with nothing else of crew asked.
     private func retryOwedLeave() {
-        guard mayLeave, !retryingLeave, dependencies.files.readLeaveOwed() != nil else { return }
+        guard mayLeave, !retryingLeave, !retryableLeaves().isEmpty else { return }
         retryingLeave = true
         Task {
             await serially {
-                guard let zone = self.dependencies.files.readLeaveOwed() else { return }
-                // On that crew again (joined since): nothing to leave.
-                if self.membership?.zone == zone || self.dependencies.files.readMembership().membership?.zone == zone {
-                    try? self.dependencies.files.removeLeaveOwed()
-                    return
+                // Read again in turn: a link tapped or a join since changes it.
+                for zone in self.retryableLeaves() {
+                    // On that crew again (joined since): nothing to leave.
+                    if self.membership?.zone == zone || self.dependencies.files.readMembership().membership?.zone == zone {
+                        try? self.dependencies.files.removeEveryLeaveOwed(for: zone)
+                        continue
+                    }
+                    // A link for it tapped while the last one was asked.
+                    guard self.invite?.zone != zone else { continue }
+                    _ = await self.leaveOrOwe(zone)
                 }
-                _ = await self.leaveOrOwe(zone)
             }
             retryingLeave = false
         }
+    }
+
+    /// With no crew read, no engine hears of an account change: iCloud's own
+    /// notice is followed too. It also comes for a sign-in or sign-out;
+    /// marking then is the safe side (the leave is never asked as anyone
+    /// else). Posted from CloudKit's thread: never made to wait.
+    private func watchAccount() {
+        guard !watchingAccount, !dependencies.skipsCloudKit() else { return }
+        watchingAccount = true
+        dependencies.notices.addObserver(forName: .CKAccountChanged, object: nil, queue: nil) { [weak self] _ in
+            MainActorNotice.run { [weak self] in self?.accountChangedWithLeavesOwed() }
+        }
+    }
+
+    /// The Apple Account on this phone changed: a leave owed now would be
+    /// asked as the wrong account, so each is marked as the other's.
+    private func accountChangedWithLeavesOwed() {
+        guard !dependencies.files.readLeavesOwed().isEmpty else { return }
+        do { try dependencies.files.markLeavesOwedAsOtherAccount() } catch { Self.log.error("A leave owed couldn't be kept") }
     }
 
     /// Why a membership that iCloud says is gone ended: the person's own
@@ -1029,10 +1081,19 @@ extension CrewHelperSync: CrewHelperErasing {
     func leaveCrew() async throws {
         guard mayLeave else { return }
         let left = await serially { () -> Bool in
-            let zone = self.membership?.zone ?? self.dependencies.files.readMembership().membership?.zone
-                ?? self.dependencies.files.readLeaveOwed()
-            guard let zone else { return true }
-            return await self.leaveOrOwe(zone)
+            var zones: [CrewZoneIdentity] = []
+            if let zone = self.membership?.zone ?? self.dependencies.files.readMembership().membership?.zone {
+                zones.append(zone)
+            }
+            for zone in self.dependencies.files.readLeavesOwed().filter({ !$0.otherAccount }).map(\.zone)
+            where !zones.contains(zone) { zones.append(zone) }
+            var all = true
+            for zone in zones where !(await self.leaveOrOwe(zone)) { all = false }
+            // Another account's can't be asked from here: Delete Everything
+            // is the person's word that it goes.
+            let owed = self.dependencies.files.readLeavesOwed()
+            try? self.dependencies.files.saveLeavesOwed(owed.filter { !$0.otherAccount })
+            return all
         }
         if !left { throw CrewLeaveNotConfirmed() }
     }

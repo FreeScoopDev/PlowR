@@ -647,9 +647,9 @@ struct AccountEraserTests {
         let (erased, _) = await eraser.eraseAllWaitingForICloud(nil)
         #expect(erased.failures.map(\.step) == [AccountEraser.crewLeaveStep])
         #expect(helperFolder(account) == [CrewHelperFiles.leaveOwedName])
-        #expect(account.helper.readLeaveOwed() == CrewHelperSyncTests.zone)
-        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: account.helper.leaveOwedFile)) as? [String: Any]
-        #expect(Set((json ?? [:]).keys) == ["name", "ownerName"])
+        #expect(account.helper.readLeavesOwed() == [CrewOwedLeave(CrewHelperSyncTests.zone)])
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: account.helper.leaveOwedFile)) as? [[String: Any]]
+        #expect(Set((json?.first ?? [:]).keys) == ["name", "ownerName", "otherAccount"])
         #expect(eraser.finishErase(erased.failures).count == 1)
         #expect(account.defaults.object(forKey: Account.keys[0]) != nil, "preferences stay to retry")
         // Try Again: the owed leave goes through, and the folder with it.

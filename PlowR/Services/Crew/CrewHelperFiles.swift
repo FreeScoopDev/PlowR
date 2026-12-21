@@ -259,22 +259,56 @@ nonisolated struct CrewHelperFiles {
 
     func removeEnding() throws { try removeIfPresent(endedFile) }
 
-    // MARK: A leave owed
+    // MARK: Leaves owed
 
-    /// Written before a leave is tried; removed when iCloud says "left" or
-    /// "not there". Holds the zone's identity and nothing else.
-    func saveLeaveOwed(_ zone: CrewZoneIdentity) throws {
+    /// Every leave owed: written before a leave is tried, each removed when
+    /// iCloud says "left" or "not there". Each holds a zone's identity and
+    /// whether it belongs to another Apple Account, nothing else.
+    func readLeavesOwed() -> [CrewOwedLeave] {
+        guard fileManager.fileExists(atPath: leaveOwedFile.path), let data = try? readData(leaveOwedFile) else { return [] }
+        if let list = try? JSONDecoder().decode([CrewOwedLeave].self, from: data) { return list }
+        // The first shape, one crew alone (never in a release).
+        if let one = try? JSONDecoder().decode(CrewOwedLeave.self, from: data) { return [one] }
+        return []
+    }
+
+    /// Writes `leaves`, or removes the file when there are none.
+    func saveLeavesOwed(_ leaves: [CrewOwedLeave]) throws {
+        guard !leaves.isEmpty else { return try removeIfPresent(leaveOwedFile) }
         try prepare()
-        try JSONEncoder().encode(zone).write(to: leaveOwedFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try JSONEncoder().encode(leaves).write(to: leaveOwedFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
-    /// The zone a leave is owed for, if any.
-    func readLeaveOwed() -> CrewZoneIdentity? {
-        guard fileManager.fileExists(atPath: leaveOwedFile.path), let data = try? readData(leaveOwedFile) else { return nil }
-        return try? JSONDecoder().decode(CrewZoneIdentity.self, from: data)
+    /// Owes a leave of `zone` for the account signed in now. One marked as
+    /// another account's stays beside it.
+    func saveLeaveOwed(_ zone: CrewZoneIdentity) throws {
+        var leaves = readLeavesOwed()
+        guard !leaves.contains(CrewOwedLeave(zone)) else { return }
+        leaves.append(CrewOwedLeave(zone))
+        try saveLeavesOwed(leaves)
     }
 
-    func removeLeaveOwed() throws { try removeIfPresent(leaveOwedFile) }
+    /// iCloud answered for the account signed in now: that leave is done.
+    /// Another account's is not.
+    func removeLeaveOwed(_ zone: CrewZoneIdentity) throws {
+        let leaves = readLeavesOwed()
+        let kept = leaves.filter { $0 != CrewOwedLeave(zone) }
+        if kept != leaves { try saveLeavesOwed(kept) }
+    }
+
+    /// Joined `zone` again: none is owed for it, whoever's.
+    func removeEveryLeaveOwed(for zone: CrewZoneIdentity) throws {
+        let leaves = readLeavesOwed()
+        let kept = leaves.filter { $0.zone != zone }
+        if kept != leaves { try saveLeavesOwed(kept) }
+    }
+
+    /// The Apple Account changed: every leave owed now is another account's.
+    func markLeavesOwedAsOtherAccount() throws {
+        let leaves = readLeavesOwed()
+        let marked = leaves.map { CrewOwedLeave($0.zone, otherAccount: true) }
+        if marked != leaves { try saveLeavesOwed(marked) }
+    }
 
     /// At launch, before anything opens it: a store whose membership is
     /// missing, or was read and isn't one, can never be ended, so it is
@@ -311,6 +345,32 @@ nonisolated struct CrewHelperFiles {
         guard fileManager.fileExists(atPath: url.path) else { return }
         try fileManager.removeItem(at: url)
     }
+}
+
+/// A leave of a crew iCloud hasn't confirmed. `otherAccount`: owed by an
+/// Apple Account no longer signed in here, so asking iCloud now would ask
+/// as the wrong account ("not there" would say nothing about it). Such a
+/// leave is never tried and never taken as done; joining that crew again
+/// or Delete Everything clears it. No account identifier is kept.
+nonisolated struct CrewOwedLeave: Codable, Equatable {
+    var name: String
+    var ownerName: String
+    var otherAccount: Bool
+
+    init(_ zone: CrewZoneIdentity, otherAccount: Bool = false) {
+        name = zone.name
+        ownerName = zone.ownerName
+        self.otherAccount = otherAccount
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        ownerName = try container.decode(String.self, forKey: .ownerName)
+        otherAccount = try container.decodeIfPresent(Bool.self, forKey: .otherAccount) ?? false
+    }
+
+    var zone: CrewZoneIdentity { CrewZoneIdentity(name: name, ownerName: ownerName) }
 }
 
 /// An ending of a helper's membership, kept in `ended.json` until the
