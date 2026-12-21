@@ -30,6 +30,9 @@ protocol CrewHelperEngine: AnyObject {
     /// Stops: nothing more is fetched, and no event comes. It can be
     /// started again.
     func stop()
+    /// Returns once what `stop()` cancelled has ended: two engines shouldn't
+    /// work on one database at a time.
+    func finishStopping() async
 }
 
 @MainActor
@@ -207,6 +210,7 @@ extension CrewZoneIdentity {
 final class CloudCrewHelperEngine: CrewHelperEngine, CKSyncEngineDelegate {
     private let container = CKContainer(identifier: CrewSync.containerID)
     private var engine: CKSyncEngine?
+    private var stopping: Task<Void, Never>?
     private var zoneID: CKRecordZone.ID?
     private weak var handler: (any CrewHelperEngineHandler)?
     /// What the fetch in progress said about the zone, for `fetchNow`.
@@ -287,7 +291,12 @@ final class CloudCrewHelperEngine: CrewHelperEngine, CKSyncEngineDelegate {
         handler = nil
         guard let engine else { return }
         self.engine = nil
-        Task { await engine.cancelOperations() }
+        stopping = Task { await engine.cancelOperations() }
+    }
+
+    func finishStopping() async {
+        await stopping?.value
+        stopping = nil
     }
 
     /// Debug only: which code iCloud gave, never the zone, whose owner name

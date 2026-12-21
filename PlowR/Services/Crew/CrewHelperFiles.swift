@@ -52,6 +52,9 @@ nonisolated struct CrewMembership: Codable, Equatable {
     /// Where a check of the joined zone stands (`CrewHelperSync`, "check
     /// before wiping"). Kept, because the engine tells of a deletion once.
     var zoneCheck: CrewZoneCheck?
+    /// The person left, and the copy couldn't be removed then: when it goes,
+    /// that is what is said, not that the owner ended it.
+    var hasLeft = false
 
     init(zone: CrewZoneIdentity, joinedAt: Date) {
         self.zone = zone
@@ -117,6 +120,7 @@ extension CrewMembership {
         heldStops = try container.decodeIfPresent([String: CrewStoredRecord].self, forKey: .heldStops) ?? [:]
         fullFetch = try container.decodeIfPresent(CrewFullFetch.self, forKey: .fullFetch)
         zoneCheck = try container.decodeIfPresent(CrewZoneCheck.self, forKey: .zoneCheck)
+        hasLeft = try container.decodeIfPresent(Bool.self, forKey: .hasLeft) ?? false
     }
 }
 

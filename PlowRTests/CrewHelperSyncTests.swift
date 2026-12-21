@@ -102,6 +102,8 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
         isRunning = false
         handler = nil
     }
+
+    func finishStopping() async {}
 }
 
 /// A helper's sync (`CrewHelperSync`), through `FakeCrewHelperEngine`, with
@@ -983,6 +985,48 @@ struct CrewHelperSyncTests {
         #expect(harness.engine.startedWith.last == .some(nil))
     }
 
+    @Test func aHalfReadCopyWhoseStoreIsGoneIsReadFromNothing() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = try await harness.joined {
+            $0.firstFetchDone = false
+            $0.lastGoodFetchAt = nil
+            $0.fullFetch = CrewFullFetch(brought: ["route-gone"])
+        }
+        try harness.files.removeStore()
+        harness.engine.fetches = [.events(Self.fullRead())]
+        sync.start()
+        #expect(harness.engine.startedWith.last == .some(nil))
+        await sync.refresh()
+        #expect(try routeNames(sync) == ["Monday", "Tuesday"])
+    }
+
+    @Test func aPreviousAccountsCopyLeftBehindGoesAtLaunch() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = try await harness.joined { $0 = $0.signedOut() }
+        #expect(harness.files.hasStore)
+        harness.engine.account = .none
+        sync.start()
+        #expect(!harness.files.hasStore)
+        await sync.refresh()
+        #expect(sync.status == .needsICloud)
+    }
+
+    /// Invited again, then no signal: the old routes, and nothing that says
+    /// the owner's Pro ended.
+    @Test func invitedAgainWithNoSignalKeepsTheOwnersPro() async throws {
+        let harness = try Harness()
+        defer { harness.finish() }
+        let sync = try await harness.joined()
+        harness.engine.fetches = [.fails(.couldNotReach)]
+        sync.received(Self.invite())
+        #expect(await sync.join() == .joined)
+        await sync.refresh()
+        #expect(sync.status == .stale(asOf: harness.now, .couldNotReach))
+        #expect(sync.membership?.crewActive == true)
+    }
+
     @Test func aStateTheEngineCantUseReplacesTheCopy() async throws {
         let harness = try Harness()
         defer { harness.finish() }
@@ -1018,7 +1062,8 @@ struct CrewHelperSyncTests {
         stuck.isStuck = false
         harness.engine.look = .notThere
         await sync.refresh()
-        #expect(sync.membership == nil)
+        // They left: never "the owner removed you".
+        #expect(sync.status == .ended(.init(companyName: "Pat's Lawn & Snow", reason: .left)))
         #expect(!harness.hasFolderContent)
     }
 

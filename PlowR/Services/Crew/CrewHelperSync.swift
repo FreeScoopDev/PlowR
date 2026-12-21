@@ -212,6 +212,11 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// yet (a locked phone) decides nothing: it is tried again.
     private func load() {
         guard membership == nil, ending == nil, var found = dependencies.files.readMembership().membership else { return }
+        // The previous account's copy, if it couldn't be removed when that
+        // account went (nothing has been read since).
+        if found.accountChanged, found.engineState == nil, dependencies.files.hasStore {
+            do { try dependencies.files.removeStore() } catch { Self.log.error("A helper's copy couldn't be removed") }
+        }
         let refetch = found.launchNeedsFullFetch(appVersion: dependencies.appVersion)
         begin(found)
         if refetch { save() }
@@ -309,6 +314,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         joined.companyName = invite.companyName ?? ""
         joined.firstFetchDone = membership?.firstFetchDone ?? false
         joined.lastGoodFetchAt = membership?.lastGoodFetchAt
+        // Or the owner's Pro would read as ended until the business is read.
+        joined.crewActive = membership?.crewActive ?? false
         joined.startFullFetch()
         do {
             try dependencies.files.save(joined)
@@ -375,7 +382,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
                 // A second time in one read would be a loop.
                 guard restarts == 0 else { return }
                 restarts += 1
-                startOver()
+                await startOver()
+                guard era == started else { return }
             }
             guard startEngine() else { return }
             let resumed = self.membership?.engineState != nil
@@ -435,7 +443,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         guard era == started else { return false }
         switch look {
         case .notThere:
-            end(membership.accountChanged ? .accountChanged : .ended)
+            end(membership.hasLeft ? .left : membership.accountChanged ? .accountChanged : .ended)
             return false
         case .couldNotAsk:
             problem = .couldNotReach
@@ -459,10 +467,11 @@ final class CrewHelperSync: CrewHelperEngineHandler {
 
     /// Drops the engine's state, so the next fetch brings everything and
     /// then replaces the copy.
-    private func startOver() {
+    private func startOver() async {
         stopEngine()
         restartOwed = false
         change { $0.startFullFetch() }
+        await engine?.finishStopping()
     }
 
     private func markRead() {
@@ -620,7 +629,10 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             try dependencies.files.wipeCopy()
         } catch {
             problem = .couldNotStore
-            change { $0.zoneCheck = .owed }
+            change {
+                $0.zoneCheck = .owed
+                $0.hasLeft = $0.hasLeft || reason == .left
+            }
             Self.log.error("A helper's copy couldn't be removed")
             return false
         }
@@ -653,9 +665,9 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     private func startEngine() -> Bool {
         guard mayUseICloud, membership != nil else { return false }
         if container == nil {
-            // A copy that was read and isn't there (PlowR was ended halfway
+            // A copy that was read, even in part, and isn't there (PlowR was ended halfway
             // through a wipe) is one to read again, never one with no routes.
-            if membership?.firstFetchDone == true, !dependencies.files.hasStore {
+            if let membership, membership.firstFetchDone || membership.engineState != nil, !dependencies.files.hasStore {
                 change {
                     $0.firstFetchDone = false
                     $0.lastGoodFetchAt = nil
