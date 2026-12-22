@@ -22,6 +22,18 @@ struct CrewHelperSettingsTests {
         #expect(what())
     }
 
+    /// Brings the app to the front until `what` holds. A leave owed is tried
+    /// once per pass, and coming to the front during a pass starts nothing,
+    /// so one call right after a pass's last answer can land before the pass
+    /// has ended and be dropped.
+    private func frontUntil(_ sync: CrewHelperSync, _ what: () -> Bool) async {
+        for _ in 0..<2_000 where !what() {
+            sync.appBecameActive()
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(what())
+    }
+
     /// A joined phone in crew mode, read and running.
     private func onCrew(_ harness: Harness) async throws -> CrewHelperSync {
         let sync = try await harness.joined()
@@ -221,8 +233,7 @@ struct CrewHelperSettingsTests {
         try await Task.sleep(for: .milliseconds(50))
         #expect(harness.files.readLeavesOwed() == [CrewOwedLeave(Self.zone)])
         harness.engine.leaveAnswer = .left
-        sync.appBecameActive()
-        await until { harness.files.readLeavesOwed().isEmpty }
+        await frontUntil(sync) { harness.files.readLeavesOwed().isEmpty }
         #expect(harness.engine.leaves.count == 2)
     }
 
@@ -304,8 +315,7 @@ struct CrewHelperSettingsTests {
         await until { harness.engine.leaves.count == 2 }
         await until { harness.files.readLeavesOwed() == [CrewOwedLeave(Self.otherZone)] }
         harness.engine.leaveAnswers = [:]
-        sync.appBecameActive()
-        await until { harness.files.readLeavesOwed().isEmpty }
+        await frontUntil(sync) { harness.files.readLeavesOwed().isEmpty }
         #expect(harness.engine.leaves == [Self.zone, Self.otherZone, Self.otherZone])
     }
 
@@ -334,9 +344,13 @@ struct CrewHelperSettingsTests {
         harness.notices.post(name: .CKAccountChanged, object: nil)
         await until { harness.files.readLeavesOwed() == [CrewOwedLeave(Self.zone, otherAccount: true)] }
         harness.engine.leaveAnswer = .notThere
-        sync.appBecameActive()
-        sync.start()
-        try await Task.sleep(for: .milliseconds(100))
+        // Asked for well past the first pass's end, so a try isn't merely
+        // dropped for arriving during it.
+        for _ in 0..<50 {
+            sync.appBecameActive()
+            sync.start()
+            try await Task.sleep(for: .milliseconds(4))
+        }
         #expect(harness.engine.leaves.count == 1)
         #expect(harness.files.readLeavesOwed() == [CrewOwedLeave(Self.zone, otherAccount: true)])
         // The helper's own delete can't clear it either.
