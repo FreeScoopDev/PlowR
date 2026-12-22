@@ -5,6 +5,10 @@ extension View {
     /// tabs: Search pushes the one search across clients, documents, routes
     /// and jobs; Settings opens as a sheet. Each tab keeps its own + and Help.
     /// Apply it inside the tab's NavigationStack, so Search can push.
+    /// A tab root's toolbar button is a `Label`, never a bare `Image`: an
+    /// iPad's tab bar shares this row, so held upright only two buttons fit
+    /// and iOS moves the rest into its More menu, which lists a button by its
+    /// title and leaves out one that has none. The bar draws the icon alone.
     /// `onSettingsClosed` runs when the Settings sheet closes (Home re-reads
     /// its Get Started flag, which Show Get Started clears).
     func tabToolbar(onSettingsClosed: @escaping () -> Void = {}) -> some View {
@@ -28,15 +32,13 @@ private struct TabToolbar: ViewModifier {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink { GlobalSearchView() } label: {
-                        Image(systemName: PlowRSymbol.search.name)
+                        Label("Search", systemImage: PlowRSymbol.search.name)
                     }
-                    .accessibilityLabel("Search")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showingSettings = true } label: {
-                        Image(systemName: PlowRSymbol.settings.name)
+                        Label("Settings", systemImage: PlowRSymbol.settings.name)
                     }
-                    .accessibilityLabel("Settings")
                 }
             }
             .sheet(isPresented: $showingSettings, onDismiss: onSettingsClosed) {

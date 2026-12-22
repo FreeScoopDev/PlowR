@@ -190,9 +190,8 @@ struct HelpToolbarButton: View {
         Button {
             showing = true
         } label: {
-            Image(systemName: PlowRSymbol.help.name)
+            Label("Help", systemImage: PlowRSymbol.help.name)
         }
-        .accessibilityLabel("Help")
         .sheet(isPresented: $showing) {
             HelpTopicsSheet(screen: screen)
         }

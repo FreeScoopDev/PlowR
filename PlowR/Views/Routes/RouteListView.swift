@@ -100,9 +100,8 @@ struct RouteListView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { newRoute() } label: {
-                    Image(systemName: "plus")
+                    Label("New Route", systemImage: "plus")
                 }
-                .accessibilityLabel("New Route")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 HelpToolbarButton(screen: .routes)

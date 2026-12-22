@@ -277,9 +277,8 @@ struct ClientListView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "plus")
+                    Label("Add Clients", systemImage: "plus")
                 }
-                .accessibilityLabel("Add Clients")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 HelpToolbarButton(screen: .clients)
@@ -337,11 +336,10 @@ struct ClientListView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: isFiltered
+                    Label("Filter", systemImage: isFiltered
                           ? "line.3.horizontal.decrease.circle.fill"
                           : "line.3.horizontal.decrease.circle")
                 }
-                .accessibilityLabel("Filter")
                 .accessibilityValue(isFiltered ? "On" : "Off")
             }
         }

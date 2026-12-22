@@ -260,9 +260,8 @@ struct ProposalListView: View {
                         Label("Bill Unbilled Work", systemImage: PlowRSymbol.billWork.name)
                     }
                 } label: {
-                    Image(systemName: "plus")
+                    Label("New Document", systemImage: "plus")
                 }
-                .accessibilityLabel("New Document")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 HelpToolbarButton(screen: .documents)
@@ -284,8 +283,7 @@ struct ProposalListView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "line.3.horizontal.decrease.circle")
-                        .accessibilityLabel("Filter and Sort")
+                    Label("Filter and Sort", systemImage: "line.3.horizontal.decrease.circle")
                 }
                 .accessibilityValue(filterStatus.rawValue)
             }
