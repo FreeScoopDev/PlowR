@@ -20,7 +20,6 @@ struct CrewRunView: View {
     /// Said once the sheet it came from has closed: iOS won't show an alert
     /// over a sheet.
     @State private var messageAfterSheet: CrewRunMessage?
-    @State private var job: CrewJobAtStop?
     @State private var shownUndo: ActiveRouteStore.UndoOffer?
     @State private var lockedOut = false
 
@@ -31,7 +30,7 @@ struct CrewRunView: View {
     }
 
     private var isPresentingSomething: Bool {
-        message != nil || askingToEnd || askingBelowTrigger != nil || cantServiceStop != nil || job != nil
+        message != nil || askingToEnd || askingBelowTrigger != nil || cantServiceStop != nil || sync.outbox.openJob != nil
     }
 
     var body: some View {
@@ -77,10 +76,11 @@ struct CrewRunView: View {
                              footer: CrewRunCopy.cantServiceNote(company: company),
                              save: { cantService(stop, preset: $0, note: $1) })
         }
-        .sheet(item: $job, onDismiss: sayAfterSheet) { open in
-            CrewRecordJobView(form: open.form, company: company) { form in
+        .sheet(item: Binding(get: { sync.outbox.openJob }, set: { sync.outbox.openJob = $0 }), onDismiss: sayAfterSheet) { open in
+            CrewRecordJobView(form: Binding(get: { open.form }, set: { open.form = $0 }), company: company) { form in
                 let outcome = CrewJobSaving.save(form, in: open, store: store, outbox: sync.outbox)
-                if outcome == .stopChanged || outcome == .stopDone { messageAfterSheet = .after(outcome) }
+                // With the run over, the routes' own alert says it.
+                if store.isActive, outcome == .stopChanged || outcome == .stopDone { messageAfterSheet = .after(outcome) }
                 return outcome
             }
         }
@@ -241,7 +241,7 @@ struct CrewRunView: View {
     }
 
     private func open(_ stop: RouteStop) {
-        job = CrewJobAtStop(at: stop, run: store.runID, catalog: services, outbox: sync.outbox)
+        sync.outbox.openJob = CrewJobAtStop(at: stop, run: store.runID, catalog: services, outbox: sync.outbox)
     }
 
     private func cantService(_ stop: StopRef, preset: String, note: String) {
@@ -323,7 +323,7 @@ private struct CrewRunAlerts: ViewModifier {
                 // Said, so the change under the last tap is seen too.
                 Button("OK", role: .cancel) { if shown == .routeChanged { store.markCurrentStopSeen() } }
             } message: { shown in
-                Text(shown.text(company: company, removed: entered.removed, tooLate: entered.tooLate))
+                Text(shown.text(company: company, behind: entered.behind, removed: entered.removed, tooLate: entered.tooLate))
             }
             // The business took away the stop the helper was at. Siri and
             // Control Center complete nothing until this is answered.
@@ -332,7 +332,8 @@ private struct CrewRunAlerts: ViewModifier {
             )) {
                 Button("OK", role: .cancel) { store.markCurrentStopSeen() }
             } message: {
-                Text(CrewRunMessage.routeChanged.text(company: company, removed: entered.removed, tooLate: entered.tooLate))
+                Text(CrewRunMessage.routeChanged.text(company: company, behind: entered.behind, removed: entered.removed,
+                                                      tooLate: entered.tooLate))
             }
             .alert("Route Still Running", isPresented: Binding(
                 get: { store.isLongRunQuestionOpen && !isBusy }, set: { _ in }

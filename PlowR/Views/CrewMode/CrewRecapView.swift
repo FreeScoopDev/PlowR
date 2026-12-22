@@ -57,7 +57,7 @@ struct CrewRecapView: View {
                 .background(.ultraThinMaterial)
         }
         .sheet(item: $job) { open in
-            CrewRecordJobView(form: open.form, company: company, isReceived: open.isReceived) {
+            CrewRecordJobView(form: Binding(get: { open.form }, set: { open.form = $0 }), company: company, isReceived: open.isReceived) {
                 CrewJobSaving.save($0, to: open.id, outbox: sync.outbox)
             }
         }
@@ -73,10 +73,18 @@ struct CrewRecapView: View {
     }
 }
 
-private struct CrewOpenJob: Identifiable {
-    let id: String
-    let form: CrewJobForm
+@MainActor
+@Observable
+private final class CrewOpenJob: Identifiable {
+    nonisolated let id: String
+    var form: CrewJobForm
     let isReceived: Bool
+
+    init(id: String, form: CrewJobForm, isReceived: Bool) {
+        self.id = id
+        self.form = form
+        self.isReceived = isReceived
+    }
 }
 
 extension [ServiceItem] {

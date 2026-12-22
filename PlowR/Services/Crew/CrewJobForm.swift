@@ -219,36 +219,57 @@ extension ActiveRouteStore {
         return entered.isEmpty ? [] : stopsAhead.filter { entered.contains($0.id.uuidString) }
     }
 
-    /// Every such job of the run, wherever its stop is now.
-    func jobsEntered(in outbox: CrewOutbox) -> CrewEnteredJobs {
+    /// Every such job of the run, wherever its stop is now. `withOpen`: what
+    /// Record Job says and hasn't saved too, for a run that ends under it.
+    func jobsEntered(in outbox: CrewOutbox, withOpen: Bool = false) -> CrewEnteredJobs {
         guard let runID else { return CrewEnteredJobs() }
         let drafts = outbox.enteredNotDone(run: runID)
         let missed = outbox.missed(run: runID)
-        guard !drafts.isEmpty || !missed.notDone.isEmpty || !missed.done.isEmpty else { return CrewEnteredJobs() }
+        let open = withOpen ? outbox.unsavedOpenJob(run: runID) : nil
+        guard !drafts.isEmpty || !missed.notDone.isEmpty || !missed.done.isEmpty || open != nil else { return CrewEnteredJobs() }
         let onRoute = Set(sortedStops.map(\.id.uuidString))
         let ahead = stopsEntered(in: outbox)
         let aheadIDs = Set(ahead.map(\.id.uuidString))
-        return CrewEnteredJobs(
+        var jobs = CrewEnteredJobs(
             ahead: ahead.map(\.clientName),
             behind: (drafts.filter { !aheadIDs.contains($0.stopID) } + missed.notDone)
                 .filter { onRoute.contains($0.stopID) }.map(\.clientName),
             removed: (drafts + missed.notDone).filter { !onRoute.contains($0.stopID) }.map(\.clientName),
             tooLate: missed.done.map(\.clientName))
+        if let (job, isDone) = open {
+            if isDone {
+                jobs.tooLate.append(job.clientName)
+            } else if !onRoute.contains(job.id.uuidString) {
+                jobs.removed.append(job.clientName)
+            } else if isBehindCurrentStop(job.id) {
+                jobs.behind.append(job.clientName)
+            } else {
+                jobs.ahead.append(job.clientName)
+            }
+        }
+        return jobs
     }
 }
 
 /// Record Job, open at the stop the route is at: the stop by ID and name, as
-/// its row may be gone by Save, and the form as it opened.
-struct CrewJobAtStop: Identifiable {
-    let id: UUID
+/// its row may be gone by Save, and the form as it opened and as it is now.
+@MainActor
+@Observable
+final class CrewJobAtStop: Identifiable {
+    nonisolated let id: UUID
+    let run: UUID?
     let clientName: String
-    let form: CrewJobForm
+    let opened: CrewJobForm
+    var form: CrewJobForm
 
-    @MainActor
+    var isChanged: Bool { !form.saysTheSame(as: opened) }
+
     init(at stop: RouteStop, run: UUID?, catalog: [ServiceItem], outbox: CrewOutbox) {
         id = stop.id
+        self.run = run
         clientName = stop.clientName
-        form = CrewJobSaving.form(for: stop, run: run, catalog: catalog, outbox: outbox)
+        opened = CrewJobSaving.form(for: stop, run: run, catalog: catalog, outbox: outbox)
+        form = opened
     }
 }
 
@@ -259,7 +280,8 @@ enum CrewJobSaving {
     enum Outcome: Equatable {
         case saved
         /// Not the stop the route is at any more: what was entered isn't
-        /// kept, and `jobsEntered` names the stop.
+        /// kept, and `jobsEntered` names the stop, or `enteredAtEnd` once
+        /// the run is over.
         case stopChanged
         /// The same, as the stop was done while the form was open (Siri or
         /// Control Center).
@@ -290,22 +312,30 @@ enum CrewJobSaving {
     /// shown as entered that isn't on the phone.
     static func save(_ form: CrewJobForm, in job: CrewJobAtStop, store: ActiveRouteStore, outbox: CrewOutbox) -> Outcome {
         store.validate()
-        guard let run = store.runID else { return .stopChanged }
+        let isChanged = !form.saysTheSame(as: job.opened)
+        func isDone(_ run: UUID) -> Bool {
+            outbox.entry(named: CrewStopReport.recordName(runID: run.uuidString, stopID: job.id.uuidString))?.report?.outcome == .done
+        }
+        guard let run = store.runID else {
+            if isChanged { outbox.noteAtEnd(job.clientName, isDone: job.run.map(isDone) ?? false) }
+            return .stopChanged
+        }
         let name = CrewStopReport.recordName(runID: run.uuidString, stopID: job.id.uuidString)
         guard let stop = store.currentStop, stop.id == job.id else {
             // With nothing changed on the form, nothing is lost.
-            if !form.saysTheSame(as: job.form) {
+            if isChanged {
                 do {
                     try outbox.noteMissed(name, stopID: job.id.uuidString, clientName: job.clientName, at: store.currentTime)
                 } catch {
                     return .notSaved
                 }
             }
-            return store.isBehindCurrentStop(job.id) ? .stopDone : .stopChanged
+            // The business can move a stop behind the route with nothing done there.
+            return store.isBehindCurrentStop(job.id) && isDone(run) ? .stopDone : .stopChanged
         }
         let form = form.saved
         let isWork = !form.ticked.isEmpty || !form.customItemNames.isEmpty
-            || outbox.entry(named: name)?.report?.outcome == .done
+            || isDone(run)
         do {
             try outbox.save(CrewJobDraft(quantities: form.quantities, customItemNames: form.customItemNames,
                                          savedAt: store.currentTime, stopID: job.id.uuidString,

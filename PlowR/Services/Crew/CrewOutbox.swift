@@ -309,6 +309,19 @@ final class CrewOutbox {
         do { return try files.readWork(named: name) != nil } catch { return true }
     }
 
+    /// Record Job, open at the stop the route is at; nil: closed. Kept here,
+    /// not by the screen, so that a run ending under it can name its stop.
+    var openJob: CrewJobAtStop?
+
+    /// `openJob`, when `run` ending now loses what it says: nil with nothing
+    /// changed on it, or with its stop named already for an earlier save.
+    func unsavedOpenJob(run: UUID) -> (job: CrewJobAtStop, isDone: Bool)? {
+        guard let job = openJob, job.isChanged else { return nil }
+        let name = CrewStopReport.recordName(runID: run.uuidString, stopID: job.id.uuidString)
+        if let draft = draft(for: name), draft.isMissed || draft.isEntered(hasReport: hasReport(name)) { return nil }
+        return (job, entry(named: name)?.report?.outcome == .done)
+    }
+
     /// The stops, by name, whose entered jobs went with the run that ended
     /// last, for a run its helper didn't end.
     @ObservationIgnored private(set) var enteredAtEnd: [String] = []
@@ -320,10 +333,18 @@ final class CrewOutbox {
         let missed = missed(run: run)
         enteredAtEnd = (enteredNotDone(run: run) + missed.notDone).map(\.clientName)
         tooLateAtEnd = missed.done.map(\.clientName)
+        if let open = unsavedOpenJob(run: run) { noteAtEnd(open.job.clientName, isDone: open.isDone) }
         forgetDrafts()
     }
 
+    /// Also for a Save tapped with the run already over.
+    func noteAtEnd(_ clientName: String, isDone: Bool) {
+        guard !(enteredAtEnd + tooLateAtEnd).contains(clientName) else { return }
+        if isDone { tooLateAtEnd.append(clientName) } else { enteredAtEnd.append(clientName) }
+    }
+
     func forgetDrafts() {
+        openJob = nil
         try? files.removeIfPresent(files.draftsFile)
         revision += 1
     }

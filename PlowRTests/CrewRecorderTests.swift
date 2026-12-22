@@ -564,6 +564,151 @@ struct CrewRecorderTests {
         #expect(h.outbox.enteredAtEnd.isEmpty && h.outbox.tooLateAtEnd == ["Pat 0"])
     }
 
+    /// The stop is behind the route with nothing done there: moved by the
+    /// business while Record Job was open at it, not "already done".
+    @Test func aStopTheBusinessMovedBehindIsNotCalledDone() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        let stops = h.route.sortedStops
+        store.completeShownStop()
+        let job = open(h, store, at: stops[1])
+        job.form.newItem = "Raked"
+        #expect(store.undoLastCompletion(expecting: stops[0].id) == .undone)
+        stops[1].order = -1
+        try h.context.save()
+        store.validate()
+        #expect(store.isBehindCurrentStop(stops[1].id))
+        let outcome = CrewJobSaving.save(job.form, in: job, store: store, outbox: h.outbox)
+        #expect(outcome == .stopChanged)
+        let jobs = store.jobsEntered(in: h.outbox)
+        #expect(jobs == CrewEnteredJobs(behind: ["Pat 1"]))
+        #expect(CrewRunMessage.after(outcome)?.text(company: nil, behind: jobs.behind, removed: jobs.removed, tooLate: jobs.tooLate)
+            .hasSuffix("before you mark it done. The job you entered at Pat 1 wasn't done yet, so it won't be sent.") == true)
+    }
+
+    // MARK: Every way a stop or a run goes away
+
+    enum Leaving: CaseIterable { case helperEnds, longRunEnds, stopRemoved, stopMovedBehind, doneOutside, unshared, routeDeleted }
+    enum JobState: CaseIterable {
+        case neverOpened, saved, openChanged, openUnchanged, savedThenOpenChanged, savedThenOpenUnchanged
+
+        var isSaved: Bool { [.saved, .savedThenOpenChanged, .savedThenOpenUnchanged].contains(self) }
+        var isOpen: Bool { self != .neverOpened && self != .saved }
+        var isChanged: Bool { self == .openChanged || self == .savedThenOpenChanged }
+    }
+
+    private func routeChangedText(_ message: CrewRunMessage, _ jobs: CrewEnteredJobs) -> String {
+        message.text(company: nil, behind: jobs.behind, removed: jobs.removed, tooLate: jobs.tooLate)
+    }
+
+    /// Work that is lost is named, at the stop it was entered at, by every
+    /// text the helper sees; none is with nothing lost; and nothing is called
+    /// saved but the jobs at finished stops.
+    @Test(arguments: Leaving.allCases, JobState.allCases)
+    func whatIsLostIsAlwaysNamed(_ leaving: Leaving, _ state: JobState) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        let stops = h.route.sortedStops
+        store.completeShownStop()
+        let stop = stops[1]
+        if state.isSaved { #expect(try enter(h, store) { $0.newItem = "Raked" } == .saved) }
+        let job = state.isOpen ? open(h, store, at: stop) : nil
+        h.outbox.openJob = job
+        if state.isChanged { job?.form.newItem = "Swept" }
+
+        var texts: [String] = []
+        func theEndsTexts() throws {
+            let jobs = store.jobsEntered(in: h.outbox)
+            // Asked only with Record Job closed.
+            if h.outbox.openJob == nil {
+                texts.append(leaving == .longRunEnds
+                    ? CrewRunCopy.longRunText(runStartedAt: h.work.now, entered: jobs.ahead, behind: jobs.behind,
+                                              removed: jobs.removed, tooLate: jobs.tooLate)
+                    : endText(store, jobs))
+            }
+            texts.append(try #require(CrewRecap(store, outbox: h.outbox)).lost ?? "")
+            store.end()
+        }
+        switch leaving {
+        case .helperEnds: try theEndsTexts()
+        case .longRunEnds:
+            h.work.now += 13 * 3_600
+            store.checkLongRun()
+            #expect(store.isLongRunQuestionOpen)
+            try theEndsTexts()
+        case .unshared, .routeDeleted:
+            if leaving == .unshared {
+                var membership = CrewMembership(zone: h.work.writer.zone, joinedAt: h.work.now)
+                let gone = stops.map { CrewRecordType.stop.name($0.id.uuidString) } + [CrewRecordType.route.name(h.route.id.uuidString)]
+                try CrewMaterializer(context: h.context, appVersion: "2.2.0").apply(saved: [], deleted: gone, to: &membership)
+            } else {
+                h.context.delete(h.route)
+                try h.context.save()
+            }
+            store.validate()
+            #expect(!store.isActive)
+            texts.append(CrewRunCopy.unsharedText(entered: h.outbox.enteredAtEnd, tooLate: h.outbox.tooLateAtEnd))
+        case .stopRemoved, .stopMovedBehind, .doneOutside:
+            if leaving == .stopRemoved {
+                h.context.delete(stop)
+            } else if leaving == .stopMovedBehind {
+                #expect(store.undoLastCompletion(expecting: stops[0].id) == .undone)
+                stop.order = -1
+            } else {
+                #expect(store.completeCurrentStop(expecting: stop.id) == .advanced(nextStopIndex: 2))
+            }
+            try h.context.save()
+            store.validate()
+            if let job {
+                // Its Save, and what is said once it has closed.
+                let outcome = CrewJobSaving.save(job.form, in: job, store: store, outbox: h.outbox)
+                #expect(outcome == (leaving == .doneOutside ? .stopDone : .stopChanged))
+                h.outbox.openJob = nil
+                texts.append(routeChangedText(try #require(CrewRunMessage.after(outcome)), store.jobsEntered(in: h.outbox)))
+            } else if store.stopChangedUnseen {
+                texts.append(routeChangedText(.routeChanged, store.jobsEntered(in: h.outbox)))
+            }
+            try theEndsTexts()
+        }
+        #expect(!store.isActive && h.outbox.openJob == nil)
+
+        // A job saved before its stop was done is in the report.
+        let isLost = state.isChanged || (state.isSaved && leaving != .doneOutside)
+        #expect(!texts.isEmpty)
+        for text in texts {
+            #expect(text.contains("entered at Pat 1 ") == isLost, "\(text)")
+            #expect(text.contains("won't be sent") == isLost, "\(text)")
+            let rest = text.replacingOccurrences(of: "The jobs at stops you finished are saved", with: "")
+            #expect(!rest.contains("saved"), "\(text)")
+        }
+    }
+
+    /// Save tapped as the run ends under it, seen by Save itself or just
+    /// before: it closes, and the alert names the stop.
+    @Test(arguments: [true, false], [true, false])
+    func aJobSavedAsTheRunEndsIsNamed(_ saveSeesItFirst: Bool, _ isChanged: Bool) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        let job = open(h, store, at: h.route.sortedStops[0])
+        if saveSeesItFirst { h.outbox.openJob = job }
+        if isChanged { job.form.notes = "Ice" }
+        h.context.delete(h.route)
+        if !saveSeesItFirst {
+            try h.context.save()
+            store.validate()
+        }
+        #expect(CrewJobSaving.save(job.form, in: job, store: store, outbox: h.outbox) == .stopChanged)
+        #expect(!store.isActive && h.outbox.openJob == nil)
+        #expect(h.outbox.enteredAtEnd == (isChanged ? ["Pat 0"] : []) && h.outbox.tooLateAtEnd.isEmpty)
+        #expect(h.outbox.files.readDrafts().isEmpty)
+    }
+
     /// Undo took the report back, and a full disk kept the draft marked as
     /// used: the job is on no report, so it is still named.
     @Test func aJobUndoneOnAFullDiskIsStillNamed() throws {

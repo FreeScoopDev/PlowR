@@ -137,6 +137,27 @@ struct CrewRunModeTests {
         #expect(CrewJobForm(services: [bags, mowing], report: report).quantities == ["a": "3"])
     }
 
+    /// Whether closing the form loses anything: each part of it counts.
+    @Test func anyChangeToTheFormIsAChange() {
+        let bags = CrewJobForm.Service(id: "a", name: "Mulch", unitLabel: "bags")
+        let mowing = CrewJobForm.Service(id: "b", name: "Mowing", unitLabel: nil)
+        let opened = CrewJobForm(services: [bags, mowing], ticked: ["a"], quantities: ["a": "3"], customItemNames: ["Raked"], notes: "Ice")
+        func isChanged(_ change: (inout CrewJobForm) -> Void) -> Bool {
+            var form = opened
+            change(&form)
+            return !form.saysTheSame(as: opened)
+        }
+        #expect(isChanged { $0.toggle(mowing) })
+        #expect(isChanged { $0.quantities["a"] = "4" })
+        #expect(isChanged { $0.quantities["a"] = "" })
+        #expect(isChanged { $0.newItem = "Swept" })
+        #expect(isChanged { $0.removeItem("Raked") })
+        #expect(isChanged { $0.notes = "Ice at the gate" })
+        #expect(isChanged { $0.notes = "" })
+        // Nothing Save would keep.
+        #expect(!isChanged { $0.notes = " Ice \n"; $0.quantities["a"] = " 3 "; $0.quantities["b"] = "9"; $0.newItem = " " })
+    }
+
     // MARK: What was sent
 
     /// Every mix: "All" only with every job confirmed.
@@ -259,7 +280,7 @@ struct CrewRunModeTests {
     // MARK: Words
 
     @Test func endingEarlyNamesWhatIsLeft() {
-        #expect(CrewRunCopy.endText(notDone: ["Pat"], entered: []) == "1 stop isn't done: Pat. The jobs you recorded are saved.")
+        #expect(CrewRunCopy.endText(notDone: ["Pat"], entered: []) == "1 stop isn't done: Pat. The jobs at stops you finished are saved.")
         #expect(CrewRunCopy.endText(notDone: ["Pat", "Lee", "Kim"], entered: []).hasPrefix("3 stops aren't done: Pat, Lee"))
     }
 
@@ -273,7 +294,7 @@ struct CrewRunModeTests {
         #expect(CrewRunCopy.longRunText(runStartedAt: Self.now, entered: ["Pat"]).hasSuffix(" " + lost))
         #expect(CrewRunCopy.longRunText(runStartedAt: Self.now, entered: []) == LongRun.question(runStartedAt: Self.now))
         #expect(CrewRunCopy.unsharedText(entered: [])
-            == "Your route has ended. The jobs you recorded are saved and will be sent.")
+            == "Your route has ended. The jobs at stops you finished are saved and will be sent.")
         #expect(CrewRunCopy.unsharedText(entered: ["Pat"]) == "Your route has ended. The job you entered at Pat wasn't done yet, "
             + "so it won't be sent. The jobs at stops you finished are saved and will be sent.")
         let late = "The last changes you entered at Pat and Lee won't be sent, because those stops were already marked done."
@@ -290,6 +311,7 @@ struct CrewRunModeTests {
             == "The job you entered at Kim wasn't done yet, so it won't be sent. "
             + "The job you entered at Pat won't be sent, because that stop was removed from the route.")
         #expect(CrewRunMessage.routeChanged.text(company: nil) == CrewRunMessage.routeChanged.text(company: nil, removed: []))
+        #expect(CrewStart.proEnded.text(company: nil, now: Self.now)?.hasSuffix("the jobs at stops you finished are still sent.") == true)
     }
 
     @Test func noRunStringMentionsMoneyOrSnow() {

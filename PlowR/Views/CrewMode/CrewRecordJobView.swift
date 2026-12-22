@@ -9,19 +9,20 @@ struct CrewRecordJobView: View {
     let save: (CrewJobForm) -> CrewJobSaving.Outcome
 
     @Environment(\.dismiss) private var dismiss
-    @State private var form: CrewJobForm
+    /// Whoever opened it holds the form: it outlives this screen.
+    @Binding private var form: CrewJobForm
     @State private var opened: CrewJobForm
     @State private var problem: Problem?
 
     private enum Problem { case notSaved, received }
 
-    init(form: CrewJobForm, company: String?, isReceived: Bool = false,
+    init(form: Binding<CrewJobForm>, company: String?, isReceived: Bool = false,
          save: @escaping (CrewJobForm) -> CrewJobSaving.Outcome) {
         self.company = company
         self.isReceived = isReceived
         self.save = save
-        _form = State(initialValue: form)
-        _opened = State(initialValue: form)
+        _form = form
+        _opened = State(initialValue: form.wrappedValue)
     }
 
     var body: some View {
