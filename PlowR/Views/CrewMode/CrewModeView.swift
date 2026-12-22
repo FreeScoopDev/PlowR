@@ -9,14 +9,25 @@ import SwiftUI
 /// price, plan, or paywall anywhere.
 struct CrewModeView: View {
     private let sync = CrewHelperSync.shared
+    @State private var tab = Self.firstTab
 
     var body: some View {
-        TabView {
+        TabView(selection: $tab) {
             CrewRoutesTab(sync: sync)
                 .tabItem { Label("Routes", systemImage: PlowRSymbol.route.name) }
-            CrewSettingsTab()
+                .tag(0)
+            CrewSettingsTab(sync: sync)
                 .tabItem { Label("Settings", systemImage: PlowRSymbol.settings.name) }
+                .tag(1)
         }
+    }
+
+    /// Routes, or in a Debug sample state about Settings, Settings.
+    private static var firstTab: Int {
+        #if DEBUG
+        if CrewHelperDemo.current?.startsInSettings == true { return 1 }
+        #endif
+        return 0
     }
 }
 
@@ -353,22 +364,3 @@ struct CrewStopFacts {
     }
 }
 
-/// Crew mode's Settings. Its rows come with the next part of crew sharing;
-/// until then, in Debug, the Developer section's crew rows (Leave among
-/// them).
-struct CrewSettingsTab: View {
-    var body: some View {
-        NavigationStack {
-            List {
-                #if DEBUG
-                Section(title: "Developer") {
-                    CrewHelperDebugRows()
-                }
-                .listRowBackground(PlowRColor.surface)
-                #endif
-            }
-            .plowRGrouped()
-            .navigationTitle("Settings")
-        }
-    }
-}

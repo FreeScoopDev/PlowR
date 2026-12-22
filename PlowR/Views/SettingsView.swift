@@ -12,6 +12,10 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.access) private var access
     @Environment(\.dismiss) private var dismiss
+    @Environment(ActiveRouteStore.self) private var activeRoute
+    /// A crew this phone helps on (crew sharing): the switch to its routes.
+    private let helperSync = CrewHelperSync.shared
+    @State private var crewSwitchRefusal: String?
     @State private var showingSignOutConfirmation = false
     @State private var gate: ProGate?
     @State private var showingPaywall = false
@@ -58,7 +62,14 @@ struct SettingsView: View {
     /// signing back in with the same Apple ID, which takes a connection.
     static let signOutMessage = "You'll need a connection to sign back in with Apple. Your data stays on this device, and in iCloud if it's on, and comes back when you sign in with the same Apple ID."
 
+    /// The crew's name while this phone is on one and crew sharing is
+    /// available; nil otherwise ("" when its name isn't known yet).
+    private var helperCrew: String? {
+        CrewFeature.isAvailable ? helperSync.membership?.companyName : nil
+    }
+
     var body: some View {
+        ScrollViewReader { proxy in
         Form {
             ProSettingsSection(showingPaywall: $showingPaywall, showingManage: $showingManage,
                                restoreFailed: $restoreFailed)
@@ -285,7 +296,13 @@ struct SettingsView: View {
                 .listRowBackground(PlowRColor.surface)
             }
 
-            Section(title: "Account") {
+            Section {
+                // On someone's crew: their routes, a switch away (crew mode).
+                if let helperCrew {
+                    Button { switchToCrew() } label: {
+                        Label(CrewSettingsCopy.crewRoutesRow(company: helperCrew), systemImage: "person.2")
+                    }
+                }
                 if !authManager.operatorName.isEmpty {
                     LabeledContent("Name", value: authManager.operatorName)
                 }
@@ -313,8 +330,14 @@ struct SettingsView: View {
                         Label("Find Services Near Me", systemImage: "location.magnifyingglass")
                     }
                 }
+            } header: {
+                SectionTitle("Account")
+            } footer: {
+                // What crew mode pauses, said where the switch is.
+                if let helperCrew { SectionNote(verbatim: CrewSettingsCopy.crewRoutesFooter(company: helperCrew)) }
             }
             .listRowBackground(PlowRColor.surface)
+            .id(Self.accountSection)
 
             Section(title: "Legal") {
                 if let url = URL(string: "https://getplowr.app/privacy-policy.html") {
@@ -383,7 +406,20 @@ struct SettingsView: View {
             .listRowBackground(PlowRColor.surface)
         }
         .plowRGrouped()
+        #if DEBUG
+        // The sample state for the row above (`-PlowRDemoHelper business`).
+        .task {
+            guard CrewHelperDemo.current?.state == .business else { return }
+            try? await Task.sleep(for: .milliseconds(500))
+            proxy.scrollTo(Self.accountSection, anchor: .center)
+        }
+        #endif
+        }
         .navigationTitle("Settings")
+        .alert(crewSwitchRefusal ?? "", isPresented: Binding(
+            get: { crewSwitchRefusal != nil }, set: { if !$0 { crewSwitchRefusal = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
         .toolbar {
             // Settings is a sheet: Done closes it (pushed pages keep Back).
             ToolbarItem(placement: .cancellationAction) {
@@ -410,6 +446,21 @@ struct SettingsView: View {
         .sheet(isPresented: $showingFindService) {
             FindServiceFlow()
                 .environment(workOrderStore)
+        }
+    }
+
+    static let accountSection = "account"
+
+    /// To crew mode, unless a business route is running.
+    private func switchToCrew() {
+        // Read again from its file: it may have become readable since.
+        let outcome = CrewRoleSwitch.toCrew(onCrew: helperSync.joinedZone() != nil,
+                                            businessRouteRunning: activeRoute.isActive)
+        if case .switched(let role) = outcome {
+            dismiss()
+            userRole = role
+        } else {
+            crewSwitchRefusal = CrewRoleSwitch.refusal(outcome)
         }
     }
 

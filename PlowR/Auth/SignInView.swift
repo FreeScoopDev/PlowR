@@ -7,6 +7,10 @@ struct SignInView: View {
     /// Sign in with Apple failed for a reason other than Cancel: say so.
     /// It was ignored, and the button just did nothing.
     @State private var signInFailed = false
+    /// On a crew: "Back to <Company>'s Crew", a plain button under the
+    /// sign-in (crew sharing, `CrewSettingsCopy.backToCrew`). Nil otherwise.
+    var backToCrew: String?
+    var onBackToCrew: () -> Void = {}
 
     var body: some View {
         VStack(spacing: 0) {
@@ -47,6 +51,12 @@ struct SignInView: View {
                     .multilineTextAlignment(.center)
 
                 TermsAgreement()
+
+                if let backToCrew {
+                    Button(backToCrew, action: onBackToCrew)
+                        .font(.body.weight(.semibold))
+                        .frame(minHeight: PlowRLayout.minTapTarget)
+                }
 
                 #if DEBUG
                 Button("Skip Sign In (Dev Only)") {

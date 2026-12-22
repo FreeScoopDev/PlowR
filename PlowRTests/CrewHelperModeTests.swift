@@ -265,7 +265,8 @@ struct CrewHelperModeTests {
             (.ownLink, .message(.ownLink)),
             (.refused(.otherZone), .message(.notPlowR)),
             (.onAnotherCrew(companyName: "Maple"), .message(.onAnotherCrew(other: "Maple"))),
-            (.otherCrewEnded(.init(companyName: "Maple", reason: .ended)), .asking),
+            (.otherCrewEnded(.init(companyName: "Maple", reason: .ended)),
+             .message(.crewEnded(.init(companyName: "Maple", reason: .ended)))),
             (.needsICloud, .message(.signInToICloud)),
             (.couldNotReach, .message(.couldNotReach)),
             (.notAccepted, .message(.refused)),
@@ -288,7 +289,8 @@ struct CrewHelperModeTests {
     @Test func onlyReachAndStoreFailuresOfferJoinAgain() {
         let offering: [CrewJoinMessage] = [.couldNotReach, .couldNotStore]
         let notOffering: [CrewJoinMessage] = [.ownLink, .onAnotherCrew(other: "M"), .signInToICloud, .refused,
-                                              .notPlowR, .finishRouteFirst]
+                                              .notPlowR, .finishRouteFirst,
+                                              .crewEnded(.init(companyName: "M", reason: .ended))]
         #expect(offering.filter { $0.offersJoin }.count == 2)
         #expect(notOffering.filter { $0.offersJoin }.isEmpty)
     }
@@ -490,10 +492,19 @@ struct CrewHelperModeTests {
         harness.engine.look = .notThere
         let window = Window(other, sync: joined)
         await window.model.begin()
-        #expect(window.model.step == .asking)
+        // The ended crew is said first (it had no other surface), then asked.
+        let ending = CrewEnding(companyName: "Pat's Lawn & Snow", reason: .ended)
+        #expect(window.model.step == .message(.crewEnded(ending)))
+        #expect(CrewJoinCopy.title(.crewEnded(ending), company: nil) == "You're no longer on Pat's Lawn & Snow's crew")
+        #expect(harness.files.readEnding() == ending)
         #expect(harness.engine.accepts.count == accepts)
         #expect(!hasMembership(harness))
         #expect(joined.invite == other)
+        window.model.acknowledgeEnding()
+        #expect(window.model.step == .asking)
+        // Seen: not said again by the app's root, nor after a relaunch.
+        #expect(joined.ending == nil)
+        #expect(harness.files.readEnding() == nil)
         await window.model.join(.join)
         #expect(harness.engine.accepts.count == accepts + 1)
         #expect(joined.membership?.zone == Self.otherZone)

@@ -138,6 +138,20 @@ final class WeatherRefresh {
         return owner
     }
 
+    /// The role changed (into crew mode or back): nothing waits for the
+    /// next trip to the background. Out of the business, the background
+    /// refresh and a storm alert already scheduled go; back in, the area is
+    /// refreshed (if stale) and its alert scheduled again.
+    func roleChanged() {
+        guard setup != nil else { return }
+        if foregroundOwner() == nil {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskIdentifier)
+            SystemWeatherAlerts().replaceWeatherAlert(with: nil)
+        } else {
+            cameToFront()
+        }
+    }
+
     private func cameToFront() {
         Task { await refreshServiceArea() }
     }

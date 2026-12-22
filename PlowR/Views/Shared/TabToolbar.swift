@@ -19,6 +19,9 @@ extension View {
 private struct TabToolbar: ViewModifier {
     var onSettingsClosed: () -> Void
     @State private var showingSettings = false
+    #if DEBUG
+    @MainActor private static var demoOpened = false
+    #endif
 
     func body(content: Content) -> some View {
         content
@@ -39,5 +42,14 @@ private struct TabToolbar: ViewModifier {
             .sheet(isPresented: $showingSettings, onDismiss: onSettingsClosed) {
                 NavigationStack { SettingsView() }
             }
+            #if DEBUG
+            // `-PlowRDemoHelper business`: Settings open, at its crew row.
+            .task {
+                guard CrewHelperDemo.current?.state == .business, !Self.demoOpened else { return }
+                Self.demoOpened = true
+                try? await Task.sleep(for: .milliseconds(800))
+                showingSettings = true
+            }
+            #endif
     }
 }

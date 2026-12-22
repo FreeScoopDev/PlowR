@@ -26,6 +26,8 @@ struct ContentView: View {
     @State private var protectedDataAvailable = UIApplication.shared.isProtectedDataAvailable
     /// The sign-in alert was seen: the link waits quietly for the sign-in.
     @State private var signInAcknowledged = false
+    /// The sign-in screen's way back to the crew was refused, and why.
+    @State private var switchRefusal: CrewRoleSwitch.Outcome?
     @Query private var profiles: [BusinessProfile]
     @Query private var clients: [Client]
     /// Setup finished on this device (FirstRun), re-read when it finishes.
@@ -103,7 +105,7 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(PlowRColor.ground)
                 } else {
-                    SignInView()
+                    SignInView(backToCrew: wayBackToCrew, onBackToCrew: backToCrew)
                         #if DEBUG
                         // A helper's phone may never sign in: the stand-in
                         // Join is here too, with the crew switch on.
@@ -177,7 +179,24 @@ struct ContentView: View {
                                                            set: { if !$0 { dismissRootAlert() } })) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(rootAlert?.message ?? "")
+            if let message = rootAlert?.message { Text(message) }
+        }
+    }
+
+    /// The sign-in screen's way back, while this phone is on a crew (or its
+    /// crew file can't be read now): crew mode isn't a dead end, and neither
+    /// is the sign-in screen for a helper with no business of their own.
+    private var wayBackToCrew: String? {
+        guard CrewFeature.isAvailable, helperSync.membership != nil || helperSync.membershipNotReadYet else { return nil }
+        return CrewSettingsCopy.backToCrew(company: helperSync.membership?.companyName)
+    }
+
+    private func backToCrew() {
+        // The crew file is read again: one that couldn't be read may be now.
+        _ = helperSync.joinedZone()
+        switch CrewRoleSwitch.toCrew(onCrew: helperSync.membership != nil, businessRouteRunning: activeRoute.isActive) {
+        case .switched(let role): userRole = role
+        case let refusal: switchRefusal = refusal
         }
     }
 
@@ -297,27 +316,71 @@ struct ContentView: View {
         }
     }
 
-    /// What the root says about a request it can't open here.
-    private var rootAlert: (title: String, message: String)? {
-        switch route {
-        case .signIn where !signInAcknowledged:
-            ("Sign In to Add This Request", "This request is for your business's PlowR. Sign in, and it opens.")
-        case .notBusiness:
-            ("A Request for a Business", "This link adds a service request to the PlowR of the business it was sent to. It can't be added on this device.")
-        case .unavailable:
-            ("Can't Add Requests Right Now", "PlowR's data is being removed from this device. Open PlowR again to finish, then tap the link again.")
-        default:
-            nil
+    /// What the root has to say, first first: a refused switch (just
+    /// tapped), a crew that ended (kept in `ended.json` until seen; the join
+    /// window says it itself when it is up), what the helper's delete left,
+    /// then a request it can't open here.
+    private enum RootAlert {
+        case refusal(CrewRoleSwitch.Outcome)
+        case ending(CrewEnding)
+        case notice(CrewHelperSync.Notice)
+        case link(title: String, message: String)
+
+        var title: String {
+            switch self {
+            case .refusal(let outcome): CrewRoleSwitch.refusal(outcome) ?? ""
+            case .ending(let ending): CrewEndingCopy.title(ending)
+            case .notice(let notice): CrewNoticeCopy.title(notice)
+            case .link(let title, _): title
+            }
+        }
+
+        var message: String? {
+            switch self {
+            case .refusal: nil
+            case .ending(let ending): CrewEndingCopy.text(ending)
+            case .notice(let notice): CrewNoticeCopy.text(notice)
+            case .link(_, let message): message
+            }
         }
     }
 
-    /// OK on the root's alert: the link goes, except one waiting for a
-    /// sign-in, which opens once signed in.
-    private func dismissRootAlert() {
+    private var rootAlert: RootAlert? {
+        if let switchRefusal { return .refusal(switchRefusal) }
+        if !joinWindow.isShowing, let ending = helperSync.ending { return .ending(ending) }
+        if let notice = helperSync.notice { return .notice(notice) }
         switch route {
-        case .signIn: signInAcknowledged = true
-        case .notBusiness, .unavailable: incomingLinks.pending = nil
-        default: break        // waiting on sign-in, or opening: the link stays
+        case .signIn where !signInAcknowledged:
+            return .link(title: "Sign In to Add This Request",
+                         message: "This request is for your business's PlowR. Sign in, and it opens.")
+        case .notBusiness where UserRole.resolved(userRole) == UserRole.crew && authManager.isSignedIn:
+            // Crew mode on a phone whose own business is signed in.
+            return .link(title: CrewSettingsCopy.requestTitle, message: CrewSettingsCopy.requestText)
+        case .notBusiness:
+            return .link(title: "A Request for a Business",
+                         message: "This link adds a service request to the PlowR of the business it was sent to. It can't be added on this device.")
+        case .unavailable:
+            return .link(title: "Can't Add Requests Right Now",
+                         message: "PlowR's data is being removed from this device. Open PlowR again to finish, then tap the link again.")
+        default:
+            return nil
+        }
+    }
+
+    /// OK on the root's alert: a crew message is seen (and not said again);
+    /// the link goes, except one waiting for a sign-in, which opens once
+    /// signed in.
+    private func dismissRootAlert() {
+        switch rootAlert {
+        case .refusal: switchRefusal = nil
+        case .ending: helperSync.dismissEnding()
+        case .notice: helperSync.dismissNotice()
+        case .link, nil:
+            switch route {
+            case .signIn: signInAcknowledged = true
+            case .notBusiness, .unavailable: incomingLinks.pending = nil
+            default: break        // waiting on sign-in, or opening: the link stays
+            }
         }
     }
 }

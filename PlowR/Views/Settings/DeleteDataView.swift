@@ -30,6 +30,12 @@ struct DeleteDataView: View {
     /// Delete Everything then ends crew sharing too, and says so.
     private var crewZoneKnown: Bool { CrewSync.shared.mayUseICloud && CrewSync.shared.knowsZone }
 
+    /// The crew this phone helps on, if any (never in a release build): both
+    /// choices say what they do to it.
+    private var helperCrew: String? {
+        CrewFeature.isAvailable ? CrewHelperSync.shared.membership?.companyName : nil
+    }
+
     /// "iPhone" or "iPad", for the confirmations.
     private var device: String { UIDevice.current.model }
 
@@ -51,7 +57,8 @@ struct DeleteDataView: View {
             Section {
                 Button { confirming = .removeFromThisDevice } label: {
                     choiceRow("Remove from This Device", systemImage: "iphone.slash", destructive: true,
-                              lines: DeleteDataCopy.removeLines(syncOff: PlowRApp.isSyncTurnedOff))
+                              lines: DeleteDataCopy.removeLines(syncOff: PlowRApp.isSyncTurnedOff,
+                                                                       helperCrew: helperCrew))
                 }
             }
             .listRowBackground(PlowRColor.surface)
@@ -61,7 +68,8 @@ struct DeleteDataView: View {
                 Section {
                     Button { confirming = .deleteEverything } label: {
                         choiceRow("Delete Everything", systemImage: PlowRSymbol.delete.name, destructive: true,
-                                  lines: DeleteDataCopy.deleteEverythingLines(crewZoneKnown: crewZoneKnown))
+                                  lines: DeleteDataCopy.deleteEverythingLines(crewZoneKnown: crewZoneKnown,
+                                                                                     helperCrew: helperCrew))
                     }
                 }
                 .listRowBackground(PlowRColor.surface)
@@ -102,8 +110,8 @@ struct DeleteDataView: View {
             Button("Cancel", role: .cancel) {}
         } message: { choice in
             Text(choice == .removeFromThisDevice
-                 ? DeleteDataCopy.removeConfirmation(syncOff: PlowRApp.isSyncTurnedOff)
-                 : DeleteDataCopy.deleteEverythingConfirmation(crewZoneKnown: crewZoneKnown))
+                 ? DeleteDataCopy.removeConfirmation(syncOff: PlowRApp.isSyncTurnedOff, helperCrew: helperCrew)
+                 : DeleteDataCopy.deleteEverythingConfirmation(crewZoneKnown: crewZoneKnown, helperCrew: helperCrew))
         }
     }
 
@@ -179,8 +187,10 @@ enum DeleteDataCopy {
         "Routes, photos and settings aren't in them: share photos from each client's Photos page."
     ]
 
-    static func removeLines(syncOff: Bool) -> [String] {
-        syncOff ? [
+    /// On a crew (`helperCrew`, its name), it says the crew's routes come
+    /// off too and the phone stays on the crew.
+    static func removeLines(syncOff: Bool, helperCrew: String? = nil) -> [String] {
+        let lines = syncOff ? [
             "iCloud sync is off on this device, so this is the only way to delete here: it permanently removes what's on this device, which isn't in iCloud.",
             "To delete your iCloud data, turn sync back on in Settings → Data & Backup, reopen PlowR, then choose Delete Everything, or do it from another device.",
             backupFilesLine
@@ -188,14 +198,17 @@ enum DeleteDataCopy {
             "Takes PlowR's data off this device only and turns iCloud sync off here. Your iCloud and your other devices keep it.",
             "Anything this device hasn't sent to iCloud yet is lost, so be online and give it a minute first."
         ]
+        return lines + [helperCrew.map { CrewSettingsCopy.removeFromDeviceLine(company: $0) }].compactMap { $0 }
     }
 
     /// With a crew zone known on this device, it also says what happens to
     /// helpers: deleting everything takes the routes off their phones too.
-    static func deleteEverythingLines(crewZoneKnown: Bool) -> [String] {
+    /// On a crew (`helperCrew`, its name), it says the phone leaves it too.
+    static func deleteEverythingLines(crewZoneKnown: Bool, helperCrew: String? = nil) -> [String] {
         [
             "Permanently removes all your PlowR data: clients, routes, jobs, documents, contracts, photos and settings, from this device and from your iCloud, so also from your other devices.",
             crewZoneKnown ? CrewCopy.deleteEverythingLine : nil,
+            helperCrew.map { CrewSettingsCopy.deleteEverythingLine(company: $0) },
             "Stay online with PlowR open for a minute afterwards so iCloud gets the deletion.",
             backupFilesLine
         ].compactMap { $0 }
@@ -213,18 +226,21 @@ enum DeleteDataCopy {
         "Remove PlowR's data from this \(device)?"
     }
 
-    static func removeConfirmation(syncOff: Bool) -> String {
-        syncOff ? "What's here isn't in iCloud, so it's gone for good."
-                : "Your iCloud and other devices keep it. Anything not yet sent to iCloud is lost."
+    static func removeConfirmation(syncOff: Bool, helperCrew: String? = nil) -> String {
+        let base = syncOff ? "What's here isn't in iCloud, so it's gone for good."
+                           : "Your iCloud and other devices keep it. Anything not yet sent to iCloud is lost."
+        return helperCrew.map { "\(base) \(CrewSettingsCopy.removeFromDeviceLine(company: $0))" } ?? base
     }
 
     static func deleteEverythingTitle(device: String) -> String {
         "Delete everything from this \(device), iCloud and your other devices?"
     }
 
-    static func deleteEverythingConfirmation(crewZoneKnown: Bool) -> String {
+    static func deleteEverythingConfirmation(crewZoneKnown: Bool, helperCrew: String? = nil) -> String {
         let base = "This can't be undone. A backup file is the only way to get your data back."
-        return crewZoneKnown ? "\(base) \(CrewCopy.deleteEverythingLine)" : base
+        return [base, crewZoneKnown ? CrewCopy.deleteEverythingLine : nil,
+                helperCrew.map { CrewSettingsCopy.deleteEverythingLine(company: $0) }]
+            .compactMap { $0 }.joined(separator: " ")
     }
 
     /// What's left after either path, here and on ErasingAccountView.

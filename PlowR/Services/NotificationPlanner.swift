@@ -234,14 +234,24 @@ final class AppNotifications {
 
     /// Rebuilds for whoever `auth` says is signed in. While the sign-in is
     /// still being checked nothing changes: an empty ID then isn't signed out.
-    func rebuild(for auth: AuthManager) {
+    /// `role`: the stored role, unless a role change passes the new one.
+    func rebuild(for auth: AuthManager, role: String? = UserDefaults.standard.string(forKey: UserRole.key)) {
         guard let operatorID = Self.operatorID(
             isChecking: auth.isChecking, isSignedIn: auth.isSignedIn, userID: auth.userID,
-            role: UserDefaults.standard.string(forKey: UserRole.key),
-            removalPending: DeviceSync.isRemovalPending()) else { return }
+            role: role, removalPending: DeviceSync.isRemovalPending()) else { return }
         self.operatorID = operatorID
         enqueue()
     }
+
+    /// Tests: plans into `center` from `context`, with no delegate and no
+    /// iCloud notices.
+    func use(context: ModelContext, center: any NotificationScheduling) {
+        self.context = context
+        self.center = center
+    }
+
+    /// Returns once the rebuilds asked for so far are done (tests).
+    func finished() async { await running?.value }
 
     /// Whose reminders a rebuild makes: nil while the sign-in is still being
     /// checked (nothing changes), empty where no business is signed in here

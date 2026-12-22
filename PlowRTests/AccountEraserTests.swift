@@ -600,6 +600,90 @@ struct AccountEraserTests {
         #expect(!account.exists(account.helper.root))
     }
 
+    /// A phone on a crew, through the helper's real sync on a fake engine,
+    /// with its folder where this account's eraser looks.
+    private func joinedHelper(_ account: Account) async throws -> (CrewHelperSyncTests.Harness, CrewHelperSync) {
+        let harness = try CrewHelperSyncTests.Harness()
+        harness.files = account.helper
+        let sync = try await harness.joined()
+        sync.start()
+        await sync.refresh()
+        #expect(account.exists(account.helper.membershipFile))
+        return (harness, sync)
+    }
+
+    private func helperFolder(_ account: Account) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: account.helper.root.path)) ?? []).sorted()
+    }
+
+    /// Delete Everything on a crew: leaves it in iCloud first, then the
+    /// existing steps; nothing of the folder is left.
+    @Test func deleteEverythingOnACrewLeavesItFirst() async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        let (harness, sync) = try await joinedHelper(account)
+        defer { harness.finish() }
+        var eraser = account.eraser()
+        eraser.crew = CrewErasers(owner: account.crew, helper: sync)
+        let (erased, _) = await eraser.eraseAllWaitingForICloud(nil)
+        #expect(erased.failures.isEmpty)
+        #expect(harness.engine.leaves == [CrewHelperSyncTests.zone])
+        #expect(account.crew.zoneDeletes == 1)
+        #expect(!account.exists(account.helper.root))
+        #expect(sync.status == .notAMember)
+    }
+
+    /// A leave iCloud didn't confirm: a failed step (preferences stay), the
+    /// copy gone, and only `leave-owed.json` left, holding only the zone.
+    /// The retry leaves, and then nothing at all is left.
+    @Test func deleteEverythingWhoseLeaveIsNotConfirmedOwesIt() async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        let (harness, sync) = try await joinedHelper(account)
+        defer { harness.finish() }
+        harness.engine.leaveAnswer = .couldNotAsk
+        var eraser = account.eraser()
+        eraser.crew = CrewErasers(owner: account.crew, helper: sync)
+        let (erased, _) = await eraser.eraseAllWaitingForICloud(nil)
+        #expect(erased.failures.map(\.step) == [AccountEraser.crewLeaveStep])
+        #expect(helperFolder(account) == [CrewHelperFiles.leaveOwedName])
+        #expect(account.helper.readLeavesOwed() == [CrewOwedLeave(CrewHelperSyncTests.zone)])
+        let json = try JSONSerialization.jsonObject(with: Data(contentsOf: account.helper.leaveOwedFile)) as? [[String: Any]]
+        #expect(Set((json?.first ?? [:]).keys) == ["name", "ownerName", "otherAccount"])
+        #expect(eraser.finishErase(erased.failures).count == 1)
+        #expect(account.defaults.object(forKey: Account.keys[0]) != nil, "preferences stay to retry")
+        // Try Again: the owed leave goes through, and the folder with it.
+        harness.engine.leaveAnswer = .left
+        let (again, _) = await eraser.eraseAllWaitingForICloud(nil)
+        #expect(again.failures.isEmpty)
+        #expect(harness.engine.leaves == [CrewHelperSyncTests.zone, CrewHelperSyncTests.zone])
+        #expect(!account.exists(account.helper.root))
+    }
+
+    /// Remove from This Device keeps the phone on the crew in iCloud: no leave.
+    @Test func removeFromThisDeviceOnACrewDoesNotLeaveIt() async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        let (harness, sync) = try await joinedHelper(account)
+        defer { harness.finish() }
+        var eraser = account.eraser()
+        eraser.crew = CrewErasers(owner: account.crew, helper: sync)
+        #expect(eraser.removeFromThisDevice().isEmpty)
+        #expect(harness.engine.leaves.isEmpty)
+        #expect(!account.exists(account.helper.root))
+    }
+
+    /// A leave still owed outlives Remove from This Device too: it is the
+    /// person's, and only iCloud's answer ends it.
+    @Test func anOwedLeaveOutlivesRemoveFromThisDevice() throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        try account.writeHelperCopy()
+        try account.helper.saveLeaveOwed(CrewHelperSyncTests.zone)
+        #expect(account.eraser().removeFromThisDevice().isEmpty)
+        #expect(helperFolder(account) == [CrewHelperFiles.leaveOwedName])
+    }
+
     /// The app's eraser covers the app's helper folder, not only a test's.
     @Test func theAppsEraserCoversTheAppsHelperFolder() throws {
         let account = try Account()

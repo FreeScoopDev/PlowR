@@ -20,6 +20,8 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
     var acceptAnswer: CrewAcceptAnswer = .accepted
     var look: CrewHelperLook = .there
     var leaveAnswer: CrewLeaveAnswer = .left
+    /// A zone's own answer, in place of `leaveAnswer`.
+    var leaveAnswers: [CrewZoneIdentity: CrewLeaveAnswer] = [:]
     /// What each fetch does, in order; the last is used again.
     var fetches: [Fetch] = []
     /// Said at the first fetch of every engine started from nothing.
@@ -41,6 +43,7 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
     var holdsLook = false
     var holdsAccept = false
     var holdsAccount = false
+    var holdsLeave = false
     /// Refuses, as iCloud's engine does, an accept without that invite's
     /// held metadata.
     var needsHeld = false
@@ -104,7 +107,8 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
 
     func leave(_ zone: CrewZoneIdentity) async -> CrewLeaveAnswer {
         leaves.append(zone)
-        return leaveAnswer
+        await hold(holdsLeave)
+        return leaveAnswers[zone] ?? leaveAnswer
     }
 
     func stop() {
@@ -139,6 +143,12 @@ struct CrewHelperSyncTests {
         var storeFails = false
         var skipsCloudKit = false
         var writesFail = false
+        /// How long a question to iCloud, and a stop, is waited on.
+        var timeout: Duration = .seconds(60)
+        var stopTimeout: Duration = .seconds(10)
+        var leavesWithSwitchOff = true
+        /// Where the test posts iCloud's account notice.
+        let notices = NotificationCenter()
 
         init(available: Bool = true) throws {
             defaults = try #require(UserDefaults(suiteName: suite))
@@ -156,7 +166,8 @@ struct CrewHelperSyncTests {
                     return try CrewHelperStore.container(in: files)
                 },
                 willWrite: { if self.writesFail { throw CocoaError(.fileWriteOutOfSpace) } },
-                now: { self.now }))
+                now: { self.now }, timeout: timeout, stopTimeout: stopTimeout,
+                leavesWithSwitchOff: leavesWithSwitchOff, notices: notices))
         }
 
         /// A phone that joined and has read two routes, reopened.
@@ -856,9 +867,11 @@ struct CrewHelperSyncTests {
         #expect(await sync.leave() == .notLeft)
         #expect(sync.status == .upToDate(asOf: harness.now))
         #expect(try routeNames(sync) == ["Monday", "Tuesday"])
+        // The unanswered leave may have gone through late: "not there" now
+        // is taken as their own leaving, not the owner's doing.
         harness.engine.leaveAnswer = .notThere
-        #expect(await sync.leave() == .hadEnded)
-        #expect(sync.status == .ended(.init(companyName: "Pat's Lawn & Snow", reason: .ended)))
+        #expect(await sync.leave() == .left)
+        #expect(sync.status == .ended(.init(companyName: "Pat's Lawn & Snow", reason: .left)))
         #expect(!harness.hasFolderContent)
     }
 

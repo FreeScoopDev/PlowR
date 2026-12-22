@@ -429,6 +429,18 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   `elsewhere`, `other`, `syncoff`, `signedout`) beside `-PlowRDemo YES
   -PlowRDemoOffline YES -crewSyncDebugOn YES` shows the Crew screen from
   sample data with no iCloud (`CrewDemo`).
+  **A helper's side** (step 4): `CrewHelperSync` joins from a tapped
+  invite and reads the owner's zone through `CrewHelperEngine` (the only
+  way to iCloud; it can't save or delete), into its own store under
+  `Application Support/CrewHelper/` (left out of backups), never the
+  business's. Joining sets `UserRole.crew` (crew mode, `CrewModeView`);
+  an ending (removed, left, account changed) wipes the copy, writes
+  `ended.json` until its message is seen, and writes the business role.
+  Every role change runs reminders, weather, and import pins again
+  (`RoleChangeWork`, `PlowRApp`). Every erase path removes the folder but
+  a `leave-owed.json` still owed (a list; a leave marked as another
+  Apple Account's is never tried, after an account change). Debug: `-PlowRDemoHelper <state>`
+  (`CrewHelperDemo` lists them).
 - **Calendar events are matched to visits by their `plowr://visit/<id>`
   link**, not by an ID saved on the visit (`externalCalendarID` is unused): an
   event's ID is only good on the device that made it, and visits sync.
