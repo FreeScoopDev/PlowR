@@ -92,9 +92,12 @@ struct CrewRunView: View {
     }
 
     private var alerts: CrewRunAlerts {
-        CrewRunAlerts(store: store, company: company, isBusy: isPresentingSomething, message: $message,
-                      askingToEnd: $askingToEnd, onEnd: onEnd)
+        CrewRunAlerts(store: store, company: company, entered: entered.map(\.clientName),
+                      isBusy: isPresentingSomething, message: $message, askingToEnd: $askingToEnd, onEnd: onEnd)
     }
+
+    /// The stops ahead with a job entered and not done, in the route's order.
+    private var entered: [RouteStop] { store.stopsEntered(in: sync.outbox) }
 
     // MARK: The stops
 
@@ -103,6 +106,7 @@ struct CrewRunView: View {
         let run = store.runID?.uuidString
         let reports = Dictionary(entries.compactMap(\.report).filter { $0.runID == run }.map { ($0.stopID, $0) },
                                  uniquingKeysWith: { first, _ in first })
+        let entered = Set(entered.map(\.id))
         return Section(title: "Stops") {
             ForEach(Array(store.sortedStops.enumerated()), id: \.element.id) { index, stop in
                 let report = reports[stop.id.uuidString]
@@ -115,7 +119,9 @@ struct CrewRunView: View {
                         Text(stop.clientName)
                             .font(index == store.currentStopIndex ? .headline : .body)
                             .foregroundStyle(PlowRColor.ink)
-                        if report != nil || index < store.currentStopIndex {
+                        if entered.contains(stop.id) {
+                            Text(CrewRunCopy.entered).font(.subheadline).foregroundStyle(PlowRColor.ink)
+                        } else if report != nil || index < store.currentStopIndex {
                             let result = CrewStopResult(report)
                             Text(result.text)
                                 .font(.subheadline)
@@ -134,8 +140,8 @@ struct CrewRunView: View {
 
     private func more(_ stop: RouteStop) -> some View {
         Menu {
-            // Not beside work ticked here, as on the business's screen.
-            if stop.completedServiceIDs.isEmpty {
+            // Not beside work entered here, as on the business's screen.
+            if work(at: stop).mayPass {
                 Button {
                     cantServiceStop = StopRef(id: stop.id, name: stop.clientName)
                 } label: {
@@ -163,6 +169,10 @@ struct CrewRunView: View {
         }
     }
 
+    private func work(at stop: RouteStop) -> CrewVisitWork {
+        CrewVisitWork(at: stop, run: store.runID, startedAt: store.stopStartedAt, outbox: sync.outbox)
+    }
+
     private var pinned: some View {
         VStack(spacing: PlowRLayout.space2) {
             if let offer = shownUndo {
@@ -170,7 +180,12 @@ struct CrewRunView: View {
                         accessibilityLabel: "Undo completing \(offer.clientName)") { undo(offer) }
             }
             if let stop = store.currentStop {
-                let named = CrewDoneButton.services(at: stop, catalog: services)
+                let named = CrewDoneButton.services(at: stop, work: work(at: stop), catalog: services)
+                if entered.contains(where: { $0.id == stop.id }) {
+                    Text(CrewRunCopy.entered)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(PlowRColor.ink)
+                }
                 Button {
                     open(stop)
                 } label: {
@@ -299,6 +314,8 @@ struct CrewRunView: View {
 private struct CrewRunAlerts: ViewModifier {
     let store: ActiveRouteStore
     let company: String?
+    /// The stops whose entered jobs End Route would drop, by name.
+    let entered: [String]
     /// Something is up already.
     let isBusy: Bool
     @Binding var message: CrewRunMessage?
@@ -329,13 +346,13 @@ private struct CrewRunAlerts: ViewModifier {
                 Button("Continue") { store.continueLongRun() }
                 Button("End Route", role: .destructive, action: onEnd)
             } message: {
-                Text(LongRun.question(runStartedAt: store.runStartedAt ?? .now))
+                Text(CrewRunCopy.longRunText(runStartedAt: store.runStartedAt ?? .now, entered: entered))
             }
             .alert(CrewRunCopy.endTitle, isPresented: $askingToEnd) {
                 Button(CrewRunCopy.endRoute, role: .destructive, action: onEnd)
                 Button(CrewRunCopy.keepGoing, role: .cancel) {}
             } message: {
-                Text(CrewRunCopy.endText(notDone: store.stopsAhead.map(\.clientName)))
+                Text(CrewRunCopy.endText(notDone: store.stopsAhead.map(\.clientName), entered: entered))
             }
     }
 }

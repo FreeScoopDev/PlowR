@@ -86,6 +86,8 @@ private struct CrewRoutesStack: View {
     @State private var runningRoute: String?
     /// A route that left while it was being run.
     @State private var unsharedRoute: String?
+    /// The stops, by name, with a job entered there and never done.
+    @State private var unsharedEntered: [String] = []
     /// Asks iOS's question about location, and stays while it is up.
     @State private var location: LocationManager?
 
@@ -140,7 +142,7 @@ private struct CrewRoutesStack: View {
                isPresented: Binding(get: { unsharedRoute != nil }, set: { if !$0 { unsharedRoute = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(CrewRunCopy.unsharedText)
+            Text(CrewRunCopy.unsharedText(entered: unsharedEntered))
         }
         .alert(goneRoute.map { CrewModeCopy.gone(route: $0) } ?? "",
                isPresented: Binding(get: { goneRoute != nil }, set: { if !$0 { goneRoute = nil } })) {
@@ -171,6 +173,7 @@ private struct CrewRoutesStack: View {
         guard let route = runningRoute, !store.hasRun, sync.membership != nil else { return }
         runningRoute = nil
         path.removeAll { $0 == .run }
+        unsharedEntered = sync.outbox.enteredAtEnd
         unsharedRoute = route
     }
 
@@ -369,9 +372,7 @@ struct CrewRouteView: View {
     let askForLocation: () -> Void
     let onStarted: () -> Void
     @Query private var routes: [PlowRoute]
-    @State private var isChecking = false
-    @State private var question: CrewStart?
-    @State private var showingFirstRoute = false
+    @State private var start: CrewStartModel
 
     init(sync: CrewHelperSync, routeID: UUID, routeName: String, company: String?,
          askForLocation: @escaping () -> Void, onStarted: @escaping () -> Void) {
@@ -382,6 +383,7 @@ struct CrewRouteView: View {
         self.askForLocation = askForLocation
         self.onStarted = onStarted
         _routes = Query(filter: #Predicate<PlowRoute> { $0.id == routeID })
+        _start = State(initialValue: CrewStartModel(sync: sync, routeID: routeID))
     }
 
     var body: some View {
@@ -412,11 +414,12 @@ struct CrewRouteView: View {
         .plowRGrouped()
         .navigationTitle(routeName)
         .safeAreaInset(edge: .bottom) { startButton }
-        .alert(question?.title ?? "", isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
-               presenting: question) { asked in
+        .alert(start.question?.title ?? "",
+               isPresented: Binding(get: { start.question != nil }, set: { if !$0 { start.question = nil } }),
+               presenting: start.question) { asked in
             if let goOn = asked.goOn {
                 Button(goOn) {
-                    if asked == .notKnownYet { check() } else { act(startsAnyway: true) }
+                    if asked == .notKnownYet { start.check(onStarted) } else { start.act(startsAnyway: true, onStarted) }
                 }
                 Button("Cancel", role: .cancel) {}
             } else {
@@ -425,16 +428,15 @@ struct CrewRouteView: View {
         } message: { asked in
             if let text = asked.text(company: company, now: Date()) { Text(text) }
         }
-        .sheet(isPresented: $showingFirstRoute) {
+        .sheet(isPresented: $start.isShowingFirstRoute) {
             CrewFirstRouteView(company: company) {
-                sync.noteFirstRouteSeen()
-                askForLocation()
-                act(startsAnyway: true)
+                start.continueFirstRoute(askForLocation: askForLocation, onStarted)
             }
         }
+        .onDisappear { start.pageClosed() }
         #if DEBUG
         .task {
-            if CrewHelperDemo.current?.takeStart() == true { check() }
+            if CrewHelperDemo.current?.takeStart() == true { start.check(onStarted) }
         }
         #endif
     }
@@ -443,8 +445,8 @@ struct CrewRouteView: View {
         VStack(spacing: PlowRLayout.space2) {
             let hasStops = routes.first?.stops?.isEmpty == false
             if !hasStops { Text(CrewRunCopy.noStops).foregroundStyle(PlowRColor.inkSecondary) }
-            Button { check() } label: {
-                if isChecking {
+            Button { start.check(onStarted) } label: {
+                if start.isChecking {
                     ProgressView()
                 } else {
                     Label(CrewRunCopy.startRoute, systemImage: PlowRSymbol.route.name)
@@ -452,64 +454,11 @@ struct CrewRouteView: View {
             }
             .buttonStyle(.plowRAction)
             .accessibilityLabel(CrewRunCopy.startRoute)
-            .disabled(!hasStops || isChecking)
+            .disabled(!hasStops || start.isChecking)
         }
         .padding(.horizontal, PlowRLayout.space4)
         .padding(.vertical, PlowRLayout.space3)
         .background(PlowRColor.ground)
-    }
-
-    /// The crew's newest first, for a few seconds: someone may have started
-    /// this route a minute ago.
-    private func check() {
-        guard !isChecking else { return }
-        isChecking = true
-        Task {
-            await sync.refreshBeforeStart()
-            isChecking = false
-            act(startsAnyway: false)
-        }
-    }
-
-    private func act(startsAnyway: Bool) {
-        // Read again: the route may have left while iCloud was asked.
-        guard let context = sync.container?.mainContext,
-              let route = try? context.fetch(FetchDescriptor<PlowRoute>()).first(where: { $0.id == routeID }) else { return }
-        let decision = CrewStart.decide(route: routeID, sync.startFacts(stopCount: route.stops?.count ?? 0,
-                                                                       startsAnyway: startsAnyway), now: Date())
-        switch decision {
-        case .start:
-            guard let store = sync.openRouteStore, store.start(route) else {
-                question = .finishFirst(route: nil)
-                return
-            }
-            onStarted()
-        case .showFirstRoute: showingFirstRoute = true
-        case .nothing: break
-        case .proEnded, .finishFirst, .notKnownYet, .someoneElse, .ownElsewhere: question = decision
-        }
-    }
-}
-
-extension CrewHelperSync {
-    /// What Start Route needs to know, as things stand now.
-    func startFacts(stopCount: Int, startsAnyway: Bool, stores: RouteStores? = nil) -> CrewStart.Facts {
-        let stores = stores ?? .shared
-        let runs = openRuns()
-        var facts = CrewStart.Facts(stopCount: stopCount, crewActive: membership?.crewActive ?? true,
-                                    knowsWho: knowsWho && openRouteStore != nil, others: runs.others,
-                                    ownElsewhere: runs.ownElsewhere, startsAnyway: startsAnyway,
-                                    firstRouteSeen: membership?.firstRouteSeen ?? false)
-        switch status {
-        case .upToDate, .stale: facts.canRun = true
-        case .notAMember, .reading, .unread, .needsUpdate, .needsICloud, .ended: facts.canRun = false
-        }
-        if routeStore.isActive {
-            facts.runningRoute = routeStore.progress.routeName
-        } else if stores.isAnotherRunning(than: routeStore) {
-            facts.runningRoute = stores.business.isActive ? stores.business.progress.routeName : ""
-        }
-        return facts
     }
 }
 

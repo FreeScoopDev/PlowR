@@ -96,15 +96,18 @@ struct CrewRunModeTests {
         for item in catalog { context.insert(item) }
         let stop = RouteStop(order: 0, customName: "Lot")
         context.insert(stop)
-        #expect(CrewDoneButton.services(at: stop, catalog: catalog).isEmpty)
+        func named() -> [ServiceItem] {
+            CrewDoneButton.services(at: stop, work: CrewVisitWork(at: stop, draft: nil), catalog: catalog)
+        }
+        #expect(named().isEmpty)
         #expect(CrewDoneButton.titles([]) == ["Done"])
         StopServices.setForThisRoute(catalog.prefix(2).map(\.id.uuidString), on: stop)
-        #expect(CrewDoneButton.services(at: stop, catalog: catalog).map(\.name) == ["Mowing", "Edging"])
+        #expect(named().map(\.name) == ["Mowing", "Edging"])
         #expect(CrewDoneButton.titles(["Mowing", "Edging"]).first == "Done: Mowing, Edging")
         catalog[0].isActive = false
-        #expect(CrewDoneButton.services(at: stop, catalog: catalog).map(\.name) == ["Mowing"])
+        #expect(named().map(\.name) == ["Mowing"])
         stop.completedServiceIDs = [catalog[2].id.uuidString]
-        #expect(CrewDoneButton.services(at: stop, catalog: catalog).isEmpty)
+        #expect(named().isEmpty)
 
         // The form: expected first, a retired one only where it was ticked.
         let expected = catalog.prefix(2).map(\.id.uuidString)
@@ -256,8 +259,23 @@ struct CrewRunModeTests {
     // MARK: Words
 
     @Test func endingEarlyNamesWhatIsLeft() {
-        #expect(CrewRunCopy.endText(notDone: ["Pat"]) == "1 stop isn't done: Pat. The jobs you recorded are saved.")
-        #expect(CrewRunCopy.endText(notDone: ["Pat", "Lee", "Kim"]).hasPrefix("3 stops aren't done: Pat, Lee"))
+        #expect(CrewRunCopy.endText(notDone: ["Pat"], entered: []) == "1 stop isn't done: Pat. The jobs you recorded are saved.")
+        #expect(CrewRunCopy.endText(notDone: ["Pat", "Lee", "Kim"], entered: []).hasPrefix("3 stops aren't done: Pat, Lee"))
+    }
+
+    /// A job entered and never done is not called saved.
+    @Test func anEnteredJobIsSaidToGoWithTheRoute() {
+        let lost = "The job you entered at Pat won't be sent unless you finish that stop first."
+        #expect(CrewRunCopy.endText(notDone: ["Pat"], entered: ["Pat"])
+            == "1 stop isn't done: Pat. \(lost) The jobs at stops you finished are saved.")
+        #expect(CrewRunCopy.endText(notDone: ["Pat", "Lee"], entered: ["Pat", "Lee"])
+            .contains("The jobs you entered at Pat and Lee won't be sent unless you finish those stops first."))
+        #expect(CrewRunCopy.longRunText(runStartedAt: Self.now, entered: ["Pat"]).hasSuffix(" " + lost))
+        #expect(CrewRunCopy.longRunText(runStartedAt: Self.now, entered: []) == LongRun.question(runStartedAt: Self.now))
+        #expect(CrewRunCopy.unsharedText(entered: [])
+            == "Your route has ended. The jobs you recorded are saved and will be sent.")
+        #expect(CrewRunCopy.unsharedText(entered: ["Pat"]) == "Your route has ended. The job you entered at Pat wasn't done yet, "
+            + "so it won't be sent. The jobs at stops you finished are saved and will be sent.")
     }
 
     @Test func noRunStringMentionsMoneyOrSnow() {
@@ -277,8 +295,11 @@ struct CrewRunModeTests {
                     CrewRunCopy.firstTitle, CrewRunCopy.firstContinue, CrewRunCopy.notNow, CrewRunCopy.recordJob,
                     CrewRunCopy.cantService, CrewRunCopy.belowTrigger, CrewRunCopy.endRoute, CrewRunCopy.keepGoing,
                     CrewRunCopy.allStopsDone, CrewRunCopy.endTitle, CrewRunCopy.belowTriggerTitle, CrewRunCopy.belowTriggerText,
-                    CrewRunCopy.markBelowTrigger, CrewRunCopy.endText(notDone: ["Pat"]), CrewRunCopy.cantServiceNote(company: nil),
-                    CrewRunCopy.unshared(route: "Monday"), CrewRunCopy.unsharedText, CrewRunCopy.services, CrewRunCopy.somethingElse,
+                    CrewRunCopy.markBelowTrigger, CrewRunCopy.endText(notDone: ["Pat"], entered: []), CrewRunCopy.cantServiceNote(company: nil),
+                    CrewRunCopy.unshared(route: "Monday"), CrewRunCopy.unsharedText(entered: []),
+                    CrewRunCopy.unsharedText(entered: ["Pat"]), CrewRunCopy.unsharedText(entered: ["Pat", "Lee"]), CrewRunCopy.entered,
+                    CrewRunCopy.endText(notDone: ["Pat", "Lee"], entered: ["Pat", "Lee"]),
+                    CrewRunCopy.longRunText(runStartedAt: Self.now, entered: ["Pat"]), CrewRunCopy.services, CrewRunCopy.somethingElse,
                     CrewRunCopy.notes, CrewRunCopy.somethingElseField, CrewRunCopy.howMany("bags"), CrewRunCopy.notesField(company: nil),
                     CrewRunCopy.received(company: nil), LongRun.question(runStartedAt: Self.now)]
         #expect(strings.count > 50)

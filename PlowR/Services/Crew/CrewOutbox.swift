@@ -251,16 +251,46 @@ final class CrewOutbox {
     // MARK: Record Job, before the stop is completed
 
     /// What was entered for the report `name`, if anything.
-    func draft(for name: String) -> CrewJobDraft? { files.readDrafts()[name] }
+    func draft(for name: String) -> CrewJobDraft? {
+        _ = revision
+        return files.readDrafts()[name]
+    }
 
     /// Kept until its run is over: Undo may bring the stop back.
     func save(_ draft: CrewJobDraft, for name: String) throws {
         var drafts = files.readDrafts()
         drafts[name] = draft
         try files.save(drafts)
+        revision += 1
     }
 
-    func forgetDrafts() { try? files.removeIfPresent(files.draftsFile) }
+    /// The jobs entered on `run` that no report holds, first entered first:
+    /// at stops with none, and at the current stop, `current`, when its
+    /// report is from an earlier visit.
+    func enteredNotDone(run: UUID, current: UUID?) -> [CrewJobDraft] {
+        _ = revision
+        return files.readDrafts().filter { name, draft in
+            guard draft.isWork,
+                  name == CrewStopReport.recordName(runID: run.uuidString, stopID: draft.stopID) else { return false }
+            guard let report = entry(named: name)?.report else { return true }
+            return draft.stopID == current?.uuidString && draft.savedAt > (report.finishedAt ?? .distantPast)
+        }.values.sorted { $0.savedAt < $1.savedAt }
+    }
+
+    /// The stops, by name, whose entered jobs went with the run that ended
+    /// last, for a run its helper didn't end.
+    @ObservationIgnored private(set) var enteredAtEnd: [String] = []
+
+    /// A run is over: what was entered and never done goes with it.
+    func forgetDrafts(endingRun run: UUID, current: UUID?) {
+        enteredAtEnd = enteredNotDone(run: run, current: current).map(\.clientName)
+        forgetDrafts()
+    }
+
+    func forgetDrafts() {
+        try? files.removeIfPresent(files.draftsFile)
+        revision += 1
+    }
 
     // MARK: Reading
 
