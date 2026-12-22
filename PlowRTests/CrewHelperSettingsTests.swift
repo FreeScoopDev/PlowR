@@ -344,9 +344,13 @@ struct CrewHelperSettingsTests {
         harness.notices.post(name: .CKAccountChanged, object: nil)
         await until { harness.files.readLeavesOwed() == [CrewOwedLeave(Self.zone, otherAccount: true)] }
         harness.engine.leaveAnswer = .notThere
-        sync.appBecameActive()
-        sync.start()
-        try await Task.sleep(for: .milliseconds(100))
+        // Asked for well past the first pass's end, so a try isn't merely
+        // dropped for arriving during it.
+        for _ in 0..<50 {
+            sync.appBecameActive()
+            sync.start()
+            try await Task.sleep(for: .milliseconds(4))
+        }
         #expect(harness.engine.leaves.count == 1)
         #expect(harness.files.readLeavesOwed() == [CrewOwedLeave(Self.zone, otherAccount: true)])
         // The helper's own delete can't clear it either.
