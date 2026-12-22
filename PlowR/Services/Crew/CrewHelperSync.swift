@@ -245,6 +245,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// Each record as the engine last took it, to tell work changed while
     /// it was on its way from work iCloud keeps differently.
     @ObservationIgnored private var handedOver: [String: CrewRecord] = [:]
+    /// Handed to the engine, with no answer yet: it may be in iCloud already.
+    @ObservationIgnored private var onTheirWay: Set<String> = []
     /// How often in a row a record was sent again at once: iCloud said it had
     /// changed there, or its answer was lost.
     @ObservationIgnored private var triesInARow: [String: Int] = [:]
@@ -261,6 +263,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         self.dependencies = dependencies
         outbox = CrewOutbox(files: dependencies.files, now: dependencies.now)
         outbox.changed = { [weak self] in self?.workChanged() }
+        outbox.isOnItsWay = { [weak self] in self?.onTheirWay.contains($0) == true }
     }
 
     /// Whether anything here may ask iCloud.
@@ -300,6 +303,26 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     var openRouteStore: ActiveRouteStore? {
         container != nil && routeStore.isOpen ? routeStore : nil
     }
+
+    /// A run saved here waits for iCloud to say who is signed in: only the
+    /// person who started it gets it back (`openRoutes`).
+    var isRunWaitingForWho: Bool {
+        guard container != nil, !routeStore.isOpen, membership?.firstFetchDone == true else { return false }
+        return routeStore.savedRunID != nil && writer == nil
+    }
+
+    /// Whether a job can be recorded as somebody.
+    var knowsWho: Bool { writer != nil }
+
+    /// Before Start Route: the newest routes and runs, and who this is, but
+    /// no longer than a person would wait at the curb.
+    func refreshBeforeStart(within limit: Duration = .seconds(4)) async {
+        guard mayUseICloud else { return }
+        await answer(within: limit, else: ()) { await self.refresh() }
+    }
+
+    /// The sheet before the first route was read, and Continue tapped.
+    func noteFirstRouteSeen() { change { $0.firstRouteSeen = true } }
 
     /// Who this phone records as; nil until iCloud has said who they are.
     /// Sending never uses it: only a membership's own ID may be sent as.
@@ -700,8 +723,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// switched with no engine running to hear of it. After a read that
     /// couldn't reach iCloud, asked only when work waits for the answer.
     private func learnWhoThisIs() async {
-        guard mayUseICloud, let membership, needsWho, !noAccount,
-              problem != .couldNotReach || hasUnsent(for: membership.zone) else { return }
+        guard mayUseICloud, let membership, needsWho || membership.asksName, !noAccount,
+              problem != .couldNotReach || (needsWho && hasUnsent(for: membership.zone)) else { return }
         let started = era
         let engine = currentEngine()
         let identity = await answer(within: dependencies.timeout, else: nil) { await engine.whoAmI(membership.zone) }
@@ -711,7 +734,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         }
         change {
             $0.memberID = identity.memberID
-            if !identity.memberName.isEmpty { $0.memberName = identity.memberName }
+            if let name = identity.memberName, !name.isEmpty { $0.memberName = name }
+            $0.asksName = identity.memberName == nil && $0.memberName.isEmpty
             $0.asksWhoThisIs = false
         }
         #if DEBUG
@@ -1042,7 +1066,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// Asks for a send and goes on: the engine sends by itself too, when
     /// iOS lets it.
     private func sendInTheBackground(then done: (() -> Void)? = nil) {
-        guard mayUseICloud, engineStarted, hasWork, let engine else {
+        guard mayUseICloud, engineStarted, hasWork, engine != nil else {
             done?()
             return
         }
@@ -1054,6 +1078,9 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             var start: Int
             repeat {
                 start = engineStarts
+                // Asked for again each time: after leaving and joining again
+                // it is another one.
+                guard let engine else { break }
                 await answer(within: dependencies.timeout, else: ()) { await self.send(with: engine) }
                 // Stopped and started again meanwhile, which ended that send.
             } while start != engineStarts && engineStarted && hasWork
@@ -1069,6 +1096,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         do {
             try await engine.sendNow()
         } catch {
+            // Nothing of it is on its way any more, but where the answer was lost.
+            if era == started, error as? CrewHelperSendProblem != .answerLost { onTheirWay = [] }
             guard era == started, error as? CrewHelperSendProblem == .notSignedIn else { return }
             noAccount = true
         }
@@ -1115,6 +1144,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         }
         let record = entry.record.record
         handedOver[name] = record
+        onTheirWay.insert(name)
         return CrewCloudRecord.ckRecord(from: record, zoneID: membership.zone.zoneID,
                                         base: entry.systemFields.flatMap { CrewCloudRecord.record(fromSystemFields: $0) },
                                         imageFile: picture)
@@ -1131,6 +1161,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         for ck in saved {
             guard let record = CrewCloudRecord.crewRecord(from: ck)?.record else { continue }
             triesInARow[record.name] = nil
+            onTheirWay.remove(record.name)
             let wasHandedOver = handedOver.removeValue(forKey: record.name)
             guard noted({ try outbox.confirm(record, systemFields: CrewCloudRecord.systemFields(of: ck), as: writer) }),
                   let entry = outbox.toSend(named: record.name, as: writer) else { continue }
@@ -1142,6 +1173,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
                 noted { try outbox.note(.couldNotSend, named: record.name, as: writer) }
             }
         }
+        // An answer that was lost may have been a yes.
+        for failure in failed where failure.problem != .answerLost { onTheirWay.remove(failure.name) }
         for failure in failed where noteFailure(failure, as: writer) { again.append(failure.name) }
         if !again.isEmpty { engine?.queue(saves: again) }
     }
@@ -1476,6 +1509,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         holdTimer?.cancel()
         holdTimer = nil
         handedOver = [:]
+        onTheirWay = []
         triesInARow = [:]
     }
 

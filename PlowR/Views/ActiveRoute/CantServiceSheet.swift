@@ -4,7 +4,11 @@ import SwiftUI
 /// It only collects them: `save` hands them to the route screen, which skips
 /// the stop through ActiveRouteStore. Cancel changes nothing.
 struct CantServiceSheet: View {
+    /// What saving does, as a business is told it.
+    static let businessNote = "PlowR moves on to the next stop. No visit, time or services are recorded, and nothing is billed. The reason stays on the route's page and in the recap until the route's next run."
+
     let clientName: String
+    let footer: String
     /// Skips the stop with this reason and note (CantService.reason) and
     /// moves on.
     let save: (_ preset: String, _ note: String) -> Void
@@ -15,8 +19,10 @@ struct CantServiceSheet: View {
 
     /// `draft`: what was picked and typed when the stop couldn't be skipped
     /// (the long-run question was open), shown again rather than lost.
-    init(clientName: String, draft: CantService.Draft? = nil, save: @escaping (_ preset: String, _ note: String) -> Void) {
+    init(clientName: String, draft: CantService.Draft? = nil, footer: String = Self.businessNote,
+         save: @escaping (_ preset: String, _ note: String) -> Void) {
         self.clientName = clientName
+        self.footer = footer
         self.save = save
         _preset = State(initialValue: draft?.preset ?? CantService.presets[0])
         _note = State(initialValue: draft?.note ?? "")
@@ -28,7 +34,7 @@ struct CantServiceSheet: View {
                 Section {
                     LabeledContent("Stop", value: clientName)
                 } footer: {
-                    SectionNote("PlowR moves on to the next stop. No visit, time or services are recorded, and nothing is billed. The reason stays on the route's page and in the recap until the route's next run.")
+                    SectionNote(verbatim: footer)
                 }
                 .listRowBackground(PlowRColor.surface)
                 Section(title: "Reason") {

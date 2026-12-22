@@ -332,8 +332,17 @@ final class CloudCrewHelperEngine: CrewHelperEngine, CKSyncEngineDelegate {
         // iCloud's stand-in for "whoever is signed in" is nobody's ID.
         guard !memberID.isEmpty, memberID != CKCurrentUserDefaultName else { return nil }
         let id = CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: zone.zoneID)
-        let share = try? await container.sharedCloudDatabase.record(for: id) as? CKShare
-        let name = share?.currentUserParticipant?.userIdentity.nameComponents
+        let share: CKShare
+        do {
+            guard let found = try await container.sharedCloudDatabase.record(for: id) as? CKShare else {
+                return CrewHelperIdentity(memberID: memberID, memberName: nil)
+            }
+            share = found
+        } catch {
+            Self.note("name", error)
+            return CrewHelperIdentity(memberID: memberID, memberName: nil)
+        }
+        let name = share.currentUserParticipant?.userIdentity.nameComponents
         return CrewHelperIdentity(
             memberID: memberID,
             memberName: name.map { PersonNameComponentsFormatter.localizedString(from: $0, style: .default) } ?? "")

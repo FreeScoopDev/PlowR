@@ -28,8 +28,8 @@ enum CrewRoleSwitch {
     }
 
     /// To the business (Switch to My Business, or Use PlowR for My Own
-    /// Business, which then shows the sign-in screen). A helper runs no
-    /// route yet, so nothing stands in the way.
+    /// Business, which then shows the sign-in screen). A crew
+    /// route in progress isn't asked about yet.
     static func toBusiness() -> Outcome { .switched(to: UserRole.business) }
 
     /// What a refused switch says, wherever it was asked: nil when it wasn't.

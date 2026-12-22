@@ -63,6 +63,9 @@ nonisolated struct CrewOutboxEntry: Codable, Equatable {
     /// It replaced a pass, and iCloud hasn't confirmed it yet: a receipt
     /// that comes now is for the pass.
     var replacesPass = false
+    /// A photo that can't be sent, and the helper has seen that it wasn't.
+    /// Until then it keeps its report, which says whose place it was of.
+    var isToldNotSent = false
 
     enum Problem: String, Codable {
         case ownersICloudFull, notPermitted, couldNotSend
@@ -96,13 +99,14 @@ nonisolated struct CrewOutboxEntry: Codable, Equatable {
     /// "Not sent" is work iCloud hasn't confirmed, made for another crew or
     /// as another person than this phone is on now: back on that crew as
     /// that person, it is waiting again. While who this is isn't known yet,
-    /// it waits. A photo iCloud won't take is "not sent" too.
-    func status(on membership: CrewMembership?, at now: Date) -> Status {
+    /// it waits. A photo iCloud won't take is "not sent" too, and so is one
+    /// with no report to go with (`CrewOutbox.status(of:on:)`, which asks).
+    func status(on membership: CrewMembership?, at now: Date, hasItsReport: Bool = true) -> Status {
         switch state {
         case .sent: return .sent
         case .received: return .received
         case .held, .waiting:
-            guard !isGivenUp, let membership, membership.zone == zone,
+            guard !isGivenUp, hasItsReport, let membership, membership.zone == zone,
                   membership.memberID.isEmpty || membership.memberID == memberID else { return .notSent }
             return isHeld(at: now) ? .held : .waiting
         }
@@ -119,6 +123,8 @@ nonisolated enum CrewOutboxRefusal: Error, Equatable {
     case notThere
     /// A photo iCloud has: a helper's phone never deletes there.
     case alreadySent
+    /// The report has as many photos as it may (`CrewOutbox.photosAtMost`).
+    case tooManyPhotos
     case badName
 }
 
@@ -142,6 +148,7 @@ nonisolated extension CrewOutboxEntry {
         pictureIsGone = try container.decodeIfPresent(Bool.self, forKey: .pictureIsGone) ?? false
         passReceivedAt = try container.decodeIfPresent(Date.self, forKey: .passReceivedAt)
         replacesPass = try container.decodeIfPresent(Bool.self, forKey: .replacesPass) ?? false
+        isToldNotSent = try container.decodeIfPresent(Bool.self, forKey: .isToldNotSent) ?? false
     }
 }
 
@@ -224,16 +231,122 @@ final class CrewOutbox {
     @ObservationIgnored private let now: () -> Date
     /// Called after every change (`CrewHelperSync` sends what it can).
     @ObservationIgnored var changed: () -> Void = {}
+    /// Whether a record was handed to iCloud and its answer hasn't come
+    /// (`CrewHelperSync`).
+    @ObservationIgnored var isOnItsWay: (String) -> Bool = { _ in false }
     /// Runs that couldn't be written, the latest of each, by record name.
     @ObservationIgnored private var owed: [String: (run: CrewRun, writer: CrewWriter)] = [:]
 
     /// How long confirmed work stays listed on the phone.
     static let keepsSentWork: TimeInterval = 7 * 24 * 60 * 60
+    /// Photos of one job: they are stored in the business's iCloud.
+    static let photosAtMost = 6
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
 
     init(files: CrewHelperFiles, now: @escaping () -> Date = Date.init) {
         self.files = files
         self.now = now
+    }
+
+    // MARK: Record Job, before the stop is completed
+
+    /// What was entered for the report `name`, if anything.
+    func draft(for name: String) -> CrewJobDraft? {
+        _ = revision
+        return files.readDrafts()[name]
+    }
+
+    /// Kept until its run is over: Undo may bring the stop back.
+    func save(_ draft: CrewJobDraft, for name: String) throws {
+        var drafts = files.readDrafts()
+        drafts[name] = draft
+        try files.save(drafts)
+        revision += 1
+    }
+
+    /// Notes that a report took the draft `name`, with what it took from the
+    /// stop; nil takes that back (Undo).
+    func markDraft(_ name: String, used: CrewJobDraft.Used?) {
+        var drafts = files.readDrafts()
+        guard drafts[name] != nil, drafts[name]?.used != used else { return }
+        drafts[name]?.used = used
+        do { try files.save(drafts) } catch { Self.log.error("A helper's entered job couldn't be marked") }
+        revision += 1
+    }
+
+    /// The jobs entered on `run` that no report has taken, first entered
+    /// first, whether or not their stops are still on the route.
+    func enteredNotDone(run: UUID) -> [CrewJobDraft] {
+        _ = revision
+        return drafts(of: run).filter { $1.isEntered(hasReport: hasReport($0)) }.map(\.value).sorted { $0.savedAt < $1.savedAt }
+    }
+
+    /// Record Job was saved for the report `name` once the route had left the
+    /// stop. What an earlier save there said stays.
+    func noteMissed(_ name: String, stopID: String, clientName: String, at time: Date) throws {
+        var draft = draft(for: name)
+            ?? CrewJobDraft(savedAt: time, stopID: stopID, clientName: clientName, isWork: false, used: .init())
+        draft.isMissed = true
+        try save(draft, for: name)
+    }
+
+    /// Those of `run`, by whether their stop has a done report. Not one that
+    /// `enteredNotDone` has already.
+    func missed(run: UUID) -> (done: [CrewJobDraft], notDone: [CrewJobDraft]) {
+        _ = revision
+        let missed = drafts(of: run).filter { $1.isMissed && !$1.isEntered(hasReport: hasReport($0)) }
+            .sorted { $0.value.savedAt < $1.value.savedAt }
+        func isDone(_ name: String) -> Bool { entry(named: name)?.report?.outcome == .done }
+        return (missed.filter { isDone($0.key) }.map(\.value), missed.filter { !isDone($0.key) }.map(\.value))
+    }
+
+    private func drafts(of run: UUID) -> [String: CrewJobDraft] {
+        files.readDrafts().filter { $0 == CrewStopReport.recordName(runID: run.uuidString, stopID: $1.stopID) }
+    }
+
+    /// One that is there and can't be read now counts.
+    private func hasReport(_ name: String) -> Bool {
+        do { return try files.readWork(named: name) != nil } catch { return true }
+    }
+
+    /// Record Job, open at the stop the route is at; nil: closed. Kept here,
+    /// not by the screen, so that a run ending under it can name its stop.
+    var openJob: CrewJobAtStop?
+
+    /// `openJob`, when `run` ending now loses what it says: nil with nothing
+    /// changed on it, or with its stop named already for an earlier save.
+    func unsavedOpenJob(run: UUID) -> (job: CrewJobAtStop, isDone: Bool)? {
+        guard let job = openJob, job.isChanged else { return nil }
+        let name = CrewStopReport.recordName(runID: run.uuidString, stopID: job.id.uuidString)
+        if let draft = draft(for: name), draft.isMissed || draft.isEntered(hasReport: hasReport(name)) { return nil }
+        return (job, entry(named: name)?.report?.outcome == .done)
+    }
+
+    /// The stops, by name, whose entered jobs went with the run that ended
+    /// last, for a run its helper didn't end.
+    @ObservationIgnored private(set) var enteredAtEnd: [String] = []
+    /// Likewise, those saved when the stop was already done.
+    @ObservationIgnored private(set) var tooLateAtEnd: [String] = []
+
+    /// A run is over: what was entered and never done goes with it.
+    func forgetDrafts(endingRun run: UUID) {
+        let missed = missed(run: run)
+        enteredAtEnd = (enteredNotDone(run: run) + missed.notDone).map(\.clientName)
+        tooLateAtEnd = missed.done.map(\.clientName)
+        if let open = unsavedOpenJob(run: run) { noteAtEnd(open.job.clientName, isDone: open.isDone) }
+        forgetDrafts()
+    }
+
+    /// Also for a Save tapped with the run already over.
+    func noteAtEnd(_ clientName: String, isDone: Bool) {
+        guard !(enteredAtEnd + tooLateAtEnd).contains(clientName) else { return }
+        if isDone { tooLateAtEnd.append(clientName) } else { enteredAtEnd.append(clientName) }
+    }
+
+    func forgetDrafts() {
+        openJob = nil
+        try? files.removeIfPresent(files.draftsFile)
+        revision += 1
     }
 
     // MARK: Reading
@@ -251,6 +364,20 @@ final class CrewOutbox {
     /// The photos of a report, by record name.
     func photos(of report: String) -> Set<String> {
         Set(entries().filter { $0.photo?.reportID == report }.map(\.name))
+    }
+
+    /// Where `entry` stands, for the helper: a photo by its report too.
+    func status(of entry: CrewOutboxEntry, on membership: CrewMembership?) -> CrewOutboxEntry.Status {
+        entry.status(on: membership, at: now(), hasItsReport: hasItsReport(entry) { self.entry(named: $0) })
+    }
+
+    /// A photo goes only with its report here, readable, and the same
+    /// person's: without it, it never can. The one place that says so, for
+    /// what is sent and for what is shown. True of any other record.
+    private func hasItsReport(_ entry: CrewOutboxEntry, report: (String) -> CrewOutboxEntry?) -> Bool {
+        guard entry.record.type == CrewRecordType.photo.rawValue else { return true }
+        guard let photo = entry.photo, let its = report(photo.reportID) else { return false }
+        return its.report != nil && its.isBy(entry.writer)
     }
 
     /// What may be sent as `writer`, in order: runs and reports, then
@@ -275,10 +402,8 @@ final class CrewOutbox {
 
     private func isSendable(_ entry: CrewOutboxEntry, as writer: CrewWriter, at time: Date,
                             report: (String) -> CrewOutboxEntry?) -> Bool {
-        guard !entry.isConfirmed, !entry.isGivenUp, !entry.isHeld(at: time), entry.isBy(writer) else { return false }
-        guard entry.record.type == CrewRecordType.photo.rawValue else { return true }
-        guard let photo = entry.photo, let its = report(photo.reportID) else { return false }
-        return its.report != nil && its.isBy(writer)
+        !entry.isConfirmed && !entry.isGivenUp && !entry.isHeld(at: time) && entry.isBy(writer)
+            && hasItsReport(entry, report: report)
     }
 
     /// When the next report of `writer`'s that Undo can still take back may
@@ -391,14 +516,17 @@ final class CrewOutbox {
         try write(entry)
     }
 
-    /// A photo of a report here, with its picture (a JPEG, already shrunk).
+    /// A photo of a report here, with its picture (a JPEG), made no larger
+    /// than the business's own job photos are (`PhotoSize`). At most
+    /// `photosAtMost` for one report.
     func add(_ photo: CrewPhoto, picture: Data, by writer: CrewWriter) throws {
         guard let report = try files.readWork(named: photo.reportID), report.report != nil else { throw CrewOutboxRefusal.notThere }
         try check(report, for: writer)
         guard try files.readWork(named: photo.recordName) == nil else { throw CrewOutboxRefusal.alreadySent }
+        guard photos(of: photo.reportID).count < Self.photosAtMost else { throw CrewOutboxRefusal.tooManyPhotos }
         let file = files.pictureFile(photoID: photo.photoID)
         try files.prepareOutbox()
-        try files.writeWork(picture, file)
+        try files.writeWork(PhotoSize.shrunk(picture, .photo) ?? picture, file)
         do {
             try put(photo.record, by: writer, heldUntil: nil)
         } catch {
@@ -407,11 +535,14 @@ final class CrewOutbox {
         }
     }
 
-    /// Takes off a photo iCloud never had.
+    /// Takes off a photo iCloud never had. One on its way counts as there:
+    /// taken off now, it could stay in iCloud with nothing here to say so.
     func removePhoto(_ photoID: String, by writer: CrewWriter) throws {
         guard let entry = try files.readWork(named: CrewRecordType.photo.name(photoID)) else { return }
         guard entry.isBy(writer) else { throw CrewOutboxRefusal.notTheWritersOwn }
-        guard !entry.isConfirmed, entry.systemFields == nil else { throw CrewOutboxRefusal.alreadySent }
+        guard !entry.isConfirmed, entry.systemFields == nil, !isOnItsWay(entry.name) else {
+            throw CrewOutboxRefusal.alreadySent
+        }
         try files.removeWork(named: entry.name)
         noteChange()
     }
@@ -502,6 +633,16 @@ final class CrewOutbox {
         try write(entry)
     }
 
+    /// The helper has seen, beside these reports, how many of their photos
+    /// went: those that never can may go when their reports do (`tidy`).
+    func noteToldNotSent(of reports: Set<String>) {
+        for var entry in entries() where entry.isGivenUp && !entry.isToldNotSent {
+            guard let photo = entry.photo, reports.contains(photo.reportID) else { continue }
+            entry.isToldNotSent = true
+            try? write(entry)
+        }
+    }
+
     /// iCloud refused a photo as too large. It is made smaller once; true
     /// when it should be sent again. Refused again, or no smaller, it isn't.
     func shrinkRefusedPhoto(named name: String, as writer: CrewWriter) throws -> Bool {
@@ -546,17 +687,19 @@ final class CrewOutbox {
     // MARK: Tidying
 
     /// Removes work iCloud confirmed `keepsSentWork` ago (a report not
-    /// before its photos have gone too, but for those given up), and the pictures of sent photos
-    /// whose run has ended. Nothing unconfirmed is touched.
+    /// before its photos have gone too, or the helper has seen that they
+    /// can't, and then with those), and the pictures of sent photos whose
+    /// run has ended. Nothing else unconfirmed is touched.
     func tidy() {
         let time = now()
         let all = files.readWork()
         guard !all.isEmpty else { return }
         let byName = Dictionary(all.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-        let owedPhotos = Set(all.filter { !$0.isConfirmed && !$0.isGivenUp }.compactMap { $0.photo?.reportID })
+        let photos = Dictionary(grouping: all.filter { !$0.isConfirmed && $0.photo != nil }, by: { $0.photo?.reportID ?? "" })
         for entry in all where entry.isConfirmed {
             if let sentAt = entry.sentAt, time.timeIntervalSince(sentAt) > Self.keepsSentWork,
-               !owedPhotos.contains(entry.name) {
+               photos[entry.name, default: []].allSatisfy({ $0.isGivenUp && $0.isToldNotSent }) {
+                for photo in photos[entry.name, default: []] { try? files.removeWork(named: photo.name) }
                 try? files.removeWork(named: entry.name)
             } else if let photo = entry.photo, let runID = byName[photo.reportID]?.report?.runID,
                       byName[CrewRecordType.run.name(runID)]?.run?.endedAt != nil {

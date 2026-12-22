@@ -36,6 +36,12 @@ struct CrewSettingsTab: View {
                         .text(company: company) {
                         Text(line).font(.subheadline).foregroundStyle(PlowRColor.inkSecondary)
                     }
+                    let waiting = CrewJobCounts(sync.outbox.entries(), outbox: sync.outbox, membership: sync.membership,
+                                                isSignedOut: false).waiting
+                    if waiting > 0 {
+                        Text(CrewRunCopy.waiting(waiting)).font(.subheadline).foregroundStyle(PlowRColor.inkSecondary)
+                        CrewSendNowRow(sync: sync)
+                    }
                 }
                 .listRowBackground(PlowRColor.surface)
 

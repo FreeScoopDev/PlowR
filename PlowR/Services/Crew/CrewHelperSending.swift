@@ -5,8 +5,9 @@ import Foundation
 nonisolated struct CrewHelperIdentity: Equatable, Sendable {
     /// An account identifier: never logged, never exported.
     var memberID: String
-    /// As iCloud gives it for their own place on the crew. It may be empty.
-    var memberName: String
+    /// As iCloud gives it for their own place on the crew. It may be empty;
+    /// nil when it couldn't be read this time.
+    var memberName: String?
 }
 
 /// Why iCloud didn't save a record a helper's phone sent. None of them drops

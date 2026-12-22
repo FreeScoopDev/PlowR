@@ -95,6 +95,8 @@ enum DoneTap {
         var showsCompletedCheck = false
         var opensRecap = false
         var showsRouteChanged = false
+        /// The stop couldn't be written down, so it isn't done.
+        var showsNotSaved = false
         var headsUp = HeadsUp.none
 
         /// Nothing at all: the tap was ignored, or nothing was completed.
@@ -119,7 +121,9 @@ enum DoneTap {
             return Then(successHaptic: true, opensRecap: true)
         case .stopChanged:
             return Then(showsRouteChanged: true)
-        case .noActiveRoute, .longRunQuestionOpen, .tooSoon, .notRecorded:
+        case .notRecorded:
+            return Then(showsNotSaved: true)
+        case .noActiveRoute, .longRunQuestionOpen, .tooSoon:
             // The long-run question shows itself; nothing was completed.
             return .nothing
         }

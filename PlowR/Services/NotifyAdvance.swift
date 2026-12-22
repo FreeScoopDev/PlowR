@@ -16,6 +16,9 @@ enum NotifyAdvance {
         /// The long-run question is open: nothing was completed or
         /// recorded, and the screen asks it once the sheet has closed.
         case longRunQuestionOpen
+        /// The stop couldn't be written down (`RouteRecorder`), so it isn't
+        /// done and the route didn't move: the screen says so.
+        case notSaved
     }
 
     /// `completing`: the stop to complete, or nil for a heads-up only.
@@ -34,8 +37,7 @@ enum NotifyAdvance {
         // Not asked for (no guardingRepeat): a sheet's button doesn't
         // redraw for the next stop. Nothing was completed.
         case .tooSoon: return .confirmed
-        // The business's recorder never refuses (RouteRecorder).
-        case .notRecorded: return .confirmed
+        case .notRecorded: return .notSaved
         }
     }
 

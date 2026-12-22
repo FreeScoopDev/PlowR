@@ -65,6 +65,9 @@ nonisolated struct CrewMembership: Codable, Equatable {
     /// since iCloud last said who this is. An account switched meanwhile is
     /// reported by no event, so nothing is sent until iCloud says it again.
     var asksWhoThisIs = false
+    /// Who they are is known and their name couldn't be read then: asked for
+    /// again at each read. Nothing waits for it.
+    var asksName = false
     /// They have seen what recording a route shows the business.
     var firstRouteSeen = false
 
@@ -139,6 +142,7 @@ extension CrewMembership {
         memberID = try container.decodeIfPresent(String.self, forKey: .memberID) ?? ""
         memberName = try container.decodeIfPresent(String.self, forKey: .memberName) ?? ""
         asksWhoThisIs = try container.decodeIfPresent(Bool.self, forKey: .asksWhoThisIs) ?? false
+        asksName = try container.decodeIfPresent(Bool.self, forKey: .asksName) ?? false
         firstRouteSeen = try container.decodeIfPresent(Bool.self, forKey: .firstRouteSeen) ?? false
     }
 }
@@ -206,6 +210,9 @@ nonisolated struct CrewHelperFiles {
     /// The crew's open runs but this phone's own, as last fetched. It goes
     /// with the copy.
     static let runsName = "runs.json"
+    /// What was entered in Record Job at a stop not completed yet
+    /// (`CrewJobDraft`). It goes with the copy.
+    static let draftsName = "job-drafts.json"
     /// What this phone recorded, until the business has it (`CrewOutbox`).
     static let outboxName = "outbox"
 
@@ -222,6 +229,7 @@ nonisolated struct CrewHelperFiles {
     var endedFile: URL { root.appending(path: Self.endedName) }
     var leaveOwedFile: URL { root.appending(path: Self.leaveOwedName) }
     var runsFile: URL { root.appending(path: Self.runsName) }
+    var draftsFile: URL { root.appending(path: Self.draftsName) }
     var outboxFolder: URL { root.appending(path: Self.outboxName, directoryHint: .isDirectory) }
     var picturesFolder: URL { outboxFolder.appending(path: "photos", directoryHint: .isDirectory) }
 
@@ -305,6 +313,19 @@ nonisolated struct CrewHelperFiles {
         guard runs != before else { return }
         try prepare()
         try writeWork(JSONEncoder().encode(runs), runsFile)
+    }
+
+    // MARK: Jobs entered and not completed yet
+
+    /// By the name their reports will have.
+    func readDrafts() -> [String: CrewJobDraft] {
+        guard fileManager.fileExists(atPath: draftsFile.path), let data = try? readData(draftsFile) else { return [:] }
+        return (try? JSONDecoder().decode([String: CrewJobDraft].self, from: data)) ?? [:]
+    }
+
+    func save(_ drafts: [String: CrewJobDraft]) throws {
+        try prepare()
+        try writeWork(JSONEncoder().encode(drafts), draftsFile)
     }
 
     // MARK: The ending, until it is seen
@@ -402,10 +423,10 @@ nonisolated struct CrewHelperFiles {
         for item in items where item.lastPathComponent != Self.leaveOwedName { try removeIfPresent(item) }
     }
 
-    /// The copy alone, when the iCloud account changed: the store, and the
-    /// other helpers' runs. It must not be open.
+    /// The copy alone, when the iCloud account changed: the store, the
+    /// other helpers' runs, and jobs not completed. It must not be open.
     func removeStore() throws {
-        for file in storeFiles + [runsFile] { try removeIfPresent(file) }
+        for file in storeFiles + [runsFile, draftsFile] { try removeIfPresent(file) }
     }
 
     func removeIfPresent(_ url: URL) throws {

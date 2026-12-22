@@ -381,9 +381,15 @@ enum CrewModeCopy {
 enum CrewDestination: Hashable {
     case route(id: UUID, name: String)
     case stop(id: UUID, routeName: String)
+    /// The run in progress.
+    case run
+    case recap(CrewRecap)
+    case sentWork
 
     var routeName: String {
         switch self {
+        case .run, .sentWork: ""
+        case .recap(let recap): recap.routeName
         case .route(_, let name): name
         case .stop(_, let name): name
         }
@@ -402,6 +408,9 @@ enum CrewOpenScreens {
             let exists = switch screen {
             case .route(let id, _): routeExists(id)
             case .stop(let id, _): stopExists(id)
+            // The run closes by itself (`CrewRoutesStack`); the other two
+            // are of work kept apart from the copy.
+            case .run, .recap, .sentWork: true
             }
             if !exists { return (Array(path.prefix(index)), screen.routeName) }
         }
