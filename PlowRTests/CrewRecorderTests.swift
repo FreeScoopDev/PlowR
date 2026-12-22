@@ -351,8 +351,8 @@ struct CrewRecorderTests {
         #expect(h.report(stop)?.completedServiceIDs == [])
     }
 
-    /// Anything entered hides Can't Service and Below Trigger; a form saved
-    /// empty doesn't, or there would be no way to say the stop was passed.
+    /// Work entered hides Can't Service and Below Trigger. A note alone
+    /// doesn't, as their report carries it, nor does a form saved empty.
     @Test func aStopWithSomethingEnteredIsNotPassed() throws {
         let h = try Harness()
         defer { h.finish() }
@@ -362,7 +362,8 @@ struct CrewRecorderTests {
         #expect(try enter(h, store) { $0.newItem = "Raked" } == .saved)
         #expect(try work(h, store).mayPass == false)
         #expect(try enter(h, store) { $0.removeItem("Raked"); $0.notes = "Ice" } == .saved)
-        #expect(try work(h, store).mayPass == false)
+        #expect(try work(h, store).mayPass)
+        #expect(store.stopsEntered(in: h.outbox).map(\.clientName) == ["Pat 0"])
         #expect(try enter(h, store) { $0.notes = ""; $0.toggle($0.services[0]) } == .saved)
         #expect(try work(h, store).mayPass == false)
         #expect(try enter(h, store) { $0.toggle($0.services[0]) } == .saved)
@@ -416,6 +417,167 @@ struct CrewRecorderTests {
         store.completeCurrentStop(expecting: stop.id)
         store.end()
         #expect(h.outbox.enteredAtEnd.isEmpty)
+    }
+
+    /// The business takes away the stop a job was entered at: it can't be
+    /// finished, so the job is never called saved, at any way out.
+    @Test(arguments: [true, false])
+    func aJobAtAStopThatLeftTheRouteIsSaidNotToBeSent(_ finishesTheRest: Bool) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        #expect(try enter(h, store) { $0.newItem = "Raked" } == .saved)
+        h.context.delete(h.route.sortedStops[0])
+        try h.context.save()
+        store.validate()
+        #expect(store.stopChangedUnseen && store.currentStop?.clientName == "Pat 1")
+        let jobs = store.jobsEntered(in: h.outbox)
+        #expect(jobs == CrewEnteredJobs(removed: ["Pat 0"]))
+        let lost = "The job you entered at Pat 0 won't be sent, because that stop was removed from the route."
+        #expect(CrewRunMessage.routeChanged.text(company: nil, removed: jobs.removed).hasSuffix(" " + lost))
+        #expect(CrewRunCopy.endText(notDone: store.stopsAhead.map(\.clientName), entered: jobs.ahead, behind: jobs.behind,
+                                    removed: jobs.removed)
+            == "2 stops aren't done: Pat 1 and Church lot. \(lost) The jobs at stops you finished are saved.")
+        #expect(CrewRunCopy.longRunText(runStartedAt: h.work.now, entered: [], removed: jobs.removed).hasSuffix(" " + lost))
+        if finishesTheRest {
+            store.completeShownStop()
+            store.completeShownStop()
+            #expect(store.allStopsDone)
+        }
+        let recap = try #require(CrewRecap(store, outbox: h.outbox))
+        #expect(recap.isComplete == finishesTheRest && recap.lost == lost)
+        store.end()
+        #expect(h.outbox.enteredAtEnd == ["Pat 0"])
+        #expect(h.reports().allSatisfy { $0.clientName != "Pat 0" })
+    }
+
+    /// Undo brings the first stop back, with a job entered at the second, and
+    /// the business moves the second ahead of it: the route is past it.
+    @Test func aJobAtAStopTheRouteIsPastIsNamed() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        let stops = h.route.sortedStops
+        store.completeShownStop()
+        #expect(try enter(h, store) { $0.newItem = "Raked" } == .saved)
+        #expect(store.undoLastCompletion(expecting: stops[0].id) == .undone)
+        stops[1].order = -1
+        try h.context.save()
+        store.validate()
+        let jobs = store.jobsEntered(in: h.outbox)
+        #expect(jobs == CrewEnteredJobs(behind: ["Pat 1"]))
+        #expect(CrewRunCopy.endText(notDone: ["Pat 0"], entered: jobs.ahead, behind: jobs.behind)
+            == "1 stop isn't done: Pat 0. The job you entered at Pat 1 wasn't done yet, so it won't be sent. "
+            + "The jobs at stops you finished are saved.")
+        #expect(CrewRecap(store, outbox: h.outbox)?.lost == "The job you entered at Pat 1 wasn't done yet, so it won't be sent.")
+    }
+
+    /// What the first visit said was done stands: the expected service it
+    /// left out isn't offered or added at the next.
+    @Test func aReturnVisitAddsNoServiceTheFirstLeftOut() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        StopServices.setForThisRoute([h.mowing.id.uuidString], on: h.route.sortedStops[0])
+        store.start(h.route)
+        #expect(try enter(h, store) { $0.newItem = "Raked" } == .saved)
+        let stop = try backAtTheFirstStop(h, store, isStarted: true)
+        let first = try #require(h.report(stop))
+        #expect(first.completedServiceIDs == [] && first.customItemNames == ["Raked"])
+        #expect(try done(h, store) == [])
+        #expect(h.report(stop) == first)
+    }
+
+    /// The business moves the stop after the next one: the route comes to it
+    /// once more.
+    private func backAgain(_ h: Harness, _ store: ActiveRouteStore, at stop: RouteStop) throws {
+        let next = try #require(store.currentStop)
+        #expect(next.id != stop.id)
+        stop.order = next.order + 1
+        try h.context.save()
+        store.validate()
+        h.work.now += 300
+        #expect(store.completeCurrentStop(expecting: next.id) != .notRecorded)
+        #expect(store.currentStopID == stop.id)
+        h.work.now += 60
+    }
+
+    /// The second visit's form was reported: at the third it isn't new, and
+    /// isn't put over a change made to the job since.
+    @Test func whatTheSecondVisitEnteredIsNotUsedAtTheThird() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        let stop = try backAtTheFirstStop(h, store)
+        #expect(try enter(h, store) { $0.newItem = "Raked"; $0.notes = "Ice" } == .saved)
+        #expect(store.stopsEntered(in: h.outbox).map(\.id) == [stop.id])
+        #expect(store.completeCurrentStop(expecting: stop.id) != .notRecorded)
+        #expect(h.report(stop)?.customItemNames == ["Raked"] && h.report(stop)?.notes == "Ice")
+        #expect(store.jobsEntered(in: h.outbox) == CrewEnteredJobs())
+        // Undo makes it new again.
+        #expect(store.undoLastCompletion(expecting: stop.id) == .undone)
+        #expect(store.stopsEntered(in: h.outbox).map(\.id) == [stop.id])
+        #expect(try work(h, store).draft != nil)
+        #expect(store.completeCurrentStop(expecting: stop.id) != .notRecorded)
+
+        try backAgain(h, store, at: stop)
+        #expect(store.jobsEntered(in: h.outbox) == CrewEnteredJobs())
+        #expect(try work(h, store).draft == nil)
+        let name = try #require(h.entry(stop)?.name)
+        try h.outbox.edit(report: name, by: h.work.writer) {
+            $0.completedServiceIDs = []
+            $0.quantities = []
+            $0.customItemNames = ["Swept"]
+            $0.notes = "Salted"
+        }
+        let edited = try #require(h.report(stop))
+        let form = CrewJobSaving.form(for: stop, run: store.runID, catalog: [h.mowing], outbox: h.outbox)
+        #expect(form.ticked == [] && form.customItemNames == ["Swept"] && form.notes == "Salted")
+        #expect(try done(h, store) == [])
+        #expect(h.report(stop) == edited)
+    }
+
+    /// A note says nothing of what was done: Done still names and records the
+    /// expected services, and a pass's report carries it.
+    @Test(arguments: [true, false])
+    func aNoteAloneIsNotWork(_ completes: Bool) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let stop = h.route.sortedStops[0]
+        StopServices.setForThisRoute([h.mowing.id.uuidString], on: stop)
+        let store = h.makeStore()
+        store.start(h.route)
+        #expect(try enter(h, store) { $0.notes = "Ice" } == .saved)
+        #expect(try work(h, store).mayPass)
+        #expect(store.jobsEntered(in: h.outbox) == CrewEnteredJobs(ahead: ["Pat 0"]))
+        if completes {
+            #expect(try done(h, store) == ["Mowing"])
+            #expect(h.report(stop)?.completedServiceIDs == [h.mowing.id.uuidString])
+        } else {
+            #expect(store.skipCurrentStop(expecting: stop.id, reason: "Gate locked") == .advanced(nextStopIndex: 1))
+            #expect(h.report(stop)?.outcome == .cantService)
+        }
+        #expect(h.report(stop)?.notes == "Ice")
+        #expect(store.jobsEntered(in: h.outbox) == CrewEnteredJobs())
+    }
+
+    /// One draft written without the fields added later costs none of them.
+    @Test func draftsMissingAFieldAreStillRead() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let whole = CrewJobDraft(quantities: ["a": "4"], customItemNames: ["Raked"], savedAt: h.work.now, stopID: "s",
+                                 clientName: "Pat", isWork: false, hasNotes: true, used: .init(services: ["a"], notes: "Ice"))
+        try h.outbox.save(whole, for: "whole")
+        try h.outbox.save(whole, for: "old")
+        let file = h.outbox.files.draftsFile
+        var json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: [String: Any]])
+        json["old"] = ["savedAt": h.work.now.timeIntervalSinceReferenceDate, "customItemNames": ["Swept"], "later": 1]
+        try JSONSerialization.data(withJSONObject: json).write(to: file)
+        let read = h.outbox.files.readDrafts()
+        #expect(read["whole"] == whole)
+        #expect(read["old"] == CrewJobDraft(customItemNames: ["Swept"], savedAt: h.work.now))
     }
 
     @Test func aJobIsEditedFromTheRecapUntilTheBusinessHasIt() throws {

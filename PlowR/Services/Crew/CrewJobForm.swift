@@ -13,9 +13,37 @@ nonisolated struct CrewJobDraft: Codable, Equatable {
     /// route that left is spoken of.
     var stopID = ""
     var clientName = ""
-    /// Something is lost if the stop is never done: work or notes were
-    /// entered, or a job recorded earlier on this run was changed.
+    /// It says what was done: a service, something not on the list, or a
+    /// change to a job recorded earlier on this run.
     var isWork = true
+    var hasNotes = false
+    /// What a report took from the stop, once one has; nil until then.
+    var used: Used?
+
+    /// The stop keeps these after the visit they tell of.
+    struct Used: Codable, Equatable {
+        var services: [String] = []
+        var notes = ""
+    }
+
+    /// Something is lost if the stop is never done.
+    var isEntered: Bool { used == nil && (isWork || hasNotes) }
+}
+
+nonisolated extension CrewJobDraft {
+    /// Read field by field, as `CrewOutboxEntry` is: all the drafts are in
+    /// one file, and one written before a field was added costs none of them.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        quantities = try container.decodeIfPresent([String: String].self, forKey: .quantities) ?? [:]
+        customItemNames = try container.decodeIfPresent([String].self, forKey: .customItemNames) ?? []
+        savedAt = try container.decodeIfPresent(Date.self, forKey: .savedAt) ?? .distantPast
+        stopID = try container.decodeIfPresent(String.self, forKey: .stopID) ?? ""
+        clientName = try container.decodeIfPresent(String.self, forKey: .clientName) ?? ""
+        isWork = try container.decodeIfPresent(Bool.self, forKey: .isWork) ?? true
+        hasNotes = try container.decodeIfPresent(Bool.self, forKey: .hasNotes) ?? false
+        used = try container.decodeIfPresent(Used.self, forKey: .used)
+    }
 }
 
 /// What Record Job was told on this visit to a stop. The one rule for what
@@ -25,28 +53,32 @@ struct CrewVisitWork {
     /// Record Job's last save here; nil when it wasn't saved on this visit.
     let draft: CrewJobDraft?
     private let isTicked: Bool
+    /// An earlier visit on this run has a done report.
+    private let isDoneBefore: Bool
 
-    init(at stop: RouteStop, draft: CrewJobDraft?) {
+    init(at stop: RouteStop, draft: CrewJobDraft?, isDoneBefore: Bool = false) {
         self.draft = draft
+        self.isDoneBefore = isDoneBefore
         isTicked = !stop.completedServiceIDs.isEmpty
     }
 
-    /// `startedAt`: when the stop became current. A save from before the
-    /// stop's report belongs to an earlier visit, once the route has moved
-    /// on and come back.
+    /// `startedAt`: when the stop became current. A save that a report took
+    /// belongs to an earlier visit, once the route has moved on and come back.
     init(at stop: RouteStop, run: UUID?, startedAt: Date?, outbox: CrewOutbox) {
         let name = CrewStopReport.recordName(runID: run?.uuidString ?? "", stopID: stop.id.uuidString)
-        var draft = outbox.draft(for: name)
-        if let kept = draft, let earlier = outbox.entry(named: name), let finished = earlier.report?.finishedAt,
-           kept.savedAt <= finished, earlier.isMovedPast(startedAt: startedAt) { draft = nil }
-        self.init(at: stop, draft: draft)
+        let earlier = outbox.entry(named: name).flatMap { $0.isMovedPast(startedAt: startedAt) ? $0.report : nil }
+        let draft = outbox.draft(for: name).flatMap { $0.used != nil && earlier != nil ? nil : $0 }
+        self.init(at: stop, draft: draft, isDoneBefore: earlier?.outcome == .done)
     }
 
+    /// Nobody has said what was done. A note alone doesn't.
+    private var saysNothing: Bool { !isTicked && draft?.isWork != true }
     /// Done records the expected services only while nobody has said what
-    /// was done: a saved form is reported exactly as it is, empty or not.
-    var takesExpectedServices: Bool { draft == nil && !isTicked }
-    /// Can't Service and Below Trigger would drop what was entered.
-    var mayPass: Bool { !isTicked && draft?.isWork != true }
+    /// was done, on this visit or an earlier one.
+    var takesExpectedServices: Bool { saysNothing && !isDoneBefore }
+    /// Can't Service and Below Trigger would drop work entered here. A note
+    /// goes in their report too.
+    var mayPass: Bool { saysNothing }
 }
 
 extension CrewOutboxEntry {
@@ -154,12 +186,36 @@ nonisolated extension CrewStopReport {
     }
 }
 
+/// The jobs entered in Record Job and not done, by their stops' names.
+struct CrewEnteredJobs: Equatable {
+    /// At stops still ahead, in the route's order.
+    var ahead: [String] = []
+    /// At stops the route is past without doing them: the business moved them.
+    var behind: [String] = []
+    /// At stops that left the route: they can't be finished any more.
+    var removed: [String] = []
+}
+
 extension ActiveRouteStore {
     /// The stops ahead with a job entered in Record Job and not done.
     func stopsEntered(in outbox: CrewOutbox) -> [RouteStop] {
         guard let runID else { return [] }
-        let entered = Set(outbox.enteredNotDone(run: runID, current: currentStopID).map(\.stopID))
+        let entered = Set(outbox.enteredNotDone(run: runID).map(\.stopID))
         return entered.isEmpty ? [] : stopsAhead.filter { entered.contains($0.id.uuidString) }
+    }
+
+    /// Every such job of the run, wherever its stop is now.
+    func jobsEntered(in outbox: CrewOutbox) -> CrewEnteredJobs {
+        guard let runID else { return CrewEnteredJobs() }
+        let drafts = outbox.enteredNotDone(run: runID)
+        guard !drafts.isEmpty else { return CrewEnteredJobs() }
+        let onRoute = Set(sortedStops.map(\.id.uuidString))
+        let ahead = stopsEntered(in: outbox)
+        let aheadIDs = Set(ahead.map(\.id.uuidString))
+        return CrewEnteredJobs(
+            ahead: ahead.map(\.clientName),
+            behind: drafts.filter { onRoute.contains($0.stopID) && !aheadIDs.contains($0.stopID) }.map(\.clientName),
+            removed: drafts.filter { !onRoute.contains($0.stopID) }.map(\.clientName))
     }
 }
 
@@ -182,15 +238,15 @@ enum CrewJobSaving {
     static func form(for stop: RouteStop, run: UUID?, catalog: [ServiceItem], outbox: CrewOutbox) -> CrewJobForm {
         let name = CrewStopReport.recordName(runID: run?.uuidString ?? "", stopID: stop.id.uuidString)
         let earlier = outbox.entry(named: name)?.report.flatMap { $0.outcome == .done ? $0 : nil }
-        var draft = outbox.draft(for: name)
-        if let entered = draft, let finished = earlier?.finishedAt, entered.savedAt <= finished { draft = nil }
-        let ticked = stop.completedServiceIDs.isEmpty && draft == nil ? earlier?.completedServiceIDs ?? []
-            : stop.completedServiceIDs
+        // One a report took is in that report, with any change made since.
+        let draft = outbox.draft(for: name).flatMap { $0.used != nil && earlier != nil ? nil : $0 }
+        let recorded = draft == nil ? earlier : nil
+        let ticked = recorded?.completedServiceIDs ?? stop.completedServiceIDs
         return CrewJobForm(
             services: CrewJobForm.services(catalog, expected: StopServices.expected(for: stop, client: nil), kept: ticked),
-            ticked: ticked, quantities: draft?.quantities ?? earlier?.quantitiesByService ?? [:],
-            customItemNames: draft?.customItemNames ?? earlier?.customItemNames ?? [],
-            notes: stop.completedNotes.isEmpty && draft == nil ? earlier?.notes ?? "" : stop.completedNotes)
+            ticked: ticked, quantities: draft?.quantities ?? recorded?.quantitiesByService ?? [:],
+            customItemNames: draft?.customItemNames ?? recorded?.customItemNames ?? [],
+            notes: recorded?.notes ?? stop.completedNotes)
     }
 
     /// Kept for Done, which writes the report. The file first: nothing is
@@ -200,12 +256,13 @@ enum CrewJobSaving {
         guard let stop = store.currentStop, stop.id == stopID, let run = store.runID else { return .stopChanged }
         let form = form.saved
         let name = CrewStopReport.recordName(runID: run.uuidString, stopID: stopID.uuidString)
-        let isWork = !form.ticked.isEmpty || !form.customItemNames.isEmpty || !form.notes.isEmpty
+        let isWork = !form.ticked.isEmpty || !form.customItemNames.isEmpty
             || outbox.entry(named: name)?.report?.outcome == .done
         do {
             try outbox.save(CrewJobDraft(quantities: form.quantities, customItemNames: form.customItemNames,
                                          savedAt: store.currentTime, stopID: stopID.uuidString,
-                                         clientName: stop.clientName, isWork: isWork), for: name)
+                                         clientName: stop.clientName, isWork: isWork,
+                                         hasNotes: !form.notes.isEmpty), for: name)
         } catch {
             return .notSaved
         }

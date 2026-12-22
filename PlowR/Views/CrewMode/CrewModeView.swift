@@ -150,10 +150,11 @@ private struct CrewRoutesStack: View {
         }
     }
 
-    /// The recap needs the run's stops, so it is taken before the run goes.
+    /// The recap needs the run's stops, and the jobs entered and never done,
+    /// so it is taken before the run goes.
     @discardableResult
     private func endRun() -> CrewRecap? {
-        guard let store = sync.openRouteStore, let recap = CrewRecap(store) else { return nil }
+        guard let store = sync.openRouteStore, let recap = CrewRecap(store, outbox: sync.outbox) else { return nil }
         isInRecap = true
         runningRoute = nil
         path = [.recap(recap)]

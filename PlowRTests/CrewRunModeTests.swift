@@ -278,6 +278,16 @@ struct CrewRunModeTests {
             + "so it won't be sent. The jobs at stops you finished are saved and will be sent.")
     }
 
+    @Test func aJobAtARemovedStopIsSaidToBeLost() {
+        #expect(CrewRunCopy.removedText([]) == nil && CrewRunCopy.lostText(CrewEnteredJobs()) == nil)
+        #expect(CrewRunCopy.removedText(["Pat", "Lee"])
+            == "The jobs you entered at Pat and Lee won't be sent, because those stops were removed from the route.")
+        #expect(CrewRunCopy.lostText(CrewEnteredJobs(ahead: ["Kim"], removed: ["Pat"]))
+            == "The job you entered at Kim wasn't done yet, so it won't be sent. "
+            + "The job you entered at Pat won't be sent, because that stop was removed from the route.")
+        #expect(CrewRunMessage.routeChanged.text(company: nil) == CrewRunMessage.routeChanged.text(company: nil, removed: []))
+    }
+
     @Test func noRunStringMentionsMoneyOrSnow() {
         let starts: [CrewStart] = [.proEnded, .finishFirst(route: nil), .notKnownYet, .someoneElse(Self.run()), .ownElsewhere(Self.run())]
         var strings = starts.flatMap { [$0.title, $0.text(company: nil, now: Self.now), $0.goOn] }.compactMap { $0 }
@@ -302,6 +312,8 @@ struct CrewRunModeTests {
                     CrewRunCopy.longRunText(runStartedAt: Self.now, entered: ["Pat"]), CrewRunCopy.services, CrewRunCopy.somethingElse,
                     CrewRunCopy.notes, CrewRunCopy.somethingElseField, CrewRunCopy.howMany("bags"), CrewRunCopy.notesField(company: nil),
                     CrewRunCopy.received(company: nil), LongRun.question(runStartedAt: Self.now)]
+        strings += [CrewRunCopy.lostText(CrewEnteredJobs(ahead: ["Pat"], removed: ["Lee"])),
+                    CrewRunCopy.lostText(CrewEnteredJobs(ahead: ["Pat", "Lee"], removed: ["Kim", "Jo"]))].compactMap { $0 }
         #expect(strings.count > 50)
         for string in strings {
             // The app's own name aside.

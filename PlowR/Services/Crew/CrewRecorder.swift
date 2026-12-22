@@ -36,13 +36,24 @@ struct CrewRecorder: RouteRecorder {
         let earlier = outbox.entry(named: report.recordName)
         report.quantities = stop.completedServiceIDs.map { entered?.quantities[$0] ?? "" }
         report.customItemNames = entered?.customItemNames ?? []
+        // Once a report has it, what was entered isn't used again.
+        let draft = CrewDraftUse(outbox: outbox, name: report.recordName, isTaken: entered != nil)
+        let taken = CrewJobDraft.Used(services: stop.completedServiceIDs, notes: stop.completedNotes)
         if let earlier, earlier.isBy(writer),
            earlier.isMovedPast(startedAt: work.startedAt), let first = earlier.report, first.outcome == .done {
-            report = entered == nil ? first.adding(report) : first.replacingWork(with: report)
+            if entered == nil {
+                // Left on the stop by an earlier visit, not entered on this one.
+                if let used = outbox.draft(for: report.recordName)?.used { report = report.leavingOut(used) }
+                report = first.adding(report)
+            } else {
+                report = first.replacingWork(with: report)
+            }
             stop.actualMinutes = first.minutes
             // Leaving now isn't when they left the visit it tells of.
             recorded.awaitsDeparture = false
             if report == first {
+                draft.take(taken)
+                recorded.completion = draft.isTaken ? draft : nil
                 outbox.releaseHeld()
                 return .recorded(recorded)
             }
@@ -60,6 +71,8 @@ struct CrewRecorder: RouteRecorder {
         } catch CrewOutboxRefusal.received {
             // The business has this stop's done report, and it stays as it is.
             Self.log.notice("A stop the business already had as done was completed again: nothing was written")
+            draft.take(taken)
+            recorded.completion = draft.isTaken ? draft : nil
             outbox.releaseHeld()
             recorded.awaitsDeparture = false
             return .recorded(recorded)
@@ -67,12 +80,13 @@ struct CrewRecorder: RouteRecorder {
             Self.log.error("A helper's job couldn't be stored")
             return .refused
         }
+        draft.take(taken)
         // Left by PlowR being ended before the route moved on: this same
         // completion, so Undo takes it back too, unless iCloud has it.
         if let left = before, !left.isMovedPast(startedAt: work.startedAt), left.systemFields == nil { before = nil }
         // The route moves on now, so the job before can't be undone.
         outbox.releaseHeld(except: report.recordName)
-        recorded.completion = CrewCompletion(outbox: outbox, before: before, after: report,
+        recorded.completion = CrewCompletion(outbox: outbox, draft: draft, before: before, after: report,
                                              photosAfter: outbox.photos(of: report.recordName))
         return .recorded(recorded)
     }
@@ -100,6 +114,10 @@ struct CrewRecorder: RouteRecorder {
         } catch {
             Self.log.error("A helper's job couldn't be stored")
             return false
+        }
+        // A note entered here is in the report. Work never is.
+        if outbox.draft(for: report.recordName)?.isWork == false {
+            outbox.markDraft(report.recordName, used: .init(notes: work.stop.completedNotes))
         }
         outbox.releaseHeld()
         return true
@@ -161,7 +179,7 @@ struct CrewRecorder: RouteRecorder {
 
     func runEnded(_ run: RunPosition) {
         save(run, endedAt: run.at)
-        outbox.forgetDrafts(endingRun: run.runID, current: run.progress.currentStopID)
+        outbox.forgetDrafts(endingRun: run.runID)
         outbox.releaseHeld()
         outbox.tidy()
     }
@@ -208,6 +226,16 @@ private extension CrewStopReport {
         return both
     }
 
+    /// Without what an earlier visit left on the stop: it was reported then,
+    /// and may have been changed in that report since.
+    func leavingOut(_ used: CrewJobDraft.Used) -> CrewStopReport {
+        var rest = self
+        rest.completedServiceIDs.removeAll(where: used.services.contains)
+        rest.quantities = rest.completedServiceIDs.map { _ in "" }
+        if rest.notes == used.notes { rest.notes = "" }
+        return rest
+    }
+
     /// This visit, with the work of a later one at the same stop on the same
     /// run added. Its times, and what was entered for its services, stay.
     func adding(_ later: CrewStopReport) -> CrewStopReport {
@@ -225,9 +253,29 @@ private extension CrewStopReport {
     }
 }
 
+/// What was entered in Record Job, as the report that took it. By itself, a
+/// completion that left the report as it was.
+private struct CrewDraftUse: RecordedCompletion {
+    let outbox: CrewOutbox
+    let name: String
+    /// Something was entered on this visit.
+    let isTaken: Bool
+
+    func take(_ used: CrewJobDraft.Used) {
+        if isTaken { outbox.markDraft(name, used: used) }
+    }
+
+    var fieldsChanged: Bool { false }
+    func isChanged(in context: ModelContext?) -> Bool { false }
+    func undo(in context: ModelContext?) {
+        if isTaken { outbox.markDraft(name, used: nil) }
+    }
+}
+
 /// A completion a helper can still take back: its report, as completing left it.
 private struct CrewCompletion: RecordedCompletion {
     let outbox: CrewOutbox
+    let draft: CrewDraftUse
     let before: CrewOutboxEntry?
     let after: CrewStopReport
     let photosAfter: Set<String>
@@ -247,6 +295,7 @@ private struct CrewCompletion: RecordedCompletion {
     func undo(in context: ModelContext?) {
         do {
             try outbox.withdraw(report: after.recordName, restoring: before)
+            draft.undo(in: context)
         } catch {
             Logger(subsystem: "Scoops.PlowR", category: "Crew").error("A helper's undone job couldn't be taken back")
         }

@@ -92,7 +92,7 @@ struct CrewRunView: View {
     }
 
     private var alerts: CrewRunAlerts {
-        CrewRunAlerts(store: store, company: company, entered: entered.map(\.clientName),
+        CrewRunAlerts(store: store, company: company, entered: store.jobsEntered(in: sync.outbox),
                       isBusy: isPresentingSomething, message: $message, askingToEnd: $askingToEnd, onEnd: onEnd)
     }
 
@@ -314,8 +314,8 @@ struct CrewRunView: View {
 private struct CrewRunAlerts: ViewModifier {
     let store: ActiveRouteStore
     let company: String?
-    /// The stops whose entered jobs End Route would drop, by name.
-    let entered: [String]
+    /// The entered jobs End Route would drop.
+    let entered: CrewEnteredJobs
     /// Something is up already.
     let isBusy: Bool
     @Binding var message: CrewRunMessage?
@@ -329,7 +329,7 @@ private struct CrewRunAlerts: ViewModifier {
                 // Said, so the change under the last tap is seen too.
                 Button("OK", role: .cancel) { if shown == .routeChanged { store.markCurrentStopSeen() } }
             } message: { shown in
-                Text(shown.text(company: company))
+                Text(shown.text(company: company, removed: entered.removed))
             }
             // The business took away the stop the helper was at. Siri and
             // Control Center complete nothing until this is answered.
@@ -338,7 +338,7 @@ private struct CrewRunAlerts: ViewModifier {
             )) {
                 Button("OK", role: .cancel) { store.markCurrentStopSeen() }
             } message: {
-                Text(CrewRunMessage.routeChanged.text(company: company))
+                Text(CrewRunMessage.routeChanged.text(company: company, removed: entered.removed))
             }
             .alert("Route Still Running", isPresented: Binding(
                 get: { store.isLongRunQuestionOpen && !isBusy }, set: { _ in }
@@ -346,13 +346,15 @@ private struct CrewRunAlerts: ViewModifier {
                 Button("Continue") { store.continueLongRun() }
                 Button("End Route", role: .destructive, action: onEnd)
             } message: {
-                Text(CrewRunCopy.longRunText(runStartedAt: store.runStartedAt ?? .now, entered: entered))
+                Text(CrewRunCopy.longRunText(runStartedAt: store.runStartedAt ?? .now, entered: entered.ahead,
+                                             behind: entered.behind, removed: entered.removed))
             }
             .alert(CrewRunCopy.endTitle, isPresented: $askingToEnd) {
                 Button(CrewRunCopy.endRoute, role: .destructive, action: onEnd)
                 Button(CrewRunCopy.keepGoing, role: .cancel) {}
             } message: {
-                Text(CrewRunCopy.endText(notDone: store.stopsAhead.map(\.clientName), entered: entered))
+                Text(CrewRunCopy.endText(notDone: store.stopsAhead.map(\.clientName), entered: entered.ahead,
+                                         behind: entered.behind, removed: entered.removed))
             }
     }
 }

@@ -264,16 +264,22 @@ final class CrewOutbox {
         revision += 1
     }
 
-    /// The jobs entered on `run` that no report holds, first entered first:
-    /// at stops with none, and at the current stop, `current`, when its
-    /// report is from an earlier visit.
-    func enteredNotDone(run: UUID, current: UUID?) -> [CrewJobDraft] {
+    /// Notes that a report took the draft `name`, with what it took from the
+    /// stop; nil takes that back (Undo).
+    func markDraft(_ name: String, used: CrewJobDraft.Used?) {
+        var drafts = files.readDrafts()
+        guard drafts[name] != nil, drafts[name]?.used != used else { return }
+        drafts[name]?.used = used
+        do { try files.save(drafts) } catch { Self.log.error("A helper's entered job couldn't be marked") }
+        revision += 1
+    }
+
+    /// The jobs entered on `run` that no report has taken, first entered
+    /// first, whether or not their stops are still on the route.
+    func enteredNotDone(run: UUID) -> [CrewJobDraft] {
         _ = revision
         return files.readDrafts().filter { name, draft in
-            guard draft.isWork,
-                  name == CrewStopReport.recordName(runID: run.uuidString, stopID: draft.stopID) else { return false }
-            guard let report = entry(named: name)?.report else { return true }
-            return draft.stopID == current?.uuidString && draft.savedAt > (report.finishedAt ?? .distantPast)
+            draft.isEntered && name == CrewStopReport.recordName(runID: run.uuidString, stopID: draft.stopID)
         }.values.sorted { $0.savedAt < $1.savedAt }
     }
 
@@ -282,8 +288,8 @@ final class CrewOutbox {
     @ObservationIgnored private(set) var enteredAtEnd: [String] = []
 
     /// A run is over: what was entered and never done goes with it.
-    func forgetDrafts(endingRun run: UUID, current: UUID?) {
-        enteredAtEnd = enteredNotDone(run: run, current: current).map(\.clientName)
+    func forgetDrafts(endingRun run: UUID) {
+        enteredAtEnd = enteredNotDone(run: run).map(\.clientName)
         forgetDrafts()
     }
 

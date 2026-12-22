@@ -128,9 +128,12 @@ enum CrewRunMessage: Equatable {
         }
     }
 
-    func text(company: String?) -> String {
+    /// `removed`: the stops that left the route with a job entered there.
+    func text(company: String?, removed: [String] = []) -> String {
         switch self {
-        case .routeChanged: "\(CrewCompany.capitalized(company)) changed this route. Check the stop you're at before you mark it done."
+        case .routeChanged:
+            ["\(CrewCompany.capitalized(company)) changed this route. Check the stop you're at before you mark it done.",
+             CrewRunCopy.removedText(removed)].compactMap { $0 }.joined(separator: " ")
         case .notSaved: StopNotSaved.text
         }
     }
@@ -139,7 +142,7 @@ enum CrewRunMessage: Equatable {
 /// The run screen's main button: what the tap records.
 enum CrewDoneButton {
     /// The expected services Done records: those on the active catalog, and
-    /// only while none is ticked and Record Job wasn't saved (`CrewVisitWork`).
+    /// only while nobody has said what was done (`CrewVisitWork`).
     @MainActor
     static func services(at stop: RouteStop, work: CrewVisitWork, catalog: [ServiceItem]) -> [ServiceItem] {
         guard work.takesExpectedServices else { return [] }
@@ -322,8 +325,11 @@ struct CrewRecap: Hashable {
     let stops: [Stop]
     /// Behind the current stop: done, passed, or couldn't be serviced.
     let stopsDone: Int
+    /// The jobs entered and never done, which went with the run; nil: none.
+    let lost: String?
 
-    init(runID: String, routeName: String, stops: [Stop], stopsDone: Int) {
+    init(runID: String, routeName: String, stops: [Stop], stopsDone: Int, lost: String? = nil) {
+        self.lost = lost
         self.runID = runID
         self.routeName = routeName
         self.stops = stops
@@ -331,12 +337,12 @@ struct CrewRecap: Hashable {
     }
 
     @MainActor
-    init?(_ store: ActiveRouteStore) {
+    init?(_ store: ActiveRouteStore, outbox: CrewOutbox) {
         guard store.isActive, let run = store.runID else { return nil }
         let progress = store.progress
         self.init(runID: run.uuidString, routeName: progress.routeName,
                   stops: store.sortedStops.map { Stop(id: $0.id.uuidString, name: $0.clientName) },
-                  stopsDone: progress.completedStops)
+                  stopsDone: progress.completedStops, lost: CrewRunCopy.lostText(store.jobsEntered(in: outbox)))
     }
 
     var isComplete: Bool { stopsDone >= stops.count }
@@ -446,11 +452,13 @@ enum CrewRunCopy {
     /// A job saved in Record Job at a stop that isn't done.
     static let entered = "Job entered, not done yet"
 
-    /// `entered`: the stops with such a job, which ending the route drops.
-    static func endText(notDone names: [String], entered: [String]) -> String {
+    /// `entered`: the stops ahead with such a job, which ending the route
+    /// drops. `behind` and `removed` can't be finished (`CrewEnteredJobs`).
+    static func endText(notDone names: [String], entered: [String], behind: [String] = [], removed: [String] = []) -> String {
         let list = OneTapServices.englishList(names)
         let notDone = names.count == 1 ? "1 stop isn't done: \(list)." : "\(names.count) stops aren't done: \(list)."
-        guard let lost = enteredText(entered) else { return notDone + " The jobs you recorded are saved." }
+        let lost = [enteredText(entered), notDoneText(behind), removedText(removed)].compactMap { $0 }.joined(separator: " ")
+        guard !lost.isEmpty else { return notDone + " The jobs you recorded are saved." }
         return "\(notDone) \(lost) The jobs at stops you finished are saved."
     }
 
@@ -461,9 +469,31 @@ enum CrewRunCopy {
             : "The jobs you entered at \(list) won't be sent unless you finish those stops first."
     }
 
+    private static func notDoneText(_ names: [String]) -> String? {
+        guard !names.isEmpty else { return nil }
+        let list = OneTapServices.englishList(names)
+        return names.count == 1 ? "The job you entered at \(list) wasn't done yet, so it won't be sent."
+            : "The jobs you entered at \(list) weren't done yet, so they won't be sent."
+    }
+
+    /// The jobs entered at stops the business took off the route.
+    static func removedText(_ names: [String]) -> String? {
+        guard !names.isEmpty else { return nil }
+        let list = OneTapServices.englishList(names)
+        return names.count == 1 ? "The job you entered at \(list) won't be sent, because that stop was removed from the route."
+            : "The jobs you entered at \(list) won't be sent, because those stops were removed from the route."
+    }
+
+    /// The same jobs once the run is over; nil: none.
+    static func lostText(_ jobs: CrewEnteredJobs) -> String? {
+        let lost = [notDoneText(jobs.ahead + jobs.behind), removedText(jobs.removed)].compactMap { $0 }
+        return lost.isEmpty ? nil : lost.joined(separator: " ")
+    }
+
     /// The long-run question, which offers End Route too.
-    static func longRunText(runStartedAt: Date, entered: [String]) -> String {
-        [LongRun.question(runStartedAt: runStartedAt), enteredText(entered)].compactMap { $0 }.joined(separator: " ")
+    static func longRunText(runStartedAt: Date, entered: [String], behind: [String] = [], removed: [String] = []) -> String {
+        [LongRun.question(runStartedAt: runStartedAt), enteredText(entered), notDoneText(behind), removedText(removed)]
+            .compactMap { $0 }.joined(separator: " ")
     }
 
     static func cantServiceNote(company: String?) -> String {
@@ -473,10 +503,9 @@ enum CrewRunCopy {
     static func unshared(route: String) -> String { "\(route) is no longer shared with you" }
     /// `entered`: the stops with a job that was never done, and is gone.
     static func unsharedText(entered names: [String]) -> String {
-        guard !names.isEmpty else { return "Your route has ended. The jobs you recorded are saved and will be sent." }
-        let list = OneTapServices.englishList(names)
-        let lost = names.count == 1 ? "The job you entered at \(list) wasn't done yet, so it won't be sent."
-            : "The jobs you entered at \(list) weren't done yet, so they won't be sent."
+        guard let lost = notDoneText(names) else {
+            return "Your route has ended. The jobs you recorded are saved and will be sent."
+        }
         return "Your route has ended. \(lost) The jobs at stops you finished are saved and will be sent."
     }
 

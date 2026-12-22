@@ -26,6 +26,9 @@ struct CrewRecapView: View {
                 if let proof = counts.proof(company: company) {
                     Text(proof).foregroundStyle(PlowRColor.ink)
                 }
+                if let lost = recap.lost {
+                    Label(lost, systemImage: PlowRSymbol.warning.name).foregroundStyle(PlowRColor.ink)
+                }
                 if counts.waiting > 0 { CrewSendNowRow(sync: sync) }
             }
             .listRowBackground(PlowRColor.surface)
