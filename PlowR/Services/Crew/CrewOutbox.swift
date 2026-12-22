@@ -200,12 +200,16 @@ nonisolated extension CrewHelperFiles {
 
     /// An ending: what iCloud confirmed goes with the copy. A file that can't
     /// be read may be unsent work, so it stays, as unconfirmed work does. So
-    /// does the report of an unsent photo: only it says whose place that is
-    /// of, and back on the crew the photo can't go without it.
+    /// does the report of a photo that may still be sent: only it says whose
+    /// place that is of, and back on the crew the photo can't go without it.
+    /// A photo that never can goes with its report.
     func removeConfirmedWork() throws {
         let all = readWork()
-        let needed = Set(all.filter { !$0.isConfirmed }.compactMap { $0.photo?.reportID })
-        for entry in all where entry.isConfirmed && !needed.contains(entry.name) { try removeWork(named: entry.name) }
+        let needed = Set(all.filter { !$0.isConfirmed && !$0.isGivenUp }.compactMap { $0.photo?.reportID })
+        for entry in all where entry.isConfirmed && !needed.contains(entry.name) {
+            for photo in all where photo.isGivenUp && photo.photo?.reportID == entry.name { try removeWork(named: photo.name) }
+            try removeWork(named: entry.name)
+        }
         removeStrayPictures()
     }
 
@@ -368,11 +372,13 @@ final class CrewOutbox {
 
     /// `draft`'s stop as every message names it, with the photos that go with
     /// what was entered there. `isMissed`: only what came too late does.
-    /// `withOpen`: what Record Job, open there, has besides, too.
-    func said(_ draft: CrewJobDraft, isMissed: Bool = false, withOpen: Bool = false) -> String {
+    /// `isAhead`: only what finishing the stop would send, so what came too
+    /// late is said by itself. `withOpen`: what Record Job, open there, has
+    /// besides, too.
+    func said(_ draft: CrewJobDraft, isMissed: Bool = false, isAhead: Bool = false, withOpen: Bool = false) -> String {
         let open = withOpen && openJob?.id.uuidString == draft.stopID ? openJob?.newPhotoCount ?? 0 : 0
         return CrewRunCopy.job(at: draft.clientName,
-                               photos: (isMissed ? 0 : draft.photos.count) + draft.missedPhotos + open)
+                               photos: (isMissed ? 0 : draft.photos.count) + (isAhead ? 0 : draft.missedPhotos) + open)
     }
 
     /// The stops, by name, whose entered jobs went with the run that ended
@@ -393,7 +399,7 @@ final class CrewOutbox {
         if let open = unsavedOpenJob(run: run) {
             noteAtEnd(open.job.clientName, photos: open.job.newPhotoCount, isDone: open.isDone)
         }
-        forgetDrafts()
+        forgetDrafts(of: run)
     }
 
     /// Also for a Save tapped with the run already over.
@@ -403,12 +409,17 @@ final class CrewOutbox {
         if isDone { tooLateAtEnd.append(name) } else { enteredAtEnd.append(name) }
     }
 
-    func forgetDrafts() {
+    /// Those of `run`, and of any other with a draft here.
+    func forgetDrafts(of run: UUID? = nil) {
         openJob = nil
         // Photos put in the outbox for a report that was never written, or
-        // was undone (PlowR was ended between the two): nothing else has them.
-        for (name, draft) in files.readDrafts() where !draft.photos.isEmpty && !hasReport(name) {
-            for photo in draft.photos { try? files.removeWork(named: CrewRecordType.photo.name(photo.id)) }
+        // was undone (PlowR was ended between the two), whether or not their
+        // helper took them off since: they can never be sent.
+        var runs = Set(files.readDrafts().map { $0.dropLast($1.stopID.count) })
+        if let run { runs.insert(CrewStopReport.recordName(runID: run.uuidString, stopID: "")[...]) }
+        for entry in files.readWork() {
+            guard let report = entry.photo?.reportID, runs.contains(where: { report.hasPrefix($0) }), !hasReport(report) else { continue }
+            try? files.removeWork(named: entry.name)
         }
         for item in [files.draftsFile, files.draftPicturesFolder] { try? files.removeIfPresent(item) }
         revision += 1
@@ -628,11 +639,20 @@ final class CrewOutbox {
     /// pass, writes next: so a report on disk never lacks one. All of them or
     /// none. The entered job keeps its own pictures, for Undo. Returns their
     /// record names. One left here by a try that PlowR's ending cut short is
-    /// the same photo. The business having the report refuses them, but for
-    /// a pass that is done after all, as in `save`.
+    /// the same photo, and any other it left was taken off since, so it goes:
+    /// the report would send it. The business having the report refuses them,
+    /// but for a pass that is done after all, as in `save`.
     func add(_ photos: [CrewJobPhoto], to name: String, isDone: Bool, by writer: CrewWriter, heldUntil: Date? = nil) throws -> [String] {
+        let report = try files.readWork(named: name)
+        if report == nil {
+            let entered = Set(photos.map { CrewRecordType.photo.name($0.id) })
+            for left in entries() where left.photo?.reportID == name && !entered.contains(left.name) && !mayBeInICloud(left) {
+                try files.removeWork(named: left.name)
+                noteChange()
+            }
+        }
         guard !photos.isEmpty else { return [] }
-        if let report = try files.readWork(named: name) {
+        if let report {
             try check(report, for: writer, evenReceived: isDone && report.report?.outcome != .done)
         }
         var added: [String] = []

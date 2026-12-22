@@ -158,6 +158,26 @@ struct CrewRunModeTests {
         #expect(!isChanged { $0.notes = " Ice \n"; $0.quantities["a"] = " 3 "; $0.quantities["b"] = "9"; $0.newItem = " " })
     }
 
+    /// Cancel asks before anything entered is lost, not for photos alone.
+    @Test func cancelAsksWhateverWasEntered() {
+        let bags = CrewJobForm.Service(id: "a", name: "Mulch", unitLabel: "bags")
+        let mowing = CrewJobForm.Service(id: "b", name: "Mowing", unitLabel: nil)
+        let opened = CrewJobForm(services: [bags, mowing], ticked: ["a"], quantities: [:], customItemNames: [], notes: "")
+        func asks(_ change: (inout CrewJobForm) -> Void) -> Bool {
+            var form = opened
+            change(&form)
+            return form.asksToDiscard(since: opened)
+        }
+        #expect(!asks { _ in })
+        #expect(asks { $0.toggle(mowing) })
+        #expect(asks { $0.quantities["a"] = "4" })
+        #expect(asks { $0.notes = "Ice" })
+        #expect(asks { $0.newItem = "Swept" })
+        #expect(asks { $0.newItem = "Swept"; $0.addNewItem() })
+        #expect(asks { $0.addPhotos(1) })
+        #expect(asks { $0.expectPhotos(1) })
+    }
+
     // MARK: What was sent
 
     /// Every mix: "All" only with every job confirmed.

@@ -256,6 +256,9 @@ nonisolated struct CrewJobForm: Equatable {
             && one.photos == two.photos && one.arriving == two.arriving
     }
 
+    /// Cancel asks first: something entered since `opened` would be lost.
+    func asksToDiscard(since opened: CrewJobForm) -> Bool { !saysTheSame(as: opened) }
+
     func apply(to report: inout CrewStopReport) {
         let form = saved
         report.completedServiceIDs = form.ticked
@@ -281,7 +284,8 @@ struct CrewEnteredJobs: Hashable {
     /// At stops that left the route: they can't be finished any more.
     var removed: [String] = []
     /// At stops already done when Record Job was saved: the job recorded
-    /// there is sent without these.
+    /// there is sent without these. Photos that came too late at a stop
+    /// ahead again (Undo) too: finishing it doesn't send them.
     var tooLate: [String] = []
 }
 
@@ -309,11 +313,12 @@ extension ActiveRouteStore {
             drafts.filter { isWanted($0.stopID) }.map { outbox.said($0, isMissed: isMissed, withOpen: withOpen) }
         }
         var jobs = CrewEnteredJobs(
-            ahead: ahead.compactMap { byStop[$0.id.uuidString] }.map { outbox.said($0, withOpen: withOpen) },
+            ahead: ahead.compactMap { byStop[$0.id.uuidString] }.map { outbox.said($0, isAhead: true, withOpen: withOpen) },
             behind: names(drafts) { !aheadIDs.contains($0) && onRoute.contains($0) }
                 + names(missed.notDone, isMissed: true) { onRoute.contains($0) },
             removed: names(drafts) { !onRoute.contains($0) } + names(missed.notDone, isMissed: true) { !onRoute.contains($0) },
-            tooLate: names(missed.done, isMissed: true) { _ in true })
+            tooLate: names(missed.done, isMissed: true) { _ in true }
+                + photosTooLateAhead(in: outbox).map { outbox.said($0, isMissed: true) })
         if let (job, isDone) = open {
             let name = CrewRunCopy.job(at: job.clientName, photos: job.newPhotoCount)
             if isDone {
@@ -329,12 +334,19 @@ extension ActiveRouteStore {
         return jobs
     }
 
+    /// The jobs entered at stops ahead that photos came too late for.
+    private func photosTooLateAhead(in outbox: CrewOutbox) -> [CrewJobDraft] {
+        guard let runID else { return [] }
+        let ahead = Set(stopsAhead.map(\.id.uuidString))
+        return outbox.enteredNotDone(run: runID).filter { $0.missedPhotos > 0 && ahead.contains($0.stopID) }
+    }
+
     /// The stops of `CrewEnteredJobs.tooLate`, in its order, with
     /// `withOpen`: the run is about to end.
     func stopsTooLate(in outbox: CrewOutbox) -> [String] {
         guard let runID else { return [] }
         let open = outbox.unsavedOpenJob(run: runID).flatMap { $0.isDone ? $0.job.id.uuidString : nil }
-        return outbox.missed(run: runID).done.map(\.stopID) + [open].compactMap { $0 }
+        return (outbox.missed(run: runID).done + photosTooLateAhead(in: outbox)).map(\.stopID) + [open].compactMap { $0 }
     }
 }
 

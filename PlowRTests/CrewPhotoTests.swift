@@ -418,6 +418,26 @@ struct CrewPhotoTests {
         #expect(h.outbox.enteredAtEnd == ["Pat 1 (2 photos)"])
     }
 
+    /// The same, and then photos are taken off the form: they go neither
+    /// with Done nor with a run that ends, and none is left behind.
+    @Test(arguments: [1, 2], [true, false])
+    func aPhotoTakenOffAfterATryCutShortIsNeverSent(_ takenOff: Int, _ isDone: Bool) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let (store, stop) = started(h)
+        #expect(try enter(h, store) { $0.addPhotos(2) } == .saved)
+        let name = CrewStopReport.recordName(runID: try #require(store.runID).uuidString, stopID: stop.id.uuidString)
+        let entered = try #require(h.outbox.draft(for: name)).photos
+        #expect(try h.outbox.add(entered, to: name, isDone: true, by: h.work.writer).count == 2)
+        #expect(try enter(h, store) { form in entered.prefix(takenOff).forEach { form.removePhoto($0.id) } } == .saved)
+        #expect(photos(h).count == 2)
+        let kept = isDone ? entered.dropFirst(takenOff).map { "photo-" + $0.id } : []
+        if isDone { #expect(store.completeCurrentStop(expecting: stop.id) != .notRecorded) }
+        store.end()
+        #expect(photos(h).map(\.name) == kept && pictures(h.outbox.files.picturesFolder) == kept.count)
+        #expect(h.outbox.toSend(as: h.work.writer).filter { $0.photo != nil }.map(\.name) == kept)
+    }
+
     /// Off the crew with a photo unsent: its report stays, to name the place.
     @Test func anUnsentPhotoKeepsItsReport() throws {
         let h = try Harness()
@@ -432,7 +452,62 @@ struct CrewPhotoTests {
         #expect(h.outbox.entry(named: entry.name) == nil && photos(h).isEmpty)
     }
 
+    /// One that never can be sent goes with its report; not while another
+    /// photo of that report still may be.
+    @Test(arguments: [1, 2])
+    func aPhotoThatCantBeSentDoesntKeepItsReport(_ count: Int) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let (entry, _) = try recorded(h, photos: count)
+        try h.outbox.confirm(entry.record.record, systemFields: Data([1]), as: h.work.writer)
+        try h.outbox.notePictureGone(named: try #require(photos(h).first?.name), as: h.work.writer)
+        try h.outbox.files.wipeCopy()
+        #expect((h.outbox.entry(named: entry.name) != nil) == (count == 2))
+        #expect(photos(h).count == (count == 2 ? 2 : 0))
+    }
+
     // MARK: Said
+
+    /// A photo came too late at a stop that is ahead again: finishing it
+    /// sends the ones saved before, so the late one is said by itself.
+    @Test(arguments: [true, false])
+    func aPhotoTooLateIsNotCountedWithTheJobStillAhead(_ isUndone: Bool) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let (store, stop) = started(h)
+        #expect(try enter(h, store) { $0.addPhotos(2) } == .saved)
+        let job = try open(h, store)
+        job.form.addPhotos(1)
+        if isUndone {
+            #expect(store.completeCurrentStop(expecting: stop.id) == .advanced(nextStopIndex: 1))
+            #expect(CrewJobSaving.save(job.form, in: job, store: store, outbox: h.outbox) == .stopDone)
+            #expect(store.undoLastCompletion(expecting: stop.id) == .undone)
+        } else {
+            // Taken off the route, and put back.
+            stop.route = nil
+            try h.context.save()
+            store.validate()
+            #expect(CrewJobSaving.save(job.form, in: job, store: store, outbox: h.outbox) == .stopChanged)
+            #expect(store.jobsEntered(in: h.outbox) == CrewEnteredJobs(removed: ["Pat 0 (3 photos)"]))
+            stop.route = h.route
+            stop.order = 9
+            try h.context.save()
+            store.validate()
+        }
+        let jobs = store.jobsEntered(in: h.outbox)
+        #expect(jobs == CrewEnteredJobs(ahead: ["Pat 0 (2 photos)"], tooLate: ["Pat 0 (1 photo)"]))
+        #expect(CrewRunCopy.endText(notDone: ["Pat 0"], entered: jobs.ahead, tooLate: jobs.tooLate)
+            == "1 stop isn't done: Pat 0. The job you entered at Pat 0 (2 photos) won't be sent unless you finish that stop first. "
+            + "The last changes you entered at Pat 0 (1 photo) won't be sent, because that stop was already marked done. "
+            + "The jobs at stops you finished are saved.")
+        let lost = "The job you entered at Pat 0 (2 photos) wasn't done yet, so it won't be sent. "
+            + "The last changes you entered at Pat 0 (1 photo) won't be sent, because that stop was already marked done."
+        #expect(CrewRecap(store, outbox: h.outbox)?.lost == lost)
+        while store.currentStopID != stop.id { #expect(store.completeShownStop() != .notRecorded) }
+        store.completeCurrentStop(expecting: stop.id)
+        #expect(photos(h).count == 2)
+        #expect(store.jobsEntered(in: h.outbox) == CrewEnteredJobs(tooLate: ["Pat 0 (1 photo)"]))
+    }
 
     /// Every job sent, and a photo not: that is said, with Send Now.
     @Test func photosStillWaitingAreSaid() throws {

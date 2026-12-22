@@ -174,9 +174,8 @@ struct CrewRecordJobView: View {
         .listRowBackground(PlowRColor.surface)
     }
 
-    /// Photos can't be typed again, so losing them is asked about.
     private func cancel() {
-        if form.newPhotos(since: opened) > 0 { askingToDiscard = true } else { dismiss() }
+        if form.asksToDiscard(since: opened) { askingToDiscard = true } else { dismiss() }
     }
 
     private func saveJob() {
