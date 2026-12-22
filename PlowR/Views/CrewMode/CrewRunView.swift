@@ -20,7 +20,7 @@ struct CrewRunView: View {
     /// Said once the sheet it came from has closed: iOS won't show an alert
     /// over a sheet.
     @State private var messageAfterSheet: CrewRunMessage?
-    @State private var job: OpenJob?
+    @State private var job: CrewJobAtStop?
     @State private var shownUndo: ActiveRouteStore.UndoOffer?
     @State private var lockedOut = false
 
@@ -28,11 +28,6 @@ struct CrewRunView: View {
     private struct StopRef: Identifiable {
         let id: UUID
         let name: String
-    }
-
-    private struct OpenJob: Identifiable {
-        let id: UUID
-        let form: CrewJobForm
     }
 
     private var isPresentingSomething: Bool {
@@ -84,8 +79,8 @@ struct CrewRunView: View {
         }
         .sheet(item: $job, onDismiss: sayAfterSheet) { open in
             CrewRecordJobView(form: open.form, company: company) { form in
-                let outcome = CrewJobSaving.save(form, at: open.id, store: store, outbox: sync.outbox)
-                if outcome == .stopChanged { messageAfterSheet = .routeChanged }
+                let outcome = CrewJobSaving.save(form, in: open, store: store, outbox: sync.outbox)
+                if outcome == .stopChanged || outcome == .stopDone { messageAfterSheet = .after(outcome) }
                 return outcome
             }
         }
@@ -246,8 +241,7 @@ struct CrewRunView: View {
     }
 
     private func open(_ stop: RouteStop) {
-        job = OpenJob(id: stop.id, form: CrewJobSaving.form(for: stop, run: store.runID, catalog: services,
-                                                            outbox: sync.outbox))
+        job = CrewJobAtStop(at: stop, run: store.runID, catalog: services, outbox: sync.outbox)
     }
 
     private func cantService(_ stop: StopRef, preset: String, note: String) {
@@ -329,7 +323,7 @@ private struct CrewRunAlerts: ViewModifier {
                 // Said, so the change under the last tap is seen too.
                 Button("OK", role: .cancel) { if shown == .routeChanged { store.markCurrentStopSeen() } }
             } message: { shown in
-                Text(shown.text(company: company, removed: entered.removed))
+                Text(shown.text(company: company, removed: entered.removed, tooLate: entered.tooLate))
             }
             // The business took away the stop the helper was at. Siri and
             // Control Center complete nothing until this is answered.
@@ -338,7 +332,7 @@ private struct CrewRunAlerts: ViewModifier {
             )) {
                 Button("OK", role: .cancel) { store.markCurrentStopSeen() }
             } message: {
-                Text(CrewRunMessage.routeChanged.text(company: company, removed: entered.removed))
+                Text(CrewRunMessage.routeChanged.text(company: company, removed: entered.removed, tooLate: entered.tooLate))
             }
             .alert("Route Still Running", isPresented: Binding(
                 get: { store.isLongRunQuestionOpen && !isBusy }, set: { _ in }
@@ -347,14 +341,14 @@ private struct CrewRunAlerts: ViewModifier {
                 Button("End Route", role: .destructive, action: onEnd)
             } message: {
                 Text(CrewRunCopy.longRunText(runStartedAt: store.runStartedAt ?? .now, entered: entered.ahead,
-                                             behind: entered.behind, removed: entered.removed))
+                                             behind: entered.behind, removed: entered.removed, tooLate: entered.tooLate))
             }
             .alert(CrewRunCopy.endTitle, isPresented: $askingToEnd) {
                 Button(CrewRunCopy.endRoute, role: .destructive, action: onEnd)
                 Button(CrewRunCopy.keepGoing, role: .cancel) {}
             } message: {
                 Text(CrewRunCopy.endText(notDone: store.stopsAhead.map(\.clientName), entered: entered.ahead,
-                                         behind: entered.behind, removed: entered.removed))
+                                         behind: entered.behind, removed: entered.removed, tooLate: entered.tooLate))
             }
     }
 }

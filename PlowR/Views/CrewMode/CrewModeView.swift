@@ -88,6 +88,7 @@ private struct CrewRoutesStack: View {
     @State private var unsharedRoute: String?
     /// The stops, by name, with a job entered there and never done.
     @State private var unsharedEntered: [String] = []
+    @State private var unsharedTooLate: [String] = []
     /// Asks iOS's question about location, and stays while it is up.
     @State private var location: LocationManager?
 
@@ -142,7 +143,7 @@ private struct CrewRoutesStack: View {
                isPresented: Binding(get: { unsharedRoute != nil }, set: { if !$0 { unsharedRoute = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(CrewRunCopy.unsharedText(entered: unsharedEntered))
+            Text(CrewRunCopy.unsharedText(entered: unsharedEntered, tooLate: unsharedTooLate))
         }
         .alert(goneRoute.map { CrewModeCopy.gone(route: $0) } ?? "",
                isPresented: Binding(get: { goneRoute != nil }, set: { if !$0 { goneRoute = nil } })) {
@@ -175,6 +176,7 @@ private struct CrewRoutesStack: View {
         runningRoute = nil
         path.removeAll { $0 == .run }
         unsharedEntered = sync.outbox.enteredAtEnd
+        unsharedTooLate = sync.outbox.tooLateAtEnd
         unsharedRoute = route
     }
 

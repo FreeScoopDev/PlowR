@@ -477,7 +477,8 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   iCloud answers, and another person's ID is an account change. A saved run
   comes back only for the person who started it, and waits with the crew
   store closed until that is known. A route can come back to a stop already done (stops reordered
-  mid-run): its report is added to, never replaced, and a done report takes
+  mid-run): Done leaves its report as it is unless Record Job was saved on that
+  visit, and then only the work in it changes. A done report takes
   a pass's place even after the business received the pass.
   A field added to a crew record goes in `CrewSchema` and
   `cloudkit/crew-schema.ckdb` together. Every erase path removes the folder but

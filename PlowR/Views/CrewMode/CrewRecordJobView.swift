@@ -128,7 +128,7 @@ struct CrewRecordJobView: View {
 
     private func saveJob() {
         switch save(form) {
-        case .saved, .stopChanged: dismiss()
+        case .saved, .stopChanged, .stopDone: dismiss()
         case .notSaved: problem = .notSaved
         case .received: problem = .received
         }

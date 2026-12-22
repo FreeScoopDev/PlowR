@@ -101,6 +101,8 @@ enum CrewStart: Equatable {
 /// What the run screen says when a tap didn't do what it said.
 enum CrewRunMessage: Equatable {
     case routeChanged
+    /// The stop was done while Record Job was open at it.
+    case stopDone
     case notSaved
 
     /// Nil when the route moved on, or the tap was a repeat, or the long-run
@@ -117,6 +119,7 @@ enum CrewRunMessage: Equatable {
         switch saving {
         case .saved, .received: nil
         case .stopChanged: .routeChanged
+        case .stopDone: .stopDone
         case .notSaved: .notSaved
         }
     }
@@ -124,16 +127,21 @@ enum CrewRunMessage: Equatable {
     var title: String {
         switch self {
         case .routeChanged: "This route changed"
+        case .stopDone: "Stop already done"
         case .notSaved: StopNotSaved.title
         }
     }
 
     /// `removed`: the stops that left the route with a job entered there.
-    func text(company: String?, removed: [String] = []) -> String {
+    /// `tooLate`: those already done at a save (`CrewEnteredJobs`).
+    func text(company: String?, removed: [String] = [], tooLate: [String] = []) -> String {
         switch self {
         case .routeChanged:
             ["\(CrewCompany.capitalized(company)) changed this route. Check the stop you're at before you mark it done.",
-             CrewRunCopy.removedText(removed)].compactMap { $0 }.joined(separator: " ")
+             CrewRunCopy.removedText(removed), CrewRunCopy.tooLateText(tooLate)].compactMap { $0 }.joined(separator: " ")
+        case .stopDone:
+            ["This stop was marked done while Record Job was open.", CrewRunCopy.tooLateText(tooLate)]
+                .compactMap { $0 }.joined(separator: " ")
         case .notSaved: StopNotSaved.text
         }
     }
@@ -453,11 +461,13 @@ enum CrewRunCopy {
     static let entered = "Job entered, not done yet"
 
     /// `entered`: the stops ahead with such a job, which ending the route
-    /// drops. `behind` and `removed` can't be finished (`CrewEnteredJobs`).
-    static func endText(notDone names: [String], entered: [String], behind: [String] = [], removed: [String] = []) -> String {
+    /// drops. The others can't be finished (`CrewEnteredJobs`).
+    static func endText(notDone names: [String], entered: [String], behind: [String] = [], removed: [String] = [],
+                        tooLate: [String] = []) -> String {
         let list = OneTapServices.englishList(names)
         let notDone = names.count == 1 ? "1 stop isn't done: \(list)." : "\(names.count) stops aren't done: \(list)."
-        let lost = [enteredText(entered), notDoneText(behind), removedText(removed)].compactMap { $0 }.joined(separator: " ")
+        let lost = [enteredText(entered), notDoneText(behind), removedText(removed), tooLateText(tooLate)]
+            .compactMap { $0 }.joined(separator: " ")
         guard !lost.isEmpty else { return notDone + " The jobs you recorded are saved." }
         return "\(notDone) \(lost) The jobs at stops you finished are saved."
     }
@@ -484,15 +494,25 @@ enum CrewRunCopy {
             : "The jobs you entered at \(list) won't be sent, because those stops were removed from the route."
     }
 
+    /// What was entered at stops that were already done by Save.
+    static func tooLateText(_ names: [String]) -> String? {
+        guard !names.isEmpty else { return nil }
+        let list = OneTapServices.englishList(names)
+        return names.count == 1 ? "The last changes you entered at \(list) won't be sent, because that stop was already marked done."
+            : "The last changes you entered at \(list) won't be sent, because those stops were already marked done."
+    }
+
     /// The same jobs once the run is over; nil: none.
     static func lostText(_ jobs: CrewEnteredJobs) -> String? {
-        let lost = [notDoneText(jobs.ahead + jobs.behind), removedText(jobs.removed)].compactMap { $0 }
+        let lost = [notDoneText(jobs.ahead + jobs.behind), removedText(jobs.removed), tooLateText(jobs.tooLate)].compactMap { $0 }
         return lost.isEmpty ? nil : lost.joined(separator: " ")
     }
 
     /// The long-run question, which offers End Route too.
-    static func longRunText(runStartedAt: Date, entered: [String], behind: [String] = [], removed: [String] = []) -> String {
-        [LongRun.question(runStartedAt: runStartedAt), enteredText(entered), notDoneText(behind), removedText(removed)]
+    static func longRunText(runStartedAt: Date, entered: [String], behind: [String] = [], removed: [String] = [],
+                            tooLate: [String] = []) -> String {
+        [LongRun.question(runStartedAt: runStartedAt), enteredText(entered), notDoneText(behind), removedText(removed),
+         tooLateText(tooLate)]
             .compactMap { $0 }.joined(separator: " ")
     }
 
@@ -502,8 +522,9 @@ enum CrewRunCopy {
 
     static func unshared(route: String) -> String { "\(route) is no longer shared with you" }
     /// `entered`: the stops with a job that was never done, and is gone.
-    static func unsharedText(entered names: [String]) -> String {
-        guard let lost = notDoneText(names) else {
+    static func unsharedText(entered names: [String], tooLate: [String] = []) -> String {
+        let lost = [notDoneText(names), tooLateText(tooLate)].compactMap { $0 }.joined(separator: " ")
+        guard !lost.isEmpty else {
             return "Your route has ended. The jobs you recorded are saved and will be sent."
         }
         return "Your route has ended. \(lost) The jobs at stops you finished are saved and will be sent."

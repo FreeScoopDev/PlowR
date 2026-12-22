@@ -278,18 +278,48 @@ final class CrewOutbox {
     /// first, whether or not their stops are still on the route.
     func enteredNotDone(run: UUID) -> [CrewJobDraft] {
         _ = revision
-        return files.readDrafts().filter { name, draft in
-            draft.isEntered && name == CrewStopReport.recordName(runID: run.uuidString, stopID: draft.stopID)
-        }.values.sorted { $0.savedAt < $1.savedAt }
+        return drafts(of: run).filter { $1.isEntered(hasReport: hasReport($0)) }.map(\.value).sorted { $0.savedAt < $1.savedAt }
+    }
+
+    /// Record Job was saved for the report `name` once the route had left the
+    /// stop. What an earlier save there said stays.
+    func noteMissed(_ name: String, stopID: String, clientName: String, at time: Date) throws {
+        var draft = draft(for: name)
+            ?? CrewJobDraft(savedAt: time, stopID: stopID, clientName: clientName, isWork: false, used: .init())
+        draft.isMissed = true
+        try save(draft, for: name)
+    }
+
+    /// Those of `run`, by whether their stop has a done report. Not one that
+    /// `enteredNotDone` has already.
+    func missed(run: UUID) -> (done: [CrewJobDraft], notDone: [CrewJobDraft]) {
+        _ = revision
+        let missed = drafts(of: run).filter { $1.isMissed && !$1.isEntered(hasReport: hasReport($0)) }
+            .sorted { $0.value.savedAt < $1.value.savedAt }
+        func isDone(_ name: String) -> Bool { entry(named: name)?.report?.outcome == .done }
+        return (missed.filter { isDone($0.key) }.map(\.value), missed.filter { !isDone($0.key) }.map(\.value))
+    }
+
+    private func drafts(of run: UUID) -> [String: CrewJobDraft] {
+        files.readDrafts().filter { $0 == CrewStopReport.recordName(runID: run.uuidString, stopID: $1.stopID) }
+    }
+
+    /// One that is there and can't be read now counts.
+    private func hasReport(_ name: String) -> Bool {
+        do { return try files.readWork(named: name) != nil } catch { return true }
     }
 
     /// The stops, by name, whose entered jobs went with the run that ended
     /// last, for a run its helper didn't end.
     @ObservationIgnored private(set) var enteredAtEnd: [String] = []
+    /// Likewise, those saved when the stop was already done.
+    @ObservationIgnored private(set) var tooLateAtEnd: [String] = []
 
     /// A run is over: what was entered and never done goes with it.
     func forgetDrafts(endingRun run: UUID) {
-        enteredAtEnd = enteredNotDone(run: run).map(\.clientName)
+        let missed = missed(run: run)
+        enteredAtEnd = (enteredNotDone(run: run) + missed.notDone).map(\.clientName)
+        tooLateAtEnd = missed.done.map(\.clientName)
         forgetDrafts()
     }
 

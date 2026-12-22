@@ -19,6 +19,9 @@ nonisolated struct CrewJobDraft: Codable, Equatable {
     var hasNotes = false
     /// What a report took from the stop, once one has; nil until then.
     var used: Used?
+    /// A later save came once the route had left the stop: its helper was
+    /// told that it won't be sent, and what it said isn't kept.
+    var isMissed = false
 
     /// The stop keeps these after the visit they tell of.
     struct Used: Codable, Equatable {
@@ -26,8 +29,9 @@ nonisolated struct CrewJobDraft: Codable, Equatable {
         var notes = ""
     }
 
-    /// Something is lost if the stop is never done.
-    var isEntered: Bool { used == nil && (isWork || hasNotes) }
+    /// Something is lost if the stop is never done. One marked as used with
+    /// no report here was undone, and the mark couldn't be taken off.
+    func isEntered(hasReport: Bool) -> Bool { (isWork || hasNotes) && (used == nil || !hasReport) }
 }
 
 nonisolated extension CrewJobDraft {
@@ -43,6 +47,7 @@ nonisolated extension CrewJobDraft {
         isWork = try container.decodeIfPresent(Bool.self, forKey: .isWork) ?? true
         hasNotes = try container.decodeIfPresent(Bool.self, forKey: .hasNotes) ?? false
         used = try container.decodeIfPresent(Used.self, forKey: .used)
+        isMissed = try container.decodeIfPresent(Bool.self, forKey: .isMissed) ?? false
     }
 }
 
@@ -171,6 +176,13 @@ nonisolated struct CrewJobForm: Equatable {
         return form
     }
 
+    /// Both as Save takes them.
+    func saysTheSame(as other: CrewJobForm) -> Bool {
+        let (one, two) = (saved, other.saved)
+        return Set(one.ticked) == Set(two.ticked) && one.quantities == two.quantities
+            && one.customItemNames == two.customItemNames && one.notes == two.notes
+    }
+
     func apply(to report: inout CrewStopReport) {
         let form = saved
         report.completedServiceIDs = form.ticked
@@ -194,6 +206,9 @@ struct CrewEnteredJobs: Equatable {
     var behind: [String] = []
     /// At stops that left the route: they can't be finished any more.
     var removed: [String] = []
+    /// At stops already done when Record Job was saved: the job recorded
+    /// there is sent without these.
+    var tooLate: [String] = []
 }
 
 extension ActiveRouteStore {
@@ -208,14 +223,32 @@ extension ActiveRouteStore {
     func jobsEntered(in outbox: CrewOutbox) -> CrewEnteredJobs {
         guard let runID else { return CrewEnteredJobs() }
         let drafts = outbox.enteredNotDone(run: runID)
-        guard !drafts.isEmpty else { return CrewEnteredJobs() }
+        let missed = outbox.missed(run: runID)
+        guard !drafts.isEmpty || !missed.notDone.isEmpty || !missed.done.isEmpty else { return CrewEnteredJobs() }
         let onRoute = Set(sortedStops.map(\.id.uuidString))
         let ahead = stopsEntered(in: outbox)
         let aheadIDs = Set(ahead.map(\.id.uuidString))
         return CrewEnteredJobs(
             ahead: ahead.map(\.clientName),
-            behind: drafts.filter { onRoute.contains($0.stopID) && !aheadIDs.contains($0.stopID) }.map(\.clientName),
-            removed: drafts.filter { !onRoute.contains($0.stopID) }.map(\.clientName))
+            behind: (drafts.filter { !aheadIDs.contains($0.stopID) } + missed.notDone)
+                .filter { onRoute.contains($0.stopID) }.map(\.clientName),
+            removed: (drafts + missed.notDone).filter { !onRoute.contains($0.stopID) }.map(\.clientName),
+            tooLate: missed.done.map(\.clientName))
+    }
+}
+
+/// Record Job, open at the stop the route is at: the stop by ID and name, as
+/// its row may be gone by Save, and the form as it opened.
+struct CrewJobAtStop: Identifiable {
+    let id: UUID
+    let clientName: String
+    let form: CrewJobForm
+
+    @MainActor
+    init(at stop: RouteStop, run: UUID?, catalog: [ServiceItem], outbox: CrewOutbox) {
+        id = stop.id
+        clientName = stop.clientName
+        form = CrewJobSaving.form(for: stop, run: run, catalog: catalog, outbox: outbox)
     }
 }
 
@@ -225,8 +258,12 @@ extension ActiveRouteStore {
 enum CrewJobSaving {
     enum Outcome: Equatable {
         case saved
-        /// Not the stop the route is at any more: nothing was kept.
+        /// Not the stop the route is at any more: what was entered isn't
+        /// kept, and `jobsEntered` names the stop.
         case stopChanged
+        /// The same, as the stop was done while the form was open (Siri or
+        /// Control Center).
+        case stopDone
         /// It couldn't be written on this phone.
         case notSaved
         /// The business has the job: its office changes it from now on.
@@ -251,16 +288,27 @@ enum CrewJobSaving {
 
     /// Kept for Done, which writes the report. The file first: nothing is
     /// shown as entered that isn't on the phone.
-    static func save(_ form: CrewJobForm, at stopID: UUID, store: ActiveRouteStore, outbox: CrewOutbox) -> Outcome {
+    static func save(_ form: CrewJobForm, in job: CrewJobAtStop, store: ActiveRouteStore, outbox: CrewOutbox) -> Outcome {
         store.validate()
-        guard let stop = store.currentStop, stop.id == stopID, let run = store.runID else { return .stopChanged }
+        guard let run = store.runID else { return .stopChanged }
+        let name = CrewStopReport.recordName(runID: run.uuidString, stopID: job.id.uuidString)
+        guard let stop = store.currentStop, stop.id == job.id else {
+            // With nothing changed on the form, nothing is lost.
+            if !form.saysTheSame(as: job.form) {
+                do {
+                    try outbox.noteMissed(name, stopID: job.id.uuidString, clientName: job.clientName, at: store.currentTime)
+                } catch {
+                    return .notSaved
+                }
+            }
+            return store.isBehindCurrentStop(job.id) ? .stopDone : .stopChanged
+        }
         let form = form.saved
-        let name = CrewStopReport.recordName(runID: run.uuidString, stopID: stopID.uuidString)
         let isWork = !form.ticked.isEmpty || !form.customItemNames.isEmpty
             || outbox.entry(named: name)?.report?.outcome == .done
         do {
             try outbox.save(CrewJobDraft(quantities: form.quantities, customItemNames: form.customItemNames,
-                                         savedAt: store.currentTime, stopID: stopID.uuidString,
+                                         savedAt: store.currentTime, stopID: job.id.uuidString,
                                          clientName: stop.clientName, isWork: isWork,
                                          hasNotes: !form.notes.isEmpty), for: name)
         } catch {

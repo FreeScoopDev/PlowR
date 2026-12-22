@@ -41,13 +41,9 @@ struct CrewRecorder: RouteRecorder {
         let taken = CrewJobDraft.Used(services: stop.completedServiceIDs, notes: stop.completedNotes)
         if let earlier, earlier.isBy(writer),
            earlier.isMovedPast(startedAt: work.startedAt), let first = earlier.report, first.outcome == .done {
-            if entered == nil {
-                // Left on the stop by an earlier visit, not entered on this one.
-                if let used = outbox.draft(for: report.recordName)?.used { report = report.leavingOut(used) }
-                report = first.adding(report)
-            } else {
-                report = first.replacingWork(with: report)
-            }
+            // With nothing entered on this visit, what is on the stop was left
+            // there by an earlier one: reported then, and maybe changed since.
+            report = entered == nil ? first : first.replacingWork(with: report)
             stop.actualMinutes = first.minutes
             // Leaving now isn't when they left the visit it tells of.
             recorded.awaitsDeparture = false
@@ -223,32 +219,6 @@ private extension CrewStopReport {
         both.quantities = later.quantities
         both.customItemNames = later.customItemNames
         both.notes = later.notes
-        return both
-    }
-
-    /// Without what an earlier visit left on the stop: it was reported then,
-    /// and may have been changed in that report since.
-    func leavingOut(_ used: CrewJobDraft.Used) -> CrewStopReport {
-        var rest = self
-        rest.completedServiceIDs.removeAll(where: used.services.contains)
-        rest.quantities = rest.completedServiceIDs.map { _ in "" }
-        if rest.notes == used.notes { rest.notes = "" }
-        return rest
-    }
-
-    /// This visit, with the work of a later one at the same stop on the same
-    /// run added. Its times, and what was entered for its services, stay.
-    func adding(_ later: CrewStopReport) -> CrewStopReport {
-        var both = self
-        for id in later.completedServiceIDs where !both.completedServiceIDs.contains(id) {
-            both.completedServiceIDs.append(id)
-            both.quantities.append("")
-        }
-        if later.notes.hasPrefix(notes) {
-            both.notes = later.notes
-        } else if !later.notes.isEmpty, !notes.components(separatedBy: .newlines).contains(later.notes) {
-            both.notes += "\n" + later.notes
-        }
         return both
     }
 }

@@ -276,6 +276,10 @@ struct CrewRunModeTests {
             == "Your route has ended. The jobs you recorded are saved and will be sent.")
         #expect(CrewRunCopy.unsharedText(entered: ["Pat"]) == "Your route has ended. The job you entered at Pat wasn't done yet, "
             + "so it won't be sent. The jobs at stops you finished are saved and will be sent.")
+        let late = "The last changes you entered at Pat and Lee won't be sent, because those stops were already marked done."
+        #expect(CrewRunCopy.unsharedText(entered: [], tooLate: ["Pat", "Lee"])
+            == "Your route has ended. \(late) The jobs at stops you finished are saved and will be sent.")
+        #expect(CrewRunCopy.longRunText(runStartedAt: Self.now, entered: [], tooLate: ["Pat", "Lee"]).hasSuffix(" " + late))
     }
 
     @Test func aJobAtARemovedStopIsSaidToBeLost() {
@@ -291,7 +295,7 @@ struct CrewRunModeTests {
     @Test func noRunStringMentionsMoneyOrSnow() {
         let starts: [CrewStart] = [.proEnded, .finishFirst(route: nil), .notKnownYet, .someoneElse(Self.run()), .ownElsewhere(Self.run())]
         var strings = starts.flatMap { [$0.title, $0.text(company: nil, now: Self.now), $0.goOn] }.compactMap { $0 }
-        for message in [CrewRunMessage.notSaved, .routeChanged] { strings += [message.title, message.text(company: nil)] }
+        for message in [CrewRunMessage.notSaved, .routeChanged, .stopDone] { strings += [message.title, message.text(company: nil)] }
         for problem in [nil, CrewOutboxEntry.Problem.ownersICloudFull, .notPermitted, .couldNotSend] {
             for sent in 0...2 {
                 let counts = CrewJobCounts(total: 2, sent: sent, waiting: 2 - sent, problem: problem)
@@ -313,7 +317,8 @@ struct CrewRunModeTests {
                     CrewRunCopy.notes, CrewRunCopy.somethingElseField, CrewRunCopy.howMany("bags"), CrewRunCopy.notesField(company: nil),
                     CrewRunCopy.received(company: nil), LongRun.question(runStartedAt: Self.now)]
         strings += [CrewRunCopy.lostText(CrewEnteredJobs(ahead: ["Pat"], removed: ["Lee"])),
-                    CrewRunCopy.lostText(CrewEnteredJobs(ahead: ["Pat", "Lee"], removed: ["Kim", "Jo"]))].compactMap { $0 }
+                    CrewRunCopy.lostText(CrewEnteredJobs(ahead: ["Pat", "Lee"], removed: ["Kim", "Jo"])),
+                    CrewRunCopy.tooLateText(["Pat"]), CrewRunCopy.tooLateText(["Pat", "Lee"])].compactMap { $0 }
         #expect(strings.count > 50)
         for string in strings {
             // The app's own name aside.
