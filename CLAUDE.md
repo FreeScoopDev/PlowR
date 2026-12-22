@@ -461,6 +461,8 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   (`CrewRecorderTests` pins the fields). Nothing sends it yet. Each file
   names its crew and its writer and may go out only as that one
   (`toSend(as:)`), and an ending keeps whatever iCloud hasn't confirmed.
+  A route can come back to a stop already done (stops reordered mid-run):
+  its report is added to, never replaced.
   A field added to a crew record goes in `CrewSchema` and
   `cloudkit/crew-schema.ckdb` together. Every erase path removes the folder but
   a `leave-owed.json` still owed (a list; a leave marked as another

@@ -204,6 +204,168 @@ struct CrewRecorderTests {
         #expect(h.reports().count == 1)
     }
 
+    // MARK: Back at a stop already done
+
+    /// A and B are done, and the helper is at C when the owner moves C first:
+    /// after C, the route comes to A again.
+    private func backAtTheFirstStop(_ h: Harness, _ store: ActiveRouteStore) throws -> RouteStop {
+        store.start(h.route)
+        let stops = h.route.sortedStops
+        for (stop, minutes) in [(stops[0], 10.0), (stops[1], 20)] {
+            h.work.now += minutes * 60
+            #expect(store.completeCurrentStop(expecting: stop.id, recordingServices: [h.mowing.id.uuidString])
+                != .notRecorded)
+        }
+        stops[2].order = -1
+        try h.context.save()
+        store.validate()
+        h.work.now += 300
+        #expect(store.completeCurrentStop(expecting: stops[2].id) == .advanced(nextStopIndex: 1))
+        #expect(store.currentStopID == stops[0].id)
+        h.work.now += 60
+        return stops[0]
+    }
+
+    @Test(arguments: [true, false])
+    func passingAStopAlreadyDoneKeepsItsReport(_ isBelowTrigger: Bool) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        let stop = try backAtTheFirstStop(h, store)
+        let first = try #require(h.entry(stop))
+        let result = isBelowTrigger ? store.passCurrentStop(expecting: stop.id)
+            : store.skipCurrentStop(expecting: stop.id, reason: "Gate locked")
+        #expect(result == .advanced(nextStopIndex: 2))
+        #expect(h.entry(stop) == first && first.report?.minutes == 10)
+        #expect(h.outbox.entries().allSatisfy { $0.state != .held })
+    }
+
+    /// The first visit's times stay, new work is added, and Undo puts the
+    /// first report back though iCloud never had it.
+    @Test func completingAStopAgainAddsToItsReportAndUndoPutsItBack() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        let stop = try backAtTheFirstStop(h, store)
+        let first = try #require(h.entry(stop))
+        #expect(first.systemFields == nil)
+        stop.completedServiceIDs.append("edging")
+        stop.completedNotes = "Ice"
+        #expect(store.completeCurrentStop(expecting: stop.id) == .advanced(nextStopIndex: 2))
+        var expected = try #require(first.report)
+        expected.completedServiceIDs.append("edging")
+        expected.quantities.append("")
+        expected.notes = "Ice"
+        #expect(h.report(stop) == expected && expected.minutes == 10)
+        #expect(stop.actualMinutes == 10)
+        // Leaving this time isn't leaving the visit it tells of.
+        store.siteExited(stop.id.uuidString, at: h.work.now + 5)
+        #expect(h.report(stop)?.leftAt == nil)
+        #expect(store.undoLastCompletion(expecting: stop.id) == .undone)
+        #expect(h.entry(stop) == first)
+        #expect(store.currentStopID == stop.id)
+    }
+
+    /// Nothing new: the report isn't touched, and Undo leaves it.
+    @Test func completingAStopAgainWithNothingNewLeavesItsReport() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        let stop = try backAtTheFirstStop(h, store)
+        let first = try #require(h.entry(stop))
+        #expect(store.completeCurrentStop(expecting: stop.id) == .advanced(nextStopIndex: 2))
+        #expect(h.entry(stop) == first)
+        #expect(store.undoLastCompletion(expecting: stop.id) == .undone)
+        #expect(h.entry(stop) == first)
+    }
+
+    /// A stop passed, then come back to and serviced: Undo puts the pass back.
+    @Test func servicingAStopPassedEarlierCanBeUndoneToThePass() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        let stops = h.route.sortedStops
+        h.work.now += 60
+        store.skipCurrentStop(expecting: stops[0].id, reason: "Gate locked")
+        let passed = try #require(h.entry(stops[0]))
+        stops[1].order = -1
+        try h.context.save()
+        store.validate()
+        h.work.now += 60
+        store.completeCurrentStop(expecting: stops[1].id)
+        h.work.now += 600
+        store.completeCurrentStop(expecting: stops[0].id)
+        #expect(h.report(stops[0])?.outcome == .done && h.report(stops[0])?.minutes == 10)
+        #expect(store.undoLastCompletion(expecting: stops[0].id) == .undone)
+        #expect(h.entry(stops[0]) == passed)
+    }
+
+    /// The business has the report: it stays, and the route isn't stuck.
+    @Test(arguments: [true, false])
+    func aReceivedReportLetsTheRouteMoveOn(_ completes: Bool) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        let stop = try backAtTheFirstStop(h, store)
+        let name = try #require(h.entry(stop)?.name)
+        try h.work.confirm(name)
+        try h.outbox.markReceived(report: name, as: h.work.writer)
+        let received = try #require(h.entry(stop))
+        #expect(received.state == .received)
+        stop.completedNotes = "Ice"
+        let result = completes ? store.completeCurrentStop(expecting: stop.id) : store.passCurrentStop(expecting: stop.id)
+        #expect(result == .advanced(nextStopIndex: 2))
+        #expect(h.entry(stop) == received)
+        if completes { #expect(store.undoLastCompletion(expecting: stop.id) == .undone) }
+        #expect(h.entry(stop) == received)
+    }
+
+    /// The same for a stop the business was told couldn't be serviced.
+    @Test func aReceivedPassLetsTheRouteMoveOn() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        let stops = h.route.sortedStops
+        store.skipCurrentStop(expecting: stops[0].id, reason: "Gate locked")
+        let name = try #require(h.entry(stops[0])?.name)
+        try h.work.confirm(name)
+        try h.outbox.markReceived(report: name, as: h.work.writer)
+        let received = try #require(h.entry(stops[0]))
+        stops[1].order = -1
+        try h.context.save()
+        store.validate()
+        h.work.now += 60
+        store.completeCurrentStop(expecting: stops[1].id)
+        #expect(store.passCurrentStop(expecting: stops[0].id) == .advanced(nextStopIndex: 2))
+        #expect(h.entry(stops[0]) == received)
+    }
+
+    /// PlowR was ended after the report was written and before the route's
+    /// move was saved: the stop is current again, and Undo of completing it
+    /// takes the report away, as it is the same completion.
+    @Test func aReportLeftByAnEndedLaunchIsUndoneWithItsCompletion() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let first = h.makeStore()
+        h.work.now += 0.123456
+        first.start(h.route)
+        let stop = h.route.sortedStops[0]
+        let checkpoint = try #require(h.defaults.data(forKey: ActiveRouteStore.StorageKeys.crew.checkpoint))
+        h.work.now += 600
+        first.completeCurrentStop(expecting: stop.id)
+        first.putAway()
+        h.defaults.set(checkpoint, forKey: ActiveRouteStore.StorageKeys.crew.checkpoint)
+        let second = h.makeStore()
+        #expect(second.currentStopID == stop.id && h.reports().count == 1)
+        h.work.now += 600
+        second.completeCurrentStop(expecting: stop.id)
+        #expect(h.report(stop)?.minutes == 20)
+        #expect(second.undoLastCompletion(expecting: stop.id) == .undone)
+        #expect(h.reports().isEmpty)
+    }
+
     // MARK: Departures and relaunch
 
     @Test func leavingAfterItWasSentSendsItAgain() throws {
@@ -349,9 +511,15 @@ struct CrewRecorderTests {
     // MARK: Through the helper's sync
 
     /// A phone on a crew, reopened, with its route store ready to run.
-    private func running() async throws -> (CrewHelperSyncTests.Harness, CrewHelperSync, ActiveRouteStore) {
+    /// `prepare` may give it its own route store; its second argument is the
+    /// phone's open crew store.
+    private func running(_ prepare: (CrewHelperSyncTests.Harness, @escaping () -> ActiveRouteStore?) -> Void = { _, _ in })
+        async throws -> (CrewHelperSyncTests.Harness, CrewHelperSync, ActiveRouteStore) {
         let harness = try CrewHelperSyncTests.Harness()
+        weak var opened: CrewHelperSync?
+        prepare(harness) { opened?.openRouteStore }
         let sync = try await harness.joined { $0.memberID = "_me" }
+        opened = sync
         sync.start()
         let store = try #require(sync.openRouteStore)
         let context = try #require(sync.container?.mainContext)
@@ -424,6 +592,60 @@ struct CrewRecorderTests {
     }
 
     /// Joining the same crew again mid-run keeps who records.
+    @Test func joiningTheSameCrewAgainKeepsWhoRecords() async throws {
+        let harness = try CrewHelperSyncTests.Harness()
+        defer { harness.finish() }
+        let sync = try await harness.joined {
+            $0.memberID = "_me"
+            $0.memberName = "Mike"
+            $0.firstRouteSeen = true
+        }
+        sync.received(CrewHelperSyncTests.invite())
+        #expect(await sync.join() == .joined)
+        #expect(harness.engine.accepts.count == 2)
+        for membership in [sync.membership, harness.files.readMembership().membership] {
+            #expect(membership?.memberID == "_me" && membership?.memberName == "Mike")
+            #expect(membership?.firstRouteSeen == true)
+        }
+    }
+
+    enum Closing: CaseIterable { case leaving, signingOut, erasing, switchingOff }
+
+    /// The run comes off the Lock Screen and the widget on every path that
+    /// closes its database: while its store is still the phone's live one.
+    @Test(arguments: Closing.allCases)
+    func closingTheRoutesClearsTheRunFromThePhone(_ closing: Closing) async throws {
+        let surfaces = FakeRouteSurfaces()
+        let sites = FakeSiteWatching()
+        let business = ActiveRouteStore(defaults: try #require(UserDefaults(suiteName: "CrewRecorderTests-business")),
+                                        surfaces: FakeRouteSurfaces())
+        let (harness, sync, store) = try await running { harness, crew in
+            let stores = RouteStores(business: business, crew: {
+                CrewFeature.isAvailable(defaults: harness.defaults) ? crew() : nil
+            }, role: { UserRole.crew })
+            harness.makeRouteStore = {
+                ActiveRouteStore(defaults: $1, surfaces: surfaces, sites: sites, recorder: $0, keys: .crew,
+                                 stores: { stores }, savesAtStart: true)
+            }
+        }
+        defer { harness.finish() }
+        #expect(surfaces.calls.last == "update")
+        surfaces.calls = []
+        sites.watched = []
+        switch closing {
+        case .leaving: #expect(await sync.leave() == .left)
+        case .signingOut: harness.engine.handler?.handle(.signedOut)
+        case .erasing: try sync.eraseAll()
+        case .switchingOff:
+            sync.switchWillTurnOff()
+            harness.defaults.set(false, forKey: CrewFeature.switchKey)
+            sync.switchChanged()
+        }
+        #expect(!store.isOpen && sync.container == nil)
+        #expect(surfaces.calls.contains("clear"))
+        #expect(sites.watched.last == [])
+    }
+
     @Test func whoRecordsIsForgottenWithTheAccountOnly() {
         var membership = CrewMembership(zone: CrewHelperSyncTests.zone, joinedAt: Date())
         #expect(CrewWriter(membership) == nil)

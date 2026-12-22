@@ -29,18 +29,36 @@ struct CrewRecorder: RouteRecorder {
         guard let writer = writer(), let runID = work.runID else { return .refused }
         var report = report(for: stop, run: runID, by: writer, outcome: .done, startedAt: work.startedAt,
                             finishedAt: work.finishedAt, site: work.site)
-        // As the stop's own time is counted (`ActiveRouteStore`).
-        report.minutes = max(1, Int(work.minutes.rounded()))
+        report.minutes = stop.actualMinutes
         report.completedServiceIDs = stop.completedServiceIDs
         report.quantities = stop.completedServiceIDs.map { _ in "" }
-        let before: CrewOutboxEntry?
+        if let earlier = outbox.entry(named: report.recordName), earlier.isBy(writer),
+           movedPast(earlier, startedAt: work.startedAt), let first = earlier.report, first.outcome == .done {
+            report = first.adding(report)
+            stop.actualMinutes = first.minutes
+            // Leaving now isn't when they left the visit it tells of.
+            recorded.awaitsDeparture = false
+            if report == first {
+                outbox.releaseHeld()
+                return .recorded(recorded)
+            }
+        }
+        var before: CrewOutboxEntry?
         do {
             before = try outbox.save(report, by: writer,
                                      heldUntil: work.finishedAt.addingTimeInterval(ActiveRouteStore.undoWindow))
+        } catch CrewOutboxRefusal.received {
+            // The business has this stop's report, and it stays as it is.
+            outbox.releaseHeld()
+            recorded.awaitsDeparture = false
+            return .recorded(recorded)
         } catch {
             Self.log.error("A helper's job couldn't be stored")
             return .refused
         }
+        // Left by PlowR being ended before the route moved on: this same
+        // completion, so Undo takes it back too, unless iCloud has it.
+        if let left = before, !movedPast(left, startedAt: work.startedAt), left.systemFields == nil { before = nil }
         // The route moves on now, so the job before can't be undone.
         outbox.releaseHeld(except: report.recordName)
         recorded.completion = CrewCompletion(outbox: outbox, before: before, after: report,
@@ -56,14 +74,30 @@ struct CrewRecorder: RouteRecorder {
             report.outcome = .cantService
             report.cantServiceReason = reason
         }
+        // Done earlier on this run (the owner moved a stop, and the route came
+        // back to it): the work there stands.
+        if let earlier = outbox.entry(named: report.recordName), earlier.isBy(writer), earlier.report?.outcome == .done {
+            outbox.releaseHeld()
+            return true
+        }
         do {
             try outbox.save(report, by: writer)
+        } catch CrewOutboxRefusal.received {
+            // The business has this stop's report: the route goes on.
         } catch {
             Self.log.error("A helper's job couldn't be stored")
             return false
         }
         outbox.releaseHeld()
         return true
+    }
+
+    /// Whether the route had moved on from the stop after `entry` was written,
+    /// and has come back to it since. Its timer starts again then; it goes on
+    /// from the same start when PlowR was ended between writing the report
+    /// and saving that the route moved on.
+    private func movedPast(_ entry: CrewOutboxEntry, startedAt: Date) -> Bool {
+        entry.report?.startedAt != CrewValue.wholeMilliseconds(startedAt)
     }
 
     private func report(for stop: RouteStop, run: UUID, by writer: CrewWriter, outcome: CrewStopReport.Outcome,
@@ -146,6 +180,24 @@ struct CrewRecorder: RouteRecorder {
 
     private func save(_ run: CrewRun, by writer: CrewWriter) {
         do { try outbox.save(run, by: writer) } catch { Self.log.error("A helper's run couldn't be stored") }
+    }
+}
+
+private extension CrewStopReport {
+    /// This visit, with the work of a later one at the same stop on the same
+    /// run added. Its times, and what was entered for its services, stay.
+    func adding(_ later: CrewStopReport) -> CrewStopReport {
+        var both = self
+        for id in later.completedServiceIDs where !both.completedServiceIDs.contains(id) {
+            both.completedServiceIDs.append(id)
+            both.quantities.append("")
+        }
+        if notes.isEmpty {
+            both.notes = later.notes
+        } else if !notes.contains(later.notes), !later.notes.isEmpty {
+            both.notes += "\n" + later.notes
+        }
+        return both
     }
 }
 

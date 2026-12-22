@@ -326,6 +326,11 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     }
 
     #if DEBUG
+    /// Before the Developer switch goes off: a run leaves the Lock Screen, the
+    /// widget and the watched areas while its store is still the live one
+    /// (`RouteStores` has no crew store once the switch is off).
+    func switchWillTurnOff() { closeRoutes(endingRun: false) }
+
     /// The Developer switch changed.
     func switchChanged() {
         if mayUseICloud {

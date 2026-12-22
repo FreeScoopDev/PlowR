@@ -127,6 +127,20 @@ struct CrewOutboxTests {
         #expect(h.outbox.entries().count == 2)
     }
 
+    /// A field added later is missing from the files already on the phone.
+    @Test func aFileWithFieldsMissingIsStillAJob() throws {
+        let h = Harness()
+        defer { h.finish() }
+        try h.outbox.save(h.report(), by: h.writer)
+        let file = h.workFile("report-r-s")
+        var fields = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        for key in fields.keys where !["record", "zone", "memberID"].contains(key) { fields[key] = nil }
+        try JSONSerialization.data(withJSONObject: fields).write(to: file)
+        let entry = try #require(h.outbox.entry(named: "report-r-s"))
+        #expect(entry.report == h.report() && entry.state == .waiting)
+        #expect(h.outbox.toSend(as: h.writer).count == 1)
+    }
+
     @Test func aNameThatIsAPathIsRefused() throws {
         let h = Harness()
         defer { h.finish() }
@@ -260,6 +274,30 @@ struct CrewOutboxTests {
         #expect(h.state("report-r-s") == .received)
     }
 
+    // MARK: Undo
+
+    /// Undo puts back the report a completion replaced, sent or not, with
+    /// what iCloud and the business said of it meanwhile.
+    @Test(arguments: [false, true])
+    func undoPutsBackTheReportThatWasReplaced(_ wasSent: Bool) throws {
+        let h = Harness()
+        defer { h.finish() }
+        try h.outbox.save(h.report(), by: h.writer)
+        if wasSent { try h.confirm("report-r-s") }
+        var changed = h.report()
+        changed.notes = "Ice"
+        let before = try #require(try h.outbox.save(changed, by: h.writer, heldUntil: h.now + 30))
+        try h.outbox.confirm(h.report().record, systemFields: Data([2]), as: h.writer)
+        if wasSent { try h.outbox.markReceived(report: "report-r-s", as: h.writer) }
+        #expect(h.state("report-r-s") == .held)
+        try h.outbox.withdraw(report: "report-r-s", restoring: before)
+        let entry = try #require(h.outbox.entry(named: "report-r-s"))
+        #expect(entry.report == h.report())
+        #expect(entry.state == (wasSent ? .received : .waiting))
+        #expect(entry.systemFields == Data([2]))
+        #expect((entry.receivedAt != nil) == wasSent)
+    }
+
     // MARK: Photos
 
     @Test func aPhotoNeedsItsReportAndComesOffOnlyBeforeItIsSent() throws {
@@ -340,5 +378,20 @@ struct CrewOutboxTests {
         try Data([9]).write(to: h.files.pictureFile(photoID: "stray"))
         h.outbox.tidy()
         #expect(!h.exists(h.files.pictureFile(photoID: "stray")))
+    }
+
+    /// A file PlowR didn't name is a stray too, and never stops an ending.
+    @Test func anUnexpectedFileAmongThePicturesDoesNotStopAnEnding() throws {
+        let h = Harness()
+        defer { h.finish() }
+        try h.files.save(CrewMembership(zone: h.writer.zone, joinedAt: h.now))
+        try h.outbox.save(h.report(), by: h.writer)
+        try h.outbox.add(h.photo(), picture: Data([9]), by: h.writer)
+        let stray = h.files.picturesFolder.appending(path: ".tmp.x")
+        try Data([1]).write(to: stray)
+        try h.files.wipeCopy()
+        #expect(!h.exists(h.files.membershipFile))
+        #expect(!h.exists(stray))
+        #expect(h.outbox.entries().count == 2 && h.exists(h.files.pictureFile(photoID: "p")))
     }
 }

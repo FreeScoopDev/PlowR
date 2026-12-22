@@ -97,6 +97,25 @@ nonisolated enum CrewOutboxRefusal: Error, Equatable {
     case badName
 }
 
+nonisolated extension CrewOutboxEntry {
+    /// Read field by field, as `CrewMembership` is: a file written before a
+    /// field was added is still a job. Whose it is and the record itself
+    /// have no default.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        record = try container.decode(CrewStoredRecord.self, forKey: .record)
+        zone = try container.decode(CrewZoneIdentity.self, forKey: .zone)
+        memberID = try container.decode(String.self, forKey: .memberID)
+        state = try container.decodeIfPresent(State.self, forKey: .state) ?? .waiting
+        heldUntil = try container.decodeIfPresent(Date.self, forKey: .heldUntil)
+        madeAt = try container.decodeIfPresent(Date.self, forKey: .madeAt) ?? .distantPast
+        sentAt = try container.decodeIfPresent(Date.self, forKey: .sentAt)
+        receivedAt = try container.decodeIfPresent(Date.self, forKey: .receivedAt)
+        systemFields = try container.decodeIfPresent(Data.self, forKey: .systemFields)
+        problem = try container.decodeIfPresent(String.self, forKey: .problem)
+    }
+}
+
 // MARK: - The files
 
 nonisolated extension CrewHelperFiles {
@@ -143,15 +162,18 @@ nonisolated extension CrewHelperFiles {
     /// be read may be unsent work, so it stays, as unconfirmed work does.
     func removeConfirmedWork() throws {
         for entry in readWork() where entry.isConfirmed { try removeWork(named: entry.name) }
-        try removeStrayPictures()
+        removeStrayPictures()
     }
 
-    /// Pictures with no record: PlowR was ended between the two.
-    func removeStrayPictures() throws {
+    /// Pictures with no record (PlowR was ended between the two), and any
+    /// file whose name can't be a record's. One that can't be removed now is
+    /// tried again next time; it never stops an ending.
+    func removeStrayPictures() {
         let pictures = (try? fileManager.contentsOfDirectory(at: picturesFolder, includingPropertiesForKeys: nil)) ?? []
         for picture in pictures {
             let name = CrewRecordType.photo.name(picture.deletingPathExtension().lastPathComponent)
-            if try !fileManager.fileExists(atPath: workFile(name).path) { try removeIfPresent(picture) }
+            if let file = try? workFile(name), fileManager.fileExists(atPath: file.path) { continue }
+            try? removeIfPresent(picture)
         }
     }
 }
@@ -215,7 +237,8 @@ final class CrewOutbox {
     }
 
     /// Returns the report that was there before for the same stop and run:
-    /// PlowR was ended after writing it and before the route moved on.
+    /// the route came back to the stop, or PlowR was ended after writing it
+    /// and before the route moved on.
     @discardableResult
     func save(_ report: CrewStopReport, by writer: CrewWriter, heldUntil: Date? = nil) throws -> CrewOutboxEntry? {
         guard report.memberID == writer.memberID else { throw CrewOutboxRefusal.notTheWritersOwn }
@@ -276,11 +299,15 @@ final class CrewOutbox {
         revision += 1
     }
 
-    /// Undo: takes the report of a completion back, or puts back the one
-    /// iCloud already had, which can't be taken from there.
+    /// Undo: takes the report of a completion back, and puts back `before`,
+    /// the one it replaced, with what iCloud and the business said since.
     func withdraw(report name: String, restoring before: CrewOutboxEntry?) throws {
-        guard try files.readWork(named: name)?.isConfirmed != true else { throw CrewOutboxRefusal.alreadySent }
-        if let before, before.systemFields != nil {
+        let current = try files.readWork(named: name)
+        guard current?.isConfirmed != true else { throw CrewOutboxRefusal.alreadySent }
+        if var before {
+            before.systemFields = current?.systemFields ?? before.systemFields
+            before.receivedAt = current?.receivedAt ?? before.receivedAt
+            if before.state == .sent, before.receivedAt != nil { before.state = .received }
             try write(before)
         } else {
             try files.removeWork(named: name)
@@ -355,7 +382,7 @@ final class CrewOutbox {
                 try? files.removeIfPresent(files.pictureFile(photoID: photo.photoID))
             }
         }
-        try? files.removeStrayPictures()
+        files.removeStrayPictures()
         revision += 1
     }
 }

@@ -147,6 +147,8 @@ struct CrewHelperSyncTests {
         var timeout: Duration = .seconds(60)
         var stopTimeout: Duration = .seconds(10)
         var leavesWithSwitchOff = true
+        /// The phone's route store for crew mode, when a test makes its own.
+        var makeRouteStore: (@MainActor (CrewRecorder, UserDefaults) -> ActiveRouteStore)?
         /// Where the test posts iCloud's account notice.
         let notices = NotificationCenter()
 
@@ -158,7 +160,7 @@ struct CrewHelperSyncTests {
         }
 
         func sync(version: String = "2.2.0") -> CrewHelperSync {
-            CrewHelperSync(dependencies: CrewHelperSync.Dependencies(
+            var dependencies = CrewHelperSync.Dependencies(
                 defaults: defaults, files: files, skipsCloudKit: { self.skipsCloudKit }, appVersion: version,
                 makeEngine: { self.enginesMade += 1; return self.engine },
                 openStore: { files in
@@ -167,7 +169,9 @@ struct CrewHelperSyncTests {
                 },
                 willWrite: { if self.writesFail { throw CocoaError(.fileWriteOutOfSpace) } },
                 now: { self.now }, timeout: timeout, stopTimeout: stopTimeout,
-                leavesWithSwitchOff: leavesWithSwitchOff, notices: notices))
+                leavesWithSwitchOff: leavesWithSwitchOff, notices: notices)
+            if let makeRouteStore { dependencies.makeRouteStore = makeRouteStore }
+            return CrewHelperSync(dependencies: dependencies)
         }
 
         /// A phone that joined and has read two routes, reopened.
