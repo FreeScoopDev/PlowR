@@ -192,7 +192,8 @@ enum TriggerChecks {
         let outcome: PassOutcome
         switch result {
         // .tooSoon: a pass doesn't guard a repeat; never returned here.
-        case .noActiveRoute, .allStopsAlreadyDone, .tooSoon: return .alreadyPast
+        // .notRecorded: the business's recorder never refuses.
+        case .noActiveRoute, .allStopsAlreadyDone, .tooSoon, .notRecorded: return .alreadyPast
         case .longRunQuestionOpen: outcome = .longRunQuestionOpen
         case .stopChanged: outcome = .routeChanged
         case .finishedLastStop: outcome = .finishedRoute

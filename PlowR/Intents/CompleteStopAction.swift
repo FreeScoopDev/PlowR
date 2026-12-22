@@ -94,6 +94,9 @@ enum CompleteStopAction {
         case .tooSoon:
             return Reply(text: "A stop was completed a moment ago, so \(done) wasn't. Tap again to complete it.",
                          completed: false)
+        case .notRecorded:
+            return Reply(text: "PlowR couldn't save that, so the stop isn't marked done. Open PlowR and try again.",
+                         completed: false)
         }
     }
 

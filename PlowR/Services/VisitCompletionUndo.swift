@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 
 /// A day's visit before a completion completed it: what Undo puts back.
-/// Shared by the route screen's Undo (ActiveRouteStore) and the Schedule's.
+/// Shared by the route screen's Undo (BusinessRecorder) and the Schedule's.
 struct UndoVisitState {
     var visit: ScheduledVisit
     var status: VisitStatus
@@ -32,7 +32,7 @@ struct UndoVisitState {
 
 /// The Schedule's Complete (swipe, and Past Due's button), with what it
 /// changed kept so Undo can take it back: `ServiceLog.complete` itself is
-/// unchanged; this reads around it, as `ActiveRouteStore.recordVisit` does
+/// unchanged; this reads around it, as `BusinessRecorder` does
 /// for Complete Stop.
 ///
 /// Undo is refused (`.changed`, nothing touched) once the visit's status or
