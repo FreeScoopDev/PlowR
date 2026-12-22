@@ -336,8 +336,8 @@ struct SettingsView: View {
                 // What crew mode pauses, said where the switch is.
                 if let helperCrew { SectionNote(verbatim: CrewSettingsCopy.crewRoutesFooter(company: helperCrew)) }
             }
-            .id(Self.accountSection)
             .listRowBackground(PlowRColor.surface)
+            .id(Self.accountSection)
 
             Section(title: "Legal") {
                 if let url = URL(string: "https://getplowr.app/privacy-policy.html") {
