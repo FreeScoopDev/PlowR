@@ -260,9 +260,8 @@ struct ProposalListView: View {
                         Label("Bill Unbilled Work", systemImage: PlowRSymbol.billWork.name)
                     }
                 } label: {
-                    Image(systemName: "plus")
+                    Label("New Document", systemImage: "plus")
                 }
-                .accessibilityLabel("New Document")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 HelpToolbarButton(screen: .documents)

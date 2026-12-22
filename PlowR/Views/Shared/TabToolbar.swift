@@ -28,15 +28,13 @@ private struct TabToolbar: ViewModifier {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink { GlobalSearchView() } label: {
-                        Image(systemName: PlowRSymbol.search.name)
+                        Label("Search", systemImage: PlowRSymbol.search.name)
                     }
-                    .accessibilityLabel("Search")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showingSettings = true } label: {
-                        Image(systemName: PlowRSymbol.settings.name)
+                        Label("Settings", systemImage: PlowRSymbol.settings.name)
                     }
-                    .accessibilityLabel("Settings")
                 }
             }
             .sheet(isPresented: $showingSettings, onDismiss: onSettingsClosed) {

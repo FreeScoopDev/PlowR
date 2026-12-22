@@ -277,9 +277,8 @@ struct ClientListView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "plus")
+                    Label("Add Clients", systemImage: "plus")
                 }
-                .accessibilityLabel("Add Clients")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 HelpToolbarButton(screen: .clients)

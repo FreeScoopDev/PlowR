@@ -149,9 +149,8 @@ struct ScheduleView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button { showingAddVisit = true } label: {
-                        Image(systemName: "plus")
+                        Label("Schedule Visit", systemImage: "plus")
                     }
-                    .accessibilityLabel("Schedule Visit")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     HelpToolbarButton(screen: .schedule)
