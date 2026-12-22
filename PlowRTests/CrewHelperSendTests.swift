@@ -32,6 +32,8 @@ struct CrewHelperSendTests {
              change: (inout CrewMembership) -> Void = { _ in }) async throws {
             harness = try CrewHelperSyncTests.Harness()
             harness.now = Date(timeIntervalSince1970: 1_800_000_000)
+            // iCloud knows who this is; a test may have it say otherwise.
+            if !memberID.isEmpty { harness.engine.identity = CrewHelperIdentity(memberID: memberID, memberName: "Mike") }
             prepare(harness)
             sync = harness.sync()
             let write = harness.files.writeWork
@@ -101,9 +103,9 @@ struct CrewHelperSendTests {
         }
 
         func report(_ stop: String = "s", run: String = "r", member: String = "_me",
-                    outcome: CrewStopReport.Outcome = .done) -> CrewStopReport {
+                    outcome: CrewStopReport.Outcome = .done, arrivedAt: Date? = nil, leftAt: Date? = nil) -> CrewStopReport {
             CrewStopReport(runID: run, stopID: stop, routeID: "route", clientID: "c", clientName: "Pat", address: "1 Main St",
-                           outcome: outcome, finishedAt: harness.now, notes: "", memberID: member, memberName: "Mike",
+                           outcome: outcome, finishedAt: harness.now, arrivedAt: arrivedAt, leftAt: leftAt, notes: "", memberID: member, memberName: "Mike",
                            appVersion: "2.2.0")
         }
 
@@ -177,7 +179,7 @@ struct CrewHelperSendTests {
             (.accountTemporarilyUnavailable, .couldNotReach), (.notAuthenticated, .notSignedIn),
             (.serverRecordChanged, .changedOnServer), (.quotaExceeded, .ownersICloudFull),
             (.permissionFailure, .notPermitted), (.zoneNotFound, .zoneNotThere), (.userDeletedZone, .zoneNotThere),
-            (.unknownItem, .recordNotThere), (.limitExceeded, .tooLarge),
+            (.unknownItem, .recordNotThere), (.limitExceeded, .tooLarge), (.serverResponseLost, .answerLost),
             (.serverRejectedRequest, .other(code: CKError.Code.serverRejectedRequest.rawValue))
         ]
         for (code, problem) in expected { #expect(CrewHelperSendProblem(CKError(code)) == problem, "\(code.rawValue)") }
@@ -392,21 +394,65 @@ struct CrewHelperSendTests {
         #expect(phone.engine.queued == ["report-r-s"])
     }
 
-    /// Recorded with PlowR in the background: iOS is asked for a moment, a
-    /// send goes in it, and it is given back.
-    @Test func aJobRecordedInTheBackgroundIsSentInTheTimeGiven() async throws {
+    enum Next: CaseIterable { case holdEnds, nextStop }
+
+    /// Done with PlowR in the background: iOS is asked for a moment, and the
+    /// run goes in it. The report is held for Undo, and goes in the moment
+    /// asked for when the hold ends, or at the next stop.
+    @Test(arguments: Next.allCases)
+    func aJobRecordedInTheBackgroundIsSentInTheTimeGiven(_ next: Next) async throws {
         let phone = try await Phone()
         defer { phone.finish() }
         phone.engine.sends = .saves
+        let store = try phone.startRoute()
+        #expect(await phone.sync.sendNow() == .allSent)
         var given = 0, returned = 0
         phone.harness.extraTime = {
             given += 1
             return { returned += 1 }
         }
-        try phone.outbox.save(phone.report(), by: Self.me)
-        await Self.until("the time returned") { returned > 0 }
-        #expect(phone.state("report-r-s") == .sent)
-        #expect(given == returned)
+        store.completeShownStop()
+        let report = try #require(phone.outbox.entries().first { $0.report != nil }).name
+        let run = try #require(phone.outbox.entries().first { $0.run != nil }).name
+        await Self.until("the run sent, and the time returned") { phone.state(run) == .sent && returned > 0 && given == returned }
+        #expect(phone.state(report) == .held)
+        #expect(!phone.engine.everQueued.contains(report))
+        let before = given
+        switch next {
+        case .holdEnds: await phone.undoRunsOut()
+        case .nextStop: store.completeShownStop()
+        }
+        await Self.until("the report sent, and the time returned") { phone.state(report) == .sent && given == returned }
+        #expect(given > before)
+    }
+
+    enum NotHeld: CaseIterable { case pass, lastStop }
+
+    /// Nothing holds these: they go in the time given.
+    @Test(arguments: NotHeld.allCases)
+    func aReportNotHeldIsSentInTheTimeGiven(_ kind: NotHeld) async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        let store = try phone.startRoute()
+        if kind == .lastStop {
+            store.completeShownStop()
+            store.completeShownStop()
+        }
+        #expect(await phone.sync.sendNow() == .allSent)
+        var given = 0, returned = 0
+        phone.harness.extraTime = {
+            given += 1
+            return { returned += 1 }
+        }
+        switch kind {
+        case .pass: _ = store.passCurrentStop(expecting: try #require(store.currentStopID))
+        case .lastStop: store.completeShownStop()
+        }
+        await Self.until("everything sent, and the time returned") {
+            returned > 0 && given == returned && phone.outbox.entries().allSatisfy { $0.state == .sent }
+        }
+        #expect(phone.outbox.entries().filter { $0.report != nil }.count == (kind == .pass ? 1 : 3))
     }
 
     @Test func comingToTheFrontAndReadingSendWhatWaits() async throws {
@@ -447,7 +493,123 @@ struct CrewHelperSendTests {
         #expect(harness.enginesMade == 0)
     }
 
+    // MARK: After a read that took too long
+
+    /// Recorded after it, with nothing else asked for: the engine starts
+    /// again, once the last one has ended, while the read still hangs.
+    @Test func workRecordedAfterAReadThatTookTooLongIsSent() async throws {
+        let phone = try await Phone { $0.timeout = .milliseconds(300) }
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        phone.engine.holdsFetch = true
+        await phone.sync.refresh()
+        #expect(!phone.engine.isRunning)
+        let reads = phone.engine.fetchCount, starts = phone.engine.startedWith.count, waits = phone.engine.stopWaits
+        try phone.outbox.save(phone.report(), by: Self.me)
+        await Self.until("sent") { phone.state("report-r-s") == .sent }
+        #expect(phone.engine.fetchCount == reads)
+        #expect(phone.engine.startedWith.count == starts + 1 && phone.engine.startedWith.last == .some(Data([7])))
+        #expect(phone.engine.stopWaits > waits)
+        phone.engine.release()
+    }
+
+    /// Work that waited before it goes too: the read's own turn sees to it.
+    @Test func workThatWaitedDuringAReadThatTookTooLongIsSent() async throws {
+        let phone = try await Phone { $0.timeout = .milliseconds(300) }
+        defer { phone.finish() }
+        try phone.outbox.save(phone.report(), by: Self.me)
+        await Self.until("queued") { phone.engine.queued == ["report-r-s"] }
+        phone.engine.sends = .saves
+        phone.engine.holdsFetch = true
+        await phone.sync.refresh()
+        #expect(phone.engine.isRunning)
+        await Self.until("sent") { phone.state("report-r-s") == .sent }
+        phone.engine.release()
+    }
+
+    /// An upload under way when the read's time runs out ends with the
+    /// engine: it is tried again on the next one.
+    @Test func anUploadEndedByAReadThatTookTooLongIsTriedAgain() async throws {
+        let phone = try await Phone { $0.timeout = .milliseconds(400) }
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        phone.engine.holdsFetch = true
+        phone.engine.holdsSend = true
+        phone.harness.extraTime = { {} }
+        let starts = phone.engine.startedWith.count, sends = phone.engine.sendCount
+        let read = Task { await phone.sync.refresh() }
+        await Self.until("reading") { phone.engine.isHolding }
+        try? await Task.sleep(for: .milliseconds(150))
+        try phone.outbox.save(phone.report(), by: Self.me)
+        await Self.until("uploading") { phone.engine.sendCount > sends }
+        phone.engine.holdsSend = false
+        await read.value
+        #expect(phone.engine.startedWith.count == starts + 1)
+        await Self.until("sent") { phone.state("report-r-s") == .sent }
+        phone.engine.release()
+    }
+
+    @Test func sendNowSendsAfterAReadThatTookTooLong() async throws {
+        let phone = try await Phone { $0.timeout = .milliseconds(300) }
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        phone.engine.holdsFetch = true
+        await phone.sync.refresh()
+        #expect(!phone.engine.isRunning)
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        #expect(phone.state("report-r-s") == .sent)
+        phone.engine.release()
+    }
+
     // MARK: What iCloud answers
+
+    /// A stop that couldn't be serviced, sent with its times, then done on
+    /// the way back with no arrival caught: iCloud keeps none of the pass.
+    @Test func aDoneReportLeavesNothingOfThePassInICloud() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        let now = phone.harness.now
+        try phone.outbox.save(phone.report(outcome: .cantService, arrivedAt: now - 600, leftAt: now - 60), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        #expect(phone.engine.inICloud["report-r-s"]?["arrivedAt"] as? Date == now - 600)
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        let kept = try #require(phone.engine.inICloud["report-r-s"])
+        #expect(kept["outcome"] as? String == CrewStopReport.Outcome.done.rawValue)
+        #expect(kept["arrivedAt"] == nil && kept["leftAt"] == nil)
+        #expect(phone.state("report-r-s") == .sent)
+    }
+
+    /// Saved or not, nobody knows: sent again, a few times at most.
+    @Test(arguments: [1, 50])
+    func aLostAnswerIsTriedAgain(_ times: Int) async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        phone.engine.refuses = ["report-r-s": Array(repeating: .answerLost, count: times)]
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == (times == 1 ? .allSent : .stillWaiting))
+        #expect(phone.engine.batches.count == (times == 1 ? 2 : 4))
+        #expect(phone.outbox.entry(named: "report-r-s")?.problem == nil)
+    }
+
+    @Test func aSaveThatGoesThroughEndsNotSignedIn() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        phone.engine.refuses = ["report-r-s": [.notSignedIn]]
+        try phone.outbox.save(phone.report(), by: Self.me)
+        _ = await phone.sync.sendNow()
+        #expect(phone.sync.status == .needsICloud)
+        let reads = phone.engine.fetchCount
+        // The engine's own next try.
+        try await phone.engine.sendNow()
+        #expect(phone.state("report-r-s") == .sent)
+        #expect(phone.sync.status == .upToDate(asOf: phone.harness.now))
+        #expect(phone.engine.fetchCount == reads)
+    }
 
     @Test func noConnectionLeavesItWaitingAndTheEngineTriesAgain() async throws {
         let phone = try await Phone()
@@ -645,6 +807,29 @@ struct CrewHelperSendTests {
         try FileManager.default.removeItem(at: phone.harness.files.pictureFile(photoID: "p"))
         #expect(phone.sync.record(named: "photo-p") == nil)
         #expect(phone.outbox.entry(named: "photo-p")?.problem == .couldNotSend)
+        // It never can be: it isn't waiting any more, after a relaunch either.
+        phone.engine.sends = .saves
+        #expect(await phone.sync.sendNow() == .allSent)
+        #expect(phone.status("photo-p") == .notSent && phone.status("report-r-s") == .sent)
+        await phone.relaunch()
+        #expect(!phone.engine.queued.contains("photo-p"))
+    }
+
+    /// Its report's file is damaged: the list and the last look agree.
+    @Test func aPhotoWhoseReportCantBeReadIsNotListed() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        try phone.outbox.save(phone.report(), by: Self.me)
+        try phone.outbox.add(CrewPhoto(photoID: "p", reportID: "report-r-s", isBefore: true, takenAt: phone.harness.now),
+                             picture: Data([9]), by: Self.me)
+        #expect(phone.outbox.toSend(as: Self.me).map(\.name) == ["report-r-s", "photo-p"])
+        try Data("{".utf8).write(to: phone.harness.files.outboxFolder.appending(path: "report-r-s.json"))
+        #expect(phone.outbox.toSend(as: Self.me).isEmpty)
+        #expect(phone.outbox.toSend(named: "photo-p", as: Self.me) == nil)
+        // Recorded again, both go.
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(phone.outbox.toSend(as: Self.me).count == 2)
+        #expect(phone.outbox.toSend(named: "photo-p", as: Self.me) != nil)
     }
 
     // MARK: What a read brings back
@@ -747,6 +932,77 @@ struct CrewHelperSendTests {
         #expect(harness.engine.whoAsked.count == asked + 1)
     }
 
+    /// The Apple Account switched while nothing here could hear of it, then
+    /// the crew joined again: the work is the first person's, and doesn't go
+    /// out as anyone else, or before iCloud has said who this is.
+    @Test func joiningAgainAsAnotherPersonIsAnAccountChange() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        try phone.outbox.save(phone.report(), by: Self.me)
+        await Self.until("queued") { phone.engine.queued == ["report-r-s"] }
+        phone.engine.sends = .saves
+        phone.engine.identity = CrewHelperIdentity(memberID: "_you", memberName: "Pat")
+        phone.engine.fetches = [.events(Sync.fullRead())]
+        phone.engine.holdsWho = true
+        phone.sync.received(Sync.invite())
+        #expect(await phone.sync.join() == .joined)
+        await Self.until("asked") { phone.engine.isHolding }
+        // As iCloud's engine may at any time by itself.
+        try await phone.engine.sendNow()
+        #expect(phone.engine.batches.isEmpty)
+        let looks = phone.engine.looks.count
+        phone.engine.holdsWho = false
+        phone.engine.release()
+        await Self.until("the other person known") { phone.sync.membership?.memberID == "_you" }
+        await phone.sync.refresh()
+        #expect(phone.engine.looks.count > looks, "the account change's own check")
+        #expect(phone.status("report-r-s") == .notSent)
+        #expect(phone.outbox.entry(named: "report-r-s")?.memberID == "_me")
+        try phone.outbox.save(phone.report("t", member: "_you"), by: CrewWriter(zone: Self.zone, memberID: "_you", memberName: "Pat"))
+        #expect(await phone.sync.sendNow() == .allSent)
+        #expect(phone.engine.sentNames == [["report-r-t"]])
+    }
+
+    /// The same person again: asked, and the work goes. An answer that
+    /// didn't come the first time is asked for when there is work.
+    @Test func joiningAgainAsTheSamePersonSendsOnceICloudSaysSo() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        phone.engine.identity = nil
+        phone.sync.received(Sync.invite())
+        #expect(await phone.sync.join() == .joined)
+        await phone.sync.refresh()
+        #expect(phone.sync.membership?.memberID == "_me")
+        #expect(phone.harness.files.readMembership().membership?.asksWhoThisIs == true)
+        phone.engine.identity = CrewHelperIdentity(memberID: "_me", memberName: "")
+        try phone.outbox.save(phone.report(), by: Self.me)
+        await Self.until("sent") { phone.state("report-r-s") == .sent }
+        #expect(phone.sync.membership?.memberName == "Mike")
+        #expect(phone.harness.files.readMembership().membership?.asksWhoThisIs == false)
+    }
+
+    /// PlowR closed, the account switched, and no engine state to tell by, or
+    /// one that can't be used.
+    @Test(arguments: [true, false])
+    func aStartWithNoStateAsksWhoThisIs(_ isUnusable: Bool) async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        try phone.outbox.save(phone.report(), by: Self.me)
+        phone.engine.stop()
+        var membership = try #require(phone.harness.files.readMembership().membership)
+        #expect(!membership.asksWhoThisIs)
+        if !isUnusable { membership.engineState = nil }
+        phone.engine.takesState = !isUnusable
+        try phone.harness.files.save(membership)
+        phone.engine.identity = CrewHelperIdentity(memberID: "_you", memberName: "")
+        phone.engine.fetches = [.events(Sync.fullRead())]
+        phone.engine.sends = .saves
+        await phone.relaunch()
+        await Self.until("the other person known") { phone.sync.membership?.memberID == "_you" }
+        #expect(phone.engine.batches.isEmpty && phone.status("report-r-s") == .notSent)
+    }
+
     /// An answer that never comes holds nothing up, and one that comes for
     /// the account before is dropped.
     @Test func anAnswerForThePreviousAccountIsDropped() async throws {
@@ -787,6 +1043,8 @@ struct CrewHelperSendTests {
         store.completeShownStop()
         let runID = try #require(store.runID)
         phone.engine.fetches = [.events(Sync.fullRead())]
+        let moved = phone.harness.now
+        phone.engine.identity = nil
         phone.engine.handler?.handle(.switchedAccounts)
         await phone.sync.refresh()
         #expect(phone.sync.membership?.firstFetchDone == true && phone.sync.membership?.memberID == "")
@@ -806,7 +1064,8 @@ struct CrewHelperSendTests {
             #expect(run.run?.endedAt == nil)
         } else {
             #expect(!reopened.isActive && !reopened.hasRun)
-            #expect(run.run?.endedAt == phone.harness.now)
+            // When it was last known to be going, not when that came out.
+            #expect(run.run?.endedAt == moved)
             // The one before's work is kept, and not sent as anyone else's.
             #expect(run.status(on: phone.sync.membership, at: phone.harness.now) == .notSent)
         }

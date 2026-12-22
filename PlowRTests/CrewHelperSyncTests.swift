@@ -49,16 +49,16 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
     var needsHeld = false
     var holdsStop = false
     private(set) var stopWaits = 0
-    private var held: CheckedContinuation<Void, Never>?
-    var isHolding: Bool { held != nil }
+    private var held: [CheckedContinuation<Void, Never>] = []
+    var isHolding: Bool { !held.isEmpty }
 
     func release() {
-        held?.resume()
-        held = nil
+        for one in held { one.resume() }
+        held = []
     }
 
     private func hold(_ on: Bool) async {
-        if on { await withCheckedContinuation { held = $0 } }
+        if on { await withCheckedContinuation { held.append($0) } }
     }
 
     func accountStatus() async -> CrewHelperAccount {
@@ -87,7 +87,10 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
         fetchCount += 1
         if !hasFetched { queuedByFirstFetch.append(queued) }
         hasFetched = true
+        let start = startedWith.count
         await hold(holdsFetch)
+        // Stopped, and started again since: this fetch was the last engine's.
+        guard start == startedWith.count else { throw CrewFetchProblem.couldNotReach }
         if isFresh {
             isFresh = false
             for event in toldAFreshEngine { handler?.handle(event) }
@@ -127,6 +130,9 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
     var refuses: [String: [CrewHelperSendProblem]] = [:]
     /// iCloud's copy, handed over with `.changedOnServer`.
     var serverCopies: [String: CKRecord] = [:]
+    /// What iCloud holds, by record name. A save changes only the fields it
+    /// sends (`changedKeys`): one it doesn't mention stays as it was.
+    private(set) var inICloud: [String: CKRecord] = [:]
     /// Runs while a batch is on its way.
     var whileSending: (() -> Void)?
     var holdsSend = false
@@ -152,7 +158,9 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
 
     func sendNow() async throws {
         sendCount += 1
+        let start = startedWith.count
         await hold(holdsSend)
+        guard start == startedWith.count else { throw CrewHelperSendProblem.couldNotReach }
         if let sendThrows { throw sendThrows }
         guard sends == .saves else { return }
         while !queued.isEmpty, let handler {
@@ -168,11 +176,13 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
             for record in records {
                 let name = record.recordID.recordName
                 guard var problems = refuses[name], !problems.isEmpty else {
-                    saved.append(record)
+                    saved.append(keep(record))
                     continue
                 }
                 let problem = problems.removeFirst()
                 refuses[name] = problems
+                if problem == .recordNotThere { inICloud[name] = nil }
+                if problem == .changedOnServer { inICloud[name] = serverCopies[name] }
                 failed.append(CrewHelperFailedSave(name: name, problem: problem, serverRecord: serverCopies[name]))
                 if problem == .couldNotReach || problem == .notSignedIn { kept.append(name) }
             }
@@ -183,6 +193,15 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
                 return
             }
         }
+    }
+
+    /// Saves `record` as iCloud does, and gives back iCloud's copy.
+    private func keep(_ record: CKRecord) -> CKRecord {
+        let id = record.recordID
+        let copy = inICloud[id.recordName] ?? CKRecord(recordType: record.recordType, recordID: id)
+        for key in record.changedKeys() { copy[key] = record[key] }
+        inICloud[id.recordName] = copy
+        return copy
     }
 
     func whoAmI(_ zone: CrewZoneIdentity) async -> CrewHelperIdentity? {

@@ -168,8 +168,13 @@ struct CrewRecorder: RouteRecorder {
         // As whoever ran it: that may not be who is signed in now.
         guard let entry = outbox.entry(named: CrewRecordType.run.name(run.uuidString)), var kept = entry.run,
               kept.endedAt == nil else { return }
-        kept.endedAt = time
-        kept.updatedAt = time
+        if writer().map(entry.isBy) == true || kept.updatedAt == .distantPast {
+            kept.endedAt = time
+            kept.updatedAt = time
+        } else {
+            // Another person's, found later: it ended when it was last known.
+            kept.endedAt = kept.updatedAt
+        }
         outbox.keep(kept, by: entry.writer)
     }
 

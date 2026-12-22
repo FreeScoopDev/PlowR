@@ -24,6 +24,8 @@ nonisolated enum CrewHelperSendProblem: Error, Equatable {
     case zoneNotThere
     case recordNotThere
     case tooLarge
+    /// The connection went before the answer came: saved or not, nobody knows.
+    case answerLost
     case other(code: Int)
 
     init(_ error: any Error) {
@@ -41,6 +43,7 @@ nonisolated enum CrewHelperSendProblem: Error, Equatable {
         case .zoneNotFound, .userDeletedZone: self = .zoneNotThere
         case .unknownItem: self = .recordNotThere
         case .limitExceeded: self = .tooLarge
+        case .serverResponseLost: self = .answerLost
         default: self = .other(code: error.code.rawValue)
         }
     }

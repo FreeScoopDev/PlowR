@@ -55,6 +55,8 @@ nonisolated struct CrewOutboxEntry: Codable, Equatable {
     /// How often iCloud refused a photo as too large: at `tooLargeAtMost`
     /// it isn't tried again.
     var tooLargeCount = 0
+    /// A photo whose picture is no longer on the phone: there is nothing to send.
+    var pictureIsGone = false
     /// When the business took in the version of this report that this one
     /// replaced, a pass (`CrewOutbox.save`): that receipt isn't for this one.
     var passReceivedAt: Date?
@@ -67,7 +69,7 @@ nonisolated struct CrewOutboxEntry: Codable, Equatable {
     }
 
     static let tooLargeAtMost = 2
-    var isGivenUp: Bool { !isConfirmed && tooLargeCount >= Self.tooLargeAtMost }
+    var isGivenUp: Bool { !isConfirmed && (pictureIsGone || tooLargeCount >= Self.tooLargeAtMost) }
 
     var name: String { record.name }
     var run: CrewRun? { try? CrewRun(record: record.record) }
@@ -137,6 +139,7 @@ nonisolated extension CrewOutboxEntry {
         systemFields = try container.decodeIfPresent(Data.self, forKey: .systemFields)
         problem = try? container.decodeIfPresent(Problem.self, forKey: .problem)
         tooLargeCount = try container.decodeIfPresent(Int.self, forKey: .tooLargeCount) ?? 0
+        pictureIsGone = try container.decodeIfPresent(Bool.self, forKey: .pictureIsGone) ?? false
         passReceivedAt = try container.decodeIfPresent(Date.self, forKey: .passReceivedAt)
         replacesPass = try container.decodeIfPresent(Bool.self, forKey: .replacesPass) ?? false
     }
@@ -252,23 +255,30 @@ final class CrewOutbox {
 
     /// What may be sent as `writer`, in order: runs and reports, then
     /// photos. Never another crew's or person's, and nothing Undo can still
-    /// take back.
+    /// take back. A photo only while its report is here too, and readable.
     func toSend(as writer: CrewWriter) -> [CrewOutboxEntry] {
         let time = now()
-        let waiting = entries().filter { isSendable($0, as: writer, at: time) }
+        let all = entries()
+        let reports = Dictionary(all.filter { $0.report != nil }.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        let waiting = all.filter { isSendable($0, as: writer, at: time) { reports[$0] } }
         let isPhoto = { (entry: CrewOutboxEntry) in entry.record.type == CrewRecordType.photo.rawValue }
         return waiting.filter { !isPhoto($0) } + waiting.filter(isPhoto)
     }
 
-    /// The same, for one name; a photo only while its report is here too.
+    /// The same, for one name.
     func toSend(named name: String, as writer: CrewWriter) -> CrewOutboxEntry? {
-        guard let entry = entry(named: name), isSendable(entry, as: writer, at: now()) else { return nil }
-        if let photo = entry.photo, self.entry(named: photo.reportID)?.isBy(writer) != true { return nil }
+        guard let entry = entry(named: name), isSendable(entry, as: writer, at: now(), report: { self.entry(named: $0) }) else {
+            return nil
+        }
         return entry
     }
 
-    private func isSendable(_ entry: CrewOutboxEntry, as writer: CrewWriter, at time: Date) -> Bool {
-        !entry.isConfirmed && !entry.isGivenUp && !entry.isHeld(at: time) && entry.isBy(writer)
+    private func isSendable(_ entry: CrewOutboxEntry, as writer: CrewWriter, at time: Date,
+                            report: (String) -> CrewOutboxEntry?) -> Bool {
+        guard !entry.isConfirmed, !entry.isGivenUp, !entry.isHeld(at: time), entry.isBy(writer) else { return false }
+        guard entry.record.type == CrewRecordType.photo.rawValue else { return true }
+        guard let photo = entry.photo, let its = report(photo.reportID) else { return false }
+        return its.report != nil && its.isBy(writer)
     }
 
     /// When the next report of `writer`'s that Undo can still take back may
@@ -483,6 +493,15 @@ final class CrewOutbox {
         try write(entry)
     }
 
+    /// A photo's picture is gone from the phone: it can never be sent.
+    func notePictureGone(named name: String, as writer: CrewWriter) throws {
+        guard var entry = try files.readWork(named: name), entry.isBy(writer), !entry.isConfirmed,
+              !entry.pictureIsGone else { return }
+        entry.pictureIsGone = true
+        entry.problem = .couldNotSend
+        try write(entry)
+    }
+
     /// iCloud refused a photo as too large. It is made smaller once; true
     /// when it should be sent again. Refused again, or no smaller, it isn't.
     func shrinkRefusedPhoto(named name: String, as writer: CrewWriter) throws -> Bool {
@@ -527,14 +546,14 @@ final class CrewOutbox {
     // MARK: Tidying
 
     /// Removes work iCloud confirmed `keepsSentWork` ago (a report not
-    /// before its photos have gone too), and the pictures of sent photos
+    /// before its photos have gone too, but for those given up), and the pictures of sent photos
     /// whose run has ended. Nothing unconfirmed is touched.
     func tidy() {
         let time = now()
         let all = files.readWork()
         guard !all.isEmpty else { return }
         let byName = Dictionary(all.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-        let owedPhotos = Set(all.filter { !$0.isConfirmed }.compactMap { $0.photo?.reportID })
+        let owedPhotos = Set(all.filter { !$0.isConfirmed && !$0.isGivenUp }.compactMap { $0.photo?.reportID })
         for entry in all where entry.isConfirmed {
             if let sentAt = entry.sentAt, time.timeIntervalSince(sentAt) > Self.keepsSentWork,
                !owedPhotos.contains(entry.name) {

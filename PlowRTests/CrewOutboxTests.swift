@@ -394,4 +394,21 @@ struct CrewOutboxTests {
         #expect(!h.exists(stray))
         #expect(h.outbox.entries().count == 2 && h.exists(h.files.pictureFile(photoID: "p")))
     }
+
+    /// A photo given up on goes nowhere, so its report doesn't wait for it.
+    @Test func aPhotoGivenUpDoesNotKeepItsReport() throws {
+        let h = Harness()
+        defer { h.finish() }
+        try h.outbox.save(h.report(), by: h.writer)
+        try h.outbox.add(h.photo(), picture: Data([9]), by: h.writer)
+        try h.confirm("report-r-s")
+        h.now += CrewOutbox.keepsSentWork + 1
+        h.outbox.tidy()
+        #expect(h.state("report-r-s") == .sent)
+        // Not a picture that can be made smaller: given up at once.
+        #expect(try !h.outbox.shrinkRefusedPhoto(named: "photo-p", as: h.writer))
+        h.outbox.tidy()
+        #expect(h.outbox.entry(named: "report-r-s") == nil)
+        #expect(h.outbox.entry(named: "photo-p")?.isGivenUp == true)
+    }
 }

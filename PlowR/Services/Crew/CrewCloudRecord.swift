@@ -23,10 +23,14 @@ nonisolated enum CrewCloudRecord {
         } else {
             ck = CKRecord(recordType: record.type, recordID: CKRecord.ID(recordName: record.name, zoneID: zoneID))
         }
-        // Fields the copy holds that the record doesn't: gone now (an end
-        // time taken back, a field of an older format).
-        for key in ck.allKeys() where record.fields[key] == nil && key != CrewSchema.imageField {
-            ck[key] = nil
+        // Fields the record no longer has are cleared by name: a base kept as
+        // system fields doesn't say which ones iCloud holds, and a field left
+        // unset isn't sent, so iCloud would keep its old value.
+        if ck === base {
+            let known = Set(ck.allKeys()).union(CrewSchema.fields[record.type, default: [:]].keys)
+            for key in known where record.fields[key] == nil && key != CrewSchema.imageField {
+                ck[key] = nil
+            }
         }
         for (key, value) in record.fields {
             set(value, for: key, on: ck)
