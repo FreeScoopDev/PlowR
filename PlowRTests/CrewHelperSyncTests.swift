@@ -254,6 +254,8 @@ struct CrewHelperSyncTests {
         /// Lets a test end an Undo's wait itself.
         var sleep: (@MainActor (Duration) async throws -> Void)?
         var extraTime: @MainActor () -> (() -> Void)? = { nil }
+        /// Every sync made here that is still around.
+        private var syncs: [() -> CrewHelperSync?] = []
 
         init(available: Bool = true) throws {
             defaults = try #require(UserDefaults(suiteName: suite))
@@ -276,7 +278,9 @@ struct CrewHelperSyncTests {
             if let sleep { dependencies.sleep = sleep }
             dependencies.extraTime = { self.extraTime() }
             if let makeRouteStore { dependencies.makeRouteStore = makeRouteStore }
-            return CrewHelperSync(dependencies: dependencies)
+            let sync = CrewHelperSync(dependencies: dependencies)
+            syncs.append { [weak sync] in sync }
+            return sync
         }
 
         /// A phone that joined and has read two routes, reopened.
@@ -295,7 +299,11 @@ struct CrewHelperSyncTests {
             return sync()
         }
 
+        /// Everything stops, and lets go of the database, before its file
+        /// goes: a route left running would be checked again at the next
+        /// notice of a save, which stops the app once the file is gone.
         func finish() {
+            for sync in syncs { try? sync()?.eraseAll() }
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: files.root)
         }

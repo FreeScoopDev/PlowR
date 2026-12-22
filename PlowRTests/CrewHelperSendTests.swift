@@ -1105,6 +1105,21 @@ struct CrewHelperSendTests {
         #expect(run.run?.endedAt == phone.harness.now && run.memberID == "_me")
     }
 
+    /// A test that ends with a route running leaves nothing on its database,
+    /// the sync before a relaunch included.
+    @Test func finishingLetsGoOfTheDatabaseFirst() async throws {
+        let phone = try await Phone()
+        try phone.startRoute()
+        let before = phone.sync
+        await phone.relaunch()
+        let store = try phone.store
+        #expect(store.isActive)
+        phone.finish()
+        #expect(!store.isActive && !store.isOpen)
+        #expect(before.container == nil && phone.sync.container == nil && phone.sync.membership == nil)
+        #expect(!FileManager.default.fileExists(atPath: phone.harness.files.root.path))
+    }
+
     // MARK: A run's last write
 
     enum Retry: CaseIterable { case nextWrite, opened, relaunched }
