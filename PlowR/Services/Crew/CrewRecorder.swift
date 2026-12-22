@@ -31,10 +31,16 @@ struct CrewRecorder: RouteRecorder {
                             finishedAt: work.finishedAt, site: work.site)
         report.minutes = stop.actualMinutes
         report.completedServiceIDs = stop.completedServiceIDs
-        report.quantities = stop.completedServiceIDs.map { _ in "" }
-        if let earlier = outbox.entry(named: report.recordName), earlier.isBy(writer),
+        let earlier = outbox.entry(named: report.recordName)
+        // What Record Job was told here, unless that was for an earlier visit.
+        var entered = outbox.draft(for: report.recordName)
+        if let draft = entered, let finished = earlier?.report?.finishedAt, draft.savedAt <= finished,
+           earlier.map({ movedPast($0, startedAt: work.startedAt) }) == true { entered = nil }
+        report.quantities = stop.completedServiceIDs.map { entered?.quantities[$0] ?? "" }
+        report.customItemNames = entered?.customItemNames ?? []
+        if let earlier, earlier.isBy(writer),
            movedPast(earlier, startedAt: work.startedAt), let first = earlier.report, first.outcome == .done {
-            report = first.adding(report)
+            report = entered == nil ? first.adding(report) : first.replacingWork(with: report)
             stop.actualMinutes = first.minutes
             // Leaving now isn't when they left the visit it tells of.
             recorded.awaitsDeparture = false
@@ -82,8 +88,10 @@ struct CrewRecorder: RouteRecorder {
             report.cantServiceReason = reason
         }
         // Done earlier on this run (the owner moved a stop, and the route came
-        // back to it): the work there stands.
-        if let earlier = outbox.entry(named: report.recordName), earlier.isBy(writer), earlier.report?.outcome == .done {
+        // back to it): the work there stands. Not a report left by PlowR being
+        // ended before the route moved on: the stop was never shown as done.
+        if let earlier = outbox.entry(named: report.recordName), earlier.isBy(writer), earlier.report?.outcome == .done,
+           movedPast(earlier, startedAt: work.startedAt) {
             outbox.releaseHeld()
             return true
         }
@@ -103,8 +111,8 @@ struct CrewRecorder: RouteRecorder {
     /// and has come back to it since. Its timer starts again then; it goes on
     /// from the same start when PlowR was ended between writing the report
     /// and saving that the route moved on.
-    private func movedPast(_ entry: CrewOutboxEntry, startedAt: Date) -> Bool {
-        entry.report?.startedAt != CrewValue.wholeMilliseconds(startedAt)
+    private func movedPast(_ entry: CrewOutboxEntry, startedAt: Date?) -> Bool {
+        entry.report?.startedAt != startedAt.map { CrewValue.wholeMilliseconds($0) }
     }
 
     private func report(for stop: RouteStop, run: UUID, by writer: CrewWriter, outcome: CrewStopReport.Outcome,
@@ -150,7 +158,10 @@ struct CrewRecorder: RouteRecorder {
 
     // MARK: The run
 
-    func runStarted(_ run: RunPosition) { save(run) }
+    func runStarted(_ run: RunPosition) {
+        outbox.forgetDrafts()
+        save(run)
+    }
 
     func runMoved(_ run: RunPosition) {
         save(run)
@@ -160,6 +171,7 @@ struct CrewRecorder: RouteRecorder {
 
     func runEnded(_ run: RunPosition) {
         save(run, endedAt: run.at)
+        outbox.forgetDrafts()
         outbox.releaseHeld()
         outbox.tidy()
     }
@@ -195,6 +207,17 @@ struct CrewRecorder: RouteRecorder {
 }
 
 private extension CrewStopReport {
+    /// This visit's times, with the work as Record Job left it at a later
+    /// one: it opened with everything here, so what is gone was taken off.
+    func replacingWork(with later: CrewStopReport) -> CrewStopReport {
+        var both = self
+        both.completedServiceIDs = later.completedServiceIDs
+        both.quantities = later.quantities
+        both.customItemNames = later.customItemNames
+        both.notes = later.notes
+        return both
+    }
+
     /// This visit, with the work of a later one at the same stop on the same
     /// run added. Its times, and what was entered for its services, stay.
     func adding(_ later: CrewStopReport) -> CrewStopReport {

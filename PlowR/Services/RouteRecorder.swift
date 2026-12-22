@@ -116,3 +116,9 @@ struct RunPosition: Equatable {
     var at: Date
     var progress: RouteProgress
 }
+
+/// What every screen says of a stop its recorder couldn't write down.
+nonisolated enum StopNotSaved {
+    static let title = "Couldn't save this job"
+    static let text = "PlowR couldn't save it on this phone, so the stop is not marked done. Free up some space, then try again."
+}

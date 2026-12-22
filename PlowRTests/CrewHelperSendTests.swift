@@ -559,9 +559,67 @@ struct CrewHelperSendTests {
         await phone.sync.refresh()
         #expect(!phone.engine.isRunning)
         try phone.outbox.save(phone.report(), by: Self.me)
+        let fetches = phone.engine.fetchCount
         #expect(await phone.sync.sendNow() == .allSent)
         #expect(phone.state("report-r-s") == .sent)
+        // It asked for no read, which might hang again.
+        #expect(phone.engine.fetchCount == fetches)
         phone.engine.release()
+    }
+
+    /// A send under way when the crew is left goes on with the engine of the
+    /// crew joined since, not the one it began with.
+    @Test func aSendGoesOnWithTheEngineThereIsNow() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        let first = phone.engine
+        first.sends = .saves
+        first.holdsSend = true
+        phone.harness.extraTime = { {} }
+        try phone.outbox.save(phone.report(), by: Self.me)
+        await Self.until("sending") { first.isHolding }
+        #expect(await phone.sync.leave() == .left)
+
+        let second = FakeCrewHelperEngine()
+        second.identity = CrewHelperIdentity(memberID: "_me", memberName: "Mike")
+        second.fetches = [.events(CrewHelperSyncTests.fullRead())]
+        second.sends = .saves
+        phone.harness.engine = second
+        phone.sync.received(Sync.invite())
+        #expect(await phone.sync.join() == .joined)
+        await phone.sync.refresh()
+        #expect(second.sendCount == 0)
+        let before = first.sendCount
+        first.release()
+        await Self.until("sent") { phone.state("report-r-s") == .sent }
+        #expect(second.sendCount > 0 && first.sendCount == before)
+    }
+
+    /// Handed to iCloud, with no answer yet: taken off now, it could stay
+    /// there with nothing on the phone to say so.
+    @Test func aPhotoOnItsWayCantBeTakenOff() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        for id in ["p", "q"] {
+            try phone.outbox.add(CrewPhoto(photoID: id, reportID: "report-r-s", isBefore: true, takenAt: phone.harness.now),
+                                 picture: Data([9]), by: Self.me)
+        }
+        try phone.outbox.removePhoto("q", by: Self.me)
+        #expect(phone.outbox.entry(named: "photo-q") == nil)
+        var refusal: CrewOutboxRefusal?
+        phone.engine.whileSending = { [outbox = phone.outbox, weak engine = phone.engine] in
+            guard engine?.sentNames.last == ["photo-p"] else { return }
+            do { try outbox.removePhoto("p", by: Self.me) } catch { refusal = error as? CrewOutboxRefusal }
+        }
+        phone.engine.refuses = ["photo-p": [.other(code: 1)]]
+        _ = await phone.sync.sendNow()
+        #expect(refusal == .alreadySent)
+        // Refused by iCloud: not there, so it may go.
+        phone.engine.whileSending = nil
+        try phone.outbox.removePhoto("p", by: Self.me)
+        #expect(phone.outbox.entry(named: "photo-p") == nil)
     }
 
     // MARK: What iCloud answers
@@ -982,6 +1040,54 @@ struct CrewHelperSendTests {
         await Self.until("sent") { phone.state("report-r-s") == .sent }
         #expect(phone.sync.membership?.memberName == "Mike")
         #expect(phone.harness.files.readMembership().membership?.asksWhoThisIs == false)
+    }
+
+    /// The name couldn't be read when iCloud said who this is: work goes
+    /// all the same, and the name is asked for again.
+    @Test func aNameThatCouldntBeReadIsAskedForAgain() async throws {
+        let phone = try await Phone { $0.engine.identity = CrewHelperIdentity(memberID: "_me", memberName: nil) }
+            change: { $0.memberID = ""; $0.memberName = ""; $0.asksWhoThisIs = true }
+        defer { phone.finish() }
+        #expect(phone.sync.membership?.memberID == "_me" && phone.sync.membership?.memberName == "")
+        #expect(phone.sync.knowsWho)
+        phone.engine.identity = CrewHelperIdentity(memberID: "_me", memberName: "Mike")
+        await phone.sync.refresh()
+        #expect(phone.sync.membership?.memberName == "Mike")
+        let asked = phone.engine.whoAsked.count
+        await phone.sync.refresh()
+        #expect(phone.engine.whoAsked.count == asked)
+    }
+
+    /// iCloud has no name for them: known, so not asked for at every read.
+    @Test func anEmptyNameIsNotAskedForAgain() async throws {
+        let phone = try await Phone { $0.engine.identity = CrewHelperIdentity(memberID: "_me", memberName: "") }
+            change: { $0.memberID = ""; $0.memberName = ""; $0.asksWhoThisIs = true }
+        defer { phone.finish() }
+        let asked = phone.engine.whoAsked.count
+        await phone.sync.refresh()
+        #expect(phone.engine.whoAsked.count == asked)
+    }
+
+    /// A saved run waits for iCloud to say who is signed in: said, not a
+    /// route that is simply gone.
+    @Test func aRunWaitingForWhoIsSaid() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        try phone.startRoute()
+        #expect(!phone.sync.isRunWaitingForWho)
+        phone.sync.openRouteStore?.putAway()
+        phone.engine.stop()
+        var membership = try #require(phone.harness.files.readMembership().membership)
+        membership.memberID = ""
+        try phone.harness.files.save(membership)
+        phone.engine.identity = nil
+        await phone.relaunch()
+        #expect(phone.sync.isRunWaitingForWho && phone.sync.openRouteStore == nil)
+        #expect(phone.sync.startFacts(stopCount: 3, startsAnyway: false).knowsWho == false)
+        phone.engine.identity = CrewHelperIdentity(memberID: "_me", memberName: "Mike")
+        await phone.sync.refresh()
+        #expect(!phone.sync.isRunWaitingForWho)
+        #expect(try phone.store.isActive)
     }
 
     /// PlowR closed, the account switched, and no engine state to tell by, or

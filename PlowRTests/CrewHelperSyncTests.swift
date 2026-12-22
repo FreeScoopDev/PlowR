@@ -234,7 +234,8 @@ struct CrewHelperSyncTests {
 
     @MainActor
     final class Harness {
-        let engine = FakeCrewHelperEngine()
+        /// What iCloud's engine is from now on; one handed out before stays with whoever has it.
+        var engine = FakeCrewHelperEngine()
         let defaults: UserDefaults
         let suite = "CrewHelperSyncTests-\(UUID().uuidString)"
         var files: CrewHelperFiles

@@ -19,7 +19,11 @@ import SwiftData
 /// message), `business` (business mode on a crew: Settings' row),
 /// `leave` (the Leave Crew question), `cantleave` (Leave with no iCloud),
 /// `delete` (the helper's delete screen, with a business signed in), and
-/// `signin` (the sign-in screen's way back). An invite state with
+/// `signin` (the sign-in screen's way back); a helper's run: `run`
+/// (mid-route), `runlast` (at the last stop), `record` (Record Job),
+/// `recapsent`, `recapwaiting`, `recapfull` (the business's iCloud is full),
+/// `received`, `sentwork`, `otherrun` (someone else is running it),
+/// `lapsedstart`, and `firstroute` (the sheet before the first route). An invite state with
 /// `-crewSyncDebugOn NO` shows the "Update PlowR" alert instead.
 @MainActor
 final class CrewHelperDemo {
@@ -27,6 +31,8 @@ final class CrewHelperDemo {
         case invite, invitebusiness, ownlink, othercrew, refused, nocloud, offline, notplowr
         case reading, unread, empty, on, stale, lapsed, update, signedout
         case ended, business, leave, cantleave, delete, signin
+        case run, runlast, record, recapsent, recapwaiting, recapfull, received, sentwork
+        case otherrun, lapsedstart, firstroute
     }
 
     /// The launch's sample state, or nil for an ordinary launch.
@@ -86,9 +92,11 @@ final class CrewHelperDemo {
         let sync = CrewHelperSync.shared
         switch state {
         case .reading, .unread, .empty, .on, .lapsed, .update, .signedout, .business, .leave, .cantleave, .delete,
-             .signin:
+             .signin, .run, .runlast, .record, .recapsent, .recapwaiting, .recapfull, .received, .sentwork,
+             .otherrun, .lapsedstart, .firstroute:
             var membership = CrewMembership(zone: Self.zone, joinedAt: Date())
             membership.companyName = Self.company
+            membership.firstRouteSeen = state != .firstroute
             membership.startFullFetch()
             try? files.save(membership)
         case .stale:
@@ -112,6 +120,56 @@ final class CrewHelperDemo {
         CrewInvites.arrived(isAvailable: CrewFeature.isAvailable,
                             askToUpdate: { CrewJoinWindow.shared.askToUpdate(in: nil) },
                             take: { sync.received(invite) })
+    }
+
+    // MARK: A helper's run
+
+    private var startTaken = false
+    private var jobTaken = false
+    private var screenTaken = false
+
+    /// Whether the route's page should tap Start Route: once a launch.
+    func takeStart() -> Bool {
+        guard [.otherrun, .lapsedstart, .firstroute].contains(state), !startTaken else { return false }
+        startTaken = true
+        return true
+    }
+
+    /// Whether the run screen should open Record Job: once a launch.
+    func takeJob() -> Bool {
+        guard state == .record, !jobTaken else { return false }
+        jobTaken = true
+        return true
+    }
+
+    /// The screens the state opens on, with its route run as far as it says,
+    /// once the sample copy is read. Nil for a state about something else.
+    /// `endRun`: End Route as the screens do it, which opens the recap.
+    func sampleScreen(_ sync: CrewHelperSync, endRun: () -> CrewRecap?) async -> [CrewDestination]? {
+        let runs: [State] = [.run, .runlast, .record, .recapsent, .recapwaiting, .recapfull, .received, .sentwork]
+        let starts: [State] = [.otherrun, .lapsedstart, .firstroute]
+        guard runs.contains(state) || starts.contains(state), !screenTaken else { return nil }
+        screenTaken = true
+        for _ in 0..<100 where !(sync.openRouteStore != nil && sync.knowsWho) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard let store = sync.openRouteStore,
+              let route = try? sync.container?.mainContext.fetch(FetchDescriptor<PlowRoute>())
+                .first(where: { $0.name == "Monday Mornings" }) else { return nil }
+        if starts.contains(state) { return [.route(id: route.id, name: route.name)] }
+        guard store.start(route) else { return nil }
+        func complete() {
+            guard let stop = store.currentStop else { return }
+            store.completeCurrentStop(expecting: stop.id, recordingServices: stop.expectedServiceIDs)
+        }
+        complete()
+        if state == .run || state == .record { return [.run] }
+        if let stop = store.currentStop { store.skipCurrentStop(expecting: stop.id, reason: "Gate locked") }
+        if state == .runlast { return [.run] }
+        complete()
+        guard let recap = endRun() else { return nil }
+        _ = await sync.sendNow()
+        return state == .sentwork ? [.sentWork] : [.recap(recap)]
     }
 
     private var invite: CrewInvite {
@@ -144,18 +202,20 @@ final class CrewHelperDemo {
     private static let mowing = "6B0A3C1E-0000-4000-8000-000000000001"
     private static let edging = "6B0A3C1E-0000-4000-8000-000000000002"
     private static let leaves = "6B0A3C1E-0000-4000-8000-000000000003"
+    private static let mulch = "6B0A3C1E-0000-4000-8000-000000000004"
     private static let monday = "6B0A3C1E-0000-4000-8000-0000000000A1"
     private static let downtown = "6B0A3C1E-0000-4000-8000-0000000000A2"
 
     /// What the zone holds in `state`.
     static func records(for state: State) -> [CrewRecord] {
         let business = CrewBusiness(businessID: "demo-business", companyName: company, phone: "603-555-0100",
-                                    crewActive: state != .lapsed,
+                                    crewActive: state != .lapsed && state != .lapsedstart,
                                     minimumAppVersion: state == .update ? "99.0" : "").record
         guard state != .empty else { return [business] }
-        let services = [(mowing, "Mowing"), (edging, "Edging"), (leaves, "Leaf Cleanup")].enumerated().map {
-            CrewService(serviceID: $0.element.0, name: $0.element.1, category: "lawn", unitType: "flat",
-                        unitLabel: "", isActive: true, sortOrder: $0.offset).record
+        let services = [(mowing, "Mowing"), (edging, "Edging"), (leaves, "Leaf Cleanup"), (mulch, "Mulch")].enumerated().map {
+            CrewService(serviceID: $0.element.0, name: $0.element.1, category: "lawn",
+                        unitType: $0.element.0 == mulch ? "perUnit" : "flat",
+                        unitLabel: $0.element.0 == mulch ? "bags" : "", isActive: true, sortOrder: $0.offset).record
         }
         let routes = [CrewRoute(routeID: monday, name: "Monday Mornings", createdAt: Date(timeIntervalSince1970: 1_700_000_000)).record,
                       CrewRoute(routeID: downtown, name: "Downtown Lots", createdAt: Date(timeIntervalSince1970: 1_700_100_000)).record]
@@ -163,7 +223,7 @@ final class CrewHelperDemo {
             (monday, "Priya Nolan", "603-555-0142", "9 Quarry Bend, Claremont, NH 03743",
              "Dog in the back yard: close the gate.", "Gate code 4821", "", [mowing, edging]),
             (monday, "Casey Whitlock", "603-555-0143", "118 Tamarack St, Claremont, NH 03743",
-             "", "Park on the street, not the drive.", "Small trimmer", [mowing]),
+             "", "Park on the street, not the drive.", "Small trimmer", [mowing, mulch]),
             (monday, "Lee Sandoval", "", "26 Foxglove Ter, Claremont, NH 03743", "", "", "", [mowing, leaves]),
             (downtown, "First Church lot", "603-555-0150", "12 Pleasant St, Claremont, NH 03743",
              "Start at the north entrance.", "", "Blower", [leaves])
@@ -175,7 +235,12 @@ final class CrewHelperDemo {
                      targetMinutes: 30, stopNotes: stop.4, placeNotes: stop.5, equipmentNotes: stop.6,
                      expectedServiceIDs: stop.7).record
         }
-        return [business] + services + routes + stopRecords
+        guard state == .otherrun else { return [business] + services + routes + stopRecords }
+        let other = CrewRun(runID: "demo-other-run", routeID: monday, routeName: "Monday Mornings",
+                            memberID: "_demo-other-helper", memberName: "Robin Tate",
+                            startedAt: Date(timeIntervalSinceNow: -2_700), currentStopID: "", completedCount: 1, totalStops: 3,
+                            updatedAt: Date(timeIntervalSinceNow: -300)).record
+        return [business] + services + routes + stopRecords + [other]
     }
 }
 
@@ -234,10 +299,43 @@ private final class DemoCrewHelperEngine: CrewHelperEngine {
 
     func leave(_ zone: CrewZoneIdentity) async -> CrewLeaveAnswer { state == .cantleave ? .couldNotAsk : .left }
 
-    /// Nothing is sent: a job recorded here goes on waiting.
-    func queue(saves names: [String]) {}
+    private var queued: [String] = []
 
-    func sendNow() async throws {}
+    func queue(saves names: [String]) {
+        for name in names where !queued.contains(name) { queued.append(name) }
+    }
+
+    /// Sent in the states that show it; in any other, a job recorded here
+    /// goes on waiting.
+    func sendNow() async throws {
+        guard let handler, let zone else { return }
+        var names = queued
+        switch state {
+        case .recapsent, .received, .sentwork, .recapfull: break
+        case .recapwaiting:
+            // The first job alone gets through.
+            names = names.filter { CrewRecordType.stopReport.id(fromName: $0) != nil }
+                .filter { $0.hasSuffix("00") }
+        default: return
+        }
+        queued.removeAll { names.contains($0) }
+        let records = names.compactMap { handler.record(named: $0) }
+        guard !records.isEmpty else { return }
+        guard state != .recapfull else {
+            handler.handle(.sent(saved: [], failed: records.map {
+                CrewHelperFailedSave(name: $0.recordID.recordName, problem: .ownersICloudFull)
+            }))
+            return
+        }
+        handler.handle(.sent(saved: records, failed: []))
+        guard state == .received || state == .sentwork else { return }
+        let reports = records.map(\.recordID.recordName).filter { CrewRecordType.stopReport.id(fromName: $0) != nil }
+        let receipts = (state == .received ? reports : Array(reports.prefix(1))).map {
+            CrewReceipt(reportID: $0, importedAt: Date(), serviceRecordID: "", problem: "").record
+        }
+        handler.handle(.fetched(records: receipts.map { CrewCloudRecord.ckRecord(from: $0, zoneID: zone.zoneID) },
+                                deletions: []))
+    }
 
     func whoAmI(_ zone: CrewZoneIdentity) async -> CrewHelperIdentity? {
         CrewHelperIdentity(memberID: "_demo-helper", memberName: "Sam Keene")

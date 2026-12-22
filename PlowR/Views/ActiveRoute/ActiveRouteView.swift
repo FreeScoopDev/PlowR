@@ -1113,6 +1113,7 @@ struct ActiveRouteView: View {
         if then.successHaptic { hapticSuccess() }
         if then.opensRecap { showingRouteRecap = true }
         if then.showsRouteChanged { showingRouteChangedAlert = true }
+        if then.showsNotSaved { sayNotSaved() }
         if then.showsCompletedCheck { completedHere(stop, headsUp: then.headsUp) }
     }
 
@@ -1577,9 +1578,21 @@ struct ActiveRouteView: View {
             if showingNotifyPrompt { routeChangedAfterSheet = true } else { showingRouteChangedAlert = true }
             return
         }
+        // Not written down, so not done: said once the sheet has closed.
+        if result.outcome == .notSaved {
+            if showingNotifyPrompt { notRecordedNote = StopNotSaved.text } else { sayNotSaved() }
+            return
+        }
         // Nothing completed: the long-run question shows once the sheet closes.
         if result.outcome == .longRunQuestionOpen { return }
         didAdvance()
+    }
+
+    /// A stop that couldn't be written down (`RouteRecorder`): the route
+    /// didn't move on.
+    private func sayNotSaved() {
+        notRecordedNote = StopNotSaved.text
+        showingNotRecordedAlert = true
     }
 
     /// The contract trigger Below Trigger offers at `stop` today, unless
@@ -1613,7 +1626,7 @@ struct ActiveRouteView: View {
         cantServicePassedID = stop.id
         let reason = CantService.reason(preset: preset, note: note)
         cantServiceResult = store.skipCurrentStop(expecting: stop.id, reason: reason)
-        cantServiceDraft = cantServiceResult == .longRunQuestionOpen
+        cantServiceDraft = cantServiceResult == .longRunQuestionOpen || cantServiceResult == .notRecorded
             ? CantService.Draft(stopID: stop.id, preset: preset, note: note) : nil
     }
 
@@ -1634,7 +1647,8 @@ struct ActiveRouteView: View {
         case .stopChanged: showingRouteChangedAlert = true
         // Nothing was skipped: the long-run question shows now the sheet has
         // closed. The reason is kept (cantServiceDraft) for the sheet reopened.
-        case .noActiveRoute, .allStopsAlreadyDone, .longRunQuestionOpen, .tooSoon, .notRecorded, nil: break
+        case .notRecorded: sayNotSaved()
+        case .noActiveRoute, .allStopsAlreadyDone, .longRunQuestionOpen, .tooSoon, nil: break
         }
     }
 
@@ -1666,6 +1680,7 @@ struct ActiveRouteView: View {
             hapticSuccess()
             showingRouteRecap = true
         case .routeChanged: showingBelowTriggerChangedAlert = true
+        case .notSaved: sayNotSaved()
         // The check is kept but nothing moved on: the long-run question shows
         // now the sheet has closed. Below Trigger reopened after Continue
         // shows the check and updates it.

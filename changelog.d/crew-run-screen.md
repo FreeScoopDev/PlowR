@@ -1,0 +1,7 @@
+### Internal
+- Crew sharing, still in no release build: a helper can run a shared route. Start Route says why when it can't start, and asks first when someone else is already on the route, so two people don't do the same stops unknowingly. Before a helper's first route, a sheet says what the business sees, and only then does iOS ask about location. The run screen has Done, Record Job, Can't Service, Below Trigger, Undo, and End Route. Taking photos comes in a later change.
+- The recap and Sent Work say where each job has got to, counted from the jobs on the phone, never from what a send answered: "All jobs sent" shows only when iCloud has confirmed every one.
+- A stop that couldn't be saved is now said to be, on the business's route screen too, instead of nothing seeming to happen. Its Undo, note, and Below Trigger check stay as they were. The business's own recording never refuses a stop, so nothing changes there today.
+- What Record Job was told is kept on the phone until Done, so a relaunch doesn't lose quantities or anything typed in. Done on a second visit to a stop uses what was entered there.
+- A photo needs its job's report, a job takes at most six, and pictures are made smaller before they are kept. A photo that is uploading can't be taken off, since iCloud may already have it.
+- Sending goes on with the current connection to iCloud when a slow read replaced it partway, and a helper's name is asked for again if iCloud couldn't give it the first time.

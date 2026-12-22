@@ -172,6 +172,10 @@ enum TriggerChecks {
         /// Continue the stop is still current; Below Trigger saved again there
         /// updates that check (checkAtStop) rather than making a second.
         case longRunQuestionOpen
+        /// The stop couldn't be written down (`RouteRecorder`): nothing moved
+        /// on, and the check is kept with its note and photos, as for
+        /// `longRunQuestionOpen`.
+        case notSaved
     }
 
     /// Below Trigger, saved at `stop`: moves the route past it without
@@ -192,9 +196,9 @@ enum TriggerChecks {
         let outcome: PassOutcome
         switch result {
         // .tooSoon: a pass doesn't guard a repeat; never returned here.
-        // .notRecorded: the business's recorder never refuses.
-        case .noActiveRoute, .allStopsAlreadyDone, .tooSoon, .notRecorded: return .alreadyPast
+        case .noActiveRoute, .allStopsAlreadyDone, .tooSoon: return .alreadyPast
         case .longRunQuestionOpen: outcome = .longRunQuestionOpen
+        case .notRecorded: outcome = .notSaved
         case .stopChanged: outcome = .routeChanged
         case .finishedLastStop: outcome = .finishedRoute
         case .advanced: outcome = .movedOn

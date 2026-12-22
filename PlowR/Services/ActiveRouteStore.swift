@@ -547,12 +547,8 @@ final class ActiveRouteStore {
             return sortedStops.contains { $0.id == stopID } ? .allStopsAlreadyDone : .stopChanged
         }
         guard stopID == stop.id else { return .stopChanged }
-        // Taken before anything changes: Undo puts back exactly this. A pass
-        // (no recording) can't be undone, and ends the last one's chance.
-        let before = (completion: heldCheck == nil ? lastCompletion : nil, departures: departures,
-                      minutes: stop.actualMinutes, services: stop.completedServiceIDs)
-        lastCompletion = nil
-        settleHeldCheck(saving: false)   // saved with the rest, below
+        // Taken before anything changes: Undo puts back exactly this.
+        let before = (departures: departures, minutes: stop.actualMinutes, services: stop.completedServiceIDs)
         var undo = move.isCompleting ? beforeCompleting(stop) : nil
         // The crew was at this stop: an earlier stop's exit seen from now on
         // isn't when they left it (the areas overlap, or it came too late).
@@ -570,18 +566,20 @@ final class ActiveRouteStore {
                                                  passedAt: now(), site: site), in: context)
         }
         guard isWritten else {
-            // Not written down, so not done: everything as it was. (A check
-            // held for the last completion is settled by now, and Undo can't
-            // bring it back, so that completion stands.)
+            // Not written down, so not done: everything as it was, the last
+            // completion's Undo and the check held for it included.
             stop.actualMinutes = before.minutes
             stop.completedServiceIDs = before.services
-            lastCompletion = before.completion
             if departures != before.departures {
                 departures = before.departures
                 saveDepartures()
             }
             return .notRecorded
         }
+        // The route moves on: the last completion can't be undone any more. A
+        // pass can't be undone itself. Saved with the rest, below.
+        lastCompletion = nil
+        settleHeldCheck(saving: false)
         // A Below Trigger check kept at this stop on this run without moving
         // on (saved under the long-run question, or as the route changed) is
         // contradicted by the visit: deleted with its photos, so no report,

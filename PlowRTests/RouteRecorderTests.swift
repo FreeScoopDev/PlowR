@@ -286,9 +286,58 @@ struct RouteRecorderTests {
         #expect(reply == .init(text: "PlowR couldn't save that, so the stop isn't marked done. Open PlowR and try again.",
                                completed: false))
         #expect(CompleteStopAction.controlCenter(stopID: stop, in: store, role: UserRole.crew) == reply.text)
-        #expect(DoneTap.after(.notRecorded, canTextNext: true, undoOpen: true) == .nothing)
-        #expect(NotifyAdvance.run(completing: stop, store: store) == .confirmed)
+        #expect(DoneTap.after(.notRecorded, canTextNext: true, undoOpen: true)
+            == DoneTap.Then(showsNotSaved: true))
+        #expect(NotifyAdvance.run(completing: stop, store: store) == .notSaved)
+        #expect(StopNotSaved.text.contains("not marked done"))
         #expect(store.currentStopIndex == 0)
+    }
+
+    /// A Below Trigger check with a stop that can't be written down: said,
+    /// and its note and photos aren't dropped.
+    @Test func aRefusedPassKeepsItsCheck() throws {
+        let h = try ActiveRouteStoreTests.Harness(stopCount: 2)
+        let recorder = StandInRecorder()
+        recorder.refuses = true
+        let store = ActiveRouteStore(defaults: h.defaults, surfaces: FakeRouteSurfaces(), sites: FakeSiteWatching(),
+                                     recorder: recorder, now: { h.clock })
+        store.configure(context: h.context)
+        store.start(h.route)
+        let stop = try #require(store.currentStop)
+        #expect(TriggerChecks.passBelowTrigger(stop, of: h.clients[0], store: store, routeName: "", operatorID: "op",
+                                               note: "An inch", photos: [], in: h.context, now: h.clock) == .notSaved)
+        #expect(store.currentStopID == stop.id)
+        #expect(try h.context.fetch(FetchDescriptor<TriggerCheck>()).map(\.note) == ["An inch"])
+    }
+
+    /// The check held for the stop before is let go only once the recorder
+    /// has taken the next one: a refusal leaves its Undo whole.
+    @Test func aRefusalLeavesTheHeldCheckAlone() throws {
+        let h = try ActiveRouteStoreTests.Harness(stopCount: 3)
+        let recorder = RefusingBusinessRecorder()
+        let store = ActiveRouteStore(defaults: h.defaults, surfaces: FakeRouteSurfaces(), sites: FakeSiteWatching(),
+                                     recorder: recorder, now: { h.clock })
+        store.configure(context: h.context)
+        store.start(h.route)
+        let stop = try #require(store.currentStop)
+        recorder.refuses = true
+        #expect(TriggerChecks.passBelowTrigger(stop, of: h.clients[0], store: store, routeName: "", operatorID: "op",
+                                               note: "An inch", photos: [], in: h.context, now: h.clock) == .notSaved)
+        recorder.refuses = false
+        store.completeCurrentStop(expecting: stop.id)
+        h.clock += 5
+        recorder.refuses = true
+        let next = try #require(store.currentStopID)
+        #expect(store.completeCurrentStop(expecting: next) == .notRecorded)
+        #expect(try h.context.fetchCount(FetchDescriptor<TriggerCheck>()) == 1)
+        #expect(store.undoOffer?.stopID == stop.id)
+        #expect(store.undoLastCompletion(expecting: stop.id) == .undone)
+        #expect(try h.context.fetchCount(FetchDescriptor<TriggerCheck>()) == 1)
+        // Taken, it goes with the completion that can't be undone any more.
+        recorder.refuses = false
+        store.completeCurrentStop(expecting: stop.id)
+        store.completeCurrentStop(expecting: next)
+        #expect(try h.context.fetchCount(FetchDescriptor<TriggerCheck>()) == 0)
     }
 
     // MARK: - Two stores on one phone
@@ -573,4 +622,27 @@ struct RouteRecorderTests {
         #expect(p.business.clients[0].totalVisits == 1)
         #expect(NotifyNextAction.siri(in: p.stores, role: UserRole.business).text == "Client 1 has no phone number in PlowR.")
     }
+}
+
+/// The business's recorder, made to refuse.
+private final class RefusingBusinessRecorder: RouteRecorder {
+    private let business = BusinessRecorder()
+    var refuses = false
+
+    func complete(_ work: CompletedStop, in context: ModelContext?) -> RecordOutcome {
+        refuses ? .refused : business.complete(work, in: context)
+    }
+    func pass(_ work: PassedStop, in context: ModelContext?) -> Bool { !refuses && business.pass(work, in: context) }
+    func departed(run: UUID, stop: UUID, at time: Date, in context: ModelContext?) -> Bool {
+        business.departed(run: run, stop: stop, at: time, in: context)
+    }
+    func contradictedCheck(at stop: UUID, run: UUID?, in context: ModelContext) -> (any ContradictedCheck)? {
+        business.contradictedCheck(at: stop, run: run, in: context)
+    }
+    func deleteCheck(_ id: UUID, in context: ModelContext) -> Bool { business.deleteCheck(id, in: context) }
+    func hasRecorded(run: UUID, in context: ModelContext) -> Bool? { business.hasRecorded(run: run, in: context) }
+    func runStarted(_ run: RunPosition) { business.runStarted(run) }
+    func runMoved(_ run: RunPosition) { business.runMoved(run) }
+    func runEnded(_ run: RunPosition) { business.runEnded(run) }
+    func savedRunDropped(_ run: UUID, at time: Date) { business.savedRunDropped(run, at: time) }
 }

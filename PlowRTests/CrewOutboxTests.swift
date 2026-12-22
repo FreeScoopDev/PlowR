@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import PlowR
 
 /// The work a helper records, on their phone until the business has it
@@ -408,7 +409,56 @@ struct CrewOutboxTests {
         // Not a picture that can be made smaller: given up at once.
         #expect(try !h.outbox.shrinkRefusedPhoto(named: "photo-p", as: h.writer))
         h.outbox.tidy()
-        #expect(h.outbox.entry(named: "report-r-s") == nil)
-        #expect(h.outbox.entry(named: "photo-p")?.isGivenUp == true)
+        // Not told yet: both stay, so the photo's row can name the client.
+        #expect(h.outbox.entry(named: "report-r-s") != nil)
+        h.outbox.noteToldNotSent(of: ["report-r-other"])
+        h.outbox.tidy()
+        #expect(h.outbox.entry(named: "report-r-s") != nil)
+        h.outbox.noteToldNotSent(of: ["report-r-s"])
+        h.outbox.tidy()
+        #expect(h.outbox.entries().isEmpty)
+        #expect(!h.exists(h.files.pictureFile(photoID: "p")))
+    }
+
+    @Test func aJobTakesSixPhotosAtMost() throws {
+        let h = Harness()
+        defer { h.finish() }
+        try h.outbox.save(h.report(), by: h.writer)
+        for i in 1...6 { try h.outbox.add(h.photo("p\(i)"), picture: Data([9]), by: h.writer) }
+        #expect(throws: CrewOutboxRefusal.tooManyPhotos) { try h.outbox.add(h.photo("p7"), picture: Data([9]), by: h.writer) }
+        #expect(!h.exists(h.files.pictureFile(photoID: "p7")))
+        try h.outbox.removePhoto("p1", by: h.writer)
+        try h.outbox.add(h.photo("p7"), picture: Data([9]), by: h.writer)
+        #expect(h.outbox.photos(of: "report-r-s").count == 6)
+    }
+
+    @Test func aLargePictureIsStoredNoLargerThanAJobPhoto() throws {
+        let h = Harness()
+        defer { h.finish() }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let large = UIGraphicsImageRenderer(size: CGSize(width: 3_000, height: 1_500), format: format).image {
+            UIColor.brown.setFill()
+            $0.fill(CGRect(x: 0, y: 0, width: 3_000, height: 1_500))
+        }
+        try h.outbox.save(h.report(), by: h.writer)
+        try h.outbox.add(h.photo(), picture: try #require(large.jpegData(compressionQuality: 0.9)), by: h.writer)
+        let stored = try Data(contentsOf: h.files.pictureFile(photoID: "p"))
+        #expect(PhotoSize.pixelSize(of: stored) == CGSize(width: 2_000, height: 1_000))
+    }
+
+    /// With its report damaged it never can go, so it doesn't say it waits.
+    @Test func aPhotoWithNoReadableReportIsNotWaiting() throws {
+        let h = Harness()
+        defer { h.finish() }
+        var membership = CrewMembership(zone: h.writer.zone, joinedAt: h.now)
+        membership.memberID = "_me"
+        try h.outbox.save(h.report(), by: h.writer)
+        try h.outbox.add(h.photo(), picture: Data([9]), by: h.writer)
+        let photo = try #require(h.outbox.entry(named: "photo-p"))
+        #expect(h.outbox.status(of: photo, on: membership) == .waiting)
+        try Data("{".utf8).write(to: h.workFile("report-r-s"))
+        #expect(h.outbox.status(of: photo, on: membership) == .notSent)
+        #expect(h.outbox.toSend(as: h.writer).isEmpty)
     }
 }
