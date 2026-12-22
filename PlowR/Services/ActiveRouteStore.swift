@@ -14,9 +14,21 @@ import SwiftData
 /// so a relaunch comes back at the same stop. Views, intents and the Live
 /// Activity all go through it. Only `start(_:)` and `end()` begin and finish a
 /// route; no view lifecycle event does.
+///
+/// It keeps where the run is. What gets written down about the work goes
+/// through its `RouteRecorder`, and it reads no model but the route's own.
 @Observable
 final class ActiveRouteStore {
-    static let shared = ActiveRouteStore(sites: SystemSiteWatching(), undo: .shared)
+    static let shared: ActiveRouteStore = ActiveRouteStore(sites: SystemSiteWatching(), undo: .shared, stores: { .shared })
+
+    /// Where a store keeps its run in preferences. Each store has its own, so
+    /// none can read, judge or clear another's.
+    struct StorageKeys {
+        var checkpoint: String
+        var departures: String
+        /// The business's, as on every device since they existed.
+        static let business = StorageKeys(checkpoint: ActiveRouteStore.checkpointKey, departures: SiteDepartures.key)
+    }
 
     /// What survives the app being killed. Deliberately tiny: the route and
     /// its stops are already in SwiftData, so only the position is saved.
@@ -75,6 +87,9 @@ final class ActiveRouteStore {
         /// tap before, landing on a button now drawn for the next stop.
         /// Nothing was recorded.
         case tooSoon
+        /// The recorder couldn't write it down (`RouteRecorder`), so the stop
+        /// isn't done and nothing changed. The business's never refuses.
+        case notRecorded
     }
 
     /// What `undoLastCompletion(expecting:)` did.
@@ -130,39 +145,13 @@ final class ActiveRouteStore {
         var stopChangedUnseen: Bool
         var actualMinutes: Int
         var departures: [PendingDeparture]
-        var client: UndoClientTotals?
-        /// The record completing wrote to; nil when it wrote none (a custom
-        /// stop, a client not found).
-        var record: ServiceRecord?
-        /// Its fields before, when it existed already (Record Services, the
-        /// Schedule): put back by Undo. nil when completing made it: deleted.
-        var recordBefore: ServiceRecord.Fields?
-        /// Its fields and photos as completing left them. Anything written to
-        /// it since (but its departure, `leftAt`, which Undo takes back too)
-        /// refuses the undo: `.recordChanged`.
-        var recordAfter: ServiceRecord.Fields?
-        var photosAfter: Set<UUID> = []
-        var visit: UndoVisitState?
-        /// The next visit of a repeating series, added when the visit was completed.
-        var addedVisits: [ScheduledVisit] = []
+        /// What the recorder wrote; nil when it wrote nothing (a custom stop,
+        /// a client not found).
+        var recorded: (any RecordedCompletion)?
         /// The services the "Done:" button recorded on the stop (it had none
         /// before): Undo takes them back off. Empty for a plain completion.
         var servicesAdded: [String] = []
     }
-
-    /// What a completion added to a client's totals, and the last service
-    /// date before it. Undo takes back only what it added: a change synced
-    /// from another device in the meantime stands.
-    struct UndoClientTotals {
-        var client: Client
-        var totalServiceMinutes: Double
-        var addedMinutes: Double
-        var lastServiceDate: Date?
-        var finishedAt: Date
-    }
-
-    // A day's visit before a completion completed it: `UndoVisitState`
-    // (VisitCompletionUndo.swift), shared with the Schedule's Undo.
 
     private(set) var route: PlowRoute?
     /// Copied at start/restore so ending a route never has to read a model
@@ -223,7 +212,7 @@ final class ActiveRouteStore {
     /// visit contradicts it, but Undo of that completion must bring it back
     /// with its photos, so it's deleted only once the completion can no
     /// longer be undone (`settleHeldCheck`).
-    private var heldCheck: (check: TriggerCheck, stopID: UUID)?
+    private var heldCheck: (check: any ContradictedCheck, stopID: UUID)?
     /// A held check deleted while its delete couldn't be saved at once
     /// (settled inside a save, or the save failed): its ID stays in the
     /// checkpoint until a save stores the delete, so a relaunch still
@@ -240,18 +229,27 @@ final class ActiveRouteStore {
     private let sites: SiteWatching
     /// The Schedule's Undo (UndoCenter), ended when a route starts.
     private let undo: UndoCenter?
+    private let recorder: RouteRecorder
+    private let keys: StorageKeys
+    /// The phone's stores, this one among them; nil for a store on its own,
+    /// which is always live.
+    private let stores: (() -> RouteStores)?
     private let now: () -> Date
     /// What a day is. Follows the phone's time zone; tests fix it.
     private let calendar: Calendar
     private let fetchRoutes: (ModelContext) throws -> [PlowRoute]
     private let save: (ModelContext) throws -> Void
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "ActiveRouteStore")
+    /// The business's checkpoint (`StorageKeys.business`).
     static let checkpointKey = "activeRouteCheckpoint"
 
     init(defaults: UserDefaults = .standard,
          surfaces: RouteSurfaces = SystemRouteSurfaces(),
          sites: SiteWatching = NoSiteWatching(),
          undo: UndoCenter? = nil,
+         recorder: RouteRecorder = BusinessRecorder(),
+         keys: StorageKeys = .business,
+         stores: (() -> RouteStores)? = nil,
          now: @escaping () -> Date = Date.init,
          calendar: Calendar = .autoupdatingCurrent,
          fetchRoutes: @escaping (ModelContext) throws -> [PlowRoute] = { try $0.fetch(FetchDescriptor<PlowRoute>()) },
@@ -260,7 +258,10 @@ final class ActiveRouteStore {
         self.surfaces = surfaces
         self.sites = sites
         self.undo = undo
-        departures = SiteDepartures.load(from: defaults)
+        self.recorder = recorder
+        self.keys = keys
+        self.stores = stores
+        departures = SiteDepartures.load(from: defaults, key: keys.departures)
         self.now = now
         self.calendar = calendar
         self.fetchRoutes = fetchRoutes
@@ -270,6 +271,10 @@ final class ActiveRouteStore {
     // MARK: - Derived
 
     var isActive: Bool { route != nil }
+    /// The Live Activity and widget, for the live store only (`RouteStores`):
+    /// there is one of each on a phone, and they may be showing another's run.
+    private var liveSurfaces: RouteSurfaces? { isLive ? surfaces : nil }
+    private var isLive: Bool { stores?().isLive(self) ?? true }
     /// The day this run belongs to: the date the driver set, else the day it
     /// started. Which day's visits its stops are and which day its Below
     /// Trigger checks are for, kept on every record the run writes
@@ -284,13 +289,9 @@ final class ActiveRouteStore {
     /// record or a Below Trigger check. Those aren't moved to another day.
     /// Reads the database; false when it can't.
     var canChangeRunDay: Bool {
-        guard showsRunDay, let context, let runID = runID?.uuidString else { return false }
-        var records = FetchDescriptor<ServiceRecord>(predicate: #Predicate { $0.runID == runID })
-        records.fetchLimit = 1
-        var checks = FetchDescriptor<TriggerCheck>(predicate: #Predicate { $0.runID == runID })
-        checks.fetchLimit = 1
-        guard let madeRecords = try? context.fetch(records), let madeChecks = try? context.fetch(checks) else { return false }
-        return madeRecords.isEmpty && madeChecks.isEmpty
+        guard showsRunDay, let context, let runID,
+              let hasRecorded = recorder.hasRecorded(run: runID, in: context) else { return false }
+        return !hasRecorded
     }
     /// The store's clock (tests set it): what `completionLockout` is read against.
     var currentTime: Date { now() }
@@ -325,26 +326,9 @@ final class ActiveRouteStore {
     /// saved), so the bar closes then; reading the record here makes the
     /// screen follow it.
     var undoOffer: UndoOffer? {
-        guard let undo = lastCompletion, !recordFieldsChanged(since: undo) else { return nil }
+        guard let undo = lastCompletion, undo.recorded?.fieldsChanged != true else { return nil }
         return UndoOffer(stopID: undo.stopID, clientName: undo.clientName,
                          expiresAt: undo.completedAt.addingTimeInterval(Self.undoWindow))
-    }
-
-    /// Whether the completion's record was deleted or a field of it written
-    /// since completing, leaving out its departure time.
-    private func recordFieldsChanged(since undo: UndoableCompletion) -> Bool {
-        guard let record = undo.record, let after = undo.recordAfter else { return false }
-        if record.isDeleted { return true }
-        var now = ServiceRecord.Fields(of: record)
-        now.leftAt = after.leftAt
-        return now != after
-    }
-
-    /// Fields, or photos taken for it since completing.
-    private func recordChanged(since undo: UndoableCompletion) -> Bool {
-        if recordFieldsChanged(since: undo) { return true }
-        guard let record = undo.record, let context else { return false }
-        return !Set(ServiceLog.photos(of: record, in: context).map(\.id)).isSubset(of: undo.photosAfter)
     }
 
     // MARK: - Lifecycle
@@ -383,8 +367,11 @@ final class ActiveRouteStore {
     }
 
     /// Begins `route` at its first stop, leaving `skipping` out of this run.
-    /// Replaces any route already active.
-    func start(_ route: PlowRoute, skipping: Set<UUID> = []) {
+    /// Replaces any route already active. False, changing nothing, while the
+    /// phone's other store has a run (`RouteStores`).
+    @discardableResult
+    func start(_ route: PlowRoute, skipping: Set<UUID> = []) -> Bool {
+        if stores?().isAnotherRunning(than: self) == true { return false }
         // A delete the Schedule's Undo holds back is done first, so a stop
         // never claims a visit that's about to go (ServiceLog.visitForStop).
         // Its toast can't show over the route screen anyway.
@@ -417,8 +404,10 @@ final class ActiveRouteStore {
         lastCompletion = nil
         saveCheckpoint()
         lastProgress = progress
-        surfaces.start(progress)
+        liveSurfaces?.start(progress)
         updateSites()
+        if let run = position(progress) { recorder.runStarted(run) }
+        return true
     }
 
     /// Sets the route's date to the day it started or the day before. Asked
@@ -458,7 +447,7 @@ final class ActiveRouteStore {
     func completeCurrentStop(expecting stopID: UUID, recordingServices serviceIDs: [String] = [],
                              guardingRepeat: Bool = false) -> CompletionResult {
         if guardingRepeat, !completionLockout.allows(at: now()) { return .tooSoon }
-        return moveOn(expecting: stopID, recording: true, services: serviceIDs)
+        return moveOn(expecting: stopID, by: .completing(services: serviceIDs))
     }
 
     /// Moves past the current stop without recording a visit: no time, no
@@ -467,7 +456,7 @@ final class ActiveRouteStore {
     /// caller, TriggerChecks). The run's recap shows it as not serviced.
     @discardableResult
     func passCurrentStop(expecting stopID: UUID) -> CompletionResult {
-        moveOn(expecting: stopID, recording: false, services: [])
+        moveOn(expecting: stopID, by: .passing(.belowTrigger))
     }
 
     /// Can't Service: moves past the current stop as `passCurrentStop` does
@@ -479,7 +468,7 @@ final class ActiveRouteStore {
     func skipCurrentStop(expecting stopID: UUID, reason: String) -> CompletionResult {
         // The crew may never have gone there (the client cancelled by phone),
         // so the stop before is still watched for its departure.
-        let result = moveOn(expecting: stopID, recording: false, services: [], crewWasThere: false)
+        let result = moveOn(expecting: stopID, by: .passing(.cantService(reason: reason)))
         switch result {
         case .advanced, .finishedLastStop:
             guard let stop = sortedStops.first(where: { $0.id == stopID }) else { return result }
@@ -487,13 +476,24 @@ final class ActiveRouteStore {
             stop.cantServiceAt = now()
             // Saved now, as moveOn saves: not left to autosave.
             saveNow()
-        case .noActiveRoute, .allStopsAlreadyDone, .stopChanged, .longRunQuestionOpen, .tooSoon: break
+        case .noActiveRoute, .allStopsAlreadyDone, .stopChanged, .longRunQuestionOpen, .tooSoon, .notRecorded: break
         }
         return result
     }
 
-    private func moveOn(expecting stopID: UUID, recording: Bool, services: [String],
-                        crewWasThere: Bool = true) -> CompletionResult {
+    /// How the route leaves a stop.
+    private enum Move {
+        case completing(services: [String])
+        case passing(PassReason)
+
+        /// Can't Service doesn't say the crew went there.
+        var crewWasThere: Bool {
+            if case .passing(.cantService) = self { false } else { true }
+        }
+        var isCompleting: Bool { if case .completing = self { true } else { false } }
+    }
+
+    private func moveOn(expecting stopID: UUID, by move: Move) -> CompletionResult {
         validate()
         guard isActive else { return .noActiveRoute }
         // A sheet opened before the question (the text sheet, Can't Service,
@@ -508,27 +508,43 @@ final class ActiveRouteStore {
         guard stopID == stop.id else { return .stopChanged }
         // Taken before anything changes: Undo puts back exactly this. A pass
         // (no recording) can't be undone, and ends the last one's chance.
+        let before = (completion: heldCheck == nil ? lastCompletion : nil, departures: departures,
+                      minutes: stop.actualMinutes, services: stop.completedServiceIDs)
         lastCompletion = nil
         settleHeldCheck(saving: false)   // saved with the rest, below
-        var undo = recording ? beforeCompleting(stop) : nil
+        var undo = move.isCompleting ? beforeCompleting(stop) : nil
         // The crew was at this stop: an earlier stop's exit seen from now on
         // isn't when they left it (the areas overlap, or it came too late).
         // Not after Can't Service: an entry at that stop, if there is one,
         // ends the wait as it always does.
-        if crewWasThere, !departures.isEmpty {
+        if move.crewWasThere, !departures.isEmpty {
             departures = []
-            SiteDepartures.save(departures, to: defaults)
+            saveDepartures()
         }
-        if var completion = undo {
-            recordVisit(for: stop, services: services, undo: &completion)
-            undo = completion
+        let isWritten: Bool
+        switch move {
+        case .completing(let services): isWritten = recordVisit(for: stop, services: services, undo: &undo)
+        case .passing(let why): isWritten = recorder.pass(stop, why: why, run: runID, at: now(), in: context)
+        }
+        guard isWritten else {
+            // Not written down, so not done: everything as it was. (A check
+            // held for the last completion is settled by now, and Undo can't
+            // bring it back, so that completion stands.)
+            stop.actualMinutes = before.minutes
+            stop.completedServiceIDs = before.services
+            lastCompletion = before.completion
+            if departures != before.departures {
+                departures = before.departures
+                saveDepartures()
+            }
+            return .notRecorded
         }
         // A Below Trigger check kept at this stop on this run without moving
         // on (saved under the long-run question, or as the route changed) is
         // contradicted by the visit: deleted with its photos, so no report,
         // restart or storm card reads the stop as below trigger. Held until
         // the completion can't be undone (settleHeldCheck): Undo brings it back.
-        if recording, let context, let kept = TriggerChecks.existingCheckAtStop(stop.id, run: runID, in: context) {
+        if move.isCompleting, let context, let kept = recorder.contradictedCheck(at: stop.id, run: runID, in: context) {
             heldCheck = (kept, stop.id)
         }
         currentStopIndex += 1
@@ -539,8 +555,9 @@ final class ActiveRouteStore {
         stopChangedUnseen = false
         saveCheckpoint()
         lastProgress = progress
-        surfaces.update(progress)
+        liveSurfaces?.update(progress)
         updateSites()
+        if let run = position(progress) { recorder.runMoved(run) }
         // Not after the last stop: the recap opens, and edits a stop itself.
         if let next = currentStop, var completion = undo {
             completion.nextStopID = next.id
@@ -555,8 +572,8 @@ final class ActiveRouteStore {
         return .advanced(nextStopIndex: currentStopIndex)
     }
 
-    /// The route's side of `stop` before it's completed (its record, visit
-    /// and client are added by `recordVisit`, which reads them first).
+    /// The route's side of `stop` before it's completed (what the
+    /// recorder wrote is added by `recordVisit`).
     private func beforeCompleting(_ stop: RouteStop) -> UndoableCompletion? {
         guard let routeID else { return nil }
         return UndoableCompletion(routeID: routeID, runID: runID, stopID: stop.id, stopIndex: currentStopIndex,
@@ -595,7 +612,7 @@ final class ActiveRouteStore {
             settleHeldCheck()
             return .expired
         }
-        guard !recordChanged(since: undo) else {
+        guard undo.recorded?.isChanged(in: context) != true else {
             lastCompletion = nil
             settleHeldCheck()
             return .recordChanged
@@ -609,35 +626,9 @@ final class ActiveRouteStore {
         if !undo.servicesAdded.isEmpty, stop.completedServiceIDs == undo.servicesAdded {
             stop.completedServiceIDs = []
         }
-        if let totals = undo.client, !totals.client.isDeleted {
-            let client = totals.client
-            client.totalVisits = max(0, client.totalVisits - 1)
-            // Exactly as before when nothing else added since; else less
-            // what this completion added.
-            if client.totalServiceMinutes == totals.totalServiceMinutes + totals.addedMinutes {
-                client.totalServiceMinutes = totals.totalServiceMinutes
-            } else {
-                client.totalServiceMinutes = max(0, client.totalServiceMinutes - totals.addedMinutes)
-            }
-            if client.lastServiceDate == totals.finishedAt { client.lastServiceDate = totals.lastServiceDate }
-        }
-        if let record = undo.record, !record.isDeleted, let context {
-            if let before = undo.recordBefore {
-                before.restore(to: record)
-            } else {
-                // Billed only on the invoice already made for its visit
-                // (billFromVisit), which stays: nothing was billed since.
-                ServiceLog.deleteRecord(record, in: context, evenIfInvoiced: true)
-            }
-        }
-        if let state = undo.visit, !state.visit.isDeleted {
-            state.visit.status = state.status
-            state.visit.completedAt = state.completedAt
-            state.visit.serviceLogged = state.serviceLogged
-        }
-        for added in undo.addedVisits where !added.isDeleted { context?.delete(added) }
+        undo.recorded?.undo(in: context)
         departures = undo.departures
-        SiteDepartures.save(departures, to: defaults)
+        saveDepartures()
         currentStopIndex = undo.stopIndex
         currentStopID = stop.id
         stopStartedAt = undo.stopStartedAt
@@ -648,8 +639,9 @@ final class ActiveRouteStore {
         completionLockout.movedOn(at: now())
         saveCheckpoint()
         lastProgress = progress
-        surfaces.update(progress)
+        liveSurfaces?.update(progress)
         updateSites()
+        if let run = position(progress) { recorder.runMoved(run) }
         saveNow()
         return .undone
     }
@@ -701,7 +693,7 @@ final class ActiveRouteStore {
         guard isActive else { return }
         checkLongRun()
         lastProgress = progress
-        surfaces.update(progress)
+        liveSurfaces?.update(progress)
     }
 
     /// The route screen showed the current stop, with the app in front.
@@ -724,7 +716,9 @@ final class ActiveRouteStore {
         guard isActive else { return }
         // The next route isn't the first: the route screen's tip is done.
         PlowRTips.routeRan()
-        surfaces.end(progress)
+        let last = progress
+        liveSurfaces?.end(last)
+        if let run = position(last) { recorder.runEnded(run) }
         // Undo ends here: a check held for it goes, saved now, before the
         // checkpoint that names it is removed (clearState).
         lastCompletion = nil
@@ -749,7 +743,7 @@ final class ActiveRouteStore {
         }
         if departures.contains(where: { $0.stopID.uuidString == id && time >= $0.completedAt }) {
             departures.removeAll { $0.stopID.uuidString == id }
-            SiteDepartures.save(departures, to: defaults)
+            saveDepartures()
             updateSites()
         }
     }
@@ -769,7 +763,7 @@ final class ActiveRouteStore {
     private func atCurrentStop() {
         guard !departures.isEmpty else { return }
         departures = []
-        SiteDepartures.save(departures, to: defaults)
+        saveDepartures()
         updateSites()
     }
 
@@ -786,10 +780,9 @@ final class ActiveRouteStore {
         guard let index = departures.firstIndex(where: { $0.stopID.uuidString == id && time >= $0.completedAt })
         else { return }
         let pending = departures.remove(at: index)
-        SiteDepartures.save(departures, to: defaults)
-        if time.timeIntervalSince(pending.completedAt) <= SiteDepartures.window, let context,
-           let record = ServiceLog.runRecord(run: pending.runID, stop: pending.stopID, in: context) {
-            record.leftAt = time
+        saveDepartures()
+        if time.timeIntervalSince(pending.completedAt) <= SiteDepartures.window,
+           recorder.departed(run: pending.runID, stop: pending.stopID, at: time, in: context), let context {
             // Saved now: iOS woke the app in the background for this. If it
             // fails, the time stays on the record in memory for the next save
             // (no second exit comes for this stop), and the failure is logged.
@@ -805,7 +798,7 @@ final class ActiveRouteStore {
     /// (0, 0) has no area. Not while a saved route is waiting to be restored:
     /// its stop's area would be removed, then placed again.
     private func updateSites() {
-        if route == nil, defaults.data(forKey: Self.checkpointKey) != nil { return }
+        if route == nil, defaults.data(forKey: keys.checkpoint) != nil { return }
         var current = SiteDepartures.current(departures, now: now())
         // A stop awaiting a departure from an earlier run that's current
         // again (the route run a second time): leaving it now is this run's.
@@ -817,13 +810,14 @@ final class ActiveRouteStore {
         }
         if current != departures {
             departures = current
-            SiteDepartures.save(departures, to: defaults)
+            saveDepartures()
         }
         var areas = departures.map { SiteArea(id: $0.stopID.uuidString, latitude: $0.latitude, longitude: $0.longitude) }
         if let stop = currentStop, stop.latitude != 0 || stop.longitude != 0 {
             areas.append(SiteArea(id: stop.id.uuidString, latitude: stop.latitude, longitude: stop.longitude))
         }
-        sites.watch(areas)
+        // One set of areas on the phone: the live store's (RouteStores).
+        if isLive { sites.watch(areas) }
     }
 
     private enum Lookup {
@@ -838,14 +832,16 @@ final class ActiveRouteStore {
         guard let route, let routeID else {
             // A launch that couldn't read the store left the route unrestored;
             // try again now (this runs on saves and whenever the app is active).
-            if context != nil, defaults.data(forKey: Self.checkpointKey) != nil { restore() }
+            if context != nil, defaults.data(forKey: keys.checkpoint) != nil { restore() }
             // Departures awaited after End Route stop being watched in time.
             updateSites()
             return
         }
         if route.isDeleted || lookup(routeID).isMissing {
             // Never read the deleted models: end with what was last shown.
-            surfaces.end(lastProgress ?? progress)
+            let last = lastProgress ?? progress
+            liveSurfaces?.end(last)
+            if let run = position(last) { recorder.runEnded(run) }
             clearState()
             updateSites()
             saveHeldDeleteSoon()
@@ -871,7 +867,8 @@ final class ActiveRouteStore {
         if stopChanged || progress != beforeProgress {
             saveCheckpoint()
             lastProgress = progress
-            surfaces.update(progress)
+            liveSurfaces?.update(progress)
+            if let run = position(progress) { recorder.runMoved(run) }
         }
         // Also when only the current stop's pin moved, with its client's.
         updateSites()
@@ -899,10 +896,10 @@ final class ActiveRouteStore {
     func eraseAll() {
         end()
         lastCompletion = nil
-        defaults.removeObject(forKey: Self.checkpointKey)
-        surfaces.clear()
+        defaults.removeObject(forKey: keys.checkpoint)
+        liveSurfaces?.clear()
         departures = []
-        SiteDepartures.save([], to: defaults)
+        saveDepartures()
         updateSites()
     }
 
@@ -923,8 +920,21 @@ final class ActiveRouteStore {
 
     // MARK: - Private
 
-    private func recordVisit(for stop: RouteStop, services: [String], undo: inout UndoableCompletion) {
-        guard let startedAt = stopStartedAt else { return }
+    /// Where the run is, for the recorder. `progress` is passed in: a run
+    /// ended by its route being deleted can't read its models.
+    private func position(_ progress: RouteProgress) -> RunPosition? {
+        guard let runID, let runStartedAt else { return nil }
+        return RunPosition(runID: runID, startedAt: runStartedAt, at: now(), progress: progress)
+    }
+
+    private func saveDepartures() {
+        SiteDepartures.save(departures, to: defaults, key: keys.departures)
+    }
+
+    /// The stop's time, and the visit through the recorder. False when the
+    /// recorder refused: `moveOn` puts the stop back.
+    private func recordVisit(for stop: RouteStop, services: [String], undo: inout UndoableCompletion?) -> Bool {
+        guard let startedAt = stopStartedAt else { return true }
         let finishedAt = now()
         // From GPS's arrival when it was caught, else from when the stop
         // became current (StopMinutes): the record's startedAt stays the latter.
@@ -933,66 +943,21 @@ final class ActiveRouteStore {
         // route map and the recap read as "done". Nothing wrote it before. At
         // least a minute, so a quick stop still reads as done.
         stop.actualMinutes = max(1, Int(minutes.rounded()))
-        guard !stop.isCustomStop, let context else { return }
-        let clientID = stop.clientID
-        // Fetch and match by UUID: a #Predicate on `id` clashes with SwiftData's own id.
-        guard let client = try? context.fetch(FetchDescriptor<Client>()).first(where: { $0.id == clientID }) else { return }
-        undo.client = .init(client: client, totalServiceMinutes: client.totalServiceMinutes, addedMinutes: minutes,
-                            lastServiceDate: client.lastServiceDate, finishedAt: finishedAt)
-        client.totalVisits += 1
-        client.totalServiceMinutes += minutes
-        client.lastServiceDate = finishedAt
-        guard let runID else { return }
-        // What the record and visit were before, read the way recordStop finds them.
-        // Matched to the visit of the run's day (ServiceLog.matchDay).
-        let target = ServiceLog.targetForStop(stop, of: client, run: runID, startedAt: startedAt,
-                                              runDay: runDay, in: context, calendar: calendar)
-        undo.recordBefore = target.record.map { ServiceRecord.Fields(of: $0) }
-        let seriesBefore = target.visit.map { Set(ServiceLog.series(of: $0, in: context).map(\.id)) }
-        if let visit = target.visit {
-            undo.visit = .init(visit: visit, status: visit.status, completedAt: visit.completedAt,
-                               serviceLogged: visit.serviceLogged)
-        }
-        // The "Done:" button's services, put on the stop for recordStop to
-        // price (ServiceLog.lines, as Record Services' catalog prices), only
-        // when nothing is recorded for it yet: asked again here, at the
-        // moment of completing, as the button asked when it was drawn. A
-        // per-square-foot one whose place has lost its measured area since
-        // isn't added at $0 (OneTapServices.stillPriced).
-        let priced = OneTapServices.stillPriced(services, at: stop, of: client, in: context)
-        let addingServices = !priced.isEmpty
-            && ServiceLog.hasNothingRecorded(for: stop, of: client, run: runID, startedAt: startedAt,
-                                             runDay: runDay, in: context, calendar: calendar)
-        if addingServices { stop.completedServiceIDs = priced }
-        let record = ServiceLog.recordStop(stop, of: client, run: runID,
-                                           operatorID: route?.operatorID ?? client.operatorID,
-                                           startedAt: startedAt, runDay: runDay,
-                                           finishedAt: finishedAt, minutes: minutes, in: context,
-                                           calendar: calendar)
-        if addingServices {
-            // Only what made it onto the record: a service deleted from the
-            // catalog since the button was drawn has no line, and mustn't
-            // count as recorded on the stop.
-            let added = record.lines.map(\.serviceID).filter { priced.contains($0) }
-            stop.completedServiceIDs = added
-            undo.servicesAdded = added
-        }
-        undo.record = record
-        if let visit = target.visit, let seriesBefore {
-            undo.addedVisits = ServiceLog.series(of: visit, in: context).filter { !seriesBefore.contains($0.id) }
-        }
-        record.arrivedAt = site.arrivedAt
-        record.leftAt = site.leftAt
-        undo.recordAfter = ServiceRecord.Fields(of: record)
-        undo.photosAfter = Set(ServiceLog.photos(of: record, in: context).map(\.id))
+        let work = CompletedStop(stop: stop, services: services, operatorID: route?.operatorID, runID: runID,
+                                 runDay: runDay, startedAt: startedAt, finishedAt: finishedAt, minutes: minutes,
+                                 site: site, calendar: calendar)
+        guard case .recorded(let recorded) = recorder.complete(work, in: context) else { return false }
+        undo?.recorded = recorded.completion
+        undo?.servicesAdded = recorded.servicesAdded
         // Not seen leaving yet: still there, or never seen there at all.
         // Watched for its departure (SiteDepartures says for how long).
-        if site.leftAt == nil, stop.latitude != 0 || stop.longitude != 0 {
+        if recorded.awaitsDeparture, let runID, site.leftAt == nil, stop.latitude != 0 || stop.longitude != 0 {
             departures.removeAll { $0.stopID == stop.id }
             departures.append(PendingDeparture(runID: runID, stopID: stop.id, completedAt: finishedAt,
                                                latitude: stop.latitude, longitude: stop.longitude))
-            SiteDepartures.save(departures, to: defaults)
+            saveDepartures()
         }
+        return true
     }
 
     private func clearState() {
@@ -1018,7 +983,7 @@ final class ActiveRouteStore {
         stopChangedUnseen = false
         isLongRunQuestionOpen = false
         longRunContinuedAt = nil
-        defaults.removeObject(forKey: Self.checkpointKey)
+        defaults.removeObject(forKey: keys.checkpoint)
     }
 
     /// found / missing / unknown. No context or a failed fetch is "unknown",
@@ -1046,7 +1011,7 @@ final class ActiveRouteStore {
         heldCheck = nil
         if let context, !held.check.isDeleted {
             unsavedHeldDeleteID = held.check.id
-            TriggerChecks.delete(held.check, in: context)
+            held.check.delete(in: context)
             if saving { saveNow() }
         }
         saveCheckpoint()
@@ -1088,18 +1053,18 @@ final class ActiveRouteStore {
                                     longRunContinuedAt: longRunContinuedAt,
                                     heldCheckID: heldCheck?.check.id ?? unsavedHeldDeleteID)
         if let data = try? JSONEncoder().encode(checkpoint) {
-            defaults.set(data, forKey: Self.checkpointKey)
+            defaults.set(data, forKey: keys.checkpoint)
         }
     }
 
     private func restore() {
-        guard let data = defaults.data(forKey: Self.checkpointKey) else {
-            surfaces.clear()          // Nothing in progress: no Live Activity or "active" widget may linger.
+        guard let data = defaults.data(forKey: keys.checkpoint) else {
+            liveSurfaces?.clear()          // Nothing in progress: no Live Activity or "active" widget may linger.
             return
         }
         guard let checkpoint = try? JSONDecoder().decode(Checkpoint.self, from: data) else {
-            defaults.removeObject(forKey: Self.checkpointKey)      // unreadable
-            surfaces.clear()
+            defaults.removeObject(forKey: keys.checkpoint)      // unreadable
+            liveSurfaces?.clear()
             return
         }
         let route: PlowRoute
@@ -1108,8 +1073,8 @@ final class ActiveRouteStore {
             route = found
         case .missing:
             // Deleted while the app was closed.
-            defaults.removeObject(forKey: Self.checkpointKey)
-            surfaces.clear()
+            defaults.removeObject(forKey: keys.checkpoint)
+            liveSurfaces?.clear()
             return
         case .unknown:
             // Can't tell (store not readable yet). Keep the checkpoint;
@@ -1133,14 +1098,12 @@ final class ActiveRouteStore {
         longRunContinuedAt = checkpoint.longRunContinuedAt
         isLongRunQuestionOpen = false
         // Held for an Undo that ended with the app: the completion stands.
-        if let heldID = checkpoint.heldCheckID, let context,
-           let held = try? context.fetch(FetchDescriptor<TriggerCheck>()).first(where: { $0.id == heldID }) {
-            TriggerChecks.delete(held, in: context)
+        if let heldID = checkpoint.heldCheckID, let context, recorder.deleteCheck(heldID, in: context) {
             try? context.save()
         }
         checkLongRun()
         lastProgress = progress
-        surfaces.resume(progress)
+        liveSurfaces?.resume(progress)
         saveCheckpoint()
     }
 }

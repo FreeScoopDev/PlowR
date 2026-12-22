@@ -119,7 +119,7 @@ enum DoneTap {
             return Then(successHaptic: true, opensRecap: true)
         case .stopChanged:
             return Then(showsRouteChanged: true)
-        case .noActiveRoute, .longRunQuestionOpen, .tooSoon:
+        case .noActiveRoute, .longRunQuestionOpen, .tooSoon, .notRecorded:
             // The long-run question shows itself; nothing was completed.
             return .nothing
         }

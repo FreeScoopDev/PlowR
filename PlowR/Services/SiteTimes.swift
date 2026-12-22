@@ -64,16 +64,17 @@ struct PendingDeparture: Codable, Equatable {
 }
 
 enum SiteDepartures {
+    /// The business's route store's (`ActiveRouteStore.StorageKeys`).
     static let key = "siteDepartures"
     /// How long after completing a stop a departure from it still counts.
     static let window: TimeInterval = 2 * 60 * 60
 
-    static func load(from defaults: UserDefaults) -> [PendingDeparture] {
+    static func load(from defaults: UserDefaults, key: String = key) -> [PendingDeparture] {
         guard let data = defaults.data(forKey: key) else { return [] }
         return (try? JSONDecoder().decode([PendingDeparture].self, from: data)) ?? []
     }
 
-    static func save(_ pending: [PendingDeparture], to defaults: UserDefaults) {
+    static func save(_ pending: [PendingDeparture], to defaults: UserDefaults, key: String = key) {
         if pending.isEmpty {
             defaults.removeObject(forKey: key)
         } else if let data = try? JSONEncoder().encode(pending) {

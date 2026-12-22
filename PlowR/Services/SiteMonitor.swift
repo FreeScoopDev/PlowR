@@ -90,7 +90,7 @@ final class SiteMonitor: NSObject, CLLocationManagerDelegate, SiteWatching, Site
     /// their own conditions, store and status.
     init(defaults: UserDefaults = .standard,
          now: @escaping () -> Date = Date.init,
-         route: @escaping () -> ActiveRouteStore = { .shared },
+         route: @escaping () -> ActiveRouteStore = { RouteStores.shared.live },
          makeSession: @escaping (CLServiceSession.AuthorizationRequirement) -> SiteSession = {
              CLServiceSession(authorization: $0)
          },

@@ -220,12 +220,27 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   widget data, its intent carries that stop (`stopID`), and the app reloads
   the control whenever the data changes. "Seen" is a stand-in:
   the route screen was up with the app in front, not proof that anyone
-  looked. Only a business (`userRole == "operator"`) completes stops from
-  outside. Siri's Notify Next Client only opens a text to the current
+  looked. Only a role that runs routes (`UserRole.runsRoutes`: a business,
+  or crew mode) completes stops from outside, on its own store
+  (`RouteStores.store(for:)`); crew mode has none yet, so there Siri says no
+  route is in progress. Siri's Notify Next Client only opens a text to the current
   stop's client and completes nothing (`NotifyNextAction`): it leaves a
   request in `RouteSessionManager.textRequest`, and the route screen opens
   it once nothing else is up, if `NotifyNextAction.stopToOpen` says it's
   still for the current stop and under two minutes old.
+- **`ActiveRouteStore` keeps where the run is; its `RouteRecorder` writes
+  the work down.** The store reads no model but `PlowRoute` and `RouteStop`,
+  so it can run on a database that has nothing else: anything about clients,
+  the Service Log, visits or Below Trigger checks goes in `BusinessRecorder`
+  (`RouteRecorderTests` fails if the store's file names one). A recorder can
+  refuse, and then nothing moves on (`.notRecorded`); the business's never
+  does. A store takes its own preference keys (`StorageKeys`; the business's
+  must stay `activeRouteCheckpoint` and `siteDepartures`, or a route in
+  progress is lost at the update). **Only the live store touches what a phone
+  has one of** (the Live Activity, the widget, the job-site areas):
+  `RouteStores` is the one place that says which is live, and a second store
+  refuses `start` while the other has a run. New code in the store reaches
+  the Live Activity through `liveSurfaces`, never `surfaces`.
 - **Job-site areas (geofences) belong to `SiteMonitor`, started at launch**
   (`PlowRApp.init` calls `start()`), not to a screen: iOS relaunches the app
   for a crossing and holds it until a monitor of the same name is open.

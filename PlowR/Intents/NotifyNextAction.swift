@@ -14,8 +14,14 @@ enum NotifyNextAction {
         var stopID: UUID?
     }
 
+    /// On the store of the role this phone is in (`RouteStores`).
+    static func siri(in stores: RouteStores, role: String?) -> Reply {
+        guard let store = stores.store(for: role) else { return noRoute }
+        return siri(in: store, role: role)
+    }
+
     static func siri(in store: ActiveRouteStore, role: String?) -> Reply {
-        guard role == UserRole.business else { return noRoute }
+        guard UserRole.runsRoutes(role) else { return noRoute }
         store.validate()
         guard store.isActive else { return noRoute }
         guard let stop = store.currentStop else {

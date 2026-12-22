@@ -12,7 +12,7 @@ struct CompleteCurrentStopIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let role = UserDefaults.standard.string(forKey: UserRole.key)
-        let reply = CompleteStopAction.siri(in: .shared, role: role)
+        let reply = CompleteStopAction.siri(in: RouteStores.shared, role: role)
         return .result(dialog: "\(reply.text)")
     }
 }
@@ -26,7 +26,7 @@ struct NotifyNextClientIntent: AppIntent {
     // so it doesn't matter whether the screen was up when Siri ran this.
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let reply = NotifyNextAction.siri(in: .shared, role: UserDefaults.standard.string(forKey: UserRole.key))
+        let reply = NotifyNextAction.siri(in: RouteStores.shared, role: UserDefaults.standard.string(forKey: UserRole.key))
         RouteSessionManager.shared.textRequest = reply.stopID.map { .init(stopID: $0, at: .now) }
         return .result(dialog: "\(reply.text)")
     }

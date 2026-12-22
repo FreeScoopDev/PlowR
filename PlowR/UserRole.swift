@@ -16,6 +16,10 @@ nonisolated enum UserRole {
     /// business and writes that role (`CrewModeGate`).
     static let crew = "crew"
 
+    /// Whether a phone in this role runs routes, so Siri and Control Center
+    /// may act on one: a business, or a helper in crew mode.
+    static func runsRoutes(_ role: String?) -> Bool { role == business || role == crew }
+
     /// Whether Settings offers Find Services Near Me and Switch to Client
     /// Mode. Off: Client Mode is hidden, not deleted, and its screens still
     /// build (RoleSelectionView, Views/ClientMode).

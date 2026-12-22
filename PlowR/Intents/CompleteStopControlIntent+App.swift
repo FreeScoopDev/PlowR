@@ -7,6 +7,6 @@ extension CompleteStopControlIntent {
     @MainActor
     static func complete(shownStop stopID: UUID) {
         RouteSessionManager.shared.completeStopMessage = CompleteStopAction.controlCenter(
-            stopID: stopID, in: .shared, role: UserDefaults.standard.string(forKey: UserRole.key))
+            stopID: stopID, in: RouteStores.shared, role: UserDefaults.standard.string(forKey: UserRole.key))
     }
 }

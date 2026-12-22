@@ -1634,7 +1634,7 @@ struct ActiveRouteView: View {
         case .stopChanged: showingRouteChangedAlert = true
         // Nothing was skipped: the long-run question shows now the sheet has
         // closed. The reason is kept (cantServiceDraft) for the sheet reopened.
-        case .noActiveRoute, .allStopsAlreadyDone, .longRunQuestionOpen, .tooSoon, nil: break
+        case .noActiveRoute, .allStopsAlreadyDone, .longRunQuestionOpen, .tooSoon, .notRecorded, nil: break
         }
     }
 
