@@ -18,6 +18,8 @@ struct CrewOutboxTests {
         var isFull = false
         /// How many more writes there is room for; nil: any number.
         var roomFor: Int?
+        /// The next writes that fail, with room again after them.
+        var refusesNext = 0
 
         init() {
             files = CrewHelperFiles(root: FileManager.default.temporaryDirectory
@@ -26,6 +28,10 @@ struct CrewOutboxTests {
             files.writeWork = { [unowned self] in
                 if isFull || roomFor == 0 { throw CocoaError(.fileWriteOutOfSpace) }
                 roomFor = roomFor.map { $0 - 1 }
+                if refusesNext > 0 {
+                    refusesNext -= 1
+                    throw CocoaError(.fileWriteOutOfSpace)
+                }
                 try write($0, $1)
             }
         }

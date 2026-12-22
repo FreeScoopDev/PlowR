@@ -49,6 +49,8 @@ struct CrewPhotoTests {
     /// before it.
     private func comeBack(_ h: Harness, _ store: ActiveRouteStore, to stop: RouteStop) throws {
         let next = try #require(store.currentStop)
+        // Two stops with one order would come in either.
+        for later in h.route.sortedStops where later.order > next.order { later.order += 1 }
         stop.order = next.order + 1
         try h.context.save()
         store.validate()
@@ -192,9 +194,12 @@ struct CrewPhotoTests {
         #expect(store.jobsEntered(in: h.outbox).ahead == ["Pat 0 (2 photos)"])
     }
 
-    /// Undo on a return visit with no room: what was entered is in the
-    /// report still, or named; never neither.
-    @Test func anUndoOnAFullDiskLosesNothingOfAReturnVisit() throws {
+    /// Undo on a return visit with no room, for all of it, for the first
+    /// write alone, or after the first: what was entered is in the report
+    /// still, or named; never neither.
+    enum NoRoom: CaseIterable { case atAll, forTheFirst, afterTheFirst }
+    @Test(arguments: NoRoom.allCases)
+    func anUndoOnAFullDiskLosesNothingOfAReturnVisit(_ noRoom: NoRoom) throws {
         let h = try Harness()
         defer { h.finish() }
         let (store, stop) = started(h)
@@ -206,9 +211,14 @@ struct CrewPhotoTests {
             $0.addPhotos(1)
         } == .saved)
         store.completeCurrentStop(expecting: stop.id)
-        h.work.isFull = true
+        switch noRoom {
+        case .atAll: h.work.isFull = true
+        case .forTheFirst: h.work.refusesNext = 1
+        case .afterTheFirst: h.work.roomFor = 1
+        }
         store.undoLastCompletion(expecting: stop.id)
         h.work.isFull = false
+        h.work.roomFor = nil
         let isReported = h.report(stop)?.customItemNames.contains("Swept") == true && photos(h).count == 1
         let isNamed = store.jobsEntered(in: h.outbox).ahead == ["Pat 0 (1 photo)"]
         #expect(isReported || isNamed)
