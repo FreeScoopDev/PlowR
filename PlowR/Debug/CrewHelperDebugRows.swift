@@ -8,6 +8,7 @@ import SwiftUI
 struct CrewHelperDebugRows: View {
     @State private var answer: String?
     @State private var runAnswer: String?
+    @State private var sendAnswer: String?
     @State private var isAskingToLeave = false
     private let sync = CrewHelperSync.shared
 
@@ -41,6 +42,18 @@ struct CrewHelperDebugRows: View {
         }
         // Not only on a crew: work iCloud never confirmed outlives it.
         LabeledContent("Outbox", value: outboxCounts)
+        if let refusals { LabeledContent("Not Taken by iCloud", value: refusals) }
+        if let membership = sync.membership {
+            LabeledContent("Records As", value: membership.memberID.isEmpty ? "Not known yet" : "Known")
+            LabeledContent("Crew's Open Runs", value: openRuns)
+            Button {
+                sendAnswer = "Sending…"
+                Task { sendAnswer = "\(await sync.sendNow())" }
+            } label: {
+                Label("Send Now", systemImage: "arrow.up.circle")
+            }
+            if let sendAnswer { LabeledContent("Last Send", value: sendAnswer) }
+        }
         if let store = sync.openRouteStore { runRows(store) }
         if case .ended = sync.status {
             Button("Clear Ended Message") { sync.dismissEnding() }
@@ -82,11 +95,27 @@ struct CrewHelperDebugRows: View {
 
     private var outboxCounts: String {
         let entries = sync.outbox.entries()
-        let jobs = entries.filter { $0.report != nil }.map { $0.status(on: sync.membership, at: Date()) }
-        func count(_ status: CrewOutboxEntry.Status) -> Int { jobs.filter { $0 == status }.count }
-        return "\(jobs.count) jobs (\(count(.held)) held, \(count(.waiting)) waiting, \(count(.sent)) sent, "
-            + "\(count(.received)) received, \(count(.notSent)) not sent), \(entries.filter { $0.run != nil }.count) runs, "
-            + "\(entries.filter { $0.photo != nil }.count) photos"
+        func states(_ kind: String, _ some: [CrewOutboxEntry]) -> String {
+            let all = some.map { $0.status(on: sync.membership, at: Date()) }
+            func count(_ status: CrewOutboxEntry.Status) -> Int { all.filter { $0 == status }.count }
+            return "\(all.count) \(kind) (\(count(.held)) held, \(count(.waiting)) waiting, \(count(.sent)) sent, "
+                + "\(count(.received)) received, \(count(.notSent)) not sent)"
+        }
+        return [states("jobs", entries.filter { $0.report != nil }), states("runs", entries.filter { $0.run != nil }),
+                states("photos", entries.filter { $0.photo != nil })].joined(separator: ", ")
+    }
+
+    private var refusals: String? {
+        let problems = sync.outbox.entries().filter { !$0.isConfirmed }.compactMap(\.problem?.rawValue)
+        guard !problems.isEmpty else { return nil }
+        return Set(problems).sorted().map { problem in "\(problems.filter { $0 == problem }.count) \(problem)" }
+            .joined(separator: ", ")
+    }
+
+    private var openRuns: String {
+        _ = sync.copyRevision
+        let runs = sync.openRuns()
+        return "\(runs.others.count) others', \(runs.ownElsewhere.count) own elsewhere"
     }
 
     private var counts: String {

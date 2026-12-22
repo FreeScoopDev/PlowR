@@ -208,8 +208,8 @@ struct CrewRecorderTests {
 
     /// A and B are done, and the helper is at C when the owner moves C first:
     /// after C, the route comes to A again.
-    private func backAtTheFirstStop(_ h: Harness, _ store: ActiveRouteStore) throws -> RouteStop {
-        store.start(h.route)
+    private func backAtTheFirstStop(_ h: Harness, _ store: ActiveRouteStore, isStarted: Bool = false) throws -> RouteStop {
+        if !isStarted { store.start(h.route) }
         let stops = h.route.sortedStops
         for (stop, minutes) in [(stops[0], 10.0), (stops[1], 20)] {
             h.work.now += minutes * 60
@@ -340,6 +340,93 @@ struct CrewRecorderTests {
         store.completeCurrentStop(expecting: stops[1].id)
         #expect(store.passCurrentStop(expecting: stops[0].id) == .advanced(nextStopIndex: 2))
         #expect(h.entry(stops[0]) == received)
+    }
+
+    /// The business was told it couldn't be serviced, and it was after all:
+    /// the done report takes the pass's place, waits to be sent, and has its
+    /// own receipt to come. Undo puts the pass back as received.
+    @Test(arguments: [true, false])
+    func aStopDoneAfterItsPassWasReceivedIsReportedDone(_ undoes: Bool) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        let stops = h.route.sortedStops
+        store.skipCurrentStop(expecting: stops[0].id, reason: "Gate locked")
+        let name = try #require(h.entry(stops[0])?.name)
+        try h.work.confirm(name)
+        let zone = h.work.writer.zone
+        let first = h.work.now + 5
+        try h.outbox.markReceived(report: name, in: zone, importedAt: first)
+        let received = try #require(h.entry(stops[0]))
+        #expect(received.state == .received)
+        stops[1].order = -1
+        try h.context.save()
+        store.validate()
+        h.work.now += 60
+        store.completeCurrentStop(expecting: stops[1].id)
+        h.work.now += 600
+        #expect(store.completeCurrentStop(expecting: stops[0].id) == .advanced(nextStopIndex: 2))
+        #expect(h.report(stops[0])?.outcome == .done && h.report(stops[0])?.minutes == 10)
+        #expect(h.entry(stops[0])?.state == .held && h.entry(stops[0])?.systemFields == received.systemFields)
+        if undoes {
+            #expect(store.undoLastCompletion(expecting: stops[0].id) == .undone)
+            #expect(h.entry(stops[0]) == received)
+            return
+        }
+        h.work.now += 31
+        #expect(h.outbox.toSend(as: h.work.writer).contains { $0.name == name })
+        // The pass's receipt, read again: not for this.
+        try h.outbox.markReceived(report: name, in: zone, importedAt: first)
+        try h.work.confirm(name)
+        try h.outbox.markReceived(report: name, in: zone, importedAt: first)
+        #expect(h.entry(stops[0])?.state == .sent)
+        try h.outbox.markReceived(report: name, in: zone, importedAt: first + 900)
+        #expect(h.entry(stops[0])?.state == .received)
+    }
+
+    /// The pass's receipt arrives only once the done report has taken its
+    /// place here, and before iCloud has that one.
+    @Test(arguments: [true, false])
+    func aLateReceiptForAPassIsNotTheDoneReports(_ undoes: Bool) throws {
+        let h = CrewOutboxTests.Harness()
+        defer { h.finish() }
+        var pass = h.report()
+        pass.outcome = .belowTrigger
+        try h.outbox.save(pass, by: h.writer)
+        try h.confirm("report-r-s")
+        let before = try #require(try h.outbox.save(h.report(), by: h.writer, heldUntil: h.now + 30))
+        try h.outbox.markReceived(report: "report-r-s", in: h.writer.zone, importedAt: h.now)
+        if undoes {
+            try h.outbox.withdraw(report: "report-r-s", restoring: before)
+            #expect(h.state("report-r-s") == .received && h.outbox.entry(named: "report-r-s")?.report == pass)
+            return
+        }
+        h.now += 31
+        // Still this phone's to change.
+        try h.outbox.edit(report: "report-r-s", by: h.writer) { $0.notes = "Ice" }
+        try h.confirm("report-r-s")
+        #expect(h.state("report-r-s") == .sent)
+    }
+
+    /// The later visit's note is the note so far with more, the same, one of
+    /// its lines, or something new that must not be lost.
+    @Test(arguments: [("Salted", "Salted", "Salted"), ("Salted", "Salted twice", "Salted twice"),
+                      ("Salted twice", "Salted", "Salted twice\nSalted"), ("Salted", "Gate left open", "Salted\nGate left open"),
+                      ("Ice\nSalted", "Salted", "Ice\nSalted"), ("Salted", "", "Salted"), ("", "Salted", "Salted")])
+    func aSecondVisitsNoteIsAddedOnce(_ first: String, _ later: String, _ both: String) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        h.route.sortedStops[0].completedNotes = first
+        store.start(h.route)
+        // Starting clears what the last run left.
+        h.route.sortedStops[0].completedNotes = first
+        let stop = try backAtTheFirstStop(h, store, isStarted: true)
+        #expect(h.report(stop)?.notes == first)
+        stop.completedNotes = later
+        #expect(store.completeCurrentStop(expecting: stop.id) == .advanced(nextStopIndex: 2))
+        #expect(h.report(stop)?.notes == both)
     }
 
     /// PlowR was ended after the report was written and before the route's
@@ -513,12 +600,16 @@ struct CrewRecorderTests {
     /// A phone on a crew, reopened, with its route store ready to run.
     /// `prepare` may give it its own route store; its second argument is the
     /// phone's open crew store.
-    private func running(_ prepare: (CrewHelperSyncTests.Harness, @escaping () -> ActiveRouteStore?) -> Void = { _, _ in })
+    private func running(_ prepare: (CrewHelperSyncTests.Harness, @escaping () -> ActiveRouteStore?) -> Void = { _, _ in },
+                         change: (inout CrewMembership) -> Void = { _ in })
         async throws -> (CrewHelperSyncTests.Harness, CrewHelperSync, ActiveRouteStore) {
         let harness = try CrewHelperSyncTests.Harness()
         weak var opened: CrewHelperSync?
         prepare(harness) { opened?.openRouteStore }
-        let sync = try await harness.joined { $0.memberID = "_me" }
+        let sync = try await harness.joined {
+            $0.memberID = "_me"
+            change(&$0)
+        }
         opened = sync
         sync.start()
         let store = try #require(sync.openRouteStore)
@@ -591,15 +682,15 @@ struct CrewRecorderTests {
         #expect(!FileManager.default.fileExists(atPath: harness.files.root.path))
     }
 
-    /// Joining the same crew again mid-run keeps who records.
+    /// Joining the same crew again mid-run keeps who records, and the run:
+    /// the next stop is reported on the same run, by the same person.
     @Test func joiningTheSameCrewAgainKeepsWhoRecords() async throws {
-        let harness = try CrewHelperSyncTests.Harness()
+        let (harness, sync, store) = try await running(change: { membership in
+            membership.memberName = "Mike"
+            membership.firstRouteSeen = true
+        })
         defer { harness.finish() }
-        let sync = try await harness.joined {
-            $0.memberID = "_me"
-            $0.memberName = "Mike"
-            $0.firstRouteSeen = true
-        }
+        let runID = try #require(store.runID)
         sync.received(CrewHelperSyncTests.invite())
         #expect(await sync.join() == .joined)
         #expect(harness.engine.accepts.count == 2)
@@ -607,6 +698,13 @@ struct CrewRecorderTests {
             #expect(membership?.memberID == "_me" && membership?.memberName == "Mike")
             #expect(membership?.firstRouteSeen == true)
         }
+        #expect(store.isActive && store.runID == runID)
+        store.completeShownStop()
+        let entries = sync.outbox.entries()
+        #expect(entries.count == 3)
+        #expect(entries.allSatisfy { $0.memberID == "_me" && ($0.run?.runID ?? $0.report?.runID) == runID.uuidString })
+        #expect(entries.compactMap { $0.run?.memberID ?? $0.report?.memberID } == ["_me", "_me", "_me"])
+        #expect(entries.compactMap(\.run).first?.endedAt == nil && entries.compactMap(\.run).first?.completedCount == 2)
     }
 
     enum Closing: CaseIterable { case leaving, signingOut, erasing, switchingOff }

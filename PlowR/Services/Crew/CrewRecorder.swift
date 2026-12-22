@@ -43,12 +43,19 @@ struct CrewRecorder: RouteRecorder {
                 return .recorded(recorded)
             }
         }
+        // The business was told this stop was passed, and now it's done: the
+        // done report takes that one's place, and is sent.
+        let passed = outbox.entry(named: report.recordName)
+        if passed?.receivedAt != nil, passed?.isBy(writer) == true, passed?.report?.outcome != .done {
+            Self.log.notice("A stop the business had as passed was done after all: its report is sent again")
+        }
         var before: CrewOutboxEntry?
         do {
             before = try outbox.save(report, by: writer,
                                      heldUntil: work.finishedAt.addingTimeInterval(ActiveRouteStore.undoWindow))
         } catch CrewOutboxRefusal.received {
-            // The business has this stop's report, and it stays as it is.
+            // The business has this stop's done report, and it stays as it is.
+            Self.log.notice("A stop the business already had as done was completed again: nothing was written")
             outbox.releaseHeld()
             recorded.awaitsDeparture = false
             return .recorded(recorded)
@@ -158,28 +165,27 @@ struct CrewRecorder: RouteRecorder {
     }
 
     func savedRunDropped(_ run: UUID, at time: Date) {
-        guard let writer = writer(), var kept = outbox.entry(named: CrewRecordType.run.name(run.uuidString))?.run,
+        // As whoever ran it: that may not be who is signed in now.
+        guard let entry = outbox.entry(named: CrewRecordType.run.name(run.uuidString)), var kept = entry.run,
               kept.endedAt == nil else { return }
         kept.endedAt = time
         kept.updatedAt = time
-        save(kept, by: writer)
+        outbox.keep(kept, by: entry.writer)
     }
 
-    /// Written whole each time, so one that failed is made good by the next.
+    /// Written whole each time. One that can't be written now is owed, the
+    /// last one above all (`CrewOutbox.keep`).
     private func save(_ run: RunPosition, endedAt: Date? = nil) {
         guard let writer = writer() else { return }
         let progress = run.progress
         let earlier = outbox.entry(named: CrewRecordType.run.name(run.runID.uuidString))?.run
-        save(CrewRun(runID: run.runID.uuidString, routeID: progress.routeID.uuidString,
-                     // As it was when the run started, whatever it is called since.
-                     routeName: earlier?.routeName ?? progress.routeName, memberID: writer.memberID,
-                     memberName: writer.memberName, startedAt: run.startedAt, endedAt: endedAt,
-                     currentStopID: progress.currentStopID?.uuidString ?? "", completedCount: progress.completedStops,
-                     totalStops: progress.totalStops, updatedAt: run.at), by: writer)
-    }
-
-    private func save(_ run: CrewRun, by writer: CrewWriter) {
-        do { try outbox.save(run, by: writer) } catch { Self.log.error("A helper's run couldn't be stored") }
+        let position = CrewRun(
+            runID: run.runID.uuidString, routeID: progress.routeID.uuidString,
+            // As it was when the run started, whatever it is called since.
+            routeName: earlier?.routeName ?? progress.routeName, memberID: writer.memberID, memberName: writer.memberName,
+            startedAt: run.startedAt, endedAt: endedAt, currentStopID: progress.currentStopID?.uuidString ?? "",
+            completedCount: progress.completedStops, totalStops: progress.totalStops, updatedAt: run.at)
+        outbox.keep(position, by: writer)
     }
 }
 
@@ -192,9 +198,9 @@ private extension CrewStopReport {
             both.completedServiceIDs.append(id)
             both.quantities.append("")
         }
-        if notes.isEmpty {
+        if later.notes.hasPrefix(notes) {
             both.notes = later.notes
-        } else if !notes.contains(later.notes), !later.notes.isEmpty {
+        } else if !later.notes.isEmpty, !notes.components(separatedBy: .newlines).contains(later.notes) {
             both.notes += "\n" + later.notes
         }
         return both
