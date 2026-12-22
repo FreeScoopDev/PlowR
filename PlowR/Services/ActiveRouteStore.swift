@@ -285,6 +285,12 @@ final class ActiveRouteStore {
     /// database couldn't be read): it still comes back, so another store
     /// starting one then would leave the phone with two.
     var hasRun: Bool { isActive || defaults.data(forKey: keys.checkpoint) != nil }
+    /// That run's ID, in progress or saved.
+    var savedRunID: UUID? {
+        if let runID { return runID }
+        return defaults.data(forKey: keys.checkpoint)
+            .flatMap { try? JSONDecoder().decode(Checkpoint.self, from: $0) }?.runID
+    }
     /// The Live Activity and widget, for the live store only (`RouteStores`):
     /// there is one of each on a phone, and they may be showing another's run.
     private var liveSurfaces: RouteSurfaces? { isLive ? surfaces : nil }

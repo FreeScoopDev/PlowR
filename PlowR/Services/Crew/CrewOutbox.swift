@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// Who recorded a piece of work, and for which crew: on every file of the
 /// outbox, and the only one it may ever be sent as. None until iCloud has
@@ -47,8 +48,28 @@ nonisolated struct CrewOutboxEntry: Codable, Equatable {
     /// iCloud's own bookkeeping for the record, once it was saved: needed to
     /// save it again (`CrewCloudRecord.systemFields`).
     var systemFields: Data?
-    /// Why the last try to send it failed.
-    var problem: String?
+    /// Why iCloud didn't take it when it was last sent. Such work isn't
+    /// queued again by every change here, only when PlowR is opened, the
+    /// routes are read, or someone asks.
+    var problem: Problem?
+    /// How often iCloud refused a photo as too large: at `tooLargeAtMost`
+    /// it isn't tried again.
+    var tooLargeCount = 0
+    /// A photo whose picture is no longer on the phone: there is nothing to send.
+    var pictureIsGone = false
+    /// When the business took in the version of this report that this one
+    /// replaced, a pass (`CrewOutbox.save`): that receipt isn't for this one.
+    var passReceivedAt: Date?
+    /// It replaced a pass, and iCloud hasn't confirmed it yet: a receipt
+    /// that comes now is for the pass.
+    var replacesPass = false
+
+    enum Problem: String, Codable {
+        case ownersICloudFull, notPermitted, couldNotSend
+    }
+
+    static let tooLargeAtMost = 2
+    var isGivenUp: Bool { !isConfirmed && (pictureIsGone || tooLargeCount >= Self.tooLargeAtMost) }
 
     var name: String { record.name }
     var run: CrewRun? { try? CrewRun(record: record.record) }
@@ -63,21 +84,25 @@ nonisolated struct CrewOutboxEntry: Codable, Equatable {
     /// iCloud has it as it stands. Anything else is this phone's only copy.
     var isConfirmed: Bool { state == .sent || state == .received }
 
+    var writer: CrewWriter {
+        CrewWriter(zone: zone, memberID: memberID, memberName: run?.memberName ?? report?.memberName ?? "")
+    }
+
     func isBy(_ writer: CrewWriter) -> Bool { zone == writer.zone && memberID == writer.memberID }
 
     /// Where it stands, for the helper.
     enum Status: Equatable { case held, waiting, sent, received, notSent }
 
-    /// "Not sent" is never stored: it is work iCloud hasn't confirmed, made
-    /// for another crew or as another person than this phone is on now. Back
-    /// on that crew as that person, it is waiting again. While who this is
-    /// isn't known yet, it waits.
+    /// "Not sent" is work iCloud hasn't confirmed, made for another crew or
+    /// as another person than this phone is on now: back on that crew as
+    /// that person, it is waiting again. While who this is isn't known yet,
+    /// it waits. A photo iCloud won't take is "not sent" too.
     func status(on membership: CrewMembership?, at now: Date) -> Status {
         switch state {
         case .sent: return .sent
         case .received: return .received
         case .held, .waiting:
-            guard let membership, membership.zone == zone,
+            guard !isGivenUp, let membership, membership.zone == zone,
                   membership.memberID.isEmpty || membership.memberID == memberID else { return .notSent }
             return isHeld(at: now) ? .held : .waiting
         }
@@ -112,7 +137,11 @@ nonisolated extension CrewOutboxEntry {
         sentAt = try container.decodeIfPresent(Date.self, forKey: .sentAt)
         receivedAt = try container.decodeIfPresent(Date.self, forKey: .receivedAt)
         systemFields = try container.decodeIfPresent(Data.self, forKey: .systemFields)
-        problem = try container.decodeIfPresent(String.self, forKey: .problem)
+        problem = try? container.decodeIfPresent(Problem.self, forKey: .problem)
+        tooLargeCount = try container.decodeIfPresent(Int.self, forKey: .tooLargeCount) ?? 0
+        pictureIsGone = try container.decodeIfPresent(Bool.self, forKey: .pictureIsGone) ?? false
+        passReceivedAt = try container.decodeIfPresent(Date.self, forKey: .passReceivedAt)
+        replacesPass = try container.decodeIfPresent(Bool.self, forKey: .replacesPass) ?? false
     }
 }
 
@@ -193,9 +222,14 @@ final class CrewOutbox {
     private(set) var revision = 0
     @ObservationIgnored let files: CrewHelperFiles
     @ObservationIgnored private let now: () -> Date
+    /// Called after every change (`CrewHelperSync` sends what it can).
+    @ObservationIgnored var changed: () -> Void = {}
+    /// Runs that couldn't be written, the latest of each, by record name.
+    @ObservationIgnored private var owed: [String: (run: CrewRun, writer: CrewWriter)] = [:]
 
     /// How long confirmed work stays listed on the phone.
     static let keepsSentWork: TimeInterval = 7 * 24 * 60 * 60
+    private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
 
     init(files: CrewHelperFiles, now: @escaping () -> Date = Date.init) {
         self.files = files
@@ -221,38 +255,120 @@ final class CrewOutbox {
 
     /// What may be sent as `writer`, in order: runs and reports, then
     /// photos. Never another crew's or person's, and nothing Undo can still
-    /// take back.
+    /// take back. A photo only while its report is here too, and readable.
     func toSend(as writer: CrewWriter) -> [CrewOutboxEntry] {
         let time = now()
-        let waiting = entries().filter { !$0.isConfirmed && !$0.isHeld(at: time) && $0.isBy(writer) }
+        let all = entries()
+        let reports = Dictionary(all.filter { $0.report != nil }.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        let waiting = all.filter { isSendable($0, as: writer, at: time) { reports[$0] } }
         let isPhoto = { (entry: CrewOutboxEntry) in entry.record.type == CrewRecordType.photo.rawValue }
         return waiting.filter { !isPhoto($0) } + waiting.filter(isPhoto)
+    }
+
+    /// The same, for one name.
+    func toSend(named name: String, as writer: CrewWriter) -> CrewOutboxEntry? {
+        guard let entry = entry(named: name), isSendable(entry, as: writer, at: now(), report: { self.entry(named: $0) }) else {
+            return nil
+        }
+        return entry
+    }
+
+    private func isSendable(_ entry: CrewOutboxEntry, as writer: CrewWriter, at time: Date,
+                            report: (String) -> CrewOutboxEntry?) -> Bool {
+        guard !entry.isConfirmed, !entry.isGivenUp, !entry.isHeld(at: time), entry.isBy(writer) else { return false }
+        guard entry.record.type == CrewRecordType.photo.rawValue else { return true }
+        guard let photo = entry.photo, let its = report(photo.reportID) else { return false }
+        return its.report != nil && its.isBy(writer)
+    }
+
+    /// When the next report of `writer`'s that Undo can still take back may
+    /// be sent; nil when none is held.
+    func nextHoldEnds(as writer: CrewWriter) -> Date? {
+        let time = now()
+        return entries().filter { $0.isBy(writer) && $0.isHeld(at: time) }.compactMap(\.heldUntil).min()
+    }
+
+    /// A hold ran out: nothing on disk says so, but what may be sent changed.
+    func holdEnded() { noteChange() }
+
+    private func noteChange() {
+        revision += 1
+        changed()
     }
 
     // MARK: Recording
 
     func save(_ run: CrewRun, by writer: CrewWriter) throws {
         guard run.memberID == writer.memberID else { throw CrewOutboxRefusal.notTheWritersOwn }
+        // Before writing, which writes what is owed too: this one is newer.
+        owed[run.recordName] = nil
         try put(run.record, by: writer, heldUntil: nil)
+    }
+
+    /// As `save`, for a run, which nothing waits on: one that can't be
+    /// written now (a full disk) is kept in memory and written with the next
+    /// change here, or when PlowR is next opened.
+    func keep(_ run: CrewRun, by writer: CrewWriter) {
+        do {
+            try save(run, by: writer)
+        } catch is CrewOutboxRefusal {
+            Self.log.error("A helper's run was refused")
+        } catch {
+            Self.log.error("A helper's run couldn't be stored yet")
+            owed[run.recordName] = (run, writer)
+        }
+    }
+
+    /// Writes the runs owed.
+    func keepOwedRuns() {
+        // Taken out first: each write that works comes back here.
+        let runs = owed
+        owed = [:]
+        for (name, one) in runs where owed[name] == nil { keep(one.run, by: one.writer) }
+    }
+
+    /// An erase: nothing owed may be written back after it.
+    func forgetOwedRuns() { owed = [:] }
+
+    /// Ends every run left open here but `kept`, the one this phone would
+    /// bring back: PlowR was ended before its last write got to the disk.
+    /// It ended when it was last written about, as far as anyone can know.
+    func endRunsLeftOpen(except kept: () -> UUID?) {
+        let open = entries().filter { $0.run != nil && $0.run?.endedAt == nil && owed[$0.name] == nil }
+        guard !open.isEmpty else { return }
+        let keptName = kept().map { CrewRecordType.run.name($0.uuidString) }
+        for entry in open where entry.name != keptName {
+            guard var run = entry.run else { continue }
+            run.endedAt = run.updatedAt
+            keep(run, by: entry.writer)
+        }
     }
 
     /// Returns the report that was there before for the same stop and run:
     /// the route came back to the stop, or PlowR was ended after writing it
     /// and before the route moved on.
+    ///
+    /// The business having it refuses a change, but for one: a stop it was
+    /// told was passed, and is done after all. Work done is never left out,
+    /// so the done report takes the pass's place and is sent.
     @discardableResult
     func save(_ report: CrewStopReport, by writer: CrewWriter, heldUntil: Date? = nil) throws -> CrewOutboxEntry? {
         guard report.memberID == writer.memberID else { throw CrewOutboxRefusal.notTheWritersOwn }
-        return try put(report.record, by: writer, heldUntil: heldUntil)
+        return try put(report.record, by: writer, heldUntil: heldUntil, isDone: report.outcome == .done)
     }
 
     @discardableResult
-    private func put(_ record: CrewRecord, by writer: CrewWriter, heldUntil: Date?) throws -> CrewOutboxEntry? {
+    private func put(_ record: CrewRecord, by writer: CrewWriter, heldUntil: Date?,
+                     isDone: Bool = false) throws -> CrewOutboxEntry? {
         let before = try files.readWork(named: record.name)
-        if let before { try check(before, for: writer) }
+        let passed = isDone && before?.report.map { $0.outcome != .done } == true
+        if let before { try check(before, for: writer, evenReceived: passed) }
         var entry = CrewOutboxEntry(record: CrewStoredRecord(record), state: heldUntil == nil ? .waiting : .held,
                                     heldUntil: heldUntil, zone: writer.zone, memberID: writer.memberID,
                                     madeAt: before?.madeAt ?? now())
         entry.systemFields = before?.systemFields
+        entry.replacesPass = passed || before?.replacesPass == true
+        entry.passReceivedAt = passed ? before?.receivedAt : before?.passReceivedAt
         try write(entry)
         return before
     }
@@ -267,6 +383,7 @@ final class CrewOutbox {
         guard report != before else { return }
         guard report.recordName == name, report.memberID == writer.memberID else { throw CrewOutboxRefusal.notTheWritersOwn }
         entry.record = CrewStoredRecord(report.record)
+        entry.problem = nil
         if entry.state == .sent {
             entry.state = .waiting
             entry.sentAt = nil
@@ -296,7 +413,7 @@ final class CrewOutbox {
         guard entry.isBy(writer) else { throw CrewOutboxRefusal.notTheWritersOwn }
         guard !entry.isConfirmed, entry.systemFields == nil else { throw CrewOutboxRefusal.alreadySent }
         try files.removeWork(named: entry.name)
-        revision += 1
+        noteChange()
     }
 
     /// Undo: takes the report of a completion back, and puts back `before`,
@@ -306,12 +423,12 @@ final class CrewOutbox {
         guard current?.isConfirmed != true else { throw CrewOutboxRefusal.alreadySent }
         if var before {
             before.systemFields = current?.systemFields ?? before.systemFields
-            before.receivedAt = current?.receivedAt ?? before.receivedAt
+            before.receivedAt = current?.receivedAt ?? before.receivedAt ?? current?.passReceivedAt
             if before.state == .sent, before.receivedAt != nil { before.state = .received }
             try write(before)
         } else {
             try files.removeWork(named: name)
-            revision += 1
+            noteChange()
         }
     }
 
@@ -326,14 +443,16 @@ final class CrewOutbox {
         }
     }
 
-    private func check(_ entry: CrewOutboxEntry, for writer: CrewWriter) throws {
+    private func check(_ entry: CrewOutboxEntry, for writer: CrewWriter, evenReceived: Bool = false) throws {
         guard entry.isBy(writer) else { throw CrewOutboxRefusal.notTheWritersOwn }
-        guard entry.state != .received, entry.receivedAt == nil else { throw CrewOutboxRefusal.received }
+        guard evenReceived || (entry.state != .received && entry.receivedAt == nil) else { throw CrewOutboxRefusal.received }
     }
 
     private func write(_ entry: CrewOutboxEntry) throws {
         try files.save(entry)
-        revision += 1
+        noteChange()
+        // There is room again.
+        if !owed.isEmpty { keepOwedRuns() }
     }
 
     // MARK: What iCloud and the business said
@@ -348,31 +467,93 @@ final class CrewOutbox {
             entry.state = entry.receivedAt == nil ? .sent : .received
             entry.heldUntil = nil
             entry.sentAt = now()
+            entry.replacesPass = false
         }
         try write(entry)
+    }
+
+    /// iCloud's bookkeeping for a record it has, and nothing more: it says
+    /// neither that this version was saved nor that it wasn't. Nil: iCloud
+    /// has no such record, so the next save makes it anew. False when there
+    /// is no such work here.
+    @discardableResult
+    func keepBookkeeping(_ systemFields: Data?, named name: String, in zone: CrewZoneIdentity) throws -> Bool {
+        guard var entry = try files.readWork(named: name), entry.zone == zone else { return false }
+        guard entry.systemFields != systemFields else { return true }
+        entry.systemFields = systemFields
+        try write(entry)
+        return true
+    }
+
+    /// iCloud didn't take it: it waits, and says why.
+    func note(_ problem: CrewOutboxEntry.Problem, named name: String, as writer: CrewWriter) throws {
+        guard var entry = try files.readWork(named: name), entry.isBy(writer), !entry.isConfirmed,
+              entry.problem != problem else { return }
+        entry.problem = problem
+        try write(entry)
+    }
+
+    /// A photo's picture is gone from the phone: it can never be sent.
+    func notePictureGone(named name: String, as writer: CrewWriter) throws {
+        guard var entry = try files.readWork(named: name), entry.isBy(writer), !entry.isConfirmed,
+              !entry.pictureIsGone else { return }
+        entry.pictureIsGone = true
+        entry.problem = .couldNotSend
+        try write(entry)
+    }
+
+    /// iCloud refused a photo as too large. It is made smaller once; true
+    /// when it should be sent again. Refused again, or no smaller, it isn't.
+    func shrinkRefusedPhoto(named name: String, as writer: CrewWriter) throws -> Bool {
+        guard var entry = try files.readWork(named: name), entry.isBy(writer), !entry.isConfirmed,
+              let photo = entry.photo else { return false }
+        entry.tooLargeCount += 1
+        if !entry.isGivenUp {
+            let file = files.pictureFile(photoID: photo.photoID)
+            if let smaller = PhotoSize.smaller(try files.readData(file)) {
+                try files.writeWork(smaller, file)
+            } else {
+                entry.tooLargeCount = CrewOutboxEntry.tooLargeAtMost
+            }
+        }
+        try write(entry)
+        return !entry.isGivenUp
     }
 
     /// The business's receipt for a report. A change still waiting here is
     /// sent first.
     func markReceived(report name: String, as writer: CrewWriter) throws {
-        guard var entry = try files.readWork(named: name), entry.report != nil, entry.isBy(writer),
+        try markReceived(report: name, in: writer.zone, importedAt: now())
+    }
+
+    /// Whoever's report it is: the name is that one report's, and the
+    /// business has it. `importedAt` is the receipt's own time: one for a
+    /// pass this report has replaced since doesn't count for it.
+    func markReceived(report name: String, in zone: CrewZoneIdentity, importedAt: Date) throws {
+        guard var entry = try files.readWork(named: name), entry.report != nil, entry.zone == zone,
               entry.receivedAt == nil else { return }
-        entry.receivedAt = now()
-        if entry.state == .sent { entry.state = .received }
+        if entry.replacesPass {
+            guard entry.passReceivedAt.map({ $0 < importedAt }) ?? true else { return }
+            entry.passReceivedAt = importedAt
+        } else {
+            if let passReceivedAt = entry.passReceivedAt, importedAt <= passReceivedAt { return }
+            entry.receivedAt = importedAt
+            if entry.state == .sent { entry.state = .received }
+        }
         try write(entry)
     }
 
     // MARK: Tidying
 
     /// Removes work iCloud confirmed `keepsSentWork` ago (a report not
-    /// before its photos have gone too), and the pictures of sent photos
+    /// before its photos have gone too, but for those given up), and the pictures of sent photos
     /// whose run has ended. Nothing unconfirmed is touched.
     func tidy() {
         let time = now()
         let all = files.readWork()
         guard !all.isEmpty else { return }
         let byName = Dictionary(all.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-        let owedPhotos = Set(all.filter { !$0.isConfirmed }.compactMap { $0.photo?.reportID })
+        let owedPhotos = Set(all.filter { !$0.isConfirmed && !$0.isGivenUp }.compactMap { $0.photo?.reportID })
         for entry in all where entry.isConfirmed {
             if let sentAt = entry.sentAt, time.timeIntervalSince(sentAt) > Self.keepsSentWork,
                !owedPhotos.contains(entry.name) {
@@ -383,6 +564,6 @@ final class CrewOutbox {
             }
         }
         files.removeStrayPictures()
-        revision += 1
+        noteChange()
     }
 }

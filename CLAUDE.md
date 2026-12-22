@@ -449,7 +449,7 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   sample data with no iCloud (`CrewDemo`).
   **A helper's side** (step 4): `CrewHelperSync` joins from a tapped
   invite and reads the owner's zone through `CrewHelperEngine` (the only
-  way to iCloud; it can't save or delete), into its own store under
+  way to iCloud; it takes names to save and can't delete), into its own store under
   `Application Support/CrewHelper/` (left out of backups), never the
   business's. Joining sets `UserRole.crew` (crew mode, `CrewModeView`);
   an ending (removed, left, account changed) wipes the copy, writes
@@ -458,11 +458,27 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   (`RoleChangeWork`, `PlowRApp`). **What a helper records goes to
   `CrewOutbox`** (`CrewRecorder`; one JSON file per record under `outbox/`,
   pictures in `outbox/photos/`), never to a database and never with a price
-  (`CrewRecorderTests` pins the fields). Nothing sends it yet. Each file
+  (`CrewRecorderTests` pins the fields). Each file
   names its crew and its writer and may go out only as that one
   (`toSend(as:)`), and an ending keeps whatever iCloud hasn't confirmed.
-  A route can come back to a stop already done (stops reordered mid-run):
-  its report is added to, never replaced.
+  `CrewHelperSync` sends it: every engine start queues all that waits
+  again, a report held for Undo goes when the hold runs out (Done in the
+  background sends only the run then; with PlowR asleep the report goes at
+  the next stop, the end of the route, or the next opening), and "sent" is
+  set only from a record iCloud handed back for a save. A refused save is
+  noted on its file (`problem`) and tried at the next opening, read, or Send
+  Now, never at each change (noting it is a change: it would loop).
+  `CrewHelperOutgoing` is the last check before anything leaves: runs,
+  reports, and photos only, this zone only, no deletes. Real sending needs
+  two devices: tests use `FakeCrewHelperEngine`.
+  Who a helper is (`memberID`) comes from `whoAmI`, asked while it's empty
+  (cleared by an Apple Account change), after every accept, and after every
+  engine start with no saved state (`asksWhoThisIs`): nothing is sent until
+  iCloud answers, and another person's ID is an account change. A saved run
+  comes back only for the person who started it, and waits with the crew
+  store closed until that is known. A route can come back to a stop already done (stops reordered
+  mid-run): its report is added to, never replaced, and a done report takes
+  a pass's place even after the business received the pass.
   A field added to a crew record goes in `CrewSchema` and
   `cloudkit/crew-schema.ckdb` together. Every erase path removes the folder but
   a `leave-owed.json` still owed (a list; a leave marked as another

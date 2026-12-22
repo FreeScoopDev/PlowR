@@ -2,11 +2,13 @@ import CloudKit
 import Foundation
 import OSLog
 import SwiftData
+import UIKit
 
 /// Crew sharing's sync on a helper's side: joins a crew from an invite,
 /// keeps this phone's copy of the owner's shared routes in step with
-/// iCloud, and ends it. It only reads: the owner's side, which publishes and
-/// deletes, is `CrewSync`, a type of its own.
+/// iCloud, sends the work recorded on this phone (`CrewOutbox`), and ends
+/// it. It never deletes in iCloud and writes nothing of the owner's: their
+/// side, which publishes and deletes, is `CrewSync`, a type of its own.
 ///
 /// **Off in a release build** (`CrewFeature`). Available, it makes no engine
 /// and asks iCloud nothing until someone taps Join or this phone is already
@@ -20,6 +22,11 @@ import SwiftData
 ///
 /// **"Not read yet" is not "no routes."** `CrewMembership.firstFetchDone` is
 /// set only when iCloud said the zone's own fetch ended without error.
+///
+/// **"Sent" is iCloud's word.** Work is marked sent only from a record
+/// iCloud handed back for a save, and stays on the phone until then. Nothing
+/// relies on what the engine remembers: all that waits is queued again each
+/// time the engine starts.
 ///
 /// Work runs one piece at a time (`serially`). Events and erasing don't
 /// wait their turn, so every piece checks after each wait that the
@@ -62,6 +69,11 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         var notices: NotificationCenter = .default
         /// See `CrewFeature.ignoresMinimumVersion`.
         var ignoresMinimumVersion: Bool = CrewFeature.ignoresMinimumVersion()
+        /// Waits: tests let the time of an Undo pass without waiting for it.
+        var sleep: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        /// With PlowR in the background, asks iOS for the moment a send
+        /// takes; returns how to say it is over, or nil in the foreground.
+        var extraTime: @MainActor () -> (() -> Void)? = { CrewExtraTime.begin() }
         /// Crew mode's route store, once: `ActiveRouteStore` on the helper's
         /// store, with its own saved run, live only as `RouteStores` says.
         var makeRouteStore: @MainActor (CrewRecorder, UserDefaults) -> ActiveRouteStore = {
@@ -161,6 +173,14 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         case notAMember
     }
 
+    /// What Send Now came to.
+    enum SendOutcome: Equatable {
+        case allSent
+        /// Something still waits, whatever iCloud did: it goes later.
+        case stillWaiting
+        case notAMember
+    }
+
     // MARK: State
 
     private(set) var membership: CrewMembership?
@@ -188,6 +208,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     @ObservationIgnored private let dependencies: Dependencies
     @ObservationIgnored private var engine: (any CrewHelperEngine)?
     @ObservationIgnored private var engineStarted = false
+    /// Goes up each time the engine starts.
+    @ObservationIgnored private var engineStarts = 0
     /// The helper's store, open only while this phone is on a crew.
     @ObservationIgnored private(set) var container: ModelContainer?
     /// The work this phone recorded for the crew. It outlives the copy.
@@ -214,11 +236,31 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// already accepted before that leave is accepted again at Join.
     @ObservationIgnored private var leftThisLaunch: Set<CrewZoneIdentity> = []
     @ObservationIgnored private var watchingAccount = false
+    /// Waits for the next report's Undo to be over.
+    @ObservationIgnored private var holdTimer: Task<Void, Never>?
+    @ObservationIgnored private var sendsSoon = false
+    @ObservationIgnored private var isSending = false
+    /// Told when the send under way is over.
+    @ObservationIgnored private var afterSending: [() -> Void] = []
+    /// Each record as the engine last took it, to tell work changed while
+    /// it was on its way from work iCloud keeps differently.
+    @ObservationIgnored private var handedOver: [String: CrewRecord] = [:]
+    /// How often in a row a record was sent again at once: iCloud said it had
+    /// changed there, or its answer was lost.
+    @ObservationIgnored private var triesInARow: [String: Int] = [:]
+    /// After this many it waits, or an iCloud that says so every time would
+    /// be asked for ever.
+    private static let triesAtMost = 3
+    /// A save said the zone or the record isn't there, and iCloud was asked
+    /// about it. Once each time PlowR is opened: the answer won't change
+    /// between two tries.
+    @ObservationIgnored private var checkedForSave = false
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
 
     init(dependencies: Dependencies) {
         self.dependencies = dependencies
         outbox = CrewOutbox(files: dependencies.files, now: dependencies.now)
+        outbox.changed = { [weak self] in self?.workChanged() }
     }
 
     /// Whether anything here may ask iCloud.
@@ -260,6 +302,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     }
 
     /// Who this phone records as; nil until iCloud has said who they are.
+    /// Sending never uses it: only a membership's own ID may be sent as.
     private var writer: CrewWriter? {
         if let known = CrewWriter(membership) { return known }
         #if DEBUG
@@ -277,13 +320,29 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     static let debugWriterKey = "crewDebugWriter"
     static let debugMemberID = "debug-helper"
 
-    func recordWithoutMemberID() { dependencies.defaults.set(true, forKey: Self.debugWriterKey) }
+    func recordWithoutMemberID() {
+        guard CrewWriter(membership) == nil else { return }
+        dependencies.defaults.set(true, forKey: Self.debugWriterKey)
+    }
     #endif
 
     /// Gives the route store the helper's database, once the copy was read:
-    /// in one not read yet, a saved run's route would look deleted.
+    /// in one not read yet, a saved run's route would look deleted. A saved
+    /// run comes back only for the person who started it: until iCloud has
+    /// said who this is it stays saved, with the store closed, and another
+    /// person's is ended.
     private func openRoutes() {
-        guard let container, membership?.firstFetchDone == true, !routeStore.isOpen else { return }
+        guard let container, membership?.firstFetchDone == true else { return }
+        if let runID = routeStore.savedRunID {
+            guard let writer else { return }
+            let work = outbox.entries().filter { ($0.run?.runID ?? $0.report?.runID) == runID.uuidString }
+            if work.contains(where: { !$0.isBy(writer) }) {
+                // Off the Lock Screen first, while its store is the live one.
+                routeStore.putAway()
+                routeStore.eraseAll()
+            }
+        }
+        guard !routeStore.isOpen else { return }
         // Undo doesn't outlive the app, or the database it was open on.
         outbox.releaseHeld()
         routeStore.configure(context: container.mainContext)
@@ -308,6 +367,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         guard mayUseICloud else { return }
         loadEnding()
         load()
+        settleRuns()
         guard let membership else { return }
         if !membership.accountChanged { startEngine() }
         requestRefresh()
@@ -318,11 +378,22 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         guard mayUseICloud else { return }
         loadEnding()
         load()
+        settleRuns()
         if membership != nil {
+            checkedForSave = false
             outbox.tidy()
             openRouteStore?.sceneBecameActive()
+            queueWork()
             requestRefresh()
         }
+    }
+
+    /// Runs whose last write failed: written now, or, if PlowR was ended
+    /// since, ended as they were last known.
+    private func settleRuns() {
+        guard !membershipNotReadYet else { return }
+        outbox.keepOwedRuns()
+        outbox.endRunsLeftOpen { self.routeStore.savedRunID }
     }
 
     #if DEBUG
@@ -529,6 +600,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         // Or the owner's Pro would read as ended until the business is read.
         joined.crewActive = membership?.crewActive ?? false
         // The same person on the same crew: a run going keeps its writer.
+        // Another person, if the account was switched: iCloud is asked again
+        // (`asksWhoThisIs`), and nothing is sent before it answers.
         joined.memberID = membership?.memberID ?? ""
         joined.memberName = membership?.memberName ?? ""
         joined.firstRouteSeen = membership?.firstRouteSeen ?? false
@@ -559,6 +632,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         guard mayUseICloud else { return }
         load()
         guard membership != nil else { return }
+        checkedForSave = false
         await requestRefresh().value
     }
 
@@ -580,9 +654,75 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         return task
     }
 
+    /// One turn: a read, who this person is if iCloud hasn't said, and
+    /// what waits to be sent, which nothing here waits for.
+    private func pass() async {
+        await read()
+        await getReadyToSend()
+        queueWork()
+        sendInTheBackground()
+    }
+
+    /// The engine running if work waits for it, and who this is known. Only
+    /// within a turn (`serially`): it may start an engine.
+    private func getReadyToSend() async {
+        await startForWork()
+        await learnWhoThisIs()
+        // Whose the work is was only just said.
+        if !engineStarted, hasWork {
+            await startForWork()
+            await learnWhoThisIs()
+        }
+    }
+
+    /// Work waits, and the engine is stopped (its read took too long): it is
+    /// started again from its saved state, or the work would wait for the
+    /// next read that goes well. Once the last engine has ended: never two
+    /// on one database.
+    private func startForWork() async {
+        guard mayUseICloud, !engineStarted, !noAccount, membership?.accountChanged == false, hasWork else { return }
+        let started = era
+        await lastEngineEnded()
+        guard era == started else { return }
+        startEngine()
+    }
+
+    private func lastEngineEnded() async {
+        guard let engine else { return }
+        await answer(within: dependencies.stopTimeout, else: ()) { await engine.finishStopping() }
+    }
+
+    /// Whether iCloud must say who this is before anything is sent.
+    private var needsWho: Bool { membership.map { $0.memberID.isEmpty || $0.asksWhoThisIs } ?? false }
+
+    /// Asked after every accept and every start from nothing, and again until
+    /// iCloud has said. Another person than before: the Apple Account was
+    /// switched with no engine running to hear of it. After a read that
+    /// couldn't reach iCloud, asked only when work waits for the answer.
+    private func learnWhoThisIs() async {
+        guard mayUseICloud, let membership, needsWho, !noAccount,
+              problem != .couldNotReach || hasUnsent(for: membership.zone) else { return }
+        let started = era
+        let engine = currentEngine()
+        let identity = await answer(within: dependencies.timeout, else: nil) { await engine.whoAmI(membership.zone) }
+        guard era == started, let identity, !identity.memberID.isEmpty else { return }
+        guard membership.memberID.isEmpty || membership.memberID == identity.memberID else {
+            return accountWentAway(signedOut: false)
+        }
+        change {
+            $0.memberID = identity.memberID
+            if !identity.memberName.isEmpty { $0.memberName = identity.memberName }
+            $0.asksWhoThisIs = false
+        }
+        #if DEBUG
+        dependencies.defaults.removeObject(forKey: Self.debugWriterKey)
+        #endif
+        openRoutes()
+    }
+
     /// One read: the account, a check if one is owed, a fetch, and at most
     /// one start from nothing when the first try calls for it.
-    private func pass() async {
+    private func read() async {
         guard mayUseICloud, membership != nil else { return }
         let started = era
         let account = await askAccount()
@@ -609,9 +749,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
                 // Whatever stopped the last engine (a start from nothing, a
                 // new invitation, the account changing), it has ended before
                 // the next begins: never two on one database.
-                if let engine {
-                    _ = await answer(within: dependencies.stopTimeout, else: ()) { await engine.finishStopping() }
-                }
+                await lastEngineEnded()
                 guard era == started else { return }
             }
             guard startEngine() else { return }
@@ -654,7 +792,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         case .failed(let problem): note(problem)
         case .timedOut:
             // The engine is stopped, so what it brings late goes nowhere;
-            // the next read starts it again from its saved state.
+            // the next read, or work to send (`startForWork`), starts it
+            // again from its saved state.
             note(.couldNotReach)
             stopEngine()
         }
@@ -763,6 +902,9 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             readAgainSoon()
         case .fetched(let records, let deletions):
             guard !restartOwed else { return }
+            keepCrewWork(records.filter { CrewZoneIdentity($0.recordID.zoneID) == membership.zone },
+                         deletions.filter { $0.zone == membership.zone }.map(\.name))
+            guard !restartOwed else { return }
             apply(records.filter { CrewZoneIdentity($0.recordID.zoneID) == membership.zone },
                   deletions.filter { $0.zone == membership.zone }.map(\.name))
         case .zoneFetchEnded(let zone, let failure):
@@ -773,6 +915,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             } else {
                 finishFetch()
             }
+        case .sent(let saved, let failed):
+            noteSent(saved.filter { CrewZoneIdentity($0.recordID.zoneID) == membership.zone }, failed)
         }
     }
 
@@ -825,6 +969,306 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         save()
         copyRevision += 1
         return true
+    }
+
+    // MARK: Sending
+
+    /// Queues everything that waits, by name. Queuing twice is harmless.
+    /// `alsoRefused`: what iCloud didn't take last time too, which is tried
+    /// when PlowR is opened, the routes are read, or someone asks, and not
+    /// at each change here: noting a refusal is one.
+    private func queueWork(alsoRefused: Bool = true) {
+        guard mayUseICloud, let writer = CrewWriter(membership) else { return }
+        if engineStarted {
+            let names = outbox.toSend(as: writer).filter { alsoRefused || $0.problem == nil }.map(\.name)
+            if !names.isEmpty { engine?.queue(saves: names) }
+        }
+        waitForHold(as: writer)
+    }
+
+    /// A held report waits here for its Undo to be over, then goes as any
+    /// other. PlowR ended or asleep by then: the next opening queues it.
+    private func waitForHold(as writer: CrewWriter) {
+        holdTimer?.cancel()
+        holdTimer = nil
+        guard let ends = outbox.nextHoldEnds(as: writer) else { return }
+        // Just past it: Undo still works in its last instant.
+        let wait = Duration.seconds(max(0, ends.timeIntervalSince(dependencies.now())) + 0.1)
+        let sleep = dependencies.sleep
+        holdTimer = Task { [weak self] in
+            try? await sleep(wait)
+            guard !Task.isCancelled, let self else { return }
+            self.holdTimer = nil
+            self.outbox.holdEnded()
+        }
+    }
+
+    /// Something was recorded, changed, or is no longer held. One turn
+    /// later, so a completion's several writes are one.
+    private func workChanged() {
+        guard !sendsSoon else { return }
+        sendsSoon = true
+        Task {
+            sendsSoon = false
+            guard membership != nil else { return }
+            queueWork(alsoRefused: false)
+            guard hasNewWork else { return }
+            // iOS may end PlowR before the engine gets to it.
+            let end = dependencies.extraTime()
+            let wasNotReady = !engineStarted || needsWho
+            if wasNotReady {
+                await serially { await self.getReadyToSend() }
+                queueWork(alsoRefused: false)
+            }
+            if end != nil || wasNotReady { sendInTheBackground(then: end) }
+        }
+    }
+
+    private var hasNewWork: Bool {
+        guard let writer = CrewWriter(membership) else { return false }
+        return outbox.toSend(as: writer).contains { $0.problem == nil }
+    }
+
+    private var hasWork: Bool {
+        guard let writer = CrewWriter(membership) else { return false }
+        return !outbox.toSend(as: writer).isEmpty
+    }
+
+    /// Work here for `zone` that iCloud hasn't confirmed, whoever recorded it.
+    private func hasUnsent(for zone: CrewZoneIdentity) -> Bool {
+        outbox.entries().contains { $0.zone == zone && !$0.isConfirmed && !$0.isGivenUp }
+    }
+
+    /// Asks for a send and goes on: the engine sends by itself too, when
+    /// iOS lets it.
+    private func sendInTheBackground(then done: (() -> Void)? = nil) {
+        guard mayUseICloud, engineStarted, hasWork, let engine else {
+            done?()
+            return
+        }
+        if let done { afterSending.append(done) }
+        // One under way takes what was queued since, too.
+        guard !isSending else { return }
+        isSending = true
+        Task {
+            var start: Int
+            repeat {
+                start = engineStarts
+                await answer(within: dependencies.timeout, else: ()) { await self.send(with: engine) }
+                // Stopped and started again meanwhile, which ended that send.
+            } while start != engineStarts && engineStarted && hasWork
+            isSending = false
+            let waiting = afterSending
+            afterSending = []
+            for done in waiting { done() }
+        }
+    }
+
+    private func send(with engine: any CrewHelperEngine) async {
+        let started = era
+        do {
+            try await engine.sendNow()
+        } catch {
+            guard era == started, error as? CrewHelperSendProblem == .notSignedIn else { return }
+            noAccount = true
+        }
+    }
+
+    /// Send Now: one send of everything that waits, for as long as any
+    /// question to iCloud is waited on. One that outlives that isn't
+    /// cancelled; its jobs are marked when it ends.
+    func sendNow() async -> SendOutcome {
+        guard mayUseICloud else { return .notAMember }
+        load()
+        guard membership != nil else { return .notAMember }
+        checkedForSave = false
+        await answer(within: dependencies.timeout, else: ()) {
+            // A read may never end on a bad connection, so none is asked for
+            // but where the account itself is in doubt.
+            if self.membership?.accountChanged == true || (self.noAccount && !self.engineStarted) {
+                await self.requestRefresh().value
+            } else if !self.engineStarted || self.needsWho {
+                await self.serially { await self.getReadyToSend() }
+            }
+            guard self.engineStarted, let engine = self.engine else { return }
+            self.queueWork()
+            await self.send(with: engine)
+        }
+        guard membership != nil else { return .notAMember }
+        return membership?.memberID.isEmpty == true || hasWork ? .stillWaiting : .allSent
+    }
+
+    /// The engine is about to send `name`: built from its file as it is
+    /// now, on iCloud's own copy when it was saved before. None while iCloud
+    /// must say again who this is: it is queued again once it has.
+    func record(named name: String) -> CKRecord? {
+        guard mayUseICloud, !needsWho, let membership, let writer = CrewWriter(membership),
+              let entry = outbox.toSend(named: name, as: writer) else { return nil }
+        var picture: URL?
+        if let photo = entry.photo {
+            let file = dependencies.files.pictureFile(photoID: photo.photoID)
+            guard dependencies.files.fileManager.fileExists(atPath: file.path) else {
+                noted { try outbox.notePictureGone(named: name, as: writer) }
+                return nil
+            }
+            picture = file
+        }
+        let record = entry.record.record
+        handedOver[name] = record
+        return CrewCloudRecord.ckRecord(from: record, zoneID: membership.zone.zoneID,
+                                        base: entry.systemFields.flatMap { CrewCloudRecord.record(fromSystemFields: $0) },
+                                        imageFile: picture)
+    }
+
+    /// What iCloud answered. A job stays on the phone whatever it was, and
+    /// is queued again here only when the answer was written down: on a
+    /// full disk the same try would come to the same answer for ever.
+    private func noteSent(_ saved: [CKRecord], _ failed: [CrewHelperFailedSave]) {
+        // A save that went through: someone is signed in after all.
+        if !saved.isEmpty { noAccount = false }
+        guard let writer = CrewWriter(membership) else { return }
+        var again: [String] = []
+        for ck in saved {
+            guard let record = CrewCloudRecord.crewRecord(from: ck)?.record else { continue }
+            triesInARow[record.name] = nil
+            let wasHandedOver = handedOver.removeValue(forKey: record.name)
+            guard noted({ try outbox.confirm(record, systemFields: CrewCloudRecord.systemFields(of: ck), as: writer) }),
+                  let entry = outbox.toSend(named: record.name, as: writer) else { continue }
+            // Changed here while it was on its way, or kept differently by
+            // iCloud, which another try wouldn't change.
+            if let wasHandedOver, wasHandedOver != entry.record.record {
+                again.append(record.name)
+            } else {
+                noted { try outbox.note(.couldNotSend, named: record.name, as: writer) }
+            }
+        }
+        for failure in failed where noteFailure(failure, as: writer) { again.append(failure.name) }
+        if !again.isEmpty { engine?.queue(saves: again) }
+    }
+
+    /// Returns whether to send it again at once.
+    private func noteFailure(_ failure: CrewHelperFailedSave, as writer: CrewWriter) -> Bool {
+        let name = failure.name
+        switch failure.problem {
+        case .couldNotReach:
+            // The engine keeps it, and tries again by itself.
+            return false
+        case .notSignedIn:
+            noAccount = true
+            return false
+        case .changedOnServer:
+            guard let server = failure.serverRecord, CrewZoneIdentity(server.recordID.zoneID) == writer.zone,
+                  server.recordID.recordName == name else { break }
+            guard mayTryAgain(name) else { break }
+            // Only this person writes this record: iCloud's bookkeeping,
+            // and this phone's fields.
+            return noted { try outbox.keepBookkeeping(CrewCloudRecord.systemFields(of: server), named: name, in: writer.zone) }
+        case .answerLost:
+            // The engine doesn't keep this one. If it was saved after all,
+            // iCloud says "changed" next time. Not refused, so the next
+            // change here queues it too.
+            return mayTryAgain(name)
+        case .ownersICloudFull:
+            noted { try outbox.note(.ownersICloudFull, named: name, as: writer) }
+            return false
+        case .notPermitted:
+            noted { try outbox.note(.notPermitted, named: name, as: writer) }
+            return false
+        case .zoneNotThere, .recordNotThere:
+            // A record that went is made anew by the next save.
+            if failure.problem == .recordNotThere {
+                noted { try outbox.keepBookkeeping(nil, named: name, in: writer.zone) }
+            }
+            noted { try outbox.note(.couldNotSend, named: name, as: writer) }
+            checkAfterSave()
+            return false
+        case .tooLarge:
+            guard CrewHelperOutgoing.isPhoto(name) else { break }
+            var isSmaller = false
+            noted { isSmaller = try outbox.shrinkRefusedPhoto(named: name, as: writer) }
+            return isSmaller
+        case .other: break
+        }
+        noted { try outbox.note(.couldNotSend, named: name, as: writer) }
+        return false
+    }
+
+    /// Counts one more try of `name` in a row; false once there were enough.
+    private func mayTryAgain(_ name: String) -> Bool {
+        let tries = triesInARow[name, default: 0] + 1
+        triesInARow[name] = tries <= Self.triesAtMost ? tries : nil
+        return tries <= Self.triesAtMost
+    }
+
+    /// A save said the crew isn't there. That alone ends nothing: iCloud is
+    /// asked, as after a deletion heard in a read ("check before wiping").
+    private func checkAfterSave() {
+        guard !checkedForSave, !restartOwed, membership?.zoneCheck == nil else { return }
+        checkedForSave = true
+        change { $0.zoneCheck = .owed }
+        requestRefresh()
+    }
+
+    /// Whether `work` was written.
+    @discardableResult
+    private func noted(_ work: () throws -> Void) -> Bool {
+        do {
+            try work()
+            return true
+        } catch {
+            Self.log.error("What iCloud said of a helper's work couldn't be kept")
+            return false
+        }
+    }
+
+    /// From a read: the business's receipts, the crew's open runs, and
+    /// iCloud's bookkeeping for this phone's own records. Another member's
+    /// reports and photos aren't kept. If it can't be written, everything is
+    /// read again at the next read, as for the copy (`write`).
+    private func keepCrewWork(_ records: [CKRecord], _ deleted: [String]) {
+        guard let membership else { return }
+        do {
+            var open: [String: CrewRun] = [:]
+            var over = Set(deleted.filter { CrewRecordType.run.id(fromName: $0) != nil })
+            for ck in records {
+                guard let record = CrewCloudRecord.crewRecord(from: ck)?.record,
+                      let type = CrewRecordType(rawValue: record.type) else { continue }
+                if type == .receipt, let receipt = try? CrewReceipt(record: record) {
+                    // A name no phone gives its work is refused: not one of these.
+                    do {
+                        try outbox.markReceived(report: receipt.reportID, in: membership.zone, importedAt: receipt.importedAt)
+                    } catch CrewOutboxRefusal.badName {}
+                }
+                guard CrewHelperOutgoing.types.contains(type) else { continue }
+                var isThisPhones = false
+                do {
+                    isThisPhones = try outbox.keepBookkeeping(CrewCloudRecord.systemFields(of: ck), named: record.name,
+                                                              in: membership.zone)
+                } catch CrewOutboxRefusal.badName {}
+                guard type == .run, !isThisPhones, let run = try? CrewRun(record: record) else { continue }
+                if run.endedAt == nil {
+                    open[record.name] = run
+                } else {
+                    over.insert(record.name)
+                }
+            }
+            try dependencies.files.updateRuns(with: open, over: over)
+        } catch {
+            fetchFailed = true
+            problem = .couldNotStore
+            restartOwed = true
+            Self.log.error("What a read said of the crew's work couldn't be kept")
+        }
+    }
+
+    /// The crew's runs still going, as last read, without this phone's own.
+    /// Others', and this person's on another device, told apart by
+    /// `memberID` when asked: who this is may not have been known then.
+    func openRuns() -> (others: [CrewRun], ownElsewhere: [CrewRun]) {
+        guard let membership else { return ([], []) }
+        let runs = dependencies.files.readRuns()
+        return (runs.filter { $0.memberID != membership.memberID },
+                runs.filter { $0.memberID == membership.memberID })
     }
 
     /// The copy was the previous account's: it goes at once, and only the
@@ -1029,6 +1473,10 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         noAccount = false
         restartOwed = false
         engine = nil
+        holdTimer?.cancel()
+        holdTimer = nil
+        handedOver = [:]
+        triesInARow = [:]
     }
 
     // MARK: The engine and the files
@@ -1066,10 +1514,15 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         }
         if !engineStarted, let membership {
             engineStarted = true
+            engineStarts += 1
+            // An engine with no state says "signed in", never "switched".
+            if membership.engineState == nil, !membership.asksWhoThisIs { change { $0.asksWhoThisIs = true } }
             // A state it can't use: it reads everything, so the copy is replaced.
-            if !currentEngine().start(zone: membership.zone, state: membership.engineState, handler: self) {
-                change { $0.startFullFetch() }
-            }
+            let usesState = currentEngine().start(zone: membership.zone, state: membership.engineState, handler: self)
+            if !usesState { change { $0.startFullFetch() } }
+            // Everything comes again, and no deletion does.
+            if !usesState || membership.engineState == nil { try? dependencies.files.removeIfPresent(dependencies.files.runsFile) }
+            queueWork()
         }
         return true
     }
@@ -1152,6 +1605,26 @@ private final class CrewOnce {
     }
 }
 
+/// The moment iOS gives an app in the background that asks for it.
+@MainActor
+private final class CrewExtraTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    static func begin() -> (() -> Void)? {
+        guard UIApplication.shared.applicationState == .background else { return nil }
+        let time = CrewExtraTime()
+        time.id = UIApplication.shared.beginBackgroundTask(withName: "PlowR crew work") { time.end() }
+        return { time.end() }
+    }
+
+    /// Once: when the send is over, or iOS wants the time back.
+    private func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+
 /// Delete Everything couldn't get iCloud to take this person off the crew.
 struct CrewLeaveNotConfirmed: LocalizedError {
     var errorDescription: String? { "iCloud didn't confirm leaving the crew" }
@@ -1187,6 +1660,7 @@ extension CrewHelperSync: CrewHelperErasing {
     func eraseAll() throws {
         stopEngine()
         closeRoutes(endingRun: true)
+        outbox.forgetOwedRuns()
         container = nil
         forget()
         ending = nil

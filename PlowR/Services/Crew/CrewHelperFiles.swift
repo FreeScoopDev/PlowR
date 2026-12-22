@@ -61,6 +61,10 @@ nonisolated struct CrewMembership: Codable, Equatable {
     var memberID = ""
     /// Their name as iCloud gives it, which may be none.
     var memberName = ""
+    /// The engine started from nothing, or the invite was accepted again,
+    /// since iCloud last said who this is. An account switched meanwhile is
+    /// reported by no event, so nothing is sent until iCloud says it again.
+    var asksWhoThisIs = false
     /// They have seen what recording a route shows the business.
     var firstRouteSeen = false
 
@@ -108,6 +112,7 @@ nonisolated struct CrewMembership: Codable, Equatable {
     mutating func startFullFetch() {
         engineState = nil
         fullFetch = CrewFullFetch()
+        asksWhoThisIs = true
     }
 }
 
@@ -133,6 +138,7 @@ extension CrewMembership {
         hasLeft = try container.decodeIfPresent(Bool.self, forKey: .hasLeft) ?? false
         memberID = try container.decodeIfPresent(String.self, forKey: .memberID) ?? ""
         memberName = try container.decodeIfPresent(String.self, forKey: .memberName) ?? ""
+        asksWhoThisIs = try container.decodeIfPresent(Bool.self, forKey: .asksWhoThisIs) ?? false
         firstRouteSeen = try container.decodeIfPresent(Bool.self, forKey: .firstRouteSeen) ?? false
     }
 }
@@ -197,7 +203,8 @@ nonisolated struct CrewHelperFiles {
     static let endedName = "ended.json"
     /// Only while a leave iCloud didn't confirm is owed: the zone, nothing else.
     static let leaveOwedName = "leave-owed.json"
-    /// Other people's open runs, as last fetched. It goes with the copy.
+    /// The crew's open runs but this phone's own, as last fetched. It goes
+    /// with the copy.
     static let runsName = "runs.json"
     /// What this phone recorded, until the business has it (`CrewOutbox`).
     static let outboxName = "outbox"
@@ -276,6 +283,28 @@ nonisolated struct CrewHelperFiles {
         if let ending { try? save(ending) }
         try removeConfirmedWork()
         try removeIfPresent(membershipFile)
+    }
+
+    // MARK: The crew's open runs
+
+    /// By record name. A run this build can't read isn't listed.
+    private func storedRuns() -> [String: CrewStoredRecord] {
+        guard fileManager.fileExists(atPath: runsFile.path), let data = try? readData(runsFile) else { return [:] }
+        return (try? JSONDecoder().decode([String: CrewStoredRecord].self, from: data)) ?? [:]
+    }
+
+    func readRuns() -> [CrewRun] {
+        storedRuns().values.compactMap { try? CrewRun(record: $0.record) }.sorted { $0.startedAt < $1.startedAt }
+    }
+
+    /// Adds or replaces `open`, and takes out `over`.
+    func updateRuns(with open: [String: CrewRun], over: Set<String>) throws {
+        let before = storedRuns()
+        var runs = before.filter { !over.contains($0.key) }
+        for (name, run) in open { runs[name] = CrewStoredRecord(run.record) }
+        guard runs != before else { return }
+        try prepare()
+        try writeWork(JSONEncoder().encode(runs), runsFile)
     }
 
     // MARK: The ending, until it is seen

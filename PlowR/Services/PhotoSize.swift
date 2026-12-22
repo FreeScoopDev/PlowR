@@ -15,6 +15,9 @@ import UniformTypeIdentifiers
 nonisolated enum PhotoSize {
     /// A job photo's or receipt's long edge, in pixels, at most.
     static let photoLongEdge = 2000
+    /// A photo's long edge and quality once iCloud has refused it (`smaller`).
+    static let smallerLongEdge = 1200
+    static let smallerQuality: CGFloat = 0.6
     /// A logo's long edge, in pixels, at most (drawn at most 96 pt wide).
     static let logoLongEdge = 600
     /// JPEG quality of a shrunk photo.
@@ -73,6 +76,20 @@ nonisolated enum PhotoSize {
         guard CGImageDestinationFinalize(destination) else { return nil }
         let copy = encoded as Data
         return isGoodCopy(copy, of: data, kind) ? copy : nil
+    }
+
+    /// A job photo iCloud refused as too large, made smaller again: an
+    /// upright JPEG with no metadata. Nil when it can't be, or when that
+    /// saves nothing.
+    static func smaller(_ data: Data) -> Data? {
+        guard let picture = thumbnail(of: data, longEdge: smallerLongEdge) else { return nil }
+        let encoded = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(encoded, UTType.jpeg.identifier as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(destination, picture,
+                                   [kCGImageDestinationLossyCompressionQuality: smallerQuality] as CFDictionary)
+        guard CGImageDestinationFinalize(destination), encoded.length < data.count else { return nil }
+        return encoded as Data
     }
 
     /// Whether `copy` can stand in for `original`: it decodes in full, it's

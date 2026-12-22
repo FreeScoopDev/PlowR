@@ -117,6 +117,33 @@ struct CrewCloudRecordTests {
         #expect(other !== base)
     }
 
+    /// A base kept as system fields says nothing of the fields iCloud holds:
+    /// one the record lost is still said to be gone.
+    @Test func aFieldTheRecordLostIsClearedOnAKeptBase() throws {
+        var report = CrewRecordTests.report
+        #expect(report.arrivedAt != nil)
+        report.arrivedAt = nil
+        let sent = CrewCloudRecord.ckRecord(from: CrewRecordTests.report.record, zoneID: Self.zone)
+        let base = try #require(CrewCloudRecord.record(fromSystemFields: CrewCloudRecord.systemFields(of: sent)))
+        #expect(base.changedKeys().isEmpty)
+        let resave = CrewCloudRecord.ckRecord(from: report.record, zoneID: Self.zone, base: base)
+        #expect(resave === base)
+        #expect(resave.changedKeys().contains("arrivedAt") && resave["arrivedAt"] == nil)
+    }
+
+    /// A business's records always write every field, so saving one again
+    /// sends those and clears none.
+    @Test func aBusinesssRecordSavedAgainClearsNothing() throws {
+        for type in CrewRecordType.ownerTypes {
+            let record = try #require(Self.samples.first { $0.type == type.rawValue })
+            let sent = CrewCloudRecord.ckRecord(from: record, zoneID: Self.zone)
+            let base = try #require(CrewCloudRecord.record(fromSystemFields: CrewCloudRecord.systemFields(of: sent)))
+            let resave = CrewCloudRecord.ckRecord(from: record, zoneID: Self.zone, base: base)
+            #expect(Set(resave.changedKeys()) == Set(record.fields.keys))
+            #expect(resave.changedKeys().allSatisfy { resave[$0] != nil }, "\(type)")
+        }
+    }
+
     @Test func systemFieldsComeBackAsTheSameRecord() throws {
         let ck = CrewCloudRecord.ckRecord(from: CrewRecordTests.route.record, zoneID: Self.zone)
         let data = CrewCloudRecord.systemFields(of: ck)

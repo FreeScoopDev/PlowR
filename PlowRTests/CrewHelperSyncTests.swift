@@ -49,16 +49,16 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
     var needsHeld = false
     var holdsStop = false
     private(set) var stopWaits = 0
-    private var held: CheckedContinuation<Void, Never>?
-    var isHolding: Bool { held != nil }
+    private var held: [CheckedContinuation<Void, Never>] = []
+    var isHolding: Bool { !held.isEmpty }
 
     func release() {
-        held?.resume()
-        held = nil
+        for one in held { one.resume() }
+        held = []
     }
 
     private func hold(_ on: Bool) async {
-        if on { await withCheckedContinuation { held = $0 } }
+        if on { await withCheckedContinuation { held.append($0) } }
     }
 
     func accountStatus() async -> CrewHelperAccount {
@@ -77,6 +77,7 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
         startedWith.append(state)
         startedZones.append(zone)
         self.handler = handler
+        hasFetched = false
         isRunning = true
         isFresh = state == nil || !takesState
         return state == nil || takesState
@@ -84,7 +85,12 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
 
     func fetchNow() async throws {
         fetchCount += 1
+        if !hasFetched { queuedByFirstFetch.append(queued) }
+        hasFetched = true
+        let start = startedWith.count
         await hold(holdsFetch)
+        // Stopped, and started again since: this fetch was the last engine's.
+        guard start == startedWith.count else { throw CrewFetchProblem.couldNotReach }
         if isFresh {
             isFresh = false
             for event in toldAFreshEngine { handler?.handle(event) }
@@ -111,7 +117,101 @@ final class FakeCrewHelperEngine: CrewHelperEngine {
         return leaveAnswers[zone] ?? leaveAnswer
     }
 
+    // MARK: Sending, as the app's engine does it
+
+    enum Sends {
+        /// Nothing comes of it: what is queued stays queued.
+        case nothing
+        /// iCloud saves every record but those in `refuses`.
+        case saves
+    }
+    var sends: Sends = .nothing
+    /// What iCloud says instead of saving, by record name, one a try.
+    var refuses: [String: [CrewHelperSendProblem]] = [:]
+    /// iCloud's copy, handed over with `.changedOnServer`.
+    var serverCopies: [String: CKRecord] = [:]
+    /// What iCloud holds, by record name. A save changes only the fields it
+    /// sends (`changedKeys`): one it doesn't mention stays as it was.
+    private(set) var inICloud: [String: CKRecord] = [:]
+    /// Runs while a batch is on its way.
+    var whileSending: (() -> Void)?
+    var holdsSend = false
+    var sendThrows: CrewHelperSendProblem?
+    var identity: CrewHelperIdentity?
+    var holdsWho = false
+    /// Waiting to go, each name once.
+    private(set) var queued: [String] = []
+    /// Every name ever asked for.
+    private(set) var everQueued: [String] = []
+    private(set) var batches: [[CKRecord]] = []
+    private(set) var sendCount = 0
+    /// What was queued when each started engine first fetched.
+    private(set) var queuedByFirstFetch: [[String]] = []
+    private var hasFetched = false
+    private(set) var whoAsked: [CrewZoneIdentity] = []
+    var sentNames: [[String]] { batches.map { $0.map(\.recordID.recordName) } }
+
+    func queue(saves names: [String]) {
+        everQueued += names
+        for name in names where !queued.contains(name) { queued.append(name) }
+    }
+
+    func sendNow() async throws {
+        sendCount += 1
+        let start = startedWith.count
+        await hold(holdsSend)
+        guard start == startedWith.count else { throw CrewHelperSendProblem.couldNotReach }
+        if let sendThrows { throw sendThrows }
+        guard sends == .saves else { return }
+        while !queued.isEmpty, let handler {
+            let next = CrewHelperOutgoing.next(of: queued)
+            queued.removeAll { next.contains($0) }
+            let records = next.compactMap { handler.record(named: $0) }
+            guard !records.isEmpty else { continue }
+            batches.append(records)
+            whileSending?()
+            var saved: [CKRecord] = []
+            var failed: [CrewHelperFailedSave] = []
+            var kept: [String] = []
+            for record in records {
+                let name = record.recordID.recordName
+                guard var problems = refuses[name], !problems.isEmpty else {
+                    saved.append(keep(record))
+                    continue
+                }
+                let problem = problems.removeFirst()
+                refuses[name] = problems
+                if problem == .recordNotThere { inICloud[name] = nil }
+                if problem == .changedOnServer { inICloud[name] = serverCopies[name] }
+                failed.append(CrewHelperFailedSave(name: name, problem: problem, serverRecord: serverCopies[name]))
+                if problem == .couldNotReach || problem == .notSignedIn { kept.append(name) }
+            }
+            handler.handle(.sent(saved: saved, failed: failed))
+            // The engine keeps these, and stops for now.
+            if !kept.isEmpty {
+                queue(saves: kept)
+                return
+            }
+        }
+    }
+
+    /// Saves `record` as iCloud does, and gives back iCloud's copy.
+    private func keep(_ record: CKRecord) -> CKRecord {
+        let id = record.recordID
+        let copy = inICloud[id.recordName] ?? CKRecord(recordType: record.recordType, recordID: id)
+        for key in record.changedKeys() { copy[key] = record[key] }
+        inICloud[id.recordName] = copy
+        return copy
+    }
+
+    func whoAmI(_ zone: CrewZoneIdentity) async -> CrewHelperIdentity? {
+        whoAsked.append(zone)
+        await hold(holdsWho)
+        return identity
+    }
+
     func stop() {
+        queued = []
         stops += 1
         isRunning = false
         handler = nil
@@ -151,6 +251,11 @@ struct CrewHelperSyncTests {
         var makeRouteStore: (@MainActor (CrewRecorder, UserDefaults) -> ActiveRouteStore)?
         /// Where the test posts iCloud's account notice.
         let notices = NotificationCenter()
+        /// Lets a test end an Undo's wait itself.
+        var sleep: (@MainActor (Duration) async throws -> Void)?
+        var extraTime: @MainActor () -> (() -> Void)? = { nil }
+        /// Every sync made here that is still around.
+        private var syncs: [() -> CrewHelperSync?] = []
 
         init(available: Bool = true) throws {
             defaults = try #require(UserDefaults(suiteName: suite))
@@ -170,8 +275,12 @@ struct CrewHelperSyncTests {
                 willWrite: { if self.writesFail { throw CocoaError(.fileWriteOutOfSpace) } },
                 now: { self.now }, timeout: timeout, stopTimeout: stopTimeout,
                 leavesWithSwitchOff: leavesWithSwitchOff, notices: notices)
+            if let sleep { dependencies.sleep = sleep }
+            dependencies.extraTime = { self.extraTime() }
             if let makeRouteStore { dependencies.makeRouteStore = makeRouteStore }
-            return CrewHelperSync(dependencies: dependencies)
+            let sync = CrewHelperSync(dependencies: dependencies)
+            syncs.append { [weak sync] in sync }
+            return sync
         }
 
         /// A phone that joined and has read two routes, reopened.
@@ -190,7 +299,11 @@ struct CrewHelperSyncTests {
             return sync()
         }
 
+        /// Everything stops, and lets go of the database, before its file
+        /// goes: a route left running would be checked again at the next
+        /// notice of a save, which stops the app once the file is gone.
         func finish() {
+            for sync in syncs { try? sync()?.eraseAll() }
             defaults.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: files.root)
         }

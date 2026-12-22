@@ -234,6 +234,15 @@ private final class DemoCrewHelperEngine: CrewHelperEngine {
 
     func leave(_ zone: CrewZoneIdentity) async -> CrewLeaveAnswer { state == .cantleave ? .couldNotAsk : .left }
 
+    /// Nothing is sent: a job recorded here goes on waiting.
+    func queue(saves names: [String]) {}
+
+    func sendNow() async throws {}
+
+    func whoAmI(_ zone: CrewZoneIdentity) async -> CrewHelperIdentity? {
+        CrewHelperIdentity(memberID: "_demo-helper", memberName: "Sam Keene")
+    }
+
     func stop() { handler = nil }
 
     func finishStopping() async {}

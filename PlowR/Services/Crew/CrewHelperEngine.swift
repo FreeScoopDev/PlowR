@@ -4,11 +4,13 @@ import OSLog
 
 /// Everything a helper's phone asks of iCloud for crew sharing, and the only
 /// way it asks: accepting an invite, reading the joined zone, checking
-/// whether it is still there, and leaving. The app's is
-/// `CloudCrewHelperEngine`; tests pass a fake, so no test reaches iCloud.
+/// whether it is still there, saving this person's own work in it, and
+/// leaving. The app's is `CloudCrewHelperEngine`; tests pass a fake, so no
+/// test reaches iCloud.
 ///
-/// It has no way to save or delete a record or a zone. The only writes a
-/// helper's phone makes are accepting, and removing its own participation.
+/// It takes names to save, never a record, and has no way to delete one or
+/// to change a zone. The one delete a helper's phone makes is of its own
+/// place on the crew (`leave`).
 @MainActor
 protocol CrewHelperEngine: AnyObject {
     /// Whether an iCloud account can use the crew container now.
@@ -26,6 +28,14 @@ protocol CrewHelperEngine: AnyObject {
     func fetchNow() async throws
     /// Asks iCloud directly whether this account can still read `zone`.
     func lookForZone(_ zone: CrewZoneIdentity) async -> CrewHelperLook
+    /// Records to save when iOS allows, by name: the handler is asked for
+    /// each when it goes (`record(named:)`). Asking twice is harmless.
+    func queue(saves names: [String])
+    /// Sends what is queued now: returns when that has finished, after its
+    /// events were handled, or throws a `CrewHelperSendProblem`.
+    func sendNow() async throws
+    /// Who the signed-in account is to the crew; nil when iCloud can't say now.
+    func whoAmI(_ zone: CrewZoneIdentity) async -> CrewHelperIdentity?
     /// Takes this person off the crew.
     func leave(_ zone: CrewZoneIdentity) async -> CrewLeaveAnswer
     /// Stops: nothing more is fetched, and no event comes. It can be
@@ -39,6 +49,9 @@ protocol CrewHelperEngine: AnyObject {
 @MainActor
 protocol CrewHelperEngineHandler: AnyObject {
     func handle(_ event: CrewHelperEvent)
+    /// The record to save under a queued name, as it is now; nil when it is
+    /// no longer to be sent.
+    func record(named name: String) -> CKRecord?
 }
 
 /// What the engine reports, reduced to what `CrewHelperSync` acts on. In the
@@ -55,6 +68,9 @@ enum CrewHelperEvent {
     case fetched(records: [CKRecord], deletions: [CrewHelperDeletion])
     /// A fetch of one zone ended: without error, or with a problem.
     case zoneFetchEnded(CrewZoneIdentity, problem: CrewFetchProblem?)
+    /// What a send came to: the records as iCloud now has them, and those
+    /// it didn't save.
+    case sent(saved: [CKRecord], failed: [CrewHelperFailedSave])
 }
 
 /// A record deleted in iCloud, as a fetch reports it.
@@ -202,7 +218,7 @@ extension CrewZoneIdentity {
 }
 
 /// The app's engine: `CKSyncEngine` on the crew container's **shared**
-/// database, reading one zone. Made only by `CrewHelperSync`, and only for
+/// database, reading one zone and saving a helper's own work in it. Made only by `CrewHelperSync`, and only for
 /// someone joining or already on a crew: making one makes the container
 /// object.
 final class CloudCrewHelperEngine: CrewHelperEngine, CKSyncEngineDelegate {
@@ -285,6 +301,44 @@ final class CloudCrewHelperEngine: CrewHelperEngine, CKSyncEngineDelegate {
         }
     }
 
+    func queue(saves names: [String]) {
+        guard let engine, let zoneID, !names.isEmpty else { return }
+        engine.state.add(pendingRecordZoneChanges: names.map {
+            .saveRecord(CKRecord.ID(recordName: $0, zoneID: zoneID))
+        })
+    }
+
+    /// Never called while an event is being handled: the engine would wait
+    /// on itself.
+    func sendNow() async throws {
+        guard let engine, let zoneID else { throw CrewHelperSendProblem.couldNotReach }
+        do {
+            try await engine.sendChanges(CKSyncEngine.SendChangesOptions(scope: .zoneIDs([zoneID])))
+        } catch {
+            Self.note("send", error)
+            throw CrewHelperSendProblem(error)
+        }
+    }
+
+    /// The share lists every helper: only this person's own place is read.
+    func whoAmI(_ zone: CrewZoneIdentity) async -> CrewHelperIdentity? {
+        let memberID: String
+        do {
+            memberID = try await container.userRecordID().recordName
+        } catch {
+            Self.note("who", error)
+            return nil
+        }
+        // iCloud's stand-in for "whoever is signed in" is nobody's ID.
+        guard !memberID.isEmpty, memberID != CKCurrentUserDefaultName else { return nil }
+        let id = CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: zone.zoneID)
+        let share = try? await container.sharedCloudDatabase.record(for: id) as? CKShare
+        let name = share?.currentUserParticipant?.userIdentity.nameComponents
+        return CrewHelperIdentity(
+            memberID: memberID,
+            memberName: name.map { PersonNameComponentsFormatter.localizedString(from: $0, style: .default) } ?? "")
+    }
+
     func stop() {
         handler = nil
         guard let engine else { return }
@@ -332,15 +386,59 @@ final class CloudCrewHelperEngine: CrewHelperEngine, CKSyncEngineDelegate {
             if let error = ended.error { Self.note("zone fetch", error) }
             if ended.zoneID == zoneID { zoneProblem = problem }
             handler.handle(.zoneFetchEnded(CrewZoneIdentity(ended.zoneID), problem: problem))
+        case .sentRecordZoneChanges(let sent):
+            let failed = sent.failedRecordSaves.map { failure in
+                Self.note("save", failure.error)
+                return CrewHelperFailedSave(name: failure.record.recordID.recordName,
+                                            problem: CrewHelperSendProblem(failure.error),
+                                            serverRecord: failure.error.serverRecord)
+            }
+            handler.handle(.sent(saved: sent.savedRecords, failed: failed))
         default:
             break
         }
     }
 
-    /// A helper's phone sends nothing.
+    /// One batch. The records are built here, on the main actor, each as it
+    /// is now; a name no longer to be sent leaves the queue. Asked again
+    /// until it has none.
     func nextRecordZoneChangeBatch(_ context: CKSyncEngine.SendChangesContext,
                                    syncEngine: CKSyncEngine) async -> CKSyncEngine.RecordZoneChangeBatch? {
-        nil
+        guard syncEngine === engine, let handler, let zoneID else { return nil }
+        let zone = CrewZoneIdentity(zoneID)
+        var names: [String] = []
+        var refused: [CKSyncEngine.PendingRecordZoneChange] = []
+        for change in syncEngine.state.pendingRecordZoneChanges where context.options.scope.contains(change) {
+            if case .saveRecord(let id) = change, CrewHelperOutgoing.allows(change, in: zone) {
+                names.append(id.recordName)
+            } else {
+                refused.append(change)
+            }
+        }
+        var records: [CKRecord.ID: CKRecord] = [:]
+        var dropped: [CKSyncEngine.PendingRecordZoneChange] = []
+        while records.isEmpty, !names.isEmpty {
+            let next = CrewHelperOutgoing.next(of: names)
+            names.removeAll { next.contains($0) }
+            for name in next {
+                let id = CKRecord.ID(recordName: name, zoneID: zoneID)
+                guard let record = handler.record(named: name) else {
+                    dropped.append(.saveRecord(id))
+                    continue
+                }
+                if record.recordID == id, CrewHelperOutgoing.allows(record, in: zone) {
+                    records[id] = record
+                } else {
+                    refused.append(.saveRecord(id))
+                }
+            }
+        }
+        if !(refused + dropped).isEmpty { syncEngine.state.remove(pendingRecordZoneChanges: refused + dropped) }
+        assert(refused.isEmpty, "A helper's phone tried to send something that isn't its own work")
+        guard !records.isEmpty else { return nil }
+        let ready = CrewHelperRecordsToSend(records: records)
+        return await CKSyncEngine.RecordZoneChangeBatch(
+            pendingChanges: records.keys.map { .saveRecord($0) }) { ready.records[$0] }
     }
 
     func nextFetchChangesOptions(_ context: CKSyncEngine.FetchChangesContext,
@@ -349,4 +447,11 @@ final class CloudCrewHelperEngine: CrewHelperEngine, CKSyncEngineDelegate {
         options.scope = .zoneIDs(zoneID.map { [$0] } ?? [])
         return options
     }
+}
+
+/// The records of one batch, built on the main actor and only read after:
+/// the batch asks for them off it.
+private nonisolated final class CrewHelperRecordsToSend: @unchecked Sendable {
+    let records: [CKRecord.ID: CKRecord]
+    init(records: [CKRecord.ID: CKRecord]) { self.records = records }
 }
