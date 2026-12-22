@@ -1097,7 +1097,9 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             try await engine.sendNow()
         } catch {
             // Nothing of it is on its way any more, but where the answer was lost.
-            if era == started, error as? CrewHelperSendProblem != .answerLost { onTheirWay = [] }
+            if era == started, error as? CrewHelperSendProblem != .answerLost {
+                for name in onTheirWay { notOnItsWay(name) }
+            }
             guard era == started, error as? CrewHelperSendProblem == .notSignedIn else { return }
             noAccount = true
         }
@@ -1140,6 +1142,10 @@ final class CrewHelperSync: CrewHelperEngineHandler {
                 noted { try outbox.notePictureGone(named: name, as: writer) }
                 return nil
             }
+            // On file before it goes. What can't be written down isn't sent:
+            // PlowR ended meanwhile would offer to take off a photo that
+            // iCloud may have.
+            guard noted({ try outbox.noteHandedOver(true, named: name) }) else { return nil }
             picture = file
         }
         let record = entry.record.record
@@ -1174,9 +1180,15 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             }
         }
         // An answer that was lost may have been a yes.
-        for failure in failed where failure.problem != .answerLost { onTheirWay.remove(failure.name) }
+        for failure in failed where failure.problem != .answerLost { notOnItsWay(failure.name) }
         for failure in failed where noteFailure(failure, as: writer) { again.append(failure.name) }
         if !again.isEmpty { engine?.queue(saves: again) }
+    }
+
+    /// iCloud doesn't have `name`: it may be taken off again.
+    private func notOnItsWay(_ name: String) {
+        onTheirWay.remove(name)
+        noted { try outbox.noteHandedOver(false, named: name) }
     }
 
     /// Returns whether to send it again at once.

@@ -142,8 +142,10 @@ struct CrewStartTests {
         // A leave still owed: an erase then keeps the folder.
         if going == .erased { try harness.files.saveLeaveOwed(CrewHelperSyncTests.otherZone) }
         try sync.outbox.save(CrewJobDraft(customItemNames: ["Raked"], savedAt: harness.now), for: "report-r-s")
-        let file = harness.files.draftsFile
-        #expect(FileManager.default.fileExists(atPath: file.path))
+        try sync.outbox.save(CrewJobDraft(savedAt: harness.now, photos: [
+            CrewJobPhoto(isBefore: true, takenAt: harness.now, picture: Data([9]))]), for: "report-r-t")
+        let gone = [harness.files.draftsFile, harness.files.draftPicturesFolder]
+        for file in gone { #expect(FileManager.default.fileExists(atPath: file.path)) }
         switch going {
         case .signedOut: sync.handle(.signedOut)
         case .anotherAccount: sync.handle(.switchedAccounts)
@@ -155,6 +157,6 @@ struct CrewStartTests {
             #expect(sync.membership == nil)
         case .erased: try sync.eraseAll()
         }
-        #expect(!FileManager.default.fileExists(atPath: file.path))
+        for file in gone { #expect(!FileManager.default.fileExists(atPath: file.path), "\(file.lastPathComponent)") }
     }
 }

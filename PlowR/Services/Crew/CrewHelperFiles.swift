@@ -213,6 +213,8 @@ nonisolated struct CrewHelperFiles {
     /// What was entered in Record Job at a stop not completed yet
     /// (`CrewJobDraft`). It goes with the copy.
     static let draftsName = "job-drafts.json"
+    /// The pictures of those jobs' photos. They go with it.
+    static let draftPicturesName = "job-photos"
     /// What this phone recorded, until the business has it (`CrewOutbox`).
     static let outboxName = "outbox"
 
@@ -230,6 +232,7 @@ nonisolated struct CrewHelperFiles {
     var leaveOwedFile: URL { root.appending(path: Self.leaveOwedName) }
     var runsFile: URL { root.appending(path: Self.runsName) }
     var draftsFile: URL { root.appending(path: Self.draftsName) }
+    var draftPicturesFolder: URL { root.appending(path: Self.draftPicturesName, directoryHint: .isDirectory) }
     var outboxFolder: URL { root.appending(path: Self.outboxName, directoryHint: .isDirectory) }
     var picturesFolder: URL { outboxFolder.appending(path: "photos", directoryHint: .isDirectory) }
 
@@ -328,6 +331,21 @@ nonisolated struct CrewHelperFiles {
         try writeWork(JSONEncoder().encode(drafts), draftsFile)
     }
 
+    func draftPictureFile(photoID: String) -> URL { draftPicturesFolder.appending(path: photoID + ".jpg") }
+
+    func saveDraftPicture(_ picture: Data, photoID: String) throws {
+        for folder in [root, draftPicturesFolder] { try prepare(folder) }
+        try writeWork(picture, draftPictureFile(photoID: photoID))
+    }
+
+    /// The pictures no job in `drafts` has: taken off again, or of a save
+    /// that didn't go through.
+    func removeDraftPictures(notIn drafts: [String: CrewJobDraft]) {
+        let kept = Set(drafts.values.flatMap(\.photos).map { draftPictureFile(photoID: $0.id).lastPathComponent })
+        let pictures = (try? fileManager.contentsOfDirectory(at: draftPicturesFolder, includingPropertiesForKeys: nil)) ?? []
+        for picture in pictures where !kept.contains(picture.lastPathComponent) { try? removeIfPresent(picture) }
+    }
+
     // MARK: The ending, until it is seen
 
     func save(_ ending: CrewEnding) throws {
@@ -424,9 +442,10 @@ nonisolated struct CrewHelperFiles {
     }
 
     /// The copy alone, when the iCloud account changed: the store, the
-    /// other helpers' runs, and jobs not completed. It must not be open.
+    /// other helpers' runs, and jobs not completed, with their pictures. It
+    /// must not be open.
     func removeStore() throws {
-        for file in storeFiles + [runsFile, draftsFile] { try removeIfPresent(file) }
+        for file in storeFiles + [runsFile, draftsFile, draftPicturesFolder] { try removeIfPresent(file) }
     }
 
     func removeIfPresent(_ url: URL) throws {

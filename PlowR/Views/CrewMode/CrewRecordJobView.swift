@@ -1,11 +1,12 @@
 import SwiftUI
 
 /// Record Job: what a helper did at a stop. Services by name, how many of
-/// those that are counted, anything not on the list, and notes. No price.
+/// those that are counted, anything not on the list, notes, and photos. No price.
 struct CrewRecordJobView: View {
     let company: String?
     /// The business has this job: shown, and no longer changed here.
     let isReceived: Bool
+    let outbox: CrewOutbox
     let save: (CrewJobForm) -> CrewJobSaving.Outcome
 
     @Environment(\.dismiss) private var dismiss
@@ -14,12 +15,41 @@ struct CrewRecordJobView: View {
     @State private var opened: CrewJobForm
     @State private var problem: Problem?
 
-    private enum Problem { case notSaved, received }
+    @State private var camera: Camera?
+    @State private var askingToDiscard = false
+
+    private enum Problem {
+        case notSaved, received
+        /// The rest is saved.
+        case photoStays
+
+        func title(company: String?) -> String {
+            switch self {
+            case .notSaved: StopNotSaved.title
+            case .received: CrewRunCopy.received(company: company)
+            case .photoStays: CrewRunCopy.photoStaysTitle
+            }
+        }
+
+        func text(company: String?) -> String? {
+            switch self {
+            case .notSaved: StopNotSaved.text
+            case .received: nil
+            case .photoStays: CrewRunCopy.photoStays(company: company)
+            }
+        }
+    }
+
+    private struct Camera: Identifiable {
+        let isBefore: Bool
+        var id: Bool { isBefore }
+    }
 
     init(form: Binding<CrewJobForm>, company: String?, isReceived: Bool = false,
-         save: @escaping (CrewJobForm) -> CrewJobSaving.Outcome) {
+         outbox: CrewOutbox, save: @escaping (CrewJobForm) -> CrewJobSaving.Outcome) {
         self.company = company
         self.isReceived = isReceived
+        self.outbox = outbox
         self.save = save
         _form = form
         _opened = State(initialValue: form.wrappedValue)
@@ -42,12 +72,17 @@ struct CrewRecordJobView: View {
                     .listRowBackground(PlowRColor.surface)
                 }
                 .disabled(isReceived)
+                CrewPhotoSection(form: $form, company: company, outbox: outbox, isReceived: isReceived) {
+                    camera = Camera(isBefore: $0)
+                }
             }
             .plowRGrouped()
             .safeAreaInset(edge: .bottom) {
                 if !isReceived {
                     Button(action: saveJob) { Text("Save").frame(maxWidth: .infinity) }
                         .buttonStyle(.plowRAction)
+                        // A photo still being read would be left out.
+                        .disabled(form.arriving > 0)
                         .padding(.horizontal)
                         .padding(.vertical, PlowRLayout.space2)
                         .background(.ultraThinMaterial)
@@ -56,15 +91,27 @@ struct CrewRecordJobView: View {
             .navigationTitle(CrewRunCopy.recordJob)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
             }
             .interactiveDismissDisabled(form != opened)
-            .alert(problem == .received ? CrewRunCopy.received(company: company) : StopNotSaved.title,
+            .sheet(item: $camera) { camera in
+                CameraPicker { image, metadata in
+                    form.expectPhotos(1)
+                    form.arrived(CrewJobPhoto.taken(image, metadata: metadata, isBefore: camera.isBefore))
+                }
+            }
+            .confirmationDialog(CrewRunCopy.discardTitle, isPresented: $askingToDiscard, titleVisibility: .visible) {
+                Button("Discard", role: .destructive) { dismiss() }
+                Button("Keep Editing", role: .cancel) { }
+            } message: {
+                Text(CrewRunCopy.discardText)
+            }
+            .alert(problem?.title(company: company) ?? "",
                    isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } }),
                    presenting: problem) { shown in
-                Button("OK", role: .cancel) { if shown == .received { dismiss() } }
+                Button("OK", role: .cancel) { if shown != .notSaved { dismiss() } }
             } message: { shown in
-                if shown == .notSaved { Text(StopNotSaved.text) }
+                if let text = shown.text(company: company) { Text(text) }
             }
         }
     }
@@ -127,11 +174,17 @@ struct CrewRecordJobView: View {
         .listRowBackground(PlowRColor.surface)
     }
 
+    /// Photos can't be typed again, so losing them is asked about.
+    private func cancel() {
+        if form.newPhotos(since: opened) > 0 { askingToDiscard = true } else { dismiss() }
+    }
+
     private func saveJob() {
         switch save(form) {
         case .saved, .stopChanged, .stopDone: dismiss()
         case .notSaved: problem = .notSaved
         case .received: problem = .received
+        case .photoStays: problem = .photoStays
         }
     }
 }

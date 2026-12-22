@@ -11,6 +11,9 @@ struct CrewRecapView: View {
 
     @Query private var services: [ServiceItem]
     @State private var job: CrewOpenJob?
+    /// The stops whose jobs were changed here: what the run's end said of
+    /// them no longer holds.
+    @State private var changed: Set<String> = []
 
     var body: some View {
         let entries = sync.outbox.entries()
@@ -26,20 +29,21 @@ struct CrewRecapView: View {
                 if let proof = counts.proof(company: company) {
                     Text(proof).foregroundStyle(PlowRColor.ink)
                 }
-                if let lost = recap.lost {
+                if let line = counts.photosLine { Text(line).foregroundStyle(PlowRColor.ink) }
+                if let lost = recap.lost(changedSince: changed) {
                     Label(lost, systemImage: PlowRSymbol.warning.name).foregroundStyle(PlowRColor.ink)
                 }
-                if counts.waiting > 0 { CrewSendNowRow(sync: sync) }
+                if counts.isAnythingWaiting { CrewSendNowRow(sync: sync) }
             }
             .listRowBackground(PlowRColor.surface)
             Section(title: "Stops") {
                 ForEach(recap.rows(entries, names: services.namesByID, outbox: sync.outbox,
                                    membership: sync.membership)) { row in
                     if row.opensJob {
-                        Button { open(row) } label: { CrewJobRowView(row: row, company: company, opens: true) }
+                        Button { open(row) } label: { CrewJobRowView(row: row, company: company, outbox: sync.outbox, opens: true) }
                             .buttonStyle(.plain)
                     } else {
-                        CrewJobRowView(row: row, company: company)
+                        CrewJobRowView(row: row, company: company, outbox: sync.outbox)
                     }
                 }
             }
@@ -57,18 +61,20 @@ struct CrewRecapView: View {
                 .background(.ultraThinMaterial)
         }
         .sheet(item: $job) { open in
-            CrewRecordJobView(form: Binding(get: { open.form }, set: { open.form = $0 }), company: company, isReceived: open.isReceived) {
-                CrewJobSaving.save($0, to: open.id, outbox: sync.outbox)
+            CrewRecordJobView(form: Binding(get: { open.form }, set: { open.form = $0 }), company: company,
+                              isReceived: open.isReceived, outbox: sync.outbox) { form in
+                let outcome = CrewJobSaving.save(form, to: open.id, outbox: sync.outbox)
+                if [.saved, .photoStays].contains(outcome), !form.saysTheSame(as: open.opened) { changed.insert(open.stopID) }
+                return outcome
             }
         }
-        // Their rows say which photos went.
-        .onAppear { sync.outbox.noteToldNotSent(of: Set(recap.entries(in: sync.outbox.entries()).map(\.name))) }
     }
 
     private func open(_ row: CrewJobRow) {
         guard let report = sync.outbox.entry(named: row.id)?.report else { return }
-        job = CrewOpenJob(id: row.id, form: CrewJobForm(
-            services: CrewJobForm.services(services, expected: [], kept: report.completedServiceIDs), report: report),
+        job = CrewOpenJob(id: row.id, stopID: report.stopID, form: CrewJobForm(
+            services: CrewJobForm.services(services, expected: [], kept: report.completedServiceIDs), report: report,
+            photos: sync.outbox.jobPhotos(of: row.id)),
                           isReceived: row.status == .received)
     }
 }
@@ -77,12 +83,16 @@ struct CrewRecapView: View {
 @Observable
 private final class CrewOpenJob: Identifiable {
     nonisolated let id: String
+    let stopID: String
     var form: CrewJobForm
+    let opened: CrewJobForm
     let isReceived: Bool
 
-    init(id: String, form: CrewJobForm, isReceived: Bool) {
+    init(id: String, stopID: String, form: CrewJobForm, isReceived: Bool) {
         self.id = id
+        self.stopID = stopID
         self.form = form
+        opened = form
         self.isReceived = isReceived
     }
 }
@@ -117,7 +127,7 @@ struct CrewSentWorkView: View {
             }
             ForEach(groups) { group in
                 Section(title: group.title(now: now)) {
-                    ForEach(group.rows) { CrewJobRowView(row: $0, company: company) }
+                    ForEach(group.rows) { CrewJobRowView(row: $0, company: company, outbox: sync.outbox) }
                 }
                 .listRowBackground(PlowRColor.surface)
             }
@@ -126,7 +136,6 @@ struct CrewSentWorkView: View {
         .plowRGrouped()
         .overlay { if groups.isEmpty { ContentUnavailableView(CrewRunCopy.sentWorkEmpty, systemImage: PlowRSymbol.workLog.name) } }
         .navigationTitle(CrewRunCopy.sentWork)
-        .onAppear { sync.outbox.noteToldNotSent(of: Set(sync.outbox.entries().map(\.name))) }
     }
 }
 
@@ -134,7 +143,9 @@ struct CrewSentWorkView: View {
 struct CrewJobRowView: View {
     let row: CrewJobRow
     let company: String?
+    let outbox: CrewOutbox
     var opens = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack {
@@ -148,7 +159,13 @@ struct CrewJobRowView: View {
                     Text(photos).font(.subheadline).foregroundStyle(PlowRColor.inkSecondary)
                 }
                 if let state = row.state(company: company) {
-                    StatusChip(state, status: chipStatus).padding(.top, 2)
+                    // A chip is one line, however long: at the largest text it
+                    // would push the row off the screen.
+                    if typeSize.isAccessibilitySize {
+                        Text(state).font(.subheadline.weight(.semibold)).foregroundStyle(chipStatus.text)
+                    } else {
+                        StatusChip(state, status: chipStatus).padding(.top, 2)
+                    }
                 }
             }
             Spacer(minLength: 0)
@@ -159,6 +176,13 @@ struct CrewJobRowView: View {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+        // Only a row that says so counts as having told its helper.
+        .onAppear(perform: noteTold)
+        .onChange(of: row.photosGivenUp) { noteTold() }
+    }
+
+    private func noteTold() {
+        if row.photosGivenUp > 0 { outbox.noteToldNotSent(of: [row.id]) }
     }
 
     private var chipStatus: PlowRColor.Status {
@@ -197,7 +221,7 @@ struct CrewSendNowRow: View {
         isSending = false
         // From the jobs themselves; this row goes when none waits.
         let counts = CrewJobCounts(sync.outbox.entries(), outbox: sync.outbox, membership: sync.membership, isSignedOut: false)
-        hadNoLuck = counts.waiting > 0
+        hadNoLuck = counts.isAnythingWaiting
         if hadNoLuck { AccessibilityNotification.Announcement(CrewRunCopy.stillWaiting).post() }
     }
 }

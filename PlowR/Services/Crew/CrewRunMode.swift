@@ -117,7 +117,7 @@ enum CrewRunMessage: Equatable {
 
     static func after(_ saving: CrewJobSaving.Outcome) -> CrewRunMessage? {
         switch saving {
-        case .saved, .received: nil
+        case .saved, .received, .photoStays: nil
         case .stopChanged: .routeChanged
         case .stopDone: .stopDone
         case .notSaved: .notSaved
@@ -205,14 +205,19 @@ struct CrewJobCounts: Equatable {
     var sent = 0
     /// Held for Undo, or on the phone until iCloud confirms it.
     var waiting = 0
+    /// Photos that wait, of any job.
+    var photosWaiting = 0
     var problem: CrewOutboxEntry.Problem?
     /// This phone isn't signed in to iCloud.
     var isSignedOut = false
 
-    /// The jobs among `entries`; runs and photos aren't counted.
+    /// The jobs among `entries`, and the photos that wait.
     @MainActor
     init(_ entries: [CrewOutboxEntry], outbox: CrewOutbox, membership: CrewMembership?, isSignedOut: Bool) {
         self.isSignedOut = isSignedOut
+        for entry in entries where entry.photo != nil {
+            if [.held, .waiting].contains(outbox.status(of: entry, on: membership)) { photosWaiting += 1 }
+        }
         for entry in entries where entry.report != nil {
             total += 1
             switch outbox.status(of: entry, on: membership) {
@@ -226,7 +231,9 @@ struct CrewJobCounts: Equatable {
         }
     }
 
-    init(total: Int = 0, sent: Int = 0, waiting: Int = 0, problem: CrewOutboxEntry.Problem? = nil, isSignedOut: Bool = false) {
+    init(total: Int = 0, sent: Int = 0, waiting: Int = 0, photosWaiting: Int = 0, problem: CrewOutboxEntry.Problem? = nil,
+         isSignedOut: Bool = false) {
+        self.photosWaiting = photosWaiting
         self.total = total
         self.sent = sent
         self.waiting = waiting
@@ -244,9 +251,17 @@ struct CrewJobCounts: Equatable {
     /// Something other than the connection holds the waiting jobs up.
     var hasProblem: Bool { waiting > 0 && (isSignedOut || problem != nil) }
 
-    /// The Routes screen's line about jobs waiting, nil with none.
+    /// A job or a photo waits: another try may send it.
+    var isAnythingWaiting: Bool { waiting > 0 || photosWaiting > 0 }
+
+    /// The photos still to go once every job has; nil: none, or jobs wait too,
+    /// and their line is said.
+    var photosLine: String? { waiting == 0 && photosWaiting > 0 ? "\(CrewRunCopy.photos(photosWaiting)) waiting to send." : nil }
+
+    /// The Routes screen's line about jobs waiting, or else photos; nil with
+    /// neither.
     func line(company: String?) -> String? {
-        guard waiting > 0 else { return nil }
+        guard waiting > 0 else { return photosLine }
         let jobs = CrewRunCopy.jobs(waiting)
         let safe = waiting == 1 ? "Your job is safe on this phone." : "Your jobs are safe on this phone."
         if isSignedOut { return "Sign in to iCloud in the Settings app to send \(jobs)." }
@@ -290,6 +305,8 @@ struct CrewJobRow: Identifiable, Equatable {
     var status: CrewOutboxEntry.Status?
     var photoCount = 0
     var photosSent = 0
+    /// Photos iCloud won't take, or whose picture is gone.
+    var photosGivenUp = 0
 
     /// "Waiting to send" while Undo can still take it back, too.
     func state(company: String?) -> String? {
@@ -303,7 +320,9 @@ struct CrewJobRow: Identifiable, Equatable {
     }
 
     var photos: String? {
-        photoCount == 0 ? nil : "\(photoCount == 1 ? "1 photo" : "\(photoCount) photos") · \(photosSent) sent"
+        guard photoCount > 0 else { return nil }
+        let sent = "\(CrewRunCopy.photos(photoCount)) · \(photosSent) sent"
+        return photosGivenUp == 0 ? sent : "\(sent) · \(photosGivenUp) can't be sent"
     }
 
     /// A done job may be added to until the business has it; then it opens
@@ -314,11 +333,13 @@ struct CrewJobRow: Identifiable, Equatable {
     static func make(_ entry: CrewOutboxEntry, among entries: [CrewOutboxEntry], names: [String: String],
                      outbox: CrewOutbox, membership: CrewMembership?) -> CrewJobRow? {
         guard let report = entry.report else { return nil }
-        let photos = entries.filter { $0.photo?.reportID == entry.name }.map { outbox.status(of: $0, on: membership) }
+        let its = entries.filter { $0.photo?.reportID == entry.name }
+        let photos = its.map { outbox.status(of: $0, on: membership) }
         return CrewJobRow(id: entry.name, name: report.clientName, result: CrewStopResult(report),
                           work: report.completedServiceIDs.compactMap { names[$0] } + report.customItemNames,
                           status: outbox.status(of: entry, on: membership), photoCount: photos.count,
-                          photosSent: photos.filter { $0 == .sent || $0 == .received }.count)
+                          photosSent: photos.filter { $0 == .sent || $0 == .received }.count,
+                          photosGivenUp: its.filter(\.isGivenUp).count)
     }
 }
 
@@ -335,11 +356,15 @@ struct CrewRecap: Hashable {
     let stops: [Stop]
     /// Behind the current stop: done, passed, or couldn't be serviced.
     let stopsDone: Int
-    /// The jobs entered and never done, which went with the run; nil: none.
-    let lost: String?
+    /// The jobs entered and never done, which went with the run.
+    let jobs: CrewEnteredJobs
+    /// The stops of `jobs.tooLate`, in its order.
+    let stopsTooLate: [String]
 
-    init(runID: String, routeName: String, stops: [Stop], stopsDone: Int, lost: String? = nil) {
-        self.lost = lost
+    init(runID: String, routeName: String, stops: [Stop], stopsDone: Int, jobs: CrewEnteredJobs = CrewEnteredJobs(),
+         stopsTooLate: [String] = []) {
+        self.jobs = jobs
+        self.stopsTooLate = stopsTooLate
         self.runID = runID
         self.routeName = routeName
         self.stops = stops
@@ -352,14 +377,30 @@ struct CrewRecap: Hashable {
         let progress = store.progress
         self.init(runID: run.uuidString, routeName: progress.routeName,
                   stops: store.sortedStops.map { Stop(id: $0.id.uuidString, name: $0.clientName) },
-                  stopsDone: progress.completedStops, lost: CrewRunCopy.lostText(store.jobsEntered(in: outbox, withOpen: true)))
+                  stopsDone: progress.completedStops, jobs: store.jobsEntered(in: outbox, withOpen: true),
+                  stopsTooLate: store.stopsTooLate(in: outbox))
+    }
+
+    /// What was lost with the run; nil: nothing.
+    var lost: String? { lost(changedSince: []) }
+
+    /// The same, but for the stops whose jobs were changed from the recap
+    /// since: what came too late for them is what their helper said now.
+    func lost(changedSince changed: Set<String>) -> String? {
+        var jobs = jobs
+        jobs.tooLate = zip(stopsTooLate, jobs.tooLate).filter { !changed.contains($0.0) }.map(\.1)
+        return CrewRunCopy.lostText(jobs)
     }
 
     var isComplete: Bool { stopsDone >= stops.count }
     var title: String { isComplete ? "Route Complete" : "Route Ended" }
     var subtitle: String? { isComplete ? nil : "\(stopsDone) of \(CrewModeCopy.stops(stops.count)) done" }
 
-    func entries(in all: [CrewOutboxEntry]) -> [CrewOutboxEntry] { all.filter { $0.report?.runID == runID } }
+    /// The run's reports, and their photos.
+    func entries(in all: [CrewOutboxEntry]) -> [CrewOutboxEntry] {
+        let reports = Set(all.filter { $0.report?.runID == runID }.map(\.name))
+        return all.filter { reports.contains($0.photo?.reportID ?? $0.name) }
+    }
 
     /// The run's stops in order, then jobs at stops that left the route.
     @MainActor
@@ -389,8 +430,11 @@ struct CrewSentWork: Identifiable, Equatable {
     static func groups(_ all: [CrewOutboxEntry], names: [String: String], outbox: CrewOutbox,
                        membership: CrewMembership?, now: Date, calendar: Calendar = .current) -> [CrewSentWork] {
         let runNames = Dictionary(all.compactMap(\.run).map { ($0.runID, $0.routeName) }, uniquingKeysWith: { first, _ in first })
+        // A job stays as long as a photo of it waits, or can't go: its row says so.
+        let withUnsentPhotos = Set(all.filter { !$0.isConfirmed }.compactMap { $0.photo?.reportID })
         let shown = all.filter { entry in
             guard entry.report != nil else { return false }
+            if withUnsentPhotos.contains(entry.name) { return true }
             guard entry.isConfirmed, let sent = entry.sentAt ?? entry.receivedAt else { return true }
             return now.timeIntervalSince(sent) <= CrewOutbox.keepsSentWork
         }
@@ -428,6 +472,10 @@ enum CrewRunCopy {
     static let stillWaiting = "Still waiting. PlowR will keep trying."
 
     static func jobs(_ count: Int) -> String { count == 1 ? "1 job" : "\(count) jobs" }
+    static func photos(_ count: Int) -> String { count == 1 ? "1 photo" : "\(count) photos" }
+    /// A stop with something entered, as a message that it won't be sent
+    /// names it: "Pat (2 photos)".
+    static func job(at name: String, photos count: Int) -> String { count == 0 ? name : "\(name) (\(photos(count)))" }
     static func waiting(_ count: Int) -> String { "\(jobs(count)) waiting to send" }
 
     static func running(stop: Int, of total: Int) -> String { "Running · stop \(stop) of \(total)" }
@@ -538,4 +586,27 @@ enum CrewRunCopy {
     static func received(company: String?) -> String {
         "\(CrewCompany.capitalized(company)) has this job. To change it, call the office."
     }
+
+    // Its photos
+    static let photosTitle = "Photos"
+    static let takePhoto = "Take Photo"
+    static let choosePhoto = "Choose Photo"
+    static let photoLimit = "\(CrewJobPhoto.atMost) photos per job. Remove one to add another."
+    static let addingPhotos = "Adding photos…"
+    static func alreadySent(company: String?) -> String { "Already sent to \(CrewCompany.name(company))." }
+    static func onItsWay(company: String?) -> String { "On its way to \(CrewCompany.name(company))." }
+    static let cantBeSent = "This photo can't be sent."
+    /// One the helper can't change, or that won't go; nothing for the rest.
+    static func photo(_ standing: CrewOutbox.PhotoStanding, company: String?) -> String {
+        switch standing {
+        case .onPhone: ""
+        case .onItsWay: onItsWay(company: company)
+        case .sent: alreadySent(company: company)
+        case .cantBeSent: cantBeSent
+        }
+    }
+    static let photoStaysTitle = "Couldn't change a photo"
+    static func photoStays(company: String?) -> String { "It was already on its way to \(CrewCompany.name(company))." }
+    static let discardTitle = "Discard what you recorded?"
+    static let discardText = "Photos, services and notes you haven't saved will be lost."
 }

@@ -16,13 +16,16 @@ struct CrewOutboxTests {
         private(set) lazy var outbox = CrewOutbox(files: files, now: { [unowned self] in now })
         /// Refuses the next writes, as a full disk does.
         var isFull = false
+        /// How many more writes there is room for; nil: any number.
+        var roomFor: Int?
 
         init() {
             files = CrewHelperFiles(root: FileManager.default.temporaryDirectory
                 .appending(path: "CrewOutboxTests-\(UUID().uuidString)", directoryHint: .isDirectory), fileManager: recorder)
             let write = files.writeWork
             files.writeWork = { [unowned self] in
-                if isFull { throw CocoaError(.fileWriteOutOfSpace) }
+                if isFull || roomFor == 0 { throw CocoaError(.fileWriteOutOfSpace) }
+                roomFor = roomFor.map { $0 - 1 }
                 try write($0, $1)
             }
         }
@@ -210,7 +213,7 @@ struct CrewOutboxTests {
         h.now += 1
         #expect(h.outbox.toSend(as: h.writer).count == 1)
         try h.outbox.save(h.report("b"), by: h.writer, heldUntil: h.now + 30)
-        h.outbox.releaseHeld(except: "report-r-b")
+        h.outbox.releaseHeld(except: ["report-r-b"])
         #expect(h.state("report-r-a") == .waiting && h.state("report-r-b") == .held)
         h.outbox.releaseHeld()
         #expect(h.state("report-r-b") == .waiting)

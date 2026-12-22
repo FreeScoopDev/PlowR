@@ -66,6 +66,9 @@ nonisolated struct CrewOutboxEntry: Codable, Equatable {
     /// A photo that can't be sent, and the helper has seen that it wasn't.
     /// Until then it keeps its report, which says whose place it was of.
     var isToldNotSent = false
+    /// A photo handed to iCloud with no answer yet, on file so that PlowR
+    /// ending meanwhile doesn't forget it: it may be in iCloud already.
+    var isHandedOver = false
 
     enum Problem: String, Codable {
         case ownersICloudFull, notPermitted, couldNotSend
@@ -149,6 +152,7 @@ nonisolated extension CrewOutboxEntry {
         passReceivedAt = try container.decodeIfPresent(Date.self, forKey: .passReceivedAt)
         replacesPass = try container.decodeIfPresent(Bool.self, forKey: .replacesPass) ?? false
         isToldNotSent = try container.decodeIfPresent(Bool.self, forKey: .isToldNotSent) ?? false
+        isHandedOver = try container.decodeIfPresent(Bool.self, forKey: .isHandedOver) ?? false
     }
 }
 
@@ -195,9 +199,13 @@ nonisolated extension CrewHelperFiles {
     }
 
     /// An ending: what iCloud confirmed goes with the copy. A file that can't
-    /// be read may be unsent work, so it stays, as unconfirmed work does.
+    /// be read may be unsent work, so it stays, as unconfirmed work does. So
+    /// does the report of an unsent photo: only it says whose place that is
+    /// of, and back on the crew the photo can't go without it.
     func removeConfirmedWork() throws {
-        for entry in readWork() where entry.isConfirmed { try removeWork(named: entry.name) }
+        let all = readWork()
+        let needed = Set(all.filter { !$0.isConfirmed }.compactMap { $0.photo?.reportID })
+        for entry in all where entry.isConfirmed && !needed.contains(entry.name) { try removeWork(named: entry.name) }
         removeStrayPictures()
     }
 
@@ -239,8 +247,7 @@ final class CrewOutbox {
 
     /// How long confirmed work stays listed on the phone.
     static let keepsSentWork: TimeInterval = 7 * 24 * 60 * 60
-    /// Photos of one job: they are stored in the business's iCloud.
-    static let photosAtMost = 6
+    static let photosAtMost = CrewJobPhoto.atMost
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
 
     init(files: CrewHelperFiles, now: @escaping () -> Date = Date.init) {
@@ -256,22 +263,57 @@ final class CrewOutbox {
         return files.readDrafts()[name]
     }
 
-    /// Kept until its run is over: Undo may bring the stop back.
+    /// Kept until its run is over: Undo may bring the stop back. The
+    /// pictures of its new photos first, so none is listed without one.
     func save(_ draft: CrewJobDraft, for name: String) throws {
-        var drafts = files.readDrafts()
+        let before = files.readDrafts()
+        var drafts = before
         drafts[name] = draft
-        try files.save(drafts)
+        do {
+            for photo in draft.photos {
+                if let picture = photo.picture { try files.saveDraftPicture(picture, photoID: photo.id) }
+            }
+            try files.save(drafts)
+        } catch {
+            files.removeDraftPictures(notIn: before)
+            throw error
+        }
+        files.removeDraftPictures(notIn: drafts)
         revision += 1
     }
 
     /// Notes that a report took the draft `name`, with what it took from the
-    /// stop; nil takes that back (Undo).
-    func markDraft(_ name: String, used: CrewJobDraft.Used?) {
+    /// stop; nil takes that back (Undo). False when it couldn't be written.
+    @discardableResult
+    func markDraft(_ name: String, used: CrewJobDraft.Used?) -> Bool {
+        change(name) { $0.used = used }
+    }
+
+    /// The job was changed after a save there came too late: what it says
+    /// now is what its helper wants sent.
+    @discardableResult
+    func clearMissed(_ name: String) -> Bool {
+        change(name) {
+            $0.isMissed = false
+            $0.missedPhotos = 0
+        }
+    }
+
+    private func change(_ name: String, _ change: (inout CrewJobDraft) -> Void) -> Bool {
         var drafts = files.readDrafts()
-        guard drafts[name] != nil, drafts[name]?.used != used else { return }
-        drafts[name]?.used = used
-        do { try files.save(drafts) } catch { Self.log.error("A helper's entered job couldn't be marked") }
-        revision += 1
+        guard let before = drafts[name] else { return true }
+        var draft = before
+        change(&draft)
+        guard draft != before else { return true }
+        drafts[name] = draft
+        defer { revision += 1 }
+        do {
+            try files.save(drafts)
+            return true
+        } catch {
+            Self.log.error("A helper's entered job couldn't be marked")
+            return false
+        }
     }
 
     /// The jobs entered on `run` that no report has taken, first entered
@@ -282,11 +324,13 @@ final class CrewOutbox {
     }
 
     /// Record Job was saved for the report `name` once the route had left the
-    /// stop. What an earlier save there said stays.
-    func noteMissed(_ name: String, stopID: String, clientName: String, at time: Date) throws {
+    /// stop. What an earlier save there said stays. `photos`: how many were
+    /// new on it.
+    func noteMissed(_ name: String, stopID: String, clientName: String, at time: Date, photos: Int = 0) throws {
         var draft = draft(for: name)
             ?? CrewJobDraft(savedAt: time, stopID: stopID, clientName: clientName, isWork: false, used: .init())
         draft.isMissed = true
+        draft.missedPhotos += photos
         try save(draft, for: name)
     }
 
@@ -322,30 +366,51 @@ final class CrewOutbox {
         return (job, entry(named: name)?.report?.outcome == .done)
     }
 
+    /// `draft`'s stop as every message names it, with the photos that go with
+    /// what was entered there. `isMissed`: only what came too late does.
+    /// `withOpen`: what Record Job, open there, has besides, too.
+    func said(_ draft: CrewJobDraft, isMissed: Bool = false, withOpen: Bool = false) -> String {
+        let open = withOpen && openJob?.id.uuidString == draft.stopID ? openJob?.newPhotoCount ?? 0 : 0
+        return CrewRunCopy.job(at: draft.clientName,
+                               photos: (isMissed ? 0 : draft.photos.count) + draft.missedPhotos + open)
+    }
+
     /// The stops, by name, whose entered jobs went with the run that ended
     /// last, for a run its helper didn't end.
     @ObservationIgnored private(set) var enteredAtEnd: [String] = []
     /// Likewise, those saved when the stop was already done.
     @ObservationIgnored private(set) var tooLateAtEnd: [String] = []
+    /// Both, by the clients' names alone.
+    @ObservationIgnored private var namedAtEnd: Set<String> = []
 
     /// A run is over: what was entered and never done goes with it.
     func forgetDrafts(endingRun run: UUID) {
         let missed = missed(run: run)
-        enteredAtEnd = (enteredNotDone(run: run) + missed.notDone).map(\.clientName)
-        tooLateAtEnd = missed.done.map(\.clientName)
-        if let open = unsavedOpenJob(run: run) { noteAtEnd(open.job.clientName, isDone: open.isDone) }
+        let entered = enteredNotDone(run: run)
+        enteredAtEnd = entered.map { said($0, withOpen: true) } + missed.notDone.map { said($0, isMissed: true, withOpen: true) }
+        tooLateAtEnd = missed.done.map { said($0, isMissed: true, withOpen: true) }
+        namedAtEnd = Set((entered + missed.notDone + missed.done).map(\.clientName))
+        if let open = unsavedOpenJob(run: run) {
+            noteAtEnd(open.job.clientName, photos: open.job.newPhotoCount, isDone: open.isDone)
+        }
         forgetDrafts()
     }
 
     /// Also for a Save tapped with the run already over.
-    func noteAtEnd(_ clientName: String, isDone: Bool) {
-        guard !(enteredAtEnd + tooLateAtEnd).contains(clientName) else { return }
-        if isDone { tooLateAtEnd.append(clientName) } else { enteredAtEnd.append(clientName) }
+    func noteAtEnd(_ clientName: String, photos: Int = 0, isDone: Bool) {
+        guard namedAtEnd.insert(clientName).inserted else { return }
+        let name = CrewRunCopy.job(at: clientName, photos: photos)
+        if isDone { tooLateAtEnd.append(name) } else { enteredAtEnd.append(name) }
     }
 
     func forgetDrafts() {
         openJob = nil
-        try? files.removeIfPresent(files.draftsFile)
+        // Photos put in the outbox for a report that was never written, or
+        // was undone (PlowR was ended between the two): nothing else has them.
+        for (name, draft) in files.readDrafts() where !draft.photos.isEmpty && !hasReport(name) {
+            for photo in draft.photos { try? files.removeWork(named: CrewRecordType.photo.name(photo.id)) }
+        }
+        for item in [files.draftsFile, files.draftPicturesFolder] { try? files.removeIfPresent(item) }
         revision += 1
     }
 
@@ -364,6 +429,28 @@ final class CrewOutbox {
     /// The photos of a report, by record name.
     func photos(of report: String) -> Set<String> {
         Set(entries().filter { $0.photo?.reportID == report }.map(\.name))
+    }
+
+    /// The photos in the outbox for `report`, oldest first.
+    func jobPhotos(of report: String) -> [CrewJobPhoto] {
+        entries().compactMap(\.photo).filter { $0.reportID == report }.map { CrewJobPhoto($0) }
+    }
+
+    /// Where a photo on Record Job's form stands.
+    enum PhotoStanding { case onPhone, onItsWay, sent, cantBeSent }
+
+    func standing(of photo: CrewJobPhoto) -> PhotoStanding {
+        guard photo.isReported else { return .onPhone }
+        // Only a photo iCloud has is ever tidied away.
+        guard let entry = entry(named: CrewRecordType.photo.name(photo.id)) else { return .sent }
+        if entry.isConfirmed || entry.systemFields != nil { return .sent }
+        if mayBeInICloud(entry) { return .onItsWay }
+        return entry.isGivenUp ? .cantBeSent : .onPhone
+    }
+
+    /// Where the picture of a photo on the form is, once it is a file.
+    func pictureFile(of photo: CrewJobPhoto) -> URL {
+        photo.isReported ? files.pictureFile(photoID: photo.id) : files.draftPictureFile(photoID: photo.id)
     }
 
     /// Where `entry` stands, for the helper: a photo by its report too.
@@ -518,12 +605,14 @@ final class CrewOutbox {
 
     /// A photo of a report here, with its picture (a JPEG), made no larger
     /// than the business's own job photos are (`PhotoSize`). At most
-    /// `photosAtMost` for one report.
-    func add(_ photo: CrewPhoto, picture: Data, by writer: CrewWriter) throws {
+    /// `photosAtMost` for one report. `replacing`: photos about to be taken
+    /// off, which don't count.
+    func add(_ photo: CrewPhoto, picture: Data, by writer: CrewWriter, replacing removed: [String] = []) throws {
         guard let report = try files.readWork(named: photo.reportID), report.report != nil else { throw CrewOutboxRefusal.notThere }
         try check(report, for: writer)
         guard try files.readWork(named: photo.recordName) == nil else { throw CrewOutboxRefusal.alreadySent }
-        guard photos(of: photo.reportID).count < Self.photosAtMost else { throw CrewOutboxRefusal.tooManyPhotos }
+        let staying = photos(of: photo.reportID).subtracting(removed.map(CrewRecordType.photo.name))
+        guard staying.count < Self.photosAtMost else { throw CrewOutboxRefusal.tooManyPhotos }
         let file = files.pictureFile(photoID: photo.photoID)
         try files.prepareOutbox()
         try files.writeWork(PhotoSize.shrunk(picture, .photo) ?? picture, file)
@@ -535,16 +624,89 @@ final class CrewOutbox {
         }
     }
 
-    /// Takes off a photo iCloud never had. One on its way counts as there:
-    /// taken off now, it could stay in iCloud with nothing here to say so.
-    func removePhoto(_ photoID: String, by writer: CrewWriter) throws {
-        guard let entry = try files.readWork(named: CrewRecordType.photo.name(photoID)) else { return }
-        guard entry.isBy(writer) else { throw CrewOutboxRefusal.notTheWritersOwn }
-        guard !entry.isConfirmed, entry.systemFields == nil, !isOnItsWay(entry.name) else {
-            throw CrewOutboxRefusal.alreadySent
+    /// The photos entered at a stop, for the report `name` that Done, or a
+    /// pass, writes next: so a report on disk never lacks one. All of them or
+    /// none. The entered job keeps its own pictures, for Undo. Returns their
+    /// record names. One left here by a try that PlowR's ending cut short is
+    /// the same photo. The business having the report refuses them, but for
+    /// a pass that is done after all, as in `save`.
+    func add(_ photos: [CrewJobPhoto], to name: String, isDone: Bool, by writer: CrewWriter, heldUntil: Date? = nil) throws -> [String] {
+        guard !photos.isEmpty else { return [] }
+        if let report = try files.readWork(named: name) {
+            try check(report, for: writer, evenReceived: isDone && report.report?.outcome != .done)
         }
+        var added: [String] = []
+        do {
+            for photo in photos {
+                let record = photo.record(for: name)
+                if let there = try files.readWork(named: record.recordName) {
+                    guard there.isBy(writer) else { throw CrewOutboxRefusal.notTheWritersOwn }
+                    if mayBeInICloud(there) { continue }
+                } else {
+                    added.append(record.recordName)
+                }
+                try files.prepareOutbox()
+                let entered = files.draftPictureFile(photoID: photo.id), picture = files.pictureFile(photoID: photo.id)
+                if files.fileManager.fileExists(atPath: entered.path) {
+                    try files.removeIfPresent(picture)
+                    try files.fileManager.copyItem(at: entered, to: picture)
+                }
+                try put(record.record, by: writer, heldUntil: heldUntil)
+                // No picture any more: said to be lost, and never in the way of the stop.
+                if !files.fileManager.fileExists(atPath: picture.path) { try notePictureGone(named: record.recordName, as: writer) }
+            }
+        } catch {
+            withdraw(photos: added)
+            throw error
+        }
+        return photos.map { CrewRecordType.photo.name($0.id) }
+    }
+
+    /// Undo, or a Done that didn't go through: takes these photos out again,
+    /// but for any that may be in iCloud.
+    func withdraw(photos names: [String]) {
+        for name in names {
+            if let entry = entry(named: name), mayBeInICloud(entry) { continue }
+            try? files.removeWork(named: name)
+        }
+        if !names.isEmpty { noteChange() }
+    }
+
+    /// iCloud has it, or was handed it and hasn't answered: taken off now, it
+    /// could stay there with nothing here to say so.
+    private func mayBeInICloud(_ entry: CrewOutboxEntry) -> Bool {
+        entry.isConfirmed || entry.systemFields != nil || entry.isHandedOver || isOnItsWay(entry.name)
+    }
+
+    private func ownPhoto(_ photoID: String, by writer: CrewWriter) throws -> CrewOutboxEntry? {
+        guard let entry = try files.readWork(named: CrewRecordType.photo.name(photoID)) else { return nil }
+        guard entry.isBy(writer) else { throw CrewOutboxRefusal.notTheWritersOwn }
+        guard !mayBeInICloud(entry) else { throw CrewOutboxRefusal.alreadySent }
+        return entry
+    }
+
+    /// Takes off a photo iCloud never had.
+    func removePhoto(_ photoID: String, by writer: CrewWriter) throws {
+        guard let entry = try ownPhoto(photoID, by: writer) else { return }
         try files.removeWork(named: entry.name)
         noteChange()
+    }
+
+    /// Another label for a photo iCloud never had; empty: none.
+    func setLabel(_ label: String, ofPhoto photoID: String, by writer: CrewWriter) throws {
+        guard var entry = try ownPhoto(photoID, by: writer), var photo = entry.photo, photo.caption != label else { return }
+        photo.caption = label
+        entry.record = CrewStoredRecord(photo.record)
+        try write(entry)
+    }
+
+    /// A photo is about to go to iCloud (`isHandedOver`), or iCloud said that
+    /// it didn't take it. Not a change to send: nothing is told of it.
+    func noteHandedOver(_ isHandedOver: Bool, named name: String) throws {
+        guard var entry = try files.readWork(named: name), entry.photo != nil, entry.isHandedOver != isHandedOver else { return }
+        entry.isHandedOver = isHandedOver
+        try files.save(entry)
+        revision += 1
     }
 
     /// Undo: takes the report of a completion back, and puts back `before`,
@@ -566,8 +728,8 @@ final class CrewOutbox {
     /// Nothing held can be undone any more (the route moved on, the run is
     /// over, or PlowR was opened again): it waits to be sent. One that can't
     /// be written now does so by itself when its time is up.
-    func releaseHeld(except kept: String? = nil) {
-        for var entry in files.readWork() where entry.state == .held && entry.name != kept {
+    func releaseHeld(except kept: [String] = []) {
+        for var entry in files.readWork() where entry.state == .held && !kept.contains(entry.name) {
             entry.state = .waiting
             entry.heldUntil = nil
             try? write(entry)
@@ -594,6 +756,7 @@ final class CrewOutbox {
         guard var entry = try files.readWork(named: saved.name), entry.isBy(writer) else { return }
         entry.systemFields = systemFields
         entry.problem = nil
+        entry.isHandedOver = false
         if !entry.isConfirmed, !entry.isHeld(at: now()), entry.record.record.matchesServerCopy(saved) {
             entry.state = entry.receivedAt == nil ? .sent : .received
             entry.heldUntil = nil
@@ -633,8 +796,8 @@ final class CrewOutbox {
         try write(entry)
     }
 
-    /// The helper has seen, beside these reports, how many of their photos
-    /// went: those that never can may go when their reports do (`tidy`).
+    /// The helper has read, beside these reports, that photos of theirs can't
+    /// be sent: those may go when their reports do (`tidy`).
     func noteToldNotSent(of reports: Set<String>) {
         for var entry in entries() where entry.isGivenUp && !entry.isToldNotSent {
             guard let photo = entry.photo, reports.contains(photo.reportID) else { continue }

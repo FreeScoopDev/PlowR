@@ -599,15 +599,25 @@ struct CrewRecorderTests {
         var isChanged: Bool { self == .openChanged || self == .savedThenOpenChanged }
     }
 
+    /// Every state with something typed, and again with photos alone chosen.
+    struct Entered: CustomTestStringConvertible {
+        let state: JobState
+        let hasPhotos: Bool
+        var testDescription: String { "\(state)\(hasPhotos ? ", photos" : "")" }
+        static let all = [false, true].flatMap { hasPhotos in JobState.allCases.map { Entered(state: $0, hasPhotos: hasPhotos) } }
+    }
+
     private func routeChangedText(_ message: CrewRunMessage, _ jobs: CrewEnteredJobs) -> String {
         message.text(company: nil, behind: jobs.behind, removed: jobs.removed, tooLate: jobs.tooLate)
     }
 
     /// Work that is lost is named, at the stop it was entered at, by every
     /// text the helper sees; none is with nothing lost; and nothing is called
-    /// saved but the jobs at finished stops.
-    @Test(arguments: Leaving.allCases, JobState.allCases)
-    func whatIsLostIsAlwaysNamed(_ leaving: Leaving, _ state: JobState) throws {
+    /// saved but the jobs at finished stops. Photos are named with the job
+    /// they were chosen for, and leave no file behind.
+    @Test(arguments: Leaving.allCases, Entered.all)
+    func whatIsLostIsAlwaysNamed(_ leaving: Leaving, _ entered: Entered) throws {
+        let (state, hasPhotos) = (entered.state, entered.hasPhotos)
         let h = try Harness()
         defer { h.finish() }
         let store = h.makeStore()
@@ -615,10 +625,14 @@ struct CrewRecorderTests {
         let stops = h.route.sortedStops
         store.completeShownStop()
         let stop = stops[1]
-        if state.isSaved { #expect(try enter(h, store) { $0.newItem = "Raked" } == .saved) }
+        if state.isSaved {
+            #expect(try enter(h, store) { if hasPhotos { $0.addPhotos(2) } else { $0.newItem = "Raked" } } == .saved)
+        }
         let job = state.isOpen ? open(h, store, at: stop) : nil
         h.outbox.openJob = job
-        if state.isChanged { job?.form.newItem = "Swept" }
+        if state.isChanged {
+            if hasPhotos { job?.form.addPhotos(1) } else { job?.form.newItem = "Swept" }
+        }
 
         var texts: [String] = []
         func theEndsTexts() throws {
@@ -679,7 +693,13 @@ struct CrewRecorderTests {
         // A job saved before its stop was done is in the report.
         let isLost = state.isChanged || (state.isSaved && leaving != .doneOutside)
         #expect(!texts.isEmpty)
+        let isSent = state.isSaved && leaving == .doneOutside
+        let photos = !hasPhotos ? 0 : (state.isSaved && !isSent ? 2 : 0) + (state.isChanged ? 1 : 0)
+        let files = h.outbox.files
+        #expect(!FileManager.default.fileExists(atPath: files.draftPicturesFolder.path))
+        #expect(h.outbox.entries().compactMap(\.photo).count == (hasPhotos && isSent ? 2 : 0))
         for text in texts {
+            #expect(text.contains("entered at Pat 1 (\(CrewRunCopy.photos(photos))) ") == (photos > 0), "\(text)")
             #expect(text.contains("entered at Pat 1 ") == isLost, "\(text)")
             #expect(text.contains("won't be sent") == isLost, "\(text)")
             let rest = text.replacingOccurrences(of: "The jobs at stops you finished are saved", with: "")
