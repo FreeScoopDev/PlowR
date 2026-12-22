@@ -17,11 +17,23 @@ enum CompleteStopAction {
         var completed: Bool
     }
 
+    /// Siri, on the store of the role this phone is in (`RouteStores`).
+    static func siri(in stores: RouteStores, role: String?) -> Reply {
+        guard let store = stores.store(for: role) else { return noRoute }
+        return siri(in: store, role: role)
+    }
+
+    /// Control Center, the same way.
+    static func controlCenter(stopID: UUID, in stores: RouteStores, role: String?) -> String? {
+        guard let store = stores.store(for: role) else { return nil }
+        return controlCenter(stopID: stopID, in: store, role: role)
+    }
+
     /// Siri's "Complete current stop in PlowR": the stop the route has as
     /// current, read before `run` re-checks the route, so a change iCloud
     /// brings in meanwhile is caught.
     static func siri(in store: ActiveRouteStore, role: String?) -> Reply {
-        guard role == UserRole.business else { return noRoute }
+        guard UserRole.runsRoutes(role) else { return noRoute }
         let reply = run(in: store, expecting: store.currentStopID)
         // Done from outside the app: its tip isn't needed.
         if reply.completed { PlowRTips.done(SiriTip(), SiriTip.completedFromOutside) }
@@ -38,7 +50,7 @@ enum CompleteStopAction {
     /// tap would be lost. A route in progress was started by the business
     /// signed in on this device.
     static func controlCenter(stopID: UUID, in store: ActiveRouteStore, role: String?) -> String? {
-        guard role == UserRole.business else { return nil }
+        guard UserRole.runsRoutes(role) else { return nil }
         // The control stays put and redraws for the next stop: a second tap
         // a moment after the first may be a bounce (CompletionLockout).
         let reply = run(in: store, expecting: stopID, guardingRepeat: true)
