@@ -283,8 +283,7 @@ struct ProposalListView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "line.3.horizontal.decrease.circle")
-                        .accessibilityLabel("Filter and Sort")
+                    Label("Filter and Sort", systemImage: "line.3.horizontal.decrease.circle")
                 }
                 .accessibilityValue(filterStatus.rawValue)
             }
