@@ -55,6 +55,14 @@ nonisolated struct CrewMembership: Codable, Equatable {
     /// The person left, and the copy couldn't be removed then: when it goes,
     /// that is what is said, not that the owner ended it.
     var hasLeft = false
+    /// This person's own ID in the crew's container, on everything they
+    /// record. Empty until iCloud said it; nothing is recorded without it.
+    /// An account identifier: never logged, never exported.
+    var memberID = ""
+    /// Their name as iCloud gives it, which may be none.
+    var memberName = ""
+    /// They have seen what recording a route shows the business.
+    var firstRouteSeen = false
 
     init(zone: CrewZoneIdentity, joinedAt: Date) {
         self.zone = zone
@@ -64,9 +72,10 @@ nonisolated struct CrewMembership: Codable, Equatable {
     /// Whether the routes can't be shown on this version: a record was
     /// skipped for its format on this version, or the business needs a newer
     /// PlowR than `appVersion`.
-    func needsUpdate(appVersion: String) -> Bool {
+    /// `ignoringMinimum` leaves the second out (`CrewFeature.ignoresMinimumVersion`).
+    func needsUpdate(appVersion: String, ignoringMinimum: Bool = false) -> Bool {
         if let skippedNewerFormatOn, skippedNewerFormatOn == appVersion { return true }
-        return !CrewVersion.meets(appVersion, minimum: minimumAppVersion)
+        return !ignoringMinimum && !CrewVersion.meets(appVersion, minimum: minimumAppVersion)
     }
 
     /// At launch: a record skipped on another version may be readable now,
@@ -81,7 +90,8 @@ nonisolated struct CrewMembership: Codable, Equatable {
 
     /// The membership after the iCloud account signed out or switched: the
     /// copy was the previous account's, so only the zone's identity, the
-    /// company name, and the "account changed" mark are kept. Held stops,
+    /// company name, and the "account changed" mark are kept. Who the person
+    /// is belongs to the old account, and is asked again. Held stops,
     /// a fetch in progress, and the engine's state carry clients' details
     /// or the old account's place, and go.
     func signedOut() -> CrewMembership {
@@ -121,6 +131,9 @@ extension CrewMembership {
         fullFetch = try container.decodeIfPresent(CrewFullFetch.self, forKey: .fullFetch)
         zoneCheck = try container.decodeIfPresent(CrewZoneCheck.self, forKey: .zoneCheck)
         hasLeft = try container.decodeIfPresent(Bool.self, forKey: .hasLeft) ?? false
+        memberID = try container.decodeIfPresent(String.self, forKey: .memberID) ?? ""
+        memberName = try container.decodeIfPresent(String.self, forKey: .memberName) ?? ""
+        firstRouteSeen = try container.decodeIfPresent(Bool.self, forKey: .firstRouteSeen) ?? false
     }
 }
 
@@ -172,6 +185,11 @@ nonisolated struct CrewHelperFiles {
     var fileManager: FileManager = .default
     /// How a file is read: tests make it fail as a locked phone does.
     var readData: (URL) throws -> Data = { try Data(contentsOf: $0) }
+    /// How recorded work is written: whole, or not at all. Tests make it
+    /// fail as a full disk does.
+    var writeWork: (Data, URL) throws -> Void = {
+        try $0.write(to: $1, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
 
     static let membershipName = "membership.json"
     static let storeName = "crew.store"
@@ -179,6 +197,10 @@ nonisolated struct CrewHelperFiles {
     static let endedName = "ended.json"
     /// Only while a leave iCloud didn't confirm is owed: the zone, nothing else.
     static let leaveOwedName = "leave-owed.json"
+    /// Other people's open runs, as last fetched. It goes with the copy.
+    static let runsName = "runs.json"
+    /// What this phone recorded, until the business has it (`CrewOutbox`).
+    static let outboxName = "outbox"
 
     /// The app's: Application Support/CrewHelper.
     static var app: CrewHelperFiles {
@@ -192,6 +214,9 @@ nonisolated struct CrewHelperFiles {
     var storeFile: URL { root.appending(path: Self.storeName) }
     var endedFile: URL { root.appending(path: Self.endedName) }
     var leaveOwedFile: URL { root.appending(path: Self.leaveOwedName) }
+    var runsFile: URL { root.appending(path: Self.runsName) }
+    var outboxFolder: URL { root.appending(path: Self.outboxName, directoryHint: .isDirectory) }
+    var picturesFolder: URL { outboxFolder.appending(path: "photos", directoryHint: .isDirectory) }
 
     /// The store and the files SQLite keeps beside it.
     var storeFiles: [URL] {
@@ -200,14 +225,21 @@ nonisolated struct CrewHelperFiles {
 
     /// Makes the folder if it isn't there, and sets its protection and
     /// backup exclusion either way.
-    func prepare() throws {
+    func prepare() throws { try prepare(root) }
+
+    /// The same for the outbox, inside it.
+    func prepareOutbox() throws {
+        for folder in [root, outboxFolder, picturesFolder] { try prepare(folder) }
+    }
+
+    private func prepare(_ url: URL) throws {
         let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
-        if !fileManager.fileExists(atPath: root.path) {
-            try fileManager.createDirectory(at: root, withIntermediateDirectories: true, attributes: protection)
+        if !fileManager.fileExists(atPath: url.path) {
+            try fileManager.createDirectory(at: url, withIntermediateDirectories: true, attributes: protection)
         } else {
-            try fileManager.setAttributes(protection, ofItemAtPath: root.path)
+            try fileManager.setAttributes(protection, ofItemAtPath: url.path)
         }
-        var folder = root
+        var folder = url
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try folder.setResourceValues(values)
@@ -234,12 +266,15 @@ nonisolated struct CrewHelperFiles {
     /// The copy and its membership, in the order an ending takes: the store
     /// and its sidecar files, then what is said about the ending
     /// (`ending`, when there is one; a failure to write it doesn't stop the
-    /// wipe, and the message is still shown in this launch), then
-    /// `membership.json`. Any other file in the folder stays. The store must
-    /// not be open.
+    /// wipe, and the message is still shown in this launch), then the
+    /// recorded work iCloud confirmed, then `membership.json`. Any other
+    /// file in the folder stays, and above all work iCloud has not
+    /// confirmed, with its photos: only its helper can say that it goes.
+    /// The store must not be open.
     func wipeCopy(saying ending: CrewEnding? = nil) throws {
         try removeStore()
         if let ending { try? save(ending) }
+        try removeConfirmedWork()
         try removeIfPresent(membershipFile)
     }
 
@@ -322,10 +357,12 @@ nonisolated struct CrewHelperFiles {
         case .none, .unreadable: break
         }
         try removeStore()
+        try removeConfirmedWork()
         return true
     }
 
-    /// Every erase path: the whole folder, except a leave still owed
+    /// Every erase path: the whole folder, recorded work and its photos
+    /// included, except a leave still owed
     /// (`leave-owed.json`), which is kept until iCloud confirms it.
     func eraseAll() throws {
         guard fileManager.fileExists(atPath: leaveOwedFile.path) else {
@@ -336,12 +373,13 @@ nonisolated struct CrewHelperFiles {
         for item in items where item.lastPathComponent != Self.leaveOwedName { try removeIfPresent(item) }
     }
 
-    /// The store alone, when the iCloud account changed. It must not be open.
+    /// The copy alone, when the iCloud account changed: the store, and the
+    /// other helpers' runs. It must not be open.
     func removeStore() throws {
-        for file in storeFiles { try removeIfPresent(file) }
+        for file in storeFiles + [runsFile] { try removeIfPresent(file) }
     }
 
-    private func removeIfPresent(_ url: URL) throws {
+    func removeIfPresent(_ url: URL) throws {
         guard fileManager.fileExists(atPath: url.path) else { return }
         try fileManager.removeItem(at: url)
     }

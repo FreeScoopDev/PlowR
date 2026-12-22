@@ -7,6 +7,7 @@ import SwiftUI
 /// what the copy holds, and Leave. Debug builds only.
 struct CrewHelperDebugRows: View {
     @State private var answer: String?
+    @State private var runAnswer: String?
     @State private var isAskingToLeave = false
     private let sync = CrewHelperSync.shared
 
@@ -38,9 +39,54 @@ struct CrewHelperDebugRows: View {
                 }
             }
         }
+        // Not only on a crew: work iCloud never confirmed outlives it.
+        LabeledContent("Outbox", value: outboxCounts)
+        if let store = sync.openRouteStore { runRows(store) }
         if case .ended = sync.status {
             Button("Clear Ended Message") { sync.dismissEnding() }
         }
+    }
+
+    /// The helper's run, standing in for its screen.
+    @ViewBuilder
+    private func runRows(_ store: ActiveRouteStore) -> some View {
+        if store.isActive {
+            LabeledContent("Crew Run", value: "\(store.progress.completedStops) of \(store.progress.totalStops) done")
+            if let stop = store.currentStop {
+                Button("Complete \(stop.clientName)") {
+                    runAnswer = "\(store.completeCurrentStop(expecting: stop.id, recordingServices: stop.expectedServiceIDs))"
+                }
+            }
+            if let undo = store.undoOffer {
+                Button("Undo \(undo.clientName)") { runAnswer = "\(store.undoLastCompletion(expecting: undo.stopID))" }
+            }
+            Button("End Crew Route", role: .destructive) {
+                store.end()
+                runAnswer = "ended"
+            }
+        } else {
+            Button("Start the First Crew Route") { startFirstRoute(store) }
+        }
+        if let runAnswer { LabeledContent("Last Run Answer", value: runAnswer) }
+    }
+
+    private func startFirstRoute(_ store: ActiveRouteStore) {
+        let routes = (try? sync.container?.mainContext.fetch(FetchDescriptor<PlowRoute>())) ?? []
+        guard let route = routes.filter({ $0.stops?.isEmpty == false }).min(by: { $0.name < $1.name }) else {
+            runAnswer = "no route with stops"
+            return
+        }
+        sync.recordWithoutMemberID()
+        runAnswer = store.start(route) ? "started" : "another route is running"
+    }
+
+    private var outboxCounts: String {
+        let entries = sync.outbox.entries()
+        let jobs = entries.filter { $0.report != nil }.map { $0.status(on: sync.membership, at: Date()) }
+        func count(_ status: CrewOutboxEntry.Status) -> Int { jobs.filter { $0 == status }.count }
+        return "\(jobs.count) jobs (\(count(.held)) held, \(count(.waiting)) waiting, \(count(.sent)) sent, "
+            + "\(count(.received)) received, \(count(.notSent)) not sent), \(entries.filter { $0.run != nil }.count) runs, "
+            + "\(entries.filter { $0.photo != nil }.count) photos"
     }
 
     private var counts: String {

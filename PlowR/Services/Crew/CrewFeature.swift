@@ -27,6 +27,17 @@ enum CrewFeature {
         #endif
     }
 
+    /// `-PlowRCrewAnyVersion YES`: a Debug build older than the version the
+    /// business asks for shows its routes all the same, for device checks
+    /// before that version exists. Always false in a release build.
+    static func ignoresMinimumVersion(defaults: UserDefaults = .standard) -> Bool {
+        #if DEBUG
+        return defaults.bool(forKey: "PlowRCrewAnyVersion")
+        #else
+        return false
+        #endif
+    }
+
     #if DEBUG
     /// `-PlowRStoreCrewSwitch YES` (or NO) stores the setting, for a test
     /// phone where nobody is signed in, so Settings can't be reached. Unlike

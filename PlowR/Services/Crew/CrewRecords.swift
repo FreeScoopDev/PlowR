@@ -246,37 +246,45 @@ nonisolated struct CrewRun: CrewRecordValue {
 
     var runID: String
     var routeID: String
+    /// The route's name when the run started, for a route deleted since.
+    /// Empty when not said, as on a record from before the field existed.
+    var routeName: String
     var memberID: String
     var memberName: String
     var startedAt: Date
     var endedAt: Date?
     var currentStopID: String
     var completedCount: Int
+    /// The run's stops, so "stop 4 of 12" needs no other record. 0 when not said.
+    var totalStops: Int
     var updatedAt: Date
 
     var recordName: String { Self.recordType.name(runID) }
 
     var fieldValues: [String: CrewValue] {
         var fields: [String: CrewValue] = [
-            "runID": .text(runID), "routeID": .text(routeID), "memberID": .text(memberID),
-            "memberName": .text(memberName), "startedAt": .date(startedAt),
+            "runID": .text(runID), "routeID": .text(routeID), "routeName": .text(routeName),
+            "memberID": .text(memberID), "memberName": .text(memberName), "startedAt": .date(startedAt),
             "currentStopID": .text(currentStopID), "completedCount": .whole(completedCount),
-            "updatedAt": .date(updatedAt)
+            "totalStops": .whole(totalStops), "updatedAt": .date(updatedAt)
         ]
         if let endedAt { fields["endedAt"] = .date(endedAt) }
         return fields
     }
 
-    init(runID: String, routeID: String, memberID: String, memberName: String, startedAt: Date,
-         endedAt: Date? = nil, currentStopID: String = "", completedCount: Int = 0, updatedAt: Date) {
+    init(runID: String, routeID: String, routeName: String = "", memberID: String, memberName: String,
+         startedAt: Date, endedAt: Date? = nil, currentStopID: String = "", completedCount: Int = 0,
+         totalStops: Int = 0, updatedAt: Date) {
         self.runID = runID
         self.routeID = routeID
+        self.routeName = routeName
         self.memberID = memberID
         self.memberName = memberName
         self.startedAt = startedAt
         self.endedAt = endedAt
         self.currentStopID = currentStopID
         self.completedCount = completedCount
+        self.totalStops = totalStops
         self.updatedAt = updatedAt
     }
 
@@ -289,6 +297,8 @@ nonisolated struct CrewRun: CrewRecordValue {
         endedAt = record.date("endedAt")
         currentStopID = record.text("currentStopID") ?? ""
         completedCount = record.whole("completedCount") ?? 0
+        routeName = record.text("routeName") ?? ""
+        totalStops = record.whole("totalStops") ?? 0
         updatedAt = record.date("updatedAt") ?? startedAt
     }
 }
@@ -323,6 +333,10 @@ nonisolated struct CrewStopReport: CrewRecordValue {
     var arrivedAt: Date?
     var leftAt: Date?
     var completedServiceIDs: [String]
+    /// How many, for each of `completedServiceIDs` in the same order: "4"
+    /// for a service counted in units, empty text where none was entered.
+    /// A count of work, never an amount of money.
+    var quantities: [String]
     /// Names only: what was done that isn't on the catalog. Never a price.
     var customItemNames: [String]
     var notes: String
@@ -342,7 +356,8 @@ nonisolated struct CrewStopReport: CrewRecordValue {
             "clientID": .text(clientID), "propertyID": .text(propertyID), "clientName": .text(clientName),
             "address": .text(address), "outcome": .text(outcome.rawValue),
             "cantServiceReason": .text(cantServiceReason), "minutes": .whole(minutes),
-            "completedServiceIDs": .textList(completedServiceIDs), "customItemNames": .textList(customItemNames),
+            "completedServiceIDs": .textList(completedServiceIDs), "quantities": .textList(quantities),
+            "customItemNames": .textList(customItemNames),
             "notes": .text(notes), "memberID": .text(memberID), "memberName": .text(memberName),
             "appVersion": .text(appVersion)
         ]
@@ -356,7 +371,8 @@ nonisolated struct CrewStopReport: CrewRecordValue {
     init(runID: String, stopID: String, routeID: String, clientID: String, propertyID: String = "",
          clientName: String, address: String, outcome: Outcome, cantServiceReason: String = "",
          startedAt: Date? = nil, finishedAt: Date? = nil, minutes: Int = 0, arrivedAt: Date? = nil,
-         leftAt: Date? = nil, completedServiceIDs: [String] = [], customItemNames: [String] = [],
+         leftAt: Date? = nil, completedServiceIDs: [String] = [], quantities: [String] = [],
+         customItemNames: [String] = [],
          notes: String = "", memberID: String, memberName: String, appVersion: String) {
         self.runID = runID
         self.stopID = stopID
@@ -373,6 +389,7 @@ nonisolated struct CrewStopReport: CrewRecordValue {
         self.arrivedAt = arrivedAt
         self.leftAt = leftAt
         self.completedServiceIDs = completedServiceIDs
+        self.quantities = quantities
         self.customItemNames = customItemNames
         self.notes = notes
         self.memberID = memberID
@@ -403,6 +420,7 @@ nonisolated struct CrewStopReport: CrewRecordValue {
         arrivedAt = record.date("arrivedAt")
         leftAt = record.date("leftAt")
         completedServiceIDs = record.textList("completedServiceIDs") ?? []
+        quantities = record.textList("quantities") ?? []
         customItemNames = record.textList("customItemNames") ?? []
         notes = record.text("notes") ?? ""
         memberName = record.text("memberName") ?? ""
@@ -423,6 +441,9 @@ nonisolated struct CrewPhoto: CrewRecordValue {
     var isBefore: Bool
     var takenAt: Date
     var capturedAt: Date?
+    /// Where `capturedAt` came from (`CaptureSource`'s value), so a report
+    /// can say so as it does for the business's own. Empty when not known.
+    var captureSource: String
     var caption: String
 
     var recordName: String { Self.recordType.name(photoID) }
@@ -430,19 +451,20 @@ nonisolated struct CrewPhoto: CrewRecordValue {
     var fieldValues: [String: CrewValue] {
         var fields: [String: CrewValue] = [
             "reportID": .text(reportID), "isBefore": .bool(isBefore), "takenAt": .date(takenAt),
-            "caption": .text(caption)
+            "captureSource": .text(captureSource), "caption": .text(caption)
         ]
         if let capturedAt { fields["capturedAt"] = .date(capturedAt) }
         return fields
     }
 
     init(photoID: String, reportID: String, isBefore: Bool, takenAt: Date, capturedAt: Date? = nil,
-         caption: String = "") {
+         captureSource: String = "", caption: String = "") {
         self.photoID = photoID
         self.reportID = reportID
         self.isBefore = isBefore
         self.takenAt = takenAt
         self.capturedAt = capturedAt
+        self.captureSource = captureSource
         self.caption = caption
     }
 
@@ -455,6 +477,7 @@ nonisolated struct CrewPhoto: CrewRecordValue {
         isBefore = record.bool("isBefore") ?? false
         takenAt = record.date("takenAt") ?? .distantPast
         capturedAt = record.date("capturedAt")
+        captureSource = record.text("captureSource") ?? ""
         caption = record.text("caption") ?? ""
     }
 }

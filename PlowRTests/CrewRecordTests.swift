@@ -53,6 +53,34 @@ struct CrewRecordTests {
         #expect(photo == Self.photo)
     }
 
+    @Test func theFieldsForRunningARouteRoundTrip() throws {
+        var run = Self.run
+        run.routeName = "Monday"
+        run.totalStops = 12
+        var report = Self.report
+        report.completedServiceIDs = ["a", "b"]
+        report.quantities = ["4", ""]
+        var photo = Self.photo
+        photo.captureSource = "camera"
+        #expect(try CrewRun(record: run.record) == run)
+        #expect(try CrewStopReport(record: report.record) == report)
+        #expect(try CrewPhoto(record: photo.record) == photo)
+    }
+
+    /// Written before those fields existed.
+    @Test func aRecordWithoutThoseFieldsIsRead() throws {
+        var run = Self.run.record
+        run.fields["routeName"] = nil
+        run.fields["totalStops"] = nil
+        var report = Self.report.record
+        report.fields["quantities"] = nil
+        var photo = Self.photo.record
+        photo.fields["captureSource"] = nil
+        #expect(try CrewRun(record: run) == Self.run)
+        #expect(try CrewStopReport(record: report) == Self.report)
+        #expect(try CrewPhoto(record: photo) == Self.photo)
+    }
+
     @Test func everyOutcomeRoundTrips() throws {
         for outcome in CrewStopReport.Outcome.allCases {
             var report = Self.report

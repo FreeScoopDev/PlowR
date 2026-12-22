@@ -54,20 +54,21 @@ nonisolated enum CrewSchema {
             "format": .whole, "reportID": .text, "importedAt": .date, "serviceRecordID": .text, "problem": .text
         ],
         CrewRecordType.run.rawValue: [
-            "format": .whole, "runID": .text, "routeID": .text, "memberID": .text, "memberName": .text,
-            "startedAt": .date, "endedAt": .date, "currentStopID": .text, "completedCount": .whole,
-            "updatedAt": .date
+            "format": .whole, "runID": .text, "routeID": .text, "routeName": .text, "memberID": .text,
+            "memberName": .text, "startedAt": .date, "endedAt": .date, "currentStopID": .text,
+            "completedCount": .whole, "totalStops": .whole, "updatedAt": .date
         ],
         CrewRecordType.stopReport.rawValue: [
             "format": .whole, "runID": .text, "stopID": .text, "routeID": .text, "clientID": .text,
             "propertyID": .text, "clientName": .text, "address": .text, "outcome": .text,
             "cantServiceReason": .text, "startedAt": .date, "finishedAt": .date, "minutes": .whole,
-            "arrivedAt": .date, "leftAt": .date, "completedServiceIDs": .textList, "customItemNames": .textList,
+            "arrivedAt": .date, "leftAt": .date, "completedServiceIDs": .textList, "quantities": .textList,
+            "customItemNames": .textList,
             "notes": .text, "memberID": .text, "memberName": .text, "appVersion": .text
         ],
         CrewRecordType.photo.rawValue: [
             "format": .whole, "reportID": .text, "isBefore": .bool, "takenAt": .date, "capturedAt": .date,
-            "caption": .text, imageField: .asset
+            "captureSource": .text, "caption": .text, imageField: .asset
         ]
     ]
 

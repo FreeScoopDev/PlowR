@@ -60,6 +60,14 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         var leavesWithSwitchOff: Bool = CrewHelperSync.isDebugBuild
         /// Where iCloud says the Apple Account changed (`CKAccountChanged`).
         var notices: NotificationCenter = .default
+        /// See `CrewFeature.ignoresMinimumVersion`.
+        var ignoresMinimumVersion: Bool = CrewFeature.ignoresMinimumVersion()
+        /// Crew mode's route store, once: `ActiveRouteStore` on the helper's
+        /// store, with its own saved run, live only as `RouteStores` says.
+        var makeRouteStore: @MainActor (CrewRecorder, UserDefaults) -> ActiveRouteStore = {
+            ActiveRouteStore(defaults: $1, sites: SystemSiteWatching(), recorder: $0, keys: .crew,
+                             stores: { .shared }, savesAtStart: true)
+        }
     }
 
     nonisolated static var isDebugBuild: Bool {
@@ -182,6 +190,13 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     @ObservationIgnored private var engineStarted = false
     /// The helper's store, open only while this phone is on a crew.
     @ObservationIgnored private(set) var container: ModelContainer?
+    /// The work this phone recorded for the crew. It outlives the copy.
+    let outbox: CrewOutbox
+    /// Crew mode's route store. It has the helper's database only between
+    /// `openRoutes` and `closeRoutes`.
+    @ObservationIgnored private(set) lazy var routeStore = dependencies.makeRouteStore(
+        CrewRecorder(outbox: outbox, appVersion: dependencies.appVersion, writer: { [weak self] in self?.writer }),
+        dependencies.defaults)
     /// Goes up whenever the membership is replaced or dropped.
     @ObservationIgnored private var era = 0
     /// The engine must start over from nothing; what it still says is ignored.
@@ -203,6 +218,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
 
     init(dependencies: Dependencies) {
         self.dependencies = dependencies
+        outbox = CrewOutbox(files: dependencies.files, now: dependencies.now)
     }
 
     /// Whether anything here may ask iCloud.
@@ -225,13 +241,61 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         if let ending { return .ended(ending) }
         guard let membership else { return .notAMember }
         if noAccount { return .needsICloud }
-        if membership.needsUpdate(appVersion: dependencies.appVersion) { return .needsUpdate }
+        if membership.needsUpdate(appVersion: dependencies.appVersion,
+                                  ignoringMinimum: dependencies.ignoresMinimumVersion) { return .needsUpdate }
         guard membership.firstFetchDone, let asOf = membership.lastGoodFetchAt else {
             return openReads > 0 ? .reading : .unread(problem ?? .notReadYet)
         }
         if membership.otherBusinessSeen { return .stale(asOf: asOf, .otherBusiness) }
         if let problem { return .stale(asOf: asOf, problem) }
         return .upToDate(asOf: asOf)
+    }
+
+    // MARK: Running a route
+
+    /// Crew mode's route store while its database is open, else nil
+    /// (`RouteStores`).
+    var openRouteStore: ActiveRouteStore? {
+        container != nil && routeStore.isOpen ? routeStore : nil
+    }
+
+    /// Who this phone records as; nil until iCloud has said who they are.
+    private var writer: CrewWriter? {
+        if let known = CrewWriter(membership) { return known }
+        #if DEBUG
+        if let membership, dependencies.defaults.bool(forKey: Self.debugWriterKey) {
+            return CrewWriter(zone: membership.zone, memberID: Self.debugMemberID, memberName: "")
+        }
+        #endif
+        return nil
+    }
+
+    #if DEBUG
+    /// Lets the Debug rows record before iCloud has said who this is, under
+    /// an ID that is nobody's: such work never matches a real member's, so it
+    /// can't be sent (`CrewOutbox.toSend`).
+    static let debugWriterKey = "crewDebugWriter"
+    static let debugMemberID = "debug-helper"
+
+    func recordWithoutMemberID() { dependencies.defaults.set(true, forKey: Self.debugWriterKey) }
+    #endif
+
+    /// Gives the route store the helper's database, once the copy was read:
+    /// in one not read yet, a saved run's route would look deleted.
+    private func openRoutes() {
+        guard let container, membership?.firstFetchDone == true, !routeStore.isOpen else { return }
+        // Undo doesn't outlive the app, or the database it was open on.
+        outbox.releaseHeld()
+        routeStore.configure(context: container.mainContext)
+    }
+
+    /// Before the helper's database closes, on every path that closes it.
+    /// `endingRun`: the crew is over, and a run with it. Otherwise a run
+    /// stays saved for when the routes are back.
+    private func closeRoutes(endingRun: Bool) {
+        if endingRun { routeStore.eraseAll() }
+        routeStore.putAway()
+        outbox.releaseHeld()
     }
 
     // MARK: Starting
@@ -254,10 +318,19 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         guard mayUseICloud else { return }
         loadEnding()
         load()
-        if membership != nil { requestRefresh() }
+        if membership != nil {
+            outbox.tidy()
+            openRouteStore?.sceneBecameActive()
+            requestRefresh()
+        }
     }
 
     #if DEBUG
+    /// Before the Developer switch goes off: a run leaves the Lock Screen, the
+    /// widget and the watched areas while its store is still the live one
+    /// (`RouteStores` has no crew store once the switch is off).
+    func switchWillTurnOff() { closeRoutes(endingRun: false) }
+
     /// The Developer switch changed.
     func switchChanged() {
         if mayUseICloud {
@@ -266,6 +339,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             // Whatever is under way finds its crew gone and does nothing
             // more. The files stay: turned on again, they are read again.
             stopEngine()
+            closeRoutes(endingRun: false)
             container = nil
             forget()
             dropInvite()
@@ -454,6 +528,10 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         joined.lastGoodFetchAt = membership?.lastGoodFetchAt
         // Or the owner's Pro would read as ended until the business is read.
         joined.crewActive = membership?.crewActive ?? false
+        // The same person on the same crew: a run going keeps its writer.
+        joined.memberID = membership?.memberID ?? ""
+        joined.memberName = membership?.memberName ?? ""
+        joined.firstRouteSeen = membership?.firstRouteSeen ?? false
         joined.startFullFetch()
         do {
             try dependencies.files.save(joined)
@@ -659,6 +737,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             // Read again, so on the crew again (joined from another device).
             $0.hasLeft = false
         }
+        openRoutes()
     }
 
     // MARK: Events
@@ -754,6 +833,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         accountChangedWithLeavesOwed()
         guard let membership else { return }
         stopEngine()
+        closeRoutes(endingRun: false)
         container = nil
         begin(membership.signedOut())
         noAccount = signedOut
@@ -904,14 +984,17 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         membership.hasLeft ? .left : membership.accountChanged ? .accountChanged : .ended
     }
 
-    /// Stops, wipes this phone's copy, and says why: the engine, then the
-    /// store, then `ended.json`, then the membership, then the role. If the
+    /// Stops, wipes this phone's copy, and says why: the engine, then a run
+    /// in progress, then the store, then `ended.json`, then the work iCloud
+    /// confirmed, then the membership, then the role. Work it hasn't
+    /// confirmed stays (`CrewHelperFiles.wipeCopy`). If the
     /// files can't be removed the membership stays, so the next read tries
     /// again.
     @discardableResult
     private func end(_ reason: EndReason) -> Bool {
         guard let membership else { return true }
         stopEngine()
+        closeRoutes(endingRun: true)
         container = nil
         copyRevision += 1
         let ending = Ending(companyName: membership.companyName, reason: reason)
@@ -928,7 +1011,6 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         }
         forget()
         self.ending = ending
-        // The widget holds no crew route in this step (a helper can't run one yet).
         setBusinessRole()
         return true
     }
@@ -980,6 +1062,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
                 Self.log.error("A helper's copy couldn't be opened")
                 return false
             }
+            openRoutes()
         }
         if !engineStarted, let membership {
             engineStarted = true
@@ -1099,9 +1182,11 @@ extension CrewHelperSync: CrewHelperErasing {
     }
 
     /// Delete Account & Data, both paths: stops first, so nothing still
-    /// under way can write the folder back, then removes the folder.
+    /// under way can write the folder back, then removes the folder, the
+    /// recorded work in it included.
     func eraseAll() throws {
         stopEngine()
+        closeRoutes(endingRun: true)
         container = nil
         forget()
         ending = nil

@@ -143,6 +143,20 @@ struct CrewHelperFilesTests {
         #expect(membership.fullFetch == nil)
     }
 
+    @Test func whoTheHelperIsSurvivesARelaunchAndIsEmptyInAnOlderFile() throws {
+        defer { cleanUp() }
+        var membership = CrewMembership(zone: zone, joinedAt: Date(timeIntervalSince1970: 1_000))
+        membership.memberID = "_me"
+        membership.memberName = "Mike"
+        membership.firstRouteSeen = true
+        try files.save(membership)
+        #expect(files.readMembership() == .member(membership))
+        let old = #"{"zone":{"name":"PlowRCrew","ownerName":"_test-owner"}}"#
+        try Data(old.utf8).write(to: files.membershipFile)
+        let read = try #require(files.readMembership().membership)
+        #expect(read.memberID.isEmpty && read.memberName.isEmpty && !read.firstRouteSeen)
+    }
+
     @Test func anUnreadableMembershipIsNone() throws {
         defer { cleanUp() }
         try files.prepare()

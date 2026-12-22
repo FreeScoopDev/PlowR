@@ -28,6 +28,8 @@ final class ActiveRouteStore {
         var departures: String
         /// The business's, as on every device since they existed.
         static let business = StorageKeys(checkpoint: ActiveRouteStore.checkpointKey, departures: SiteDepartures.key)
+        /// Crew mode's: a helper's run of a shared route.
+        static let crew = StorageKeys(checkpoint: "crewRouteCheckpoint", departures: "crewSiteDepartures")
     }
 
     /// What survives the app being killed. Deliberately tiny: the route and
@@ -224,6 +226,7 @@ final class ActiveRouteStore {
     private(set) var completionLockout = CompletionLockout()
 
     private var context: ModelContext?
+    private var isObserving = false
     private let defaults: UserDefaults
     private let surfaces: RouteSurfaces
     private let sites: SiteWatching
@@ -234,6 +237,9 @@ final class ActiveRouteStore {
     /// The phone's stores, this one among them; nil for a store on its own,
     /// which is always live.
     private let stores: (() -> RouteStores)?
+    /// Whether `start` saves the stops it cleared: a database with no
+    /// autosave would otherwise show the last run's results after a relaunch.
+    private let savesAtStart: Bool
     private let now: () -> Date
     /// What a day is. Follows the phone's time zone; tests fix it.
     private let calendar: Calendar
@@ -250,6 +256,7 @@ final class ActiveRouteStore {
          recorder: RouteRecorder = BusinessRecorder(),
          keys: StorageKeys = .business,
          stores: (() -> RouteStores)? = nil,
+         savesAtStart: Bool = false,
          now: @escaping () -> Date = Date.init,
          calendar: Calendar = .autoupdatingCurrent,
          fetchRoutes: @escaping (ModelContext) throws -> [PlowRoute] = { try $0.fetch(FetchDescriptor<PlowRoute>()) },
@@ -261,6 +268,7 @@ final class ActiveRouteStore {
         self.recorder = recorder
         self.keys = keys
         self.stores = stores
+        self.savesAtStart = savesAtStart
         departures = SiteDepartures.load(from: defaults, key: keys.departures)
         self.now = now
         self.calendar = calendar
@@ -271,6 +279,12 @@ final class ActiveRouteStore {
     // MARK: - Derived
 
     var isActive: Bool { route != nil }
+    /// Whether this store has its database (`configure`, `putAway`).
+    var isOpen: Bool { context != nil }
+    /// A run in progress, or one saved and not brought back yet (its
+    /// database couldn't be read): it still comes back, so another store
+    /// starting one then would leave the phone with two.
+    var hasRun: Bool { isActive || defaults.data(forKey: keys.checkpoint) != nil }
     /// The Live Activity and widget, for the live store only (`RouteStores`):
     /// there is one of each on a phone, and they may be showing another's run.
     private var liveSurfaces: RouteSurfaces? { isLive ? surfaces : nil }
@@ -334,11 +348,14 @@ final class ActiveRouteStore {
     // MARK: - Lifecycle
 
     /// Gives the store its SwiftData context and brings back a route that was
-    /// in progress when the app last stopped. Call once, at launch.
+    /// in progress when the app last stopped. Call once, at launch; a store
+    /// put away (`putAway`) is given its database again the same way.
     func configure(context: ModelContext) {
         self.context = context
         restore()
         updateSites()
+        guard !isObserving else { return }
+        isObserving = true
         // A route (or its stops) can be deleted or reordered on another device
         // while this one is mid-route. Re-check whenever the store changes;
         // the app also calls validate() when it becomes active.
@@ -359,6 +376,22 @@ final class ActiveRouteStore {
         }
     }
 
+    /// Lets go of the database, which is about to close (crew mode's, when
+    /// the Apple Account changes). A run in progress leaves the Lock Screen,
+    /// the widget and the watched areas, and its checkpoint stays: it is
+    /// brought back if the route is there when the store is next configured.
+    func putAway() {
+        guard context != nil else { return }
+        if isActive {
+            lastCompletion = nil
+            settleHeldCheck()
+            liveSurfaces?.clear()
+        }
+        if isLive { sites.watch([]) }
+        forgetRun()
+        context = nil
+    }
+
     /// Whether a save in `saved` is one of this store's database (any of its
     /// contexts: the app's background work saves through its own).
     static func isOwnSave(_ saved: ModelContainer?, of context: ModelContext?) -> Bool {
@@ -376,7 +409,7 @@ final class ActiveRouteStore {
         // never claims a visit that's about to go (ServiceLog.visitForStop).
         // Its toast can't show over the route screen anyway.
         undo?.end()
-        if isActive { end() }
+        if isActive { end() } else { dropSavedRun() }
         // A new run. Last run's times and recorded services would otherwise
         // show its stops as done before they're visited.
         for stop in route.stops ?? [] {
@@ -386,6 +419,8 @@ final class ActiveRouteStore {
             stop.cantServiceReason = ""
             stop.cantServiceAt = nil
         }
+        // Before this run is here, so the check a save runs has none to act on.
+        if savesAtStart { saveNow() }
         self.route = route
         routeID = route.id
         routeName = route.name
@@ -524,7 +559,9 @@ final class ActiveRouteStore {
         let isWritten: Bool
         switch move {
         case .completing(let services): isWritten = recordVisit(for: stop, services: services, undo: &undo)
-        case .passing(let why): isWritten = recorder.pass(stop, why: why, run: runID, at: now(), in: context)
+        case .passing(let why):
+            isWritten = recorder.pass(PassedStop(stop: stop, why: why, runID: runID, startedAt: stopStartedAt,
+                                                 passedAt: now(), site: site), in: context)
         }
         guard isWritten else {
             // Not written down, so not done: everything as it was. (A check
@@ -896,7 +933,7 @@ final class ActiveRouteStore {
     func eraseAll() {
         end()
         lastCompletion = nil
-        defaults.removeObject(forKey: keys.checkpoint)
+        dropSavedRun()
         liveSurfaces?.clear()
         departures = []
         saveDepartures()
@@ -966,6 +1003,12 @@ final class ActiveRouteStore {
         // inside a save, and saves it just after); end() has settled it,
         // saved, already.
         settleHeldCheck(saving: false)
+        forgetRun()
+        defaults.removeObject(forKey: keys.checkpoint)
+    }
+
+    /// The run, out of memory; its checkpoint is the caller's.
+    private func forgetRun() {
         completionLockout.reset()
         route = nil
         routeID = nil
@@ -983,7 +1026,6 @@ final class ActiveRouteStore {
         stopChangedUnseen = false
         isLongRunQuestionOpen = false
         longRunContinuedAt = nil
-        defaults.removeObject(forKey: keys.checkpoint)
     }
 
     /// found / missing / unknown. No context or a failed fetch is "unknown",
@@ -1057,6 +1099,15 @@ final class ActiveRouteStore {
         }
     }
 
+    /// Removes a saved run that can't come back, telling the recorder.
+    private func dropSavedRun() {
+        if let data = defaults.data(forKey: keys.checkpoint),
+           let runID = (try? JSONDecoder().decode(Checkpoint.self, from: data))?.runID {
+            recorder.savedRunDropped(runID, at: now())
+        }
+        defaults.removeObject(forKey: keys.checkpoint)
+    }
+
     private func restore() {
         guard let data = defaults.data(forKey: keys.checkpoint) else {
             liveSurfaces?.clear()          // Nothing in progress: no Live Activity or "active" widget may linger.
@@ -1067,13 +1118,15 @@ final class ActiveRouteStore {
             liveSurfaces?.clear()
             return
         }
+        // Never two runs at once: it waits, saved, until the other's is over.
+        if stores?().mustWaitToRestore(self) == true { return }
         let route: PlowRoute
         switch lookup(checkpoint.routeID) {
         case .found(let found):
             route = found
         case .missing:
             // Deleted while the app was closed.
-            defaults.removeObject(forKey: keys.checkpoint)
+            dropSavedRun()
             liveSurfaces?.clear()
             return
         case .unknown:

@@ -589,6 +589,32 @@ struct AccountEraserTests {
         #expect(account.crew.zoneDeletes == 0)
     }
 
+    /// Recorded work too, sent or not: clients' addresses, and photos of
+    /// their places.
+    @Test(arguments: [true, false])
+    func bothErasePathsRemoveAHelpersRecordedWork(everything: Bool) async throws {
+        let account = try Account()
+        defer { account.removeFiles() }
+        try account.writeHelperCopy()
+        let writer = CrewWriter(zone: CrewHelperSyncTests.zone, memberID: "_me", memberName: "Mike")
+        let outbox = CrewOutbox(files: account.helper)
+        try outbox.save(CrewStopReport(runID: "r", stopID: "s", routeID: "route", clientID: "c", clientName: "Pat",
+                                       address: "1 Main St", outcome: .done, memberID: "_me", memberName: "Mike",
+                                       appVersion: "2.2.0"), by: writer)
+        try outbox.add(CrewPhoto(photoID: "p", reportID: "report-r-s", isBefore: false, takenAt: Date()),
+                       picture: Data([9]), by: writer)
+        try #require(account.exists(account.helper.pictureFile(photoID: "p")))
+        // A leave still owed keeps its own file, and nothing else.
+        if !everything { try account.helper.saveLeaveOwed(CrewHelperSyncTests.zone) }
+        if everything {
+            let (erased, _) = await account.eraser().eraseAllWaitingForICloud(nil)
+            #expect(erased.failures.isEmpty)
+        } else {
+            #expect(account.eraser().removeFromThisDevice().isEmpty)
+        }
+        #expect(helperFolder(account) == (everything ? [] : [CrewHelperFiles.leaveOwedName]))
+    }
+
     /// The owner's state failing to go doesn't keep a helper's copy.
     @Test func aHelpersCopyGoesEvenWhenTheOwnersStateCant() throws {
         let account = try Account()

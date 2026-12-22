@@ -370,6 +370,7 @@ struct SettingsView: View {
                 .disabled(schemaStatus == "Setting Up…")
                 Toggle(isOn: Binding(get: { crewSyncOn }, set: { on in
                     crewSyncOn = on
+                    if !on { CrewHelperSync.shared.switchWillTurnOff() }
                     CrewSync.shared.setSwitch(on)
                     CrewHelperSync.shared.switchChanged()
                 })) {

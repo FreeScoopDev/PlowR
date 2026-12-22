@@ -12,11 +12,13 @@ import Testing
 final class StandInRecorder: RouteRecorder {
     var completed: [CompletedStop] = []
     var passed: [(stop: UUID, why: PassReason)] = []
+    var passes: [PassedStop] = []
     var departed: [UUID] = []
     var undone: [UUID] = []
     var started: [RunPosition] = []
     var moved: [RunPosition] = []
     var ended: [RunPosition] = []
+    var dropped: [UUID] = []
     var changed = false
     var refuses = false
 
@@ -36,9 +38,10 @@ final class StandInRecorder: RouteRecorder {
         return .recorded(RecordedStop(servicesAdded: work.services, awaitsDeparture: true,
                                       completion: Completion(recorder: self, stopID: work.stop.id)))
     }
-    func pass(_ stop: RouteStop, why: PassReason, run: UUID?, at time: Date, in context: ModelContext?) -> Bool {
+    func pass(_ work: PassedStop, in context: ModelContext?) -> Bool {
         guard !refuses else { return false }
-        passed.append((stop.id, why))
+        passed.append((work.stop.id, work.why))
+        passes.append(work)
         return true
     }
     func departed(run: UUID, stop: UUID, at time: Date, in context: ModelContext?) -> Bool {
@@ -51,6 +54,7 @@ final class StandInRecorder: RouteRecorder {
     func runStarted(_ run: RunPosition) { started.append(run) }
     func runMoved(_ run: RunPosition) { moved.append(run) }
     func runEnded(_ run: RunPosition) { ended.append(run) }
+    func savedRunDropped(_ run: UUID, at time: Date) { dropped.append(run) }
 }
 
 /// The seam between where a run is (`ActiveRouteStore`) and what it writes
@@ -397,6 +401,100 @@ struct RouteRecorderTests {
         #expect(!p.stores.business.isActive)
         // Its own run is replaced, as ever.
         #expect(p.otherStore.start(p.other.route))
+    }
+
+    /// A run saved and not restored yet (its database couldn't be read)
+    /// still comes back: the other store starts none meanwhile.
+    @Test(arguments: [true, false])
+    func aSavedRunNotRestoredYetStillCounts(isBusinesss: Bool) throws {
+        let p = try Phone()
+        if isBusinesss {
+            p.business.makeClosedAppStore().start(p.business.route)
+            p.otherStore.configure(context: p.other.context)
+            #expect(!p.stores.business.isActive && p.stores.business.hasRun)
+            #expect(!p.otherStore.start(p.other.route))
+            // Restored, and ended: now it may.
+            p.stores.business.configure(context: p.business.context)
+            p.stores.business.end()
+            #expect(p.otherStore.start(p.other.route))
+        } else {
+            p.other.makeStore(configured: false).start(p.other.route)
+            p.stores.business.configure(context: p.business.context)
+            #expect(!p.stores.business.start(p.business.route))
+            // Closed, its run can't come back for now: the business goes on.
+            p.otherIsOpen = false
+            #expect(p.stores.business.start(p.business.route))
+        }
+    }
+
+    /// Both saved: the business's comes back, and the other waits its turn.
+    @Test func twoSavedRunsNeverRunAtOnce() throws {
+        let p = try Phone()
+        p.business.makeClosedAppStore().start(p.business.route)
+        p.other.makeStore(configured: false).start(p.other.route)
+        p.otherStore.configure(context: p.other.context)
+        #expect(!p.otherStore.isActive && p.otherStore.hasRun)
+        p.stores.business.configure(context: p.business.context)
+        #expect(p.stores.business.isActive)
+        p.otherStore.validate()
+        #expect(!p.otherStore.isActive)
+        p.stores.business.end()
+        p.otherStore.validate()
+        #expect(p.otherStore.isActive)
+    }
+
+    @Test func aStorePutAwayKeepsItsRunForLater() throws {
+        let r = try RouteOnly()
+        let store = r.makeStore()
+        store.start(r.route)
+        store.completeShownStop()
+        let runID = store.runID
+        let departures = store.departures
+        #expect(!departures.isEmpty)
+        store.putAway()
+        #expect(!store.isOpen && !store.isActive && store.hasRun)
+        #expect(r.surfaces.calls.last == "clear" && r.sites.ids.isEmpty)
+        #expect(r.recorder.ended.isEmpty && r.recorder.dropped.isEmpty)
+        try r.context.save()                             // no longer its database
+        #expect(!store.isActive)
+        store.configure(context: r.context)
+        #expect(store.runID == runID && store.currentStopIndex == 1)
+        #expect(store.departures == departures)
+    }
+
+    @Test func aSavedRunThatCantComeBackIsSaid() throws {
+        let r = try RouteOnly()
+        let closed = r.makeStore(configured: false)
+        closed.start(r.route)
+        let runID = try #require(closed.runID)
+        r.context.delete(r.route)
+        try r.context.save()
+        #expect(!r.makeStore().hasRun)
+        #expect(r.recorder.dropped == [runID])
+    }
+
+    /// A stop passed says when it became current and what GPS saw there.
+    @Test func aPassSaysTheTimesAtTheStop() throws {
+        let r = try RouteOnly()
+        let store = r.makeStore()
+        store.start(r.route)
+        let start = r.clock
+        store.siteEntered(r.route.sortedStops[0].id.uuidString, at: start + 60)
+        r.clock += 300
+        store.passCurrentStop(expecting: try #require(store.currentStopID))
+        r.clock += 40
+        store.passCurrentStop(expecting: try #require(store.currentStopID))
+        let passes = r.recorder.passes
+        #expect(passes.map(\.startedAt) == [start, start + 300])
+        #expect(passes.map(\.passedAt) == [start + 300, start + 340])
+        #expect(passes.map(\.site.arrivedAt) == [start + 60, nil])
+        #expect(passes.allSatisfy { $0.runID == store.runID })
+    }
+
+    @Test func crewModesKeysAreItsOwn() {
+        let crew = ActiveRouteStore.StorageKeys.crew
+        let business = ActiveRouteStore.StorageKeys.business
+        #expect(crew.checkpoint != business.checkpoint && crew.departures != business.departures)
     }
 
     @Test func whichStoreIsLive() throws {
