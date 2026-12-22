@@ -78,7 +78,7 @@ struct BusinessRecorder: RouteRecorder {
     /// Nothing to write: Below Trigger's check is made by its sheet
     /// (TriggerChecks.passBelowTrigger), and Can't Service keeps its reason
     /// on the stop.
-    func pass(_ stop: RouteStop, why: PassReason, run: UUID?, at time: Date, in context: ModelContext?) -> Bool { true }
+    func pass(_ work: PassedStop, in context: ModelContext?) -> Bool { true }
 
     func departed(run: UUID, stop: UUID, at time: Date, in context: ModelContext?) -> Bool {
         guard let context, let record = ServiceLog.runRecord(run: run, stop: stop, in: context) else { return false }
@@ -112,6 +112,7 @@ struct BusinessRecorder: RouteRecorder {
     func runStarted(_ run: RunPosition) {}
     func runMoved(_ run: RunPosition) {}
     func runEnded(_ run: RunPosition) {}
+    func savedRunDropped(_ run: UUID, at time: Date) {}
 }
 
 /// What completing a stop changed in the business's records, each value as it

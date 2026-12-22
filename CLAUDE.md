@@ -222,8 +222,8 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   the route screen was up with the app in front, not proof that anyone
   looked. Only a role that runs routes (`UserRole.runsRoutes`: a business,
   or crew mode) completes stops from outside, on its own store
-  (`RouteStores.store(for:)`); crew mode has none yet, so there Siri says no
-  route is in progress. Siri's Notify Next Client only opens a text to the current
+  (`RouteStores.store(for:)`); crew mode's is there only while its routes'
+  database is open, and without it Siri says no route is in progress. Siri's Notify Next Client only opens a text to the current
   stop's client and completes nothing (`NotifyNextAction`): it leaves a
   request in `RouteSessionManager.textRequest`, and the route screen opens
   it once nothing else is up, if `NotifyNextAction.stopToOpen` says it's
@@ -236,10 +236,13 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   refuse, and then nothing moves on (`.notRecorded`); the business's never
   does. A store takes its own preference keys (`StorageKeys`; the business's
   must stay `activeRouteCheckpoint` and `siteDepartures`, or a route in
-  progress is lost at the update). **Only the live store touches what a phone
+  progress is lost at the update). Crew mode's is `CrewHelperSync.routeStore`,
+  on the helper's database with a `CrewRecorder`; `putAway` takes that
+  database away before it closes and keeps the saved run. **Only the live store touches what a phone
   has one of** (the Live Activity, the widget, the job-site areas):
   `RouteStores` is the one place that says which is live, and a second store
-  refuses `start` while the other has a run. New code in the store reaches
+  refuses `start` while the other has a run, one saved and not restored yet
+  included (`hasRun`; a closed crew store has no say). New code in the store reaches
   the Live Activity through `liveSurfaces`, never `surfaces`.
 - **Job-site areas (geofences) belong to `SiteMonitor`, started at launch**
   (`PlowRApp.init` calls `start()`), not to a screen: iOS relaunches the app
@@ -452,10 +455,18 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   an ending (removed, left, account changed) wipes the copy, writes
   `ended.json` until its message is seen, and writes the business role.
   Every role change runs reminders, weather, and import pins again
-  (`RoleChangeWork`, `PlowRApp`). Every erase path removes the folder but
+  (`RoleChangeWork`, `PlowRApp`). **What a helper records goes to
+  `CrewOutbox`** (`CrewRecorder`; one JSON file per record under `outbox/`,
+  pictures in `outbox/photos/`), never to a database and never with a price
+  (`CrewRecorderTests` pins the fields). Nothing sends it yet. Each file
+  names its crew and its writer and may go out only as that one
+  (`toSend(as:)`), and an ending keeps whatever iCloud hasn't confirmed.
+  A field added to a crew record goes in `CrewSchema` and
+  `cloudkit/crew-schema.ckdb` together. Every erase path removes the folder but
   a `leave-owed.json` still owed (a list; a leave marked as another
   Apple Account's is never tried, after an account change). Debug: `-PlowRDemoHelper <state>`
-  (`CrewHelperDemo` lists them).
+  (`CrewHelperDemo` lists them); `-PlowRCrewAnyVersion YES` ignores the
+  business's minimum version; Settings' Developer rows run a crew route.
 - **Calendar events are matched to visits by their `plowr://visit/<id>`
   link**, not by an ID saved on the visit (`externalCalendarID` is unused): an
   event's ID is only good on the device that made it, and visits sync.

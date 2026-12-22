@@ -1,0 +1,448 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import PlowR
+
+/// A helper's run of a shared route: what it writes, and what it never does.
+@MainActor
+struct CrewRecorderTests {
+    /// The helper's three-model store with one route, and crew mode's route
+    /// store on it, recording into an outbox in a temporary folder.
+    @MainActor
+    final class Harness {
+        let work = CrewOutboxTests.Harness()
+        let container: ModelContainer
+        let context: ModelContext
+        let route: PlowRoute
+        let mowing = ServiceItem(name: "Mowing", category: "lawn", unitType: "flat", pricePerUnit: 0, operatorID: "op")
+        let defaults: UserDefaults
+        let suite = "CrewRecorderTests-\(UUID().uuidString)"
+        let surfaces = FakeRouteSurfaces()
+        let sites = FakeSiteWatching()
+        var writer: CrewWriter?
+        var outbox: CrewOutbox { work.outbox }
+
+        init(stopCount: Int = 3) throws {
+            container = try CrewHelperStore.inMemory()
+            context = container.mainContext
+            defaults = try #require(UserDefaults(suiteName: suite))
+            writer = work.writer
+            context.insert(mowing)
+            route = PlowRoute(name: "Monday", operatorID: "op")
+            context.insert(route)
+            for i in 0..<stopCount {
+                let stop = i == 2 ? RouteStop(order: i, customName: "Church lot", customAddress: "2 Main St")
+                    : RouteStop(order: i, client: Client(name: "Pat \(i)", phone: "", address: "\(i) Elm St", operatorID: "op"))
+                stop.latitude = 43 + Double(i) / 100
+                stop.longitude = -71
+                stop.route = route
+                context.insert(stop)
+            }
+            try context.save()
+        }
+
+        func makeStore() -> ActiveRouteStore {
+            let store = ActiveRouteStore(
+                defaults: defaults, surfaces: surfaces, sites: sites,
+                recorder: CrewRecorder(outbox: outbox, appVersion: "2.2.0", writer: { [unowned self] in writer }),
+                keys: .crew, savesAtStart: true, now: { [unowned self] in work.now })
+            store.configure(context: context)
+            return store
+        }
+
+        func reports() -> [CrewStopReport] { outbox.entries().compactMap(\.report) }
+        func report(_ stop: RouteStop) -> CrewStopReport? { reports().first { $0.stopID == stop.id.uuidString } }
+        func entry(_ stop: RouteStop) -> CrewOutboxEntry? {
+            outbox.entries().first { $0.report?.stopID == stop.id.uuidString }
+        }
+        func run() -> CrewRun? { outbox.entries().compactMap(\.run).first }
+
+        func finish() {
+            work.finish()
+            defaults.removePersistentDomain(forName: suite)
+        }
+    }
+
+    @Test func aWholeRunIsInTheOutbox() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        let stops = h.route.sortedStops
+        let start = h.work.now
+        #expect(store.start(h.route))
+        #expect(h.run()?.routeName == "Monday" && h.run()?.totalStops == 3)
+        #expect(h.run()?.currentStopID == stops[0].id.uuidString)
+
+        store.siteEntered(stops[0].id.uuidString, at: start + 60)
+        h.work.now += 660
+        #expect(store.completeCurrentStop(expecting: stops[0].id, recordingServices: [h.mowing.id.uuidString, "gone"])
+            == .advanced(nextStopIndex: 1))
+        let done = try #require(h.report(stops[0]))
+        #expect(done.outcome == .done && done.minutes == 10)
+        #expect(done.startedAt == start && done.finishedAt == start + 660 && done.arrivedAt == start + 60)
+        #expect(done.completedServiceIDs == [h.mowing.id.uuidString])   // only what the catalog has
+        #expect(done.quantities == [""])
+        #expect(done.clientID == stops[0].clientID.uuidString && done.address == "0 Elm St")
+        #expect(done.routeID == h.route.id.uuidString && done.memberID == "_me" && done.appVersion == "2.2.0")
+        #expect(h.entry(stops[0])?.state == .held)
+        #expect(h.run()?.completedCount == 1)
+
+        // Its name is as the run started.
+        h.route.name = "Tuesday"
+        h.work.now += 120
+        #expect(store.skipCurrentStop(expecting: stops[1].id, reason: "Gate locked") == .advanced(nextStopIndex: 2))
+        let skipped = try #require(h.report(stops[1]))
+        #expect(skipped.outcome == .cantService && skipped.cantServiceReason == "Gate locked")
+        #expect(skipped.minutes == 0 && skipped.startedAt == start + 660 && skipped.finishedAt == start + 780)
+        #expect(h.entry(stops[0])?.state == .waiting && h.entry(stops[1])?.state == .waiting)
+
+        h.work.now += 10
+        #expect(store.passCurrentStop(expecting: stops[2].id) != .notRecorded)
+        let below = try #require(h.report(stops[2]))
+        #expect(below.outcome == .belowTrigger && below.cantServiceReason.isEmpty)
+        #expect(below.clientID.isEmpty && below.clientName == "Church lot")   // no client of the business's
+        store.end()
+        let run = try #require(h.run())
+        #expect(run.endedAt == h.work.now && run.completedCount == 3 && run.currentStopID.isEmpty)
+        #expect(run.routeName == "Monday" && run.startedAt == start)
+        #expect(h.outbox.toSend(as: h.work.writer).count == 4)
+    }
+
+    /// The last stop's completion can't be undone, so it isn't held.
+    @Test func theLastStopIsNotHeld() throws {
+        let h = try Harness(stopCount: 1)
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        store.completeShownStop()
+        #expect(h.reports().count == 1)
+        #expect(h.outbox.entries().allSatisfy { $0.state == .waiting })
+    }
+
+    // MARK: Refusing
+
+    /// A full disk, or not knowing who this is: the stop stays current.
+    @Test(arguments: [true, false])
+    func aStopWithNoReportNeverShowsAsDone(_ isFull: Bool) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        let stop = h.route.sortedStops[0]
+        if isFull { h.work.isFull = true } else { h.writer = nil }
+        #expect(store.completeCurrentStop(expecting: stop.id, recordingServices: [h.mowing.id.uuidString]) == .notRecorded)
+        #expect(store.passCurrentStop(expecting: stop.id) == .notRecorded)
+        #expect(store.skipCurrentStop(expecting: stop.id, reason: "Gate locked") == .notRecorded)
+        #expect(store.currentStopID == stop.id)
+        #expect(stop.actualMinutes == 0 && stop.completedServiceIDs.isEmpty && stop.cantServiceReason.isEmpty)
+        #expect(h.reports().isEmpty)
+        // Room again.
+        h.work.isFull = false
+        h.writer = h.work.writer
+        #expect(store.completeCurrentStop(expecting: stop.id) == .advanced(nextStopIndex: 1))
+        #expect(h.reports().count == 1)
+    }
+
+    /// The stop changed under the button: nothing is written for either.
+    @Test func aStopThatIsNotCurrentWritesNothing() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        _ = store.completeCurrentStop(expecting: h.route.sortedStops[1].id)
+        #expect(store.currentStopIndex == 0)
+        #expect(h.reports().isEmpty)
+    }
+
+    // MARK: Undo
+
+    @Test func undoTakesTheReportBack() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        let stop = h.route.sortedStops[0]
+        store.completeCurrentStop(expecting: stop.id, recordingServices: [h.mowing.id.uuidString])
+        // Leaving isn't work: Undo still can.
+        store.siteExited(stop.id.uuidString, at: h.work.now + 5)
+        #expect(h.report(stop)?.leftAt == h.work.now + 5)
+        #expect(h.entry(stop)?.state == .held)
+        #expect(store.undoLastCompletion(expecting: stop.id) == .undone)
+        #expect(h.reports().isEmpty)
+        #expect(stop.completedServiceIDs.isEmpty)
+        #expect(h.run()?.completedCount == 0)
+    }
+
+    @Test func whenUndoIsOverTheReportMayBeSent() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        let stop = h.route.sortedStops[0]
+        store.completeCurrentStop(expecting: stop.id)
+        #expect(!h.outbox.toSend(as: h.work.writer).contains { $0.report != nil })
+        h.work.now += 31
+        #expect(store.undoLastCompletion(expecting: stop.id) != .undone)
+        #expect(h.outbox.toSend(as: h.work.writer).contains { $0.report != nil })
+    }
+
+    @Test(arguments: [true, false])
+    func workAddedSinceRefusesUndo(_ isPhoto: Bool) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        let stop = h.route.sortedStops[0]
+        store.completeCurrentStop(expecting: stop.id)
+        let name = try #require(h.entry(stop)?.name)
+        if isPhoto {
+            try h.outbox.add(h.work.photo(report: name), picture: Data([9]), by: h.work.writer)
+        } else {
+            try h.outbox.edit(report: name, by: h.work.writer) { $0.notes = "Ice" }
+        }
+        #expect(store.undoLastCompletion(expecting: stop.id) == .recordChanged)
+        #expect(h.reports().count == 1)
+    }
+
+    // MARK: Departures and relaunch
+
+    @Test func leavingAfterItWasSentSendsItAgain() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        let stop = h.route.sortedStops[0]
+        store.completeCurrentStop(expecting: stop.id)
+        h.work.now += 31
+        try h.work.confirm(try #require(h.entry(stop)?.name))
+        #expect(h.entry(stop)?.state == .sent)
+        store.siteExited(stop.id.uuidString, at: h.work.now)
+        #expect(h.report(stop)?.leftAt == h.work.now)
+        #expect(h.entry(stop)?.state == .waiting)
+    }
+
+    @Test func aRelaunchGoesOnWithTheSameRun() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let first = h.makeStore()
+        first.start(h.route)
+        first.completeShownStop()
+        let runID = first.runID
+        let second = h.makeStore()
+        #expect(second.runID == runID && second.currentStopIndex == 1)
+        second.completeShownStop()
+        #expect(Set(h.reports().map(\.runID)) == [try #require(runID).uuidString])
+        #expect(h.outbox.entries().filter { $0.run != nil }.count == 1)
+    }
+
+    /// Last run's results are cleared on disk: this database never saves itself.
+    @Test func startingAgainSavesTheClearedStops() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        store.completeShownStop()
+        store.end()
+        try h.context.save()
+        store.start(h.route)
+        let fresh = try ModelContext(h.container).fetch(FetchDescriptor<RouteStop>())
+        #expect(fresh.allSatisfy { $0.actualMinutes == 0 })
+    }
+
+    /// The route was taken away while PlowR was closed.
+    @Test func aSavedRunWhoseRouteIsGoneIsEnded() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        h.makeStore().start(h.route)
+        h.context.delete(h.route)
+        try h.context.save()
+        h.work.now += 60
+        let store = h.makeStore()
+        #expect(!store.isActive && !store.hasRun)
+        #expect(h.run()?.endedAt == h.work.now)
+    }
+
+    // MARK: Money, and the business's own records
+
+    /// Through every step a shared route takes to a helper's phone and back
+    /// into their outbox: a business's prices are in none of the files.
+    @Test func noPriceReachesTheOutbox() throws {
+        let owner = try ModelContainer(for: Schema(PlowRApp.models), configurations: ModelConfiguration(
+            isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        owner.mainContext.autosaveEnabled = false
+        let mowing = ServiceItem(name: "Mowing", category: "lawn", unitType: "flat", pricePerUnit: 137.43, operatorID: "op")
+        let pat = Client(name: "Pat", phone: "", address: "1 Elm St", operatorID: "op")
+        pat.defaultDiscountPercent = 12.45
+        pat.notes = "Pays 41.07 cash"
+        pat.expectedServiceIDs = [mowing.id.uuidString]
+        let monday = PlowRoute(name: "Monday", operatorID: "op")
+        let stop = RouteStop(order: 0, client: pat)
+        for model in [mowing, pat, monday, stop] as [any PersistentModel] { owner.mainContext.insert(model) }
+        stop.route = monday
+        try owner.mainContext.save()
+        func counts() throws -> [Int] {
+            func count<T: PersistentModel>(_ model: T.Type) throws -> Int {
+                try owner.mainContext.fetchCount(FetchDescriptor<T>())
+            }
+            return try PlowRApp.models.map { try count($0) }
+        }
+        let before = try counts()
+        let records = CrewProjector.records(operatorID: "op", routes: [monday], clients: [pat], catalog: [mowing],
+                                            profile: nil, access: Access(plan: .pro, clientCount: 1),
+                                            minimumAppVersion: "2.2.0")
+
+        let h = try Harness()
+        defer { h.finish() }
+        let helper = try CrewHelperStore.inMemory()
+        var membership = CrewMembership(zone: h.work.writer.zone, joinedAt: h.work.now)
+        try CrewMaterializer(context: helper.mainContext, appVersion: "2.2.0").apply(saved: records, deleted: [], to: &membership)
+        let shared = try #require(try helper.mainContext.fetch(FetchDescriptor<PlowRoute>()).first)
+        let store = ActiveRouteStore(defaults: h.defaults, surfaces: h.surfaces, sites: h.sites,
+                                     recorder: CrewRecorder(outbox: h.outbox, appVersion: "2.2.0", writer: { h.writer }),
+                                     keys: .crew, savesAtStart: true, now: { h.work.now })
+        store.configure(context: helper.mainContext)
+        store.start(shared)
+        store.completeCurrentStop(expecting: stop.id, recordingServices: [mowing.id.uuidString])
+        store.end()
+        #expect(h.reports().map(\.completedServiceIDs) == [[mowing.id.uuidString]])
+
+        for entry in h.outbox.entries() {
+            for (key, value) in entry.record.record.fields {
+                for amount in ["137.43", "137,43", "12.45", "41.07"] {
+                    #expect(!"\(value)".contains(amount), "\(entry.name).\(key)")
+                }
+            }
+        }
+        // The business's own database gained nothing.
+        #expect(try counts() == before)
+        #expect(pat.totalVisits == 0 && stop.actualMinutes == 0)
+        #expect(!owner.mainContext.hasChanges)
+    }
+
+    /// Every field a helper may write, per type. Adding one fails here until
+    /// it is added on purpose, after asking whether it can carry an amount.
+    @Test func helpersRecordsWriteExactlyTheirAllowedFields() {
+        let allowed: [CrewRecordType: Set<String>] = [
+            .run: ["format", "runID", "routeID", "routeName", "memberID", "memberName", "startedAt", "endedAt",
+                   "currentStopID", "completedCount", "totalStops", "updatedAt"],
+            .stopReport: ["format", "runID", "stopID", "routeID", "clientID", "propertyID", "clientName", "address",
+                          "outcome", "cantServiceReason", "startedAt", "finishedAt", "minutes", "arrivedAt", "leftAt",
+                          "completedServiceIDs", "quantities", "customItemNames", "notes", "memberID", "memberName",
+                          "appVersion"],
+            .photo: ["format", "reportID", "isBefore", "takenAt", "capturedAt", "captureSource", "caption"]
+        ]
+        for (type, record) in [(CrewRecordType.run, CrewRecordTests.run.record),
+                               (.stopReport, CrewRecordTests.report.record), (.photo, CrewRecordTests.photo.record)] {
+            #expect(Set(record.fields.keys) == allowed[type], "\(type.rawValue)")
+            let schema = Set((CrewSchema.fields[type.rawValue] ?? [:]).keys).subtracting([CrewSchema.imageField])
+            #expect(schema == allowed[type], "\(type.rawValue)")
+            // No name says money, with the count of stops named on purpose.
+            for name in schema where name != "totalStops" {
+                for word in ["price", "rate", "total", "tax", "discount", "invoice", "amount", "cost", "paid", "payment",
+                             "tip", "balance", "fee", "money"] {
+                    #expect(!name.lowercased().contains(word), "\(type.rawValue).\(name)")
+                }
+            }
+        }
+    }
+
+    // MARK: Through the helper's sync
+
+    /// A phone on a crew, reopened, with its route store ready to run.
+    private func running() async throws -> (CrewHelperSyncTests.Harness, CrewHelperSync, ActiveRouteStore) {
+        let harness = try CrewHelperSyncTests.Harness()
+        let sync = try await harness.joined { $0.memberID = "_me" }
+        sync.start()
+        let store = try #require(sync.openRouteStore)
+        let context = try #require(sync.container?.mainContext)
+        let route = try #require(try context.fetch(FetchDescriptor<PlowRoute>()).first { $0.name == "Monday" })
+        // The fixture shares routes with no stops.
+        for i in 0..<3 {
+            let stop = RouteStop(order: i, customName: "Lot \(i)")
+            context.insert(stop)
+            stop.route = route
+        }
+        try context.save()
+        #expect(store.start(route))
+        store.completeShownStop()
+        #expect(sync.outbox.entries().count == 2)
+        return (harness, sync, store)
+    }
+
+    @Test func thereIsNoRouteStoreBeforeTheRoutesAreRead() async throws {
+        let harness = try CrewHelperSyncTests.Harness()
+        defer { harness.finish() }
+        let sync = harness.sync()
+        #expect(sync.openRouteStore == nil)
+        sync.received(CrewHelperSyncTests.invite())
+        harness.engine.fetches = [.fails(.couldNotReach)]
+        #expect(await sync.join() == .joined)
+        await sync.refresh()
+        #expect(sync.container != nil && sync.openRouteStore == nil)
+        harness.engine.fetches = [.events(CrewHelperSyncTests.fullRead())]
+        await sync.refresh()
+        #expect(sync.openRouteStore != nil)
+    }
+
+    /// An ending: the run is over, its database is let go of before it
+    /// closes, and the work stays.
+    @Test func anEndingEndsTheRunAndKeepsTheWork() async throws {
+        let (harness, sync, store) = try await running()
+        defer { harness.finish() }
+        #expect(await sync.leave() == .left)
+        #expect(sync.container == nil && sync.openRouteStore == nil)
+        #expect(!store.isOpen && !store.isActive && !store.hasRun)
+        #expect(!harness.files.hasStore)
+        let entries = sync.outbox.entries()
+        #expect(entries.count == 2 && entries.allSatisfy { $0.state == .waiting })
+        #expect(entries.compactMap(\.run).first?.endedAt != nil)
+        #expect(entries.allSatisfy { $0.status(on: sync.membership, at: harness.now) == .notSent })
+    }
+
+    /// The Apple Account went away: the routes go, the run stays saved.
+    @Test func signingOutPutsTheRunAwayAndKeepsIt() async throws {
+        let (harness, sync, store) = try await running()
+        defer { harness.finish() }
+        let runID = store.runID
+        harness.engine.handler?.handle(.signedOut)
+        #expect(sync.container == nil && !store.isOpen && !store.isActive)
+        #expect(store.hasRun)
+        #expect(sync.openRouteStore == nil)
+        #expect(sync.membership?.memberID.isEmpty == true)
+        #expect(sync.outbox.entries().count == 2)
+        #expect(sync.outbox.entries().compactMap(\.run).first?.endedAt == nil)
+        #expect(sync.outbox.entries().compactMap(\.run).first?.runID == runID?.uuidString)
+    }
+
+    @Test func erasingTakesTheRunAndTheWork() async throws {
+        let (harness, sync, store) = try await running()
+        defer { harness.finish() }
+        try sync.eraseAll()
+        #expect(!store.isOpen && !store.hasRun)
+        #expect(sync.outbox.entries().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: harness.files.root.path))
+    }
+
+    /// Joining the same crew again mid-run keeps who records.
+    @Test func whoRecordsIsForgottenWithTheAccountOnly() {
+        var membership = CrewMembership(zone: CrewHelperSyncTests.zone, joinedAt: Date())
+        #expect(CrewWriter(membership) == nil)
+        #expect(CrewWriter(nil) == nil)
+        membership.memberID = "_me"
+        membership.memberName = "Mike"
+        membership.firstRouteSeen = true
+        #expect(CrewWriter(membership)?.memberID == "_me")
+        let out = membership.signedOut()
+        #expect(out.memberID.isEmpty && out.memberName.isEmpty && !out.firstRouteSeen)
+    }
+
+    @Test func anyVersionLeavesOutOnlyTheBusinesssMinimum() {
+        var membership = CrewMembership(zone: CrewHelperSyncTests.zone, joinedAt: Date())
+        membership.minimumAppVersion = "9.0.0"
+        #expect(membership.needsUpdate(appVersion: "2.2.0"))
+        #expect(!membership.needsUpdate(appVersion: "2.2.0", ignoringMinimum: true))
+        // Records this version can't read are no matter of permission.
+        membership.skippedNewerFormatOn = "2.2.0"
+        #expect(membership.needsUpdate(appVersion: "2.2.0", ignoringMinimum: true))
+    }
+}

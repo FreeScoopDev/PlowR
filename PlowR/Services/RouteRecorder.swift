@@ -16,7 +16,7 @@ protocol RouteRecorder {
     /// and the route stays where it is.
     func complete(_ work: CompletedStop, in context: ModelContext?) -> RecordOutcome
     /// A stop is about to be passed with no visit. False refuses, as above.
-    func pass(_ stop: RouteStop, why: PassReason, run: UUID?, at time: Date, in context: ModelContext?) -> Bool
+    func pass(_ work: PassedStop, in context: ModelContext?) -> Bool
     /// The crew was seen leaving a stop completed earlier. True when it went
     /// on that stop's record, for the store to save.
     func departed(run: UUID, stop: UUID, at time: Date, in context: ModelContext?) -> Bool
@@ -34,6 +34,9 @@ protocol RouteRecorder {
     func runStarted(_ run: RunPosition)
     func runMoved(_ run: RunPosition)
     func runEnded(_ run: RunPosition)
+    /// A run saved by an earlier launch that can't come back: its route went
+    /// while the app was closed, or everything here is being erased.
+    func savedRunDropped(_ run: UUID, at time: Date)
 }
 
 /// A stop as it's completed, with what the store knows of the work there.
@@ -51,6 +54,18 @@ struct CompletedStop {
     var minutes: Double
     var site: SiteTimes
     var calendar: Calendar
+}
+
+/// A stop as it's passed with no visit, with what the store knows of the
+/// time there.
+struct PassedStop {
+    var stop: RouteStop
+    var why: PassReason
+    var runID: UUID?
+    /// When the stop became current, and when it was passed.
+    var startedAt: Date?
+    var passedAt: Date
+    var site: SiteTimes
 }
 
 /// Why a stop was passed with no visit.

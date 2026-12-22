@@ -8,10 +8,19 @@ import Foundation
 /// touches none of them: an idle store otherwise clears every Live Activity
 /// and replaces the watched areas, wiping out the other's run.
 ///
-/// Until crew mode has a store of its own there is only the business's, and
-/// it is always live.
+/// Crew mode's store is `CrewHelperSync`'s, open only while this phone is on
+/// a crew whose routes were read; until then, and in every release build
+/// (`CrewFeature`), there is only the business's, and it is always live.
+///
+/// **One run at a time.** A run counts from its start until its checkpoint
+/// goes (`ActiveRouteStore.hasRun`): one saved and not restored yet, because
+/// its database can't be read, still stops the other store starting. A crew
+/// store that is closed has no say, or a helper signed out of iCloud mid-run
+/// couldn't run their own business; its saved run then waits until the
+/// business's is over (`mustWaitToRestore`).
 final class RouteStores {
-    static let shared: RouteStores = RouteStores(business: .shared)
+    static let shared: RouteStores = RouteStores(
+        business: .shared, crew: { CrewFeature.isAvailable ? CrewHelperSync.shared.openRouteStore : nil })
 
     let business: ActiveRouteStore
     /// Crew mode's store, or nil while it has none open.
@@ -40,8 +49,15 @@ final class RouteStores {
     func isAnotherRunning(than store: ActiveRouteStore) -> Bool {
         [business, crew()].contains { other in
             guard let other else { return false }
-            return other !== store && other.isActive
+            return other !== store && other.hasRun
         }
+    }
+
+    /// Whether `store` must leave its saved run saved for now: crew mode's
+    /// does while the business has one. The business's never waits, so two
+    /// saved runs can't each wait for the other.
+    func mustWaitToRestore(_ store: ActiveRouteStore) -> Bool {
+        store !== business && business.hasRun
     }
 
     /// The store Siri and Control Center act on for `role`; nil when that
