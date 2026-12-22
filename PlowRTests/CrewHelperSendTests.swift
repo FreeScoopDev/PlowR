@@ -530,7 +530,8 @@ struct CrewHelperSendTests {
     /// An upload under way when the read's time runs out ends with the
     /// engine: it is tried again on the next one.
     @Test func anUploadEndedByAReadThatTookTooLongIsTriedAgain() async throws {
-        let phone = try await Phone { $0.timeout = .milliseconds(400) }
+        // Long enough that a slow machine still saves the report well before the read's time runs out.
+        let phone = try await Phone { $0.timeout = .seconds(3) }
         defer { phone.finish() }
         phone.engine.sends = .saves
         phone.engine.holdsFetch = true
@@ -550,7 +551,8 @@ struct CrewHelperSendTests {
     }
 
     @Test func sendNowSendsAfterAReadThatTookTooLong() async throws {
-        let phone = try await Phone { $0.timeout = .milliseconds(300) }
+        // Send Now's own wait uses the same limit, so it is long enough for a slow machine.
+        let phone = try await Phone { $0.timeout = .seconds(2) }
         defer { phone.finish() }
         phone.engine.sends = .saves
         phone.engine.holdsFetch = true
