@@ -632,7 +632,7 @@ struct CrewUnsentTests {
         try phone.outbox.save(phone.report(member: "_you"), by: you)
         await remove(phone)
         let work = phone.sync.unsent
-        #expect(work.map(\.whose) == [.theirs, .another] && work.map(\.jobs) == [1, 2])
+        try #require(work.map(\.whose) == [.theirs, .another] && work.map(\.jobs) == [1, 2])
         #expect(CrewUnsentCopy.text(work[0]).hasPrefix("You came off the crew before it could be sent."))
         #expect(CrewUnsentCopy.title(work[1]) == "2 jobs were recorded with another Apple Account")
         #expect(!CrewUnsentCopy.text(work[1]).contains("You"))
