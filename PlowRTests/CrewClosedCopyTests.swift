@@ -186,11 +186,56 @@ struct CrewClosedCopyTests {
                 #expect(!(title + CrewEndingCopy.pendingText(isFull: isFull)).contains("off this phone"))
             }
         }
+        for reason in [CrewEnding.Reason.ended, .left, .accountChanged] {
+            #expect(CrewEndingCopy.pendingTitle(.init(companyName: "Pat", reason: reason, mayBeAnothers: true))
+                == "This phone is no longer on Pat's crew")
+        }
         // Only where room is the trouble.
         #expect(!CrewEndingCopy.pendingText(isFull: false).contains("space"))
     }
 
+    /// What was on file as theirs before the phone filled up, and then
+    /// another Apple Account: nothing of it is said to be the reader's.
+    @Test func whatWasOnFileIsNotTheNextPersonsEither() async throws {
+        let phone = try await phoneWithAService()
+        defer { phone.finish() }
+        let files = phone.harness.files
+        phone.outbox.lostWasSaid()
+        #expect(phone.outbox.take([.init(id: "x", name: "Lee", why: .notDone)]))
+        #expect(phone.outbox.lost.map(\.text) == ["The job you entered at Lee wasn't done yet, so it won't be sent."])
+        phone.isFull = true
+        phone.fitsWhenFull = { $0 == files.namesFile }
+        await end(phone)
+        #expect(files.readNames().first?.memberID == "_me" && phone.sync.membership?.endingPending == .ended)
+        phone.fitsWhenFull = { _ in false }
+        phone.harness.notices.post(name: .CKAccountChanged, object: nil)
+        await CrewHelperSendTests.until("marked") { phone.sync.membership?.memberID.isEmpty == true }
+        for when in ["at once", "after a relaunch"] {
+            if when == "after a relaunch" { await phone.relaunch() }
+            #expect(phone.sync.unsent.map(\.whose) == [.unknown], "\(when)")
+            #expect(phone.outbox.lost.map(\.text) == ["The job entered at Lee wasn't done yet, so it won't be sent."], "\(when)")
+        }
+    }
+
     // MARK: A copy that can't be read
+
+    /// A service whose name couldn't be read isn't said to be off the list.
+    @Test func aServiceThatCouldntBeReadIsNotCalledRemoved() async throws {
+        let phone = try await phoneWithAService()
+        defer { phone.finish() }
+        phone.isFull = true
+        await end(phone)
+        phone.harness.storeFails = true
+        await phone.relaunch()
+        let work = try #require(phone.sync.unsentToAsk)
+        #expect(phone.sync.summary(of: work).text.contains("Services: A service PlowR couldn't read: 3"))
+        // Read again, and not there.
+        phone.harness.storeFails = false
+        phone.isFull = false
+        try phone.outbox.edit(report: try report(phone).name, by: CrewHelperSendTests.me) { $0.completedServiceIDs = ["gone"] }
+        phone.sync.appBecameActive()
+        #expect(phone.sync.summary(of: try #require(phone.sync.unsentToAsk)).text.contains("Services: A service no longer on the list: 3"))
+    }
 
     /// Its services aren't "none": nothing goes until they are known.
     @Test(arguments: [true, false])
@@ -264,6 +309,37 @@ struct CrewClosedCopyTests {
         #expect(!files.hasStore && files.readMembership() == .none)
         let work = try #require(sync.unsentToAsk)
         #expect(sync.summary(of: work).text.contains("Services: Mulch: 3 bags"), "\(sync.summary(of: work).text)")
+    }
+
+    /// A copy that won't open stays, and so do its photos: they aren't said to
+    /// be gone until they are.
+    @Test func photosStillHereAreNotSaidToBeGone() async throws {
+        let phone = try await phoneWithAService()
+        defer { phone.finish() }
+        let files = phone.harness.files
+        phone.outbox.lostWasSaid()
+        // Beside the job not sent, one that was, with a photo that wasn't.
+        let me = CrewHelperSendTests.me
+        let sent = phone.report("lee")
+        try phone.outbox.save(sent, by: me)
+        try phone.outbox.add(CrewPhoto(photoID: "p", reportID: sent.recordName, isBefore: true, takenAt: phone.harness.now),
+                             picture: Data([9]), by: me)
+        try phone.outbox.confirm(sent.record, systemFields: Data([1]), as: me)
+        phone.sync.openRouteStore?.putAway()
+        phone.engine.stop()
+        try Data("{".utf8).write(to: files.membershipFile)
+        phone.harness.storeFails = true
+        let sync = phone.harness.sync()
+        sync.removeOrphanStore()
+        #expect(files.hasStore && FileManager.default.fileExists(atPath: files.pictureFile(photoID: "p").path))
+        #expect(sync.outbox.lost.isEmpty)
+        #expect(try files.readLost().isEmpty)
+        let work = try #require(sync.unsent.first { $0.jobs == 1 })
+        #expect(sync.summary(of: work).text.contains("A service PlowR couldn't read"))
+        phone.harness.storeFails = false
+        sync.appBecameActive()
+        #expect(!files.hasStore && !FileManager.default.fileExists(atPath: files.pictureFile(photoID: "p").path))
+        #expect(sync.outbox.lost.map(\.text) == ["1 photo at Pat wasn't sent, and is no longer on this phone."])
     }
 
     // MARK: A photo that may have gone
@@ -346,6 +422,23 @@ struct CrewClosedCopyTests {
 
     // MARK: Jobs already sent
 
+    /// Accepting the invite again, as the same person, forgets none of it.
+    @Test func jobsSentAreStillKnownAfterJoiningAgain() async throws {
+        let phone = try await phoneWithAService()
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        _ = await phone.sync.sendNow()
+        phone.harness.now += 30 * 86_400
+        phone.outbox.tidy()
+        #expect(phone.sync.hasSentJobs && !phone.outbox.entries().contains { $0.report != nil })
+        phone.sync.received(Sync.invite())
+        #expect(await phone.sync.join() == .joined)
+        await phone.sync.refresh()
+        #expect(phone.sync.membership?.memberID == "_me" && phone.sync.membership?.asksWhoThisIs == false)
+        #expect(phone.sync.hasSentJobs)
+        #expect(phone.harness.files.readMembership().membership?.hasSentJobs == true)
+    }
+
     /// Leave Crew & Delete says that they stay, if any were sent, tidied away
     /// since or not.
     @Test func jobsSentAreSaidToStay() async throws {
@@ -372,20 +465,3 @@ struct CrewClosedCopyTests {
         #expect(!phone.sync.hasSentJobs)
     }
 }
-    /// Accepting the invite again, as the same person, forgets none of it.
-    @Test func jobsSentAreStillKnownAfterJoiningAgain() async throws {
-        let phone = try await phoneWithAService()
-        defer { phone.finish() }
-        phone.engine.sends = .saves
-        _ = await phone.sync.sendNow()
-        phone.harness.now += 30 * 86_400
-        phone.outbox.tidy()
-        #expect(phone.sync.hasSentJobs && !phone.outbox.entries().contains { $0.report != nil })
-        phone.sync.received(Sync.invite())
-        #expect(await phone.sync.join() == .joined)
-        await phone.sync.refresh()
-        #expect(phone.sync.membership?.memberID == "_me" && phone.sync.membership?.asksWhoThisIs == false)
-        #expect(phone.sync.hasSentJobs)
-        #expect(phone.harness.files.readMembership().membership?.hasSentJobs == true)
-    }
-

@@ -329,7 +329,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         if let ending { return .ended(ending) }
         guard let membership else { return .notAMember }
         if let reason = membership.endingPending {
-            return .endingPending(.init(companyName: membership.companyName, reason: reason), isFull: isEndingShortOfRoom)
+            return .endingPending(.init(companyName: membership.companyName, reason: reason, mayBeAnothers: membership.memberID.isEmpty),
+                                  isFull: isEndingShortOfRoom)
         }
         if noAccount { return .needsICloud }
         if membership.needsUpdate(appVersion: dependencies.appVersion,
@@ -543,6 +544,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         isCopyOld = found.accountChanged && found.engineState == nil && dependencies.files.hasStore
         let refetch = found.launchNeedsFullFetch(appVersion: dependencies.appVersion)
         begin(found)
+        // On a full phone this couldn't be written down as the account changed.
+        if found.accountChanged, found.memberID.isEmpty { outbox.lostMayBeAnothers() }
         if refetch || dependencies.files.isMembershipSetAside { save() }
         if isCopyOld { removeOldCopy() }
     }
@@ -723,10 +726,10 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         // (`asksWhoThisIs`), and nothing is sent before it answers.
         joined.memberID = membership?.memberID ?? ""
         joined.memberName = membership?.memberName ?? ""
+        joined.hasSentJobs = membership?.hasSentJobs ?? false
         joined.firstRouteSeen = membership?.firstRouteSeen ?? false
         joined.startFullFetch()
         let hadLeft = membership?.zone != invite.zone
-        joined.hasSentJobs = membership?.hasSentJobs ?? false
         if isCopyOld { removeOldCopy() }
         guard !isCopyOld else {
             dropIdleEngine()
@@ -1233,7 +1236,15 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// What each crew's jobs are told by, with what isn't on file yet.
     private var knownNames: [CrewWorkNames] {
         let names = dependencies.files.readNames()
-        return owedNames.map(names.adding) ?? names
+        let known = owedNames.map(names.adding) ?? names
+        // The file may have an ID from before the account changed, with no
+        // room to take it out.
+        guard let over = membership, over.endingPending != nil, over.memberID.isEmpty else { return known }
+        return known.map { crew in
+            var crew = crew
+            if crew.zone == over.zone { crew.memberID = nil }
+            return crew
+        }
     }
 
     /// The one to ask about now: again at each launch, until it is settled.
@@ -1879,8 +1890,13 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             do { try dependencies.files.save(unread) } catch { Self.log.error("An ending couldn't be changed") }
         }
         owedNames?.memberID = nil
-        // Its ending waits, and may be read by somebody else.
-        if membership?.endingPending != nil { change { $0.memberID = "" } }
+        // Its ending waits, and may be read by somebody else: also in a PlowR
+        // opened again, so it must be saved, on a full phone too.
+        if membership?.endingPending != nil {
+            membership?.memberID = ""
+            membership?.accountChanged = true
+            saveMark()
+        }
         let names = dependencies.files.readNames()
         guard names.contains(where: { $0.memberID != nil }) else { return }
         let unknown = names.map { crew in

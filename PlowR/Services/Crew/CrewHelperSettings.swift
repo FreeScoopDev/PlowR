@@ -260,7 +260,8 @@ enum CrewEndingCopy {
     /// The crew is over, and its copy couldn't be removed yet. Nothing is
     /// said of their routes being gone.
     static func pendingTitle(_ ending: CrewEnding) -> String {
-        ending.reason == .accountChanged
+        if ending.mayBeAnothers { return "This phone is no longer on \(CrewCompany.name(ending.companyName))'s crew" }
+        return ending.reason == .accountChanged
             ? "The Apple Account on this phone is not on \(CrewCompany.name(ending.companyName))'s crew" : title(ending)
     }
 

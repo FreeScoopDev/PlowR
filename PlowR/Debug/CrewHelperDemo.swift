@@ -123,6 +123,7 @@ final class CrewHelperDemo {
         case .endingfull:
             var membership = CrewMembership(zone: Self.zone, joinedAt: Date())
             membership.companyName = Self.company
+            membership.memberID = Self.memberID
             membership.endingPending = .ended
             try? files.save(membership)
         case .stale:

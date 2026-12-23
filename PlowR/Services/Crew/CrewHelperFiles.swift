@@ -620,6 +620,9 @@ nonisolated struct CrewEnding: Codable, Equatable {
     /// What was entered and went with a run the ending took, and the photos
     /// of sent jobs that hadn't gone, or couldn't.
     var lost: [CrewLostWork.Stop] = []
+    /// Who was on the crew isn't known any more: never said to be the person
+    /// reading it. Only of an ending that waits (`CrewHelperSync.status`).
+    var mayBeAnothers = false
 }
 
 nonisolated extension CrewEnding {
@@ -628,6 +631,7 @@ nonisolated extension CrewEnding {
         companyName = try container.decode(String.self, forKey: .companyName)
         reason = try container.decode(Reason.self, forKey: .reason)
         lost = try container.decodeIfPresent([CrewLostWork.Stop].self, forKey: .lost) ?? []
+        mayBeAnothers = try container.decodeIfPresent(Bool.self, forKey: .mayBeAnothers) ?? false
     }
 }
 
