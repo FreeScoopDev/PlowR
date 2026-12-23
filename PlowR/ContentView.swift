@@ -29,9 +29,8 @@ struct ContentView: View {
     /// The sign-in screen's way back to the crew was refused, and why.
     @State private var switchRefusal: CrewRoleSwitch.Outcome?
     @State private var alertGap = AlertGap()
-    /// The root's alert on screen, as it was when it came up: OK is about it,
-    /// whatever else there is to say by then.
-    @State private var shownAlert: RootAlert?
+    /// The root's alert on screen (`RootAlerts`).
+    @State private var alerts = RootAlerts()
     @Query private var profiles: [BusinessProfile]
     @Query private var clients: [Client]
     /// Setup finished on this device (FirstRun), re-read when it finishes.
@@ -58,20 +57,22 @@ struct ContentView: View {
     /// one up at launch closed as they changed under it, and counted as read.
     var body: some View {
         ZStack { screens }
-            .alert(shownAlert?.title ?? "", isPresented: Binding(get: { shownAlert != nil }, set: { _ in }), presenting: shownAlert) { shown in
+            .alert(alerts.shown?.title ?? "", isPresented: Binding(get: { alerts.shown != nil }, set: { _ in }), presenting: alerts.shown) { _ in
                 // Only this says that it was read.
                 Button("OK", role: .cancel) {
-                    dismiss(shown)
-                    shownAlert = nil
+                    if let read = alerts.read() { dismiss(read) }
                     alertGap.begin()
                 }
             } message: { shown in
                 if let message = shown.message { Text(message) }
             }
             .onChange(of: alertToShow, initial: true) { _, alert in
-                if let alert { shownAlert = alert }
+                if let alert { alerts.show(alert) }
             }
-            .modifier(CrewUnsentQuestion(sync: helperSync, gap: alertGap, isBusy: rootAlert != nil || shownAlert != nil || joinWindow.isShowing
+            .onChange(of: crewToSay) { _, crew in
+                if alerts.hideStale(crew) { alertGap.begin() }
+            }
+            .modifier(CrewUnsentQuestion(sync: helperSync, gap: alertGap, isBusy: rootAlert != nil || alerts.shown != nil || joinWindow.isShowing
                                          || accountErase.coversApp || removalPending))
     }
 
@@ -338,46 +339,16 @@ struct ContentView: View {
         }
     }
 
-    /// What the root has to say, first first: a refused switch (just
-    /// tapped), a crew that ended (kept in `ended.json` until seen; the join
-    /// window says it itself when it is up), what the helper's delete left,
-    /// what went with a run that ended by itself, then a request it can't open here.
-    private enum RootAlert: Equatable {
-        case refusal(CrewRoleSwitch.Outcome)
-        case ending(CrewEnding)
-        case notice(CrewHelperSync.Notice)
-        case lost(CrewLostWork)
-        case link(URL, title: String, message: String)
-
-        var title: String {
-            switch self {
-            case .refusal(let outcome): CrewRoleSwitch.refusal(outcome) ?? ""
-            case .ending(let ending): CrewEndingCopy.title(ending)
-            case .notice(let notice): CrewNoticeCopy.title(notice)
-            case .lost(let work): work.title
-            case .link(_, let title, _): title
-            }
-        }
-
-        var message: String? {
-            switch self {
-            case .refusal: nil
-            case .ending(let ending): CrewEndingCopy.text(ending)
-            case .notice(let notice): CrewNoticeCopy.text(notice)
-            case .lost(let work): work.text
-            case .link(_, _, let message): message
-            }
-        }
-    }
-
     /// The next one, with none up.
-    private var alertToShow: RootAlert? { shownAlert == nil && !alertGap.isOn ? rootAlert : nil }
+    private var alertToShow: RootAlert? { alerts.shown == nil && !alertGap.isOn ? rootAlert : nil }
+
+    private var crewToSay: RootAlerts.Crew { .init(helperSync, isJoining: joinWindow.isShowing) }
 
     private var rootAlert: RootAlert? {
-        if let switchRefusal { return .refusal(switchRefusal) }
-        if !joinWindow.isShowing, let ending = helperSync.ending { return .ending(ending) }
-        if let notice = helperSync.notice { return .notice(notice) }
-        if !joinWindow.isShowing, let work = helperSync.outbox.lost.first { return .lost(work) }
+        RootAlerts.next(refusal: switchRefusal, crew: crewToSay, link: linkAlert)
+    }
+
+    private var linkAlert: RootAlert? {
         guard let link = incomingLinks.pending else { return nil }
         switch route {
         case .signIn where !signInAcknowledged:
@@ -403,9 +374,7 @@ struct ContentView: View {
     private func dismiss(_ alert: RootAlert) {
         switch alert {
         case .refusal: switchRefusal = nil
-        case .ending(let ending): if helperSync.ending == ending { helperSync.dismissEnding() }
-        case .notice(let notice): if helperSync.notice == notice { helperSync.dismissNotice() }
-        case .lost(let work): helperSync.outbox.lostWasSaid(work)
+        case .ending, .notice, .lost: alert.wasRead(by: helperSync)
         case .link(let link, _, _):
             // Not one tapped since.
             guard incomingLinks.pending == link else { return }

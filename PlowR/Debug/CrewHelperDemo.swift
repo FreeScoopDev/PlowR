@@ -25,7 +25,9 @@ import UIKit
 /// photos), `recordfull` (with as many as a job may have), `recapsent`, `recapwaiting`, `recapfull` (the business's iCloud is full),
 /// `received`, `sentwork` (one photo iCloud won't take), `otherrun` (someone else is running it),
 /// `lapsedstart`, `firstroute` (the sheet before the first route), and
-/// `unshared` (Record Job open, and its route goes some seconds later); and
+/// `unshared` (Record Job open, and its route goes some seconds later);
+/// `rejoin` (the ended message, with work lost, and the invite tapped some
+/// seconds later); and
 /// jobs that didn't go: `unsent` (the crew ended first), `leaveunsent` (Leave
 /// Crew with jobs waiting), and `otheraccount` (another Apple Account's). An invite state with
 /// `-crewSyncDebugOn NO` shows the "Update PlowR" alert instead.
@@ -37,7 +39,7 @@ final class CrewHelperDemo {
         case ended, business, leave, cantleave, delete, signin
         case run, runlast, record, recordfull, recapsent, recapwaiting, recapfull, received, sentwork
         case otherrun, lapsedstart, firstroute, unshared
-        case unsent, leaveunsent, otheraccount
+        case unsent, leaveunsent, otheraccount, rejoin
     }
 
     /// The launch's sample state, or nil for an ordinary launch.
@@ -118,18 +120,28 @@ final class CrewHelperDemo {
             try? files.save(membership)
         case .ended:
             try? files.save(CrewEnding(companyName: Self.company, reason: .ended))
+        case .rejoin:
+            try? files.save(CrewEnding(companyName: Self.company, reason: .ended,
+                                       lost: [.init(id: "stop1", name: "Casey Whitlock", photos: 2, why: .notDone)]))
+            Task {
+                try? await Task.sleep(for: .seconds(8))
+                inviteArrives()
+            }
         case .invite, .invitebusiness, .ownlink, .refused, .nocloud, .offline, .notplowr:
             break
         }
-        let business: [State] = [.ended, .business, .signin, .unsent]
+        let business: [State] = [.ended, .business, .signin, .unsent, .rejoin]
         let role = (isInvite && state != .othercrew) || business.contains(state) ? UserRole.business : UserRole.crew
         UserDefaults.standard.set(role, forKey: UserRole.key)
         sync.start()
-        guard isInvite else { return }
+        if isInvite { inviteArrives() }
+    }
+
+    private func inviteArrives() {
         // With the crew switch off, the same invite shows the update alert.
         CrewInvites.arrived(isAvailable: CrewFeature.isAvailable,
                             askToUpdate: { CrewJoinWindow.shared.askToUpdate(in: nil) },
-                            take: { sync.received(invite) })
+                            take: { CrewHelperSync.shared.received(invite) })
     }
 
     static let memberID = "_demo-helper"
