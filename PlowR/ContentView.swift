@@ -28,6 +28,7 @@ struct ContentView: View {
     @State private var signInAcknowledged = false
     /// The sign-in screen's way back to the crew was refused, and why.
     @State private var switchRefusal: CrewRoleSwitch.Outcome?
+    @State private var alertGap = AlertGap()
     @Query private var profiles: [BusinessProfile]
     @Query private var clients: [Client]
     /// Setup finished on this device (FirstRun), re-read when it finishes.
@@ -50,7 +51,24 @@ struct ContentView: View {
                                    completed: setupFinished || UserDefaults.standard.bool(forKey: FirstRun.completedKey(id)))
     }
 
+    /// The root's alerts are on a view that stays: on the screens themselves,
+    /// one up at launch closed as they changed under it, and counted as read.
     var body: some View {
+        ZStack { screens }
+            .alert(rootAlert?.title ?? "", isPresented: Binding(get: { rootAlert != nil && !alertGap.isOn }, set: { _ in })) {
+                // Only this says that it was read.
+                Button("OK", role: .cancel) {
+                    dismissRootAlert()
+                    alertGap.begin()
+                }
+            } message: {
+                if let message = rootAlert?.message { Text(message) }
+            }
+            .modifier(CrewUnsentQuestion(sync: helperSync, gap: alertGap, isBusy: rootAlert != nil || joinWindow.isShowing
+                                         || accountErase.coversApp || removalPending))
+    }
+
+    private var screens: some View {
         Group {
             if accountErase.coversApp {
                 // In place of the tabs and any screen over them, so none
@@ -178,14 +196,6 @@ struct ContentView: View {
         .onChange(of: leadWindow.isShowing) { showLeadWindow() }
         .onChange(of: destinationWindow.isShowing) { showLeadWindow() }
         .onChange(of: accountErase.coversApp) { showLeadWindow() }
-        .alert(rootAlert?.title ?? "", isPresented: Binding(get: { rootAlert != nil },
-                                                           set: { if !$0 { dismissRootAlert() } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            if let message = rootAlert?.message { Text(message) }
-        }
-        .modifier(CrewUnsentQuestion(sync: helperSync, isBusy: rootAlert != nil || joinWindow.isShowing
-                                     || accountErase.coversApp || removalPending))
     }
 
     /// The sign-in screen's way back, while this phone is on a crew (or its
