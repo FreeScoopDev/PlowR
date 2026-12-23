@@ -325,12 +325,24 @@ private struct CrewDraftUse: RecordedCompletion {
         return outbox.markDraft(name, used: nil)
     }
 
+    /// After an undo: the business may have got the job meanwhile, and then
+    /// what was given back can't go any more. With no room to note that now,
+    /// it is noted as the route leaves the stop.
+    func noteIfTooLate() {
+        guard outbox.isDoneWithBusiness(name) else { return }
+        do { try outbox.noteTooLate(name) } catch {
+            Logger(subsystem: "Scoops.PlowR", category: "Crew").error("What an undo gave back too late couldn't be noted")
+        }
+    }
+
     var fieldsChanged: Bool { false }
     func isChanged(in context: ModelContext?) -> Bool { false }
     /// On a full disk the photos stay with the job, which then still has all
     /// that was entered.
     func undo(in context: ModelContext?) {
-        if giveBack() { outbox.withdraw(photos: photos) }
+        guard giveBack() else { return }
+        outbox.withdraw(photos: photos)
+        noteIfTooLate()
     }
 }
 
@@ -366,6 +378,7 @@ private struct CrewCompletion: RecordedCompletion {
         do {
             try outbox.withdraw(report: after.recordName, restoring: before)
             outbox.withdraw(photos: draft.photos)
+            draft.noteIfTooLate()
         } catch {
             draft.take()
             log.error("A helper's undone job couldn't be taken back")

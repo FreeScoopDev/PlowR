@@ -316,8 +316,11 @@ final class CrewOutbox {
     /// Whether the business has the done job of `stop`: nothing entered there
     /// can go any more. Not one it was told was passed, which may still be done.
     func isWithBusiness(_ stop: UUID, run: UUID?) -> Bool {
-        isDoneWithBusiness(entry(named: CrewStopReport.recordName(runID: run?.uuidString ?? "", stopID: stop.uuidString)))
+        isDoneWithBusiness(CrewStopReport.recordName(runID: run?.uuidString ?? "", stopID: stop.uuidString))
     }
+
+    /// The same, by the job's record name.
+    func isDoneWithBusiness(_ name: String) -> Bool { isDoneWithBusiness(entry(named: name)) }
 
     private func isDoneWithBusiness(_ entry: CrewOutboxEntry?) -> Bool {
         entry?.isWithBusiness == true && entry?.report?.outcome == .done
