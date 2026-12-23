@@ -726,6 +726,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         joined.firstRouteSeen = membership?.firstRouteSeen ?? false
         joined.startFullFetch()
         let hadLeft = membership?.zone != invite.zone
+        joined.hasSentJobs = membership?.hasSentJobs ?? false
         if isCopyOld { removeOldCopy() }
         guard !isCopyOld else {
             dropIdleEngine()

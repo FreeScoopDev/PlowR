@@ -372,3 +372,20 @@ struct CrewClosedCopyTests {
         #expect(!phone.sync.hasSentJobs)
     }
 }
+    /// Accepting the invite again, as the same person, forgets none of it.
+    @Test func jobsSentAreStillKnownAfterJoiningAgain() async throws {
+        let phone = try await phoneWithAService()
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        _ = await phone.sync.sendNow()
+        phone.harness.now += 30 * 86_400
+        phone.outbox.tidy()
+        #expect(phone.sync.hasSentJobs && !phone.outbox.entries().contains { $0.report != nil })
+        phone.sync.received(Sync.invite())
+        #expect(await phone.sync.join() == .joined)
+        await phone.sync.refresh()
+        #expect(phone.sync.membership?.memberID == "_me" && phone.sync.membership?.asksWhoThisIs == false)
+        #expect(phone.sync.hasSentJobs)
+        #expect(phone.harness.files.readMembership().membership?.hasSentJobs == true)
+    }
+
