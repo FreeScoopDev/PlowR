@@ -216,7 +216,10 @@ struct CrewWorkSummary: Identifiable, Equatable {
     static func == (one: CrewWorkSummary, two: CrewWorkSummary) -> Bool { one.text == two.text && one.pictures == two.pictures }
 
     /// One block per job, first done first. Nobody's name but the client's.
-    init(_ work: CrewUnsentWork, among all: [CrewOutboxEntry], names: CrewWorkNames?, files: CrewHelperFiles) {
+    /// `areServicesUnread`: `names` is without the crew's list, which couldn't
+    /// be read, so a service missing there may still be on it.
+    init(_ work: CrewUnsentWork, among all: [CrewOutboxEntry], names: CrewWorkNames?, areServicesUnread: Bool = false,
+         files: CrewHelperFiles) {
         let wanted = Set(work.reports)
         let runs = Dictionary(all.compactMap(\.run).map { ($0.runID, $0.routeName) }, uniquingKeysWith: { first, _ in first })
         var pictures: [URL] = []
@@ -238,7 +241,7 @@ struct CrewWorkSummary: Identifiable, Equatable {
             let day = report.finishedAt?.formatted(.dateTime.weekday(.wide).month(.abbreviated).day().hour().minute()) ?? ""
             let services = report.completedServiceIDs.map { id -> String in
                 let service = names?.services[id]
-                let name = service?.name ?? "A service no longer on the list"
+                let name = service?.name ?? (areServicesUnread ? "A service PlowR couldn't read" : "A service no longer on the list")
                 guard let count = report.quantitiesByService[id] else { return name }
                 return "\(name): \([count, service?.unit].compactMap { $0 }.joined(separator: " "))"
             }

@@ -1247,7 +1247,9 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         // Of a crew that is over, they were kept as it ended, or are owed.
         if activeMembership != nil { keepNames() }
         let names = knownNames.first { $0.zone == work.zone }
-        return CrewWorkSummary(work, among: outbox.entries(), names: names, files: dependencies.files)
+        // The copy is here and wouldn't open: its list isn't known.
+        let isUnread = orphanStays || (areServicesUnread && owedNames?.zone == work.zone)
+        return CrewWorkSummary(work, among: outbox.entries(), names: names, areServicesUnread: isUnread, files: dependencies.files)
     }
 
     /// Delete Them, confirmed. What couldn't be removed is still asked about.
