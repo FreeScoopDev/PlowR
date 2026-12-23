@@ -304,7 +304,7 @@ struct SettingsView: View {
                     }
                     let waiting = helperSync.waiting
                     if waiting != CrewLeftBehind() {
-                        Text(CrewUnsentCopy.waitingRow(jobs: waiting.jobs, photos: waiting.photoCount, company: helperCrew))
+                        Text(CrewUnsentCopy.waitingRow(jobs: waiting.jobs, changes: waiting.changes, photos: waiting.photoCount, company: helperCrew))
                             .font(.subheadline).foregroundStyle(PlowRColor.inkSecondary)
                     }
                 }

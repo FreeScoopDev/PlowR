@@ -90,6 +90,18 @@ nonisolated struct CrewOutboxEntry: Codable, Equatable {
     /// iCloud has it as it stands. Anything else is this phone's only copy.
     var isConfirmed: Bool { state == .sent || state == .received }
 
+    /// iCloud has it, or was handed it and hasn't answered.
+    var mayBeSent: Bool { isConfirmed || systemFields != nil || isHandedOver }
+
+    /// A report the business has, changed here since: only the change waits.
+    /// Not a done job in place of a pass, which the business hasn't heard of.
+    var isUnsentChange: Bool { !isConfirmed && systemFields != nil && !replacesPass && report != nil }
+
+    /// A job or a photo that somebody must still be asked about if it can't
+    /// go. One that can't be read may be. A run alone isn't: it says only
+    /// where its route had got to.
+    var isUnsentWork: Bool { !isConfirmed && !isGivenUp && record.type != CrewRecordType.run.rawValue }
+
     var writer: CrewWriter {
         CrewWriter(zone: zone, memberID: memberID, memberName: run?.memberName ?? report?.memberName ?? "")
     }
@@ -208,12 +220,19 @@ nonisolated extension CrewHelperFiles {
     /// An ending: what iCloud confirmed goes with the copy. A file that can't
     /// be read may be unsent work, so it stays, as an unconfirmed report does,
     /// with its photos. A photo goes with its confirmed report, sent or not:
-    /// the ending names it first (`CrewOutbox.photosGoing`).
+    /// the ending names it first (`CrewOutbox.photosGoing`). A run whose jobs
+    /// have all gone goes too: nobody would ever be asked about it.
     func removeConfirmedWork() throws {
         let all = readWork()
         for entry in all where entry.isConfirmed {
             for photo in all where photo.photo?.reportID == entry.name { try removeWork(named: photo.name) }
             try removeWork(named: entry.name)
+        }
+        if let left = readAllWork() {
+            let runs = Set(left.compactMap { $0.report?.runID })
+            for entry in left {
+                if let run = entry.run, !runs.contains(run.runID) { try removeWork(named: entry.name) }
+            }
         }
         removeStrayPictures()
     }
@@ -227,6 +246,18 @@ nonisolated extension CrewHelperFiles {
             let name = CrewRecordType.photo.name(picture.deletingPathExtension().lastPathComponent)
             if let file = try? workFile(name), fileManager.fileExists(atPath: file.path) { continue }
             try? removeIfPresent(picture)
+        }
+    }
+}
+
+nonisolated extension CrewLostWork.Stop {
+    /// `photos`, none of them confirmed, of the job `report`: those that
+    /// certainly weren't sent, then those that may have been.
+    static func photos(_ photos: [CrewOutboxEntry], of report: CrewStopReport,
+                       mayBeSent: (CrewOutboxEntry) -> Bool = { $0.mayBeSent }) -> [CrewLostWork.Stop] {
+        let unsure = photos.filter(mayBeSent).count
+        return [(photos.count - unsure, false), (unsure, true)].filter { $0.0 > 0 }.map {
+            .init(id: report.stopID, name: report.clientName, photos: $0.0, why: .photos, mayBeSent: $0.1)
         }
     }
 }
@@ -414,7 +445,7 @@ final class CrewOutbox {
         let isSaved = [.saved, .photoStays].contains(outcome)
         if outcome == .photoStays { say(.photoStayed) }
         guard !isSaved || arriving > 0 else { return }
-        say(.late, photos: isSaved ? arriving : change.form.newPhotos(since: change.opened))
+        say(outcome == .notSaved ? .notStored : .late, photos: isSaved ? arriving : change.form.newPhotos(since: change.opened))
     }
 
     /// `openJob`, when `run` ending now loses what it says: nil with nothing
@@ -480,21 +511,19 @@ final class CrewOutbox {
         saveLost()
     }
 
-    /// Somebody else may be the one to read it.
+    /// Somebody else may be the one to read it. A route's end alone is
+    /// nothing to them.
     func lostMayBeAnothers() {
         loadLost()
-        let marked = lost.map { work in
-            var work = work
-            work.stops = work.stops.mayBeAnothers
-            return work
-        }
+        let marked = lost.map(\.mayBeAnothers).filter { !$0.isSilent }
         guard marked != lost else { return }
         lost = marked
         saveLost()
     }
 
-    /// What an ending not read yet names, once that ending is over. False:
-    /// it couldn't be written, and the ending still has it.
+    /// What an ending not read yet names, once that ending is over, or the
+    /// photos about to go. False: it couldn't be written, so nothing of it
+    /// goes, and it isn't said here.
     func take(_ stops: [CrewLostWork.Stop]) -> Bool {
         loadLost()
         let before = lost
@@ -699,19 +728,20 @@ final class CrewOutbox {
     /// The photos an ending removes with their sent jobs, by stop
     /// (`CrewHelperFiles.removeConfirmedWork`): not sent yet, or never to be
     /// and nobody was told. `among`: only the jobs it takes.
-    func photosGoing(among isIncluded: (CrewOutboxEntry) -> Bool = { _ in true }) -> [CrewLostWork.Stop] {
+    /// `withChanged`: those of a job whose last change waits too, which only
+    /// a delete takes.
+    func photosGoing(among isIncluded: (CrewOutboxEntry) -> Bool = { _ in true }, withChanged: Bool = false) -> [CrewLostWork.Stop] {
         let all = entries()
-        return all.filter { $0.isConfirmed && isIncluded($0) }.compactMap(\.report).compactMap { report in
-            let photos = all.filter {
+        return all.filter { ($0.isConfirmed || (withChanged && $0.isUnsentChange)) && isIncluded($0) }.compactMap(\.report).flatMap { report in
+            CrewLostWork.Stop.photos(all.filter {
                 $0.photo?.reportID == report.recordName && !$0.isConfirmed && !($0.isGivenUp && $0.isToldNotSent)
-            }.count
-            return photos == 0 ? nil : .init(id: report.stopID, name: report.clientName, photos: photos, why: .photos)
+            }, of: report) { self.mayBeInICloud($0) }
         }
     }
 
     /// The same, for work with no ending to say it. False: it isn't on file,
     /// so nothing it names may go.
-    func notePhotosGoing() -> Bool { note(CrewLostWork(ended: .leftover, stops: photosGoing())) }
+    func notePhotosGoing() -> Bool { take(photosGoing()) }
 
     // MARK: Reading
 
@@ -840,6 +870,13 @@ final class CrewOutbox {
 
     /// An erase: nothing owed may be written back after it.
     func forgetOwedRuns() { owed = [:] }
+
+    /// The crew ended: as `CrewHelperFiles.removeConfirmedWork`, nothing is
+    /// written of a run that has no job here.
+    func forgetOwedRunsWithNoJob() {
+        let runs = Set(files.readWork().compactMap { $0.report?.runID })
+        owed = owed.filter { runs.contains($0.value.run.runID) }
+    }
 
     /// Ends every run left open here but `kept`, the one this phone would
     /// bring back: PlowR was ended before its last write got to the disk.
@@ -983,7 +1020,7 @@ final class CrewOutbox {
     /// iCloud has it, or was handed it and hasn't answered: taken off now, it
     /// could stay there with nothing here to say so.
     private func mayBeInICloud(_ entry: CrewOutboxEntry) -> Bool {
-        entry.isConfirmed || entry.systemFields != nil || entry.isHandedOver || isOnItsWay(entry.name)
+        entry.mayBeSent || isOnItsWay(entry.name)
     }
 
     private func ownPhoto(_ photoID: String, by writer: CrewWriter) throws -> CrewOutboxEntry? {
@@ -1180,7 +1217,7 @@ final class CrewOutbox {
         let names = files.readNames()
         // A file that can't be read may be unsent work.
         guard !names.isEmpty, let all = files.readAllWork() else { return }
-        let needed = names.filter { crew in all.contains { $0.zone == crew.zone && !$0.isConfirmed } }
+        let needed = names.filter { crew in all.contains { $0.zone == crew.zone && $0.isUnsentWork } }
         guard needed != names else { return }
         do { try files.save(needed) } catch { Self.log.error("A crew's names couldn't be removed") }
     }

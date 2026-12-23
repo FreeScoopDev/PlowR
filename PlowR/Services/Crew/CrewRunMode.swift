@@ -329,6 +329,8 @@ struct CrewJobRow: Identifiable, Equatable {
     var photosSent = 0
     /// Photos iCloud won't take, or whose picture is gone.
     var photosGivenUp = 0
+    /// The business has the job, and not its last change.
+    var isChange = false
 
     /// "Waiting to send" while Undo can still take it back, too.
     func state(company: String?) -> String? {
@@ -336,7 +338,7 @@ struct CrewJobRow: Identifiable, Equatable {
         case .held, .waiting: "Waiting to send"
         case .sent: "Sent"
         case .received: "Received by \(CrewCompany.name(company))"
-        case .notSent: "Not sent"
+        case .notSent: isChange ? "Last change not sent" : "Not sent"
         case nil: nil
         }
     }
@@ -361,7 +363,7 @@ struct CrewJobRow: Identifiable, Equatable {
                           work: report.completedServiceIDs.compactMap { names[$0] } + report.customItemNames,
                           status: outbox.status(of: entry, on: membership), photoCount: photos.count,
                           photosSent: photos.filter { $0 == .sent || $0 == .received }.count,
-                          photosGivenUp: its.filter(\.isGivenUp).count)
+                          photosGivenUp: its.filter(\.isGivenUp).count, isChange: entry.isUnsentChange)
     }
 }
 
@@ -586,6 +588,13 @@ enum CrewRunCopy {
         return "The last changes \(entered(byYou)) at \(OneTapServices.englishList(names)) came too late, so they won't be sent."
     }
 
+    /// Changes to jobs already recorded that this phone couldn't store.
+    static func notStoredText(_ names: [String], byYou: Bool = true) -> String? {
+        guard !names.isEmpty else { return nil }
+        return "The last changes \(entered(byYou)) at \(OneTapServices.englishList(names)) couldn't be saved, so they won't be sent. "
+            + "This phone may be out of space."
+    }
+
     /// Typed in Can't Service, and not saved when its run ended.
     static func reasonText(_ names: [String], byYou: Bool = true) -> String? {
         guard !names.isEmpty else { return nil }
@@ -599,8 +608,20 @@ enum CrewRunCopy {
         return (OneTapServices.englishList(stops.map { "\(photos($0.photos)) at \($0.name)" }), stops.map(\.photos).reduce(0, +))
     }
 
+    /// A sentence for the photos that certainly weren't sent, then one for
+    /// those that may have been.
+    static func eachPhotosAt(_ stops: [CrewLostWork.Stop], _ say: (_ text: String, _ count: Int, _ mayBeSent: Bool) -> String) -> [String] {
+        [false, true].compactMap { mayBeSent in
+            photosAt(stops.filter { $0.mayBeSent == mayBeSent }).map { say($0.text, $0.count, mayBeSent) }
+        }
+    }
+
     static func photosGoneText(_ stops: [CrewLostWork.Stop]) -> String? {
-        photosAt(stops).map { "\($0.text) \($0.count == 1 ? "wasn't sent, and is" : "weren't sent, and are") no longer on this phone." }
+        let lines = eachPhotosAt(stops) { text, count, mayBeSent in
+            let how = mayBeSent ? "may not have been sent" : count == 1 ? "wasn't sent" : "weren't sent"
+            return "\(text) \(how), and \(count == 1 ? "is" : "are") no longer on this phone."
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: " ")
     }
 
     /// Photos taken off, or relabeled, that iCloud had already.
@@ -618,7 +639,8 @@ enum CrewRunCopy {
         let entered = [true, false].flatMap { byYou -> [String?] in
             let some = stops.filter { $0.mayBeAnothers != byYou }
             return [notDoneText(some.names(.notDone), byYou: byYou), tooLateText(some.names(.alreadyDone), byYou: byYou),
-                    lateText(some.names(.late), byYou: byYou), reasonText(some.names(.reason), byYou: byYou)]
+                    lateText(some.names(.late), byYou: byYou), notStoredText(some.names(.notStored), byYou: byYou),
+                    reasonText(some.names(.reason), byYou: byYou)]
         }
         let lost = (entered + [photoStayedText(stops.names(.photoStayed)), photosGoneText(stops)]).compactMap { $0 }
         return lost.isEmpty ? nil : lost.joined(separator: " ")

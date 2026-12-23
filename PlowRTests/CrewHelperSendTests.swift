@@ -1243,11 +1243,11 @@ struct CrewHelperSendTests {
     }
 
     /// The crew ends while nobody knows who is signed in: the run is ended
-    /// all the same, as its own person's.
+    /// all the same, as its own person's. It is here for its unsent job.
     @Test func aRunIsEndedAsItsOwnPersonsAfterAnAccountChange() async throws {
         let phone = try await Phone()
         defer { phone.finish() }
-        try phone.startRoute()
+        try phone.startRoute().completeShownStop()
         phone.engine.look = .notThere
         phone.engine.handler?.handle(.switchedAccounts)
         await Self.until("ended") { phone.sync.membership == nil }

@@ -13,6 +13,9 @@ nonisolated struct CrewLostWork: Codable, Equatable {
             case alreadyDone
             /// Saved while the route wasn't at the stop.
             case late
+            /// A change to a job already recorded, which couldn't be stored
+            /// on the phone.
+            case notStored
             /// Typed in Can't Service, and not saved.
             case reason
             /// Only photos: their job was sent.
@@ -30,6 +33,9 @@ nonisolated struct CrewLostWork: Codable, Equatable {
         /// Entered by somebody else, or by who isn't known: never said to
         /// be what the person reading it entered.
         var mayBeAnothers = false
+        /// Photos that iCloud was handed and hasn't answered for: whether
+        /// they were sent isn't known.
+        var mayBeSent = false
     }
 
     /// Why its run ended.
@@ -49,6 +55,12 @@ nonisolated struct CrewLostWork: Codable, Equatable {
 
     /// Nothing to say: a run that ended by its route going is said anyway.
     var isSilent: Bool { stops.isEmpty && (ended != .unshared || routeName.isEmpty) }
+
+    /// The same, for whoever reads it. Under another Apple Account the
+    /// route's end isn't theirs to hear of, and none of its jobs is sent.
+    var mayBeAnothers: CrewLostWork {
+        CrewLostWork(runID: runID, routeName: routeName, ended: .otherAccount, stops: stops.mayBeAnothers)
+    }
 
     /// The stops lost for `why`, each with its photos.
     @MainActor func names(_ why: Stop.Why) -> [String] { stops.names(why) }
@@ -90,6 +102,7 @@ nonisolated extension CrewLostWork.Stop {
         photos = try container.decodeIfPresent(Int.self, forKey: .photos) ?? 0
         why = try container.decode(Why.self, forKey: .why)
         mayBeAnothers = try container.decodeIfPresent(Bool.self, forKey: .mayBeAnothers) ?? false
+        mayBeSent = try container.decodeIfPresent(Bool.self, forKey: .mayBeSent) ?? false
     }
 }
 
