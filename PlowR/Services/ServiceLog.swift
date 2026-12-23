@@ -56,11 +56,17 @@ enum ServiceLog {
     /// is comped: that is decided when the work is done, not changed later.
     private static func newRecord(forKey key: String, source: ServiceRecordSource, operatorID: String,
                                   client: Client, in context: ModelContext) -> ServiceRecord {
+        newRecord(forKey: key, source: source, operatorID: operatorID, clientID: client.id.uuidString,
+                  isBillable: !client.isComped, in: context)
+    }
+
+    private static func newRecord(forKey key: String, source: ServiceRecordSource, operatorID: String,
+                                  clientID: String, isBillable: Bool, in context: ModelContext) -> ServiceRecord {
         let record = ServiceRecord(operatorID: operatorID, sourceKey: key, source: source)
-        record.clientID = client.id.uuidString
+        record.clientID = clientID
         // A client's main property will have the client's ID (Properties).
-        record.propertyID = client.id.uuidString
-        record.isBillable = !client.isComped
+        record.propertyID = clientID
+        record.isBillable = isBillable
         context.insert(record)
         return record
     }
@@ -76,15 +82,26 @@ enum ServiceLog {
     static func recordStop(_ stop: RouteStop, of client: Client, run: UUID, operatorID: String,
                            startedAt: Date, runDay: Date? = nil, finishedAt: Date, minutes: Double,
                            in context: ModelContext, calendar: Calendar = .current) -> ServiceRecord {
-        let (record, visit) = recordForStop(stop, of: client, run: run, operatorID: operatorID,
-                                            startedAt: startedAt, runDay: runDay,
-                                            in: context, calendar: calendar)
-        if let visit, visit.status == .scheduled { markCompleted(visit, at: finishedAt, in: context) }
-        record.startedAt = startedAt
-        record.performedAt = finishedAt
-        record.minutes = max(0, minutes)
+        let work = StopWork(stop, of: client, run: run, startedAt: startedAt, runDay: runDay,
+                            finishedAt: finishedAt, minutes: minutes)
+        let record = recordStop(work, operatorID: operatorID, in: context, calendar: calendar)
         fillLines(of: record, from: stop, client: client, in: context)
         if record.notes.isEmpty, !stop.completedNotes.isEmpty { record.notes = stop.completedNotes }
+        return record
+    }
+
+    /// Records that `work` was done: its record, found or made
+    /// (`recordForStop`), with its times, and the day's visit it shares
+    /// completed. The one path for every finished stop. The services and
+    /// notes are the caller's to add.
+    @discardableResult
+    static func recordStop(_ work: StopWork, operatorID: String, in context: ModelContext,
+                           calendar: Calendar = .current) -> ServiceRecord {
+        let (record, visit) = recordForStop(work, operatorID: operatorID, in: context, calendar: calendar)
+        if let visit, visit.status == .scheduled { markCompleted(visit, at: work.finishedAt, in: context) }
+        record.startedAt = work.startedAt
+        record.performedAt = work.finishedAt
+        record.minutes = max(0, work.minutes)
         return record
     }
 
@@ -112,29 +129,35 @@ enum ServiceLog {
     static func recordForStop(_ stop: RouteStop, of client: Client, run: UUID, operatorID: String,
                               startedAt: Date, runDay: Date? = nil, in context: ModelContext,
                               calendar: Calendar = .current) -> (record: ServiceRecord, visit: ScheduledVisit?) {
-        let found = lookup(stop, of: client, run: run, day: matchDay(startedAt, runDay),
-                           in: context, calendar: calendar)
-        let visit = found.visit
-        let made = Self.record(forKey: found.key, source: .route, operatorID: operatorID, client: client, in: context)
-        let record = made.record
+        recordForStop(StopWork(stop, of: client, run: run, startedAt: startedAt, runDay: runDay),
+                      operatorID: operatorID, in: context, calendar: calendar)
+    }
+
+    /// The same for `work`, however it was come by.
+    static func recordForStop(_ work: StopWork, operatorID: String, in context: ModelContext,
+                              calendar: Calendar = .current) -> (record: ServiceRecord, visit: ScheduledVisit?) {
+        let (key, visit) = lookup(work, in: context, calendar: calendar)
+        let existing = Self.record(forKey: key, in: context)
+        let record = existing ?? newRecord(forKey: key, source: .route, operatorID: operatorID,
+                                           clientID: work.clientID, isBillable: work.isBillable, in: context)
         // A record completed from the Schedule keeps its date until the
         // stop's times arrive.
-        if made.isNew { record.performedAt = startedAt }
+        if existing == nil { record.performedAt = work.startedAt }
         if let visit {
             record.visitID = visit.id.uuidString
             record.source = .route
             visit.serviceLogged = true
             billFromVisit(record, visit, in: context)
         }
-        record.clientName = client.name
-        record.propertyID = Place.id(of: client, propertyID: stop.propertyID)
-        record.propertyAddress = stop.clientAddress
-        record.routeID = stop.route?.id.uuidString ?? ""
-        record.routeName = stop.route?.name ?? ""
+        record.clientName = work.clientName
+        record.propertyID = work.propertyID
+        record.propertyAddress = work.address
+        record.routeID = work.routeID
+        record.routeName = work.routeName
         // With the run: another run's day must not stay on a record this one takes over.
-        if runDay != nil || record.runID != run.uuidString { record.runDay = runDay }
-        record.runID = run.uuidString
-        record.stopID = stop.id.uuidString
+        if work.runDay != nil || record.runID != work.run.uuidString { record.runDay = work.runDay }
+        record.runID = work.run.uuidString
+        record.stopID = work.stop.uuidString
         return (record, visit)
     }
 
@@ -142,7 +165,7 @@ enum ServiceLog {
     static func existingRecordForStop(_ stop: RouteStop, of client: Client, run: UUID, startedAt: Date,
                                       runDay: Date? = nil,
                                       in context: ModelContext, calendar: Calendar = .current) -> ServiceRecord? {
-        let found = lookup(stop, of: client, run: run, day: matchDay(startedAt, runDay),
+        let found = lookup(StopWork(stop, of: client, run: run, startedAt: startedAt, runDay: runDay),
                            in: context, calendar: calendar)
         return record(forKey: found.key, in: context)
     }
@@ -158,7 +181,7 @@ enum ServiceLog {
                                    in context: ModelContext, calendar: Calendar = .current) -> Bool {
         guard stop.completedServiceIDs.isEmpty else { return false }
         // One lookup for both checks: the route screen asks this as it draws.
-        let found = lookup(stop, of: client, run: run, day: matchDay(startedAt, runDay),
+        let found = lookup(StopWork(stop, of: client, run: run, startedAt: startedAt, runDay: runDay),
                            in: context, calendar: calendar)
         if let record = record(forKey: found.key, in: context),
            !record.lines.isEmpty || invoice(of: record, in: context) != nil { return false }
@@ -173,7 +196,7 @@ enum ServiceLog {
     static func targetForStop(_ stop: RouteStop, of client: Client, run: UUID, startedAt: Date,
                               runDay: Date? = nil, in context: ModelContext,
                               calendar: Calendar = .current) -> (record: ServiceRecord?, visit: ScheduledVisit?) {
-        let found = lookup(stop, of: client, run: run, day: matchDay(startedAt, runDay),
+        let found = lookup(StopWork(stop, of: client, run: run, startedAt: startedAt, runDay: runDay),
                            in: context, calendar: calendar)
         return (record(forKey: found.key, in: context), found.visit)
     }
@@ -183,7 +206,7 @@ enum ServiceLog {
     static func invoiceForStop(_ stop: RouteStop, of client: Client, run: UUID, startedAt: Date,
                                runDay: Date? = nil,
                                in context: ModelContext, calendar: Calendar = .current) -> Proposal? {
-        let found = lookup(stop, of: client, run: run, day: matchDay(startedAt, runDay),
+        let found = lookup(StopWork(stop, of: client, run: run, startedAt: startedAt, runDay: runDay),
                            in: context, calendar: calendar)
         if let record = record(forKey: found.key, in: context), let invoice = invoice(of: record, in: context) {
             return invoice
@@ -202,25 +225,20 @@ enum ServiceLog {
     }
 
     /// The one rule for which record a stop's work is: the one this run
-    /// already has for the stop, or else the visit on `day` (`matchDay`),
-    /// or the stop's own.
-    private static func lookup(_ stop: RouteStop, of client: Client, run: UUID, day: Date,
-                               in context: ModelContext, calendar: Calendar) -> (key: String, visit: ScheduledVisit?) {
-        if let existing = runRecord(for: stop, run: run, in: context) {
+    /// already has for the stop, or else the visit on its `matchDay`, or the
+    /// stop's own.
+    private static func lookup(_ work: StopWork, in context: ModelContext,
+                               calendar: Calendar) -> (key: String, visit: ScheduledVisit?) {
+        if let existing = runRecord(run: work.run, stop: work.stop, in: context) {
             return (existing.sourceKey, scheduledVisit(existing.visitID, in: context))
         }
-        let visit = visitForStop(stop, of: client, run: run, on: day, in: context, calendar: calendar)
-        return (visit.map { visitKey($0.id) } ?? stopKey(run: run, stop: stop.id), visit)
-    }
-
-    /// The record this run already has for `stop` (the oldest, as `record(forKey:)`).
-    private static func runRecord(for stop: RouteStop, run: UUID, in context: ModelContext) -> ServiceRecord? {
-        runRecord(run: run, stop: stop.id, in: context)
+        let visit = visitForStop(work, in: context, calendar: calendar)
+        return (visit.map { visitKey($0.id) } ?? stopKey(run: work.run, stop: work.stop), visit)
     }
 
     /// The record run `run` has for the stop with ID `stop`, whatever its key
-    /// (a stop that shared the day's visit is under the visit's). Found by
-    /// IDs, so the stop itself can be gone.
+    /// (a stop that shared the day's visit is under the visit's); the oldest,
+    /// as `record(forKey:)`. Found by IDs, so the stop itself can be gone.
     static func runRecord(run: UUID, stop: UUID, in context: ModelContext) -> ServiceRecord? {
         let runID = run.uuidString
         let stopID = stop.uuidString
@@ -235,31 +253,31 @@ enum ServiceLog {
         return try? context.fetch(FetchDescriptor<ScheduledVisit>()).first { $0.id.uuidString == id }
     }
 
-    /// The client's visit that `stop`, started on `day` by run `run`, is:
-    /// their only visit that day that's scheduled or done. None when there
+    /// The client's visit that `work` is: their only visit at that place on
+    /// its `matchDay` that's scheduled or done. None when there
     /// are two or more (which one was it?), or when that visit's work is
     /// already another stop's: done by another run (a second pass is its own
     /// work), or another stop for the client on this run. A visit another
     /// run recorded but never completed is taken over by this one, so the
-    /// visit gets completed.
-    static func visitForStop(_ stop: RouteStop, of client: Client, run: UUID, on day: Date,
-                             in context: ModelContext, calendar: Calendar = .current) -> ScheduledVisit? {
-        let sameDay = visits(of: client, at: Place.id(of: client, propertyID: stop.propertyID), on: day,
+    /// visit gets completed. Work with no client on file is no one's visit.
+    static func visitForStop(_ work: StopWork, in context: ModelContext,
+                             calendar: Calendar = .current) -> ScheduledVisit? {
+        guard !work.clientID.isEmpty else { return nil }
+        let sameDay = visits(ofClient: work.clientID, at: work.propertyID, on: work.matchDay,
                              in: context, calendar: calendar)
         guard sameDay.count == 1, let visit = sameDay.first else { return nil }
         guard let claimed = record(forKey: visitKey(visit.id), in: context) else { return visit }
         // Done from the Schedule (no run yet).
         if claimed.runID.isEmpty { return visit }
-        if claimed.runID == run.uuidString { return claimed.stopID == stop.id.uuidString ? visit : nil }
+        if claimed.runID == work.run.uuidString { return claimed.stopID == work.stop.uuidString ? visit : nil }
         return visit.status == .scheduled ? visit : nil
     }
 
     /// The client's visits on `day` (midnight to midnight) at `place`
     /// (`Place.id`) that are scheduled or done: what a stop's work can be
     /// matched to, both ways (`visitForStop`, `routeJob(for:)`).
-    private static func visits(of client: Client, at place: String, on day: Date, in context: ModelContext,
+    private static func visits(ofClient clientID: String, at place: String, on day: Date, in context: ModelContext,
                                calendar: Calendar) -> [ScheduledVisit] {
-        let clientID = client.id.uuidString
         let start = calendar.startOfDay(for: day)
         guard let end = calendar.date(byAdding: .day, value: 1, to: start) else { return [] }
         let descriptor = FetchDescriptor<ScheduledVisit>(predicate: #Predicate {
@@ -269,7 +287,7 @@ enum ServiceLog {
         // Compared by ID, found or not: a removed property's visit is never the main house's.
         return ((try? context.fetch(descriptor)) ?? [])
             .filter { $0.status == .scheduled || $0.status == .completed }
-            .filter { Place.id(of: client, propertyID: $0.propertyID) == place }
+            .filter { Place.id(clientID: clientID, propertyID: $0.propertyID) == place }
     }
 
     /// The route job already on file for `visit`'s work: `visitForStop` the
@@ -299,7 +317,7 @@ enum ServiceLog {
             if job.runDay != nil { return true }
             let ownDay = job.startedAt ?? job.performedAt
             return calendar.isDate(ownDay, inSameDayAs: runDay)
-                || visits(of: client, at: place, on: ownDay, in: context, calendar: calendar)
+                || visits(ofClient: visit.clientID, at: place, on: ownDay, in: context, calendar: calendar)
                     .allSatisfy { record(forKey: visitKey($0.id), in: context) != nil }
         }
         guard jobs.count == 1 else { return nil }
