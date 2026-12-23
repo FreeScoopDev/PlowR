@@ -281,6 +281,11 @@ nonisolated struct CrewJobForm: Equatable {
 
     func apply(to report: inout CrewStopReport) {
         let form = saved
+        // A name in the report already stays, whatever the catalog says now.
+        if form.ticked != report.completedServiceIDs {
+            let listed = Dictionary(form.services.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            report.serviceNames = report.names(of: form.ticked, catalog: listed)
+        }
         report.completedServiceIDs = form.ticked
         report.quantities = form.ticked.map { form.quantities[$0] ?? "" }
         report.customItemNames = form.customItemNames
@@ -289,6 +294,13 @@ nonisolated struct CrewJobForm: Equatable {
 }
 
 nonisolated extension CrewStopReport {
+    /// What `services` are called, for `serviceNames`: as this report has
+    /// them, else as `catalog` does.
+    func names(of services: [String], catalog: [String: String]) -> [String] {
+        let known = Dictionary(zip(completedServiceIDs, serviceNames), uniquingKeysWith: { first, _ in first }).filter { !$0.value.isEmpty }
+        return services.map { known[$0] ?? catalog[$0] ?? "" }
+    }
+
     var quantitiesByService: [String: String] {
         Dictionary(zip(completedServiceIDs, quantities), uniquingKeysWith: { first, _ in first }).filter { !$0.value.isEmpty }
     }

@@ -23,6 +23,9 @@ protocol CrewEngine: AnyObject {
     func queueZoneSave()
     /// Records are to be saved (asked of the handler when they go) or deleted.
     func queue(saves: [String], deletes: [String])
+    /// Fetches these records now, whatever the engine has fetched before.
+    /// Throws when iCloud couldn't be asked.
+    func fetch(_ names: [String]) async throws -> CrewRecordsAgain
     /// Deletes the zone now, waiting for iCloud's answer. A zone that isn't
     /// there (or that the user already deleted) is no failure.
     func deleteZone() async throws
@@ -53,6 +56,14 @@ enum CrewZoneLook {
     case zone(business: CKRecord?)
     /// iCloud couldn't be asked (offline, signed out, busy).
     case couldNotAsk
+}
+
+/// What iCloud has of the records asked for by name. One it didn't answer for
+/// is in neither.
+struct CrewRecordsAgain {
+    var records: [CKRecord] = []
+    /// Not there any more.
+    var gone: [String] = []
 }
 
 /// Why iCloud didn't take a change.
@@ -172,6 +183,22 @@ final class CloudCrewEngine: CrewEngine, CKSyncEngineDelegate {
             + deletes.map { CKSyncEngine.PendingRecordZoneChange.deleteRecord(recordID($0)) }
         guard !changes.isEmpty else { return }
         engine?.state.add(pendingRecordZoneChanges: changes)
+    }
+
+    func fetch(_ names: [String]) async throws -> CrewRecordsAgain {
+        var answer = CrewRecordsAgain()
+        // iCloud takes a few hundred at a time.
+        for start in stride(from: 0, to: names.count, by: 100) {
+            let ids = names[start..<min(start + 100, names.count)].map { recordID($0) }
+            for (id, result) in try await container.privateCloudDatabase.records(for: ids) {
+                switch result {
+                case .success(let record): answer.records.append(record)
+                case .failure(let error):
+                    if (error as? CKError)?.code == .unknownItem { answer.gone.append(id.recordName) }
+                }
+            }
+        }
+        return answer
     }
 
     func deleteZone() async throws {

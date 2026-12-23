@@ -42,16 +42,16 @@ nonisolated enum CrewCloudRecord {
     }
 
     /// The crew record in `ck`, and a photo's picture file (iCloud's copy,
-    /// good only until the fetch that brought it ends). Nil for a type that
-    /// isn't a crew type.
-    static func crewRecord(from ck: CKRecord) -> (record: CrewRecord, imageFile: URL?)? {
+    /// good only until the fetch that brought it ends), and what iCloud
+    /// itself says of the record. Nil for a type that isn't a crew type.
+    static func crewRecord(from ck: CKRecord) -> (record: CrewRecord, imageFile: URL?, origin: CrewRecordOrigin)? {
         guard let kinds = CrewSchema.fields[ck.recordType] else { return nil }
         var fields: [String: CrewValue] = [:]
         for (key, kind) in kinds where kind != .asset {
             if let object = ck[key], let value = value(of: object, kind: kind) { fields[key] = value }
         }
         let image = (ck[CrewSchema.imageField] as? CKAsset)?.fileURL
-        return (CrewRecord(type: ck.recordType, name: ck.recordID.recordName, fields: fields), image)
+        return (CrewRecord(type: ck.recordType, name: ck.recordID.recordName, fields: fields), image, CrewRecordOrigin(ck))
     }
 
     /// Only the system fields of `ck` (its name, zone and change tag): what
@@ -112,5 +112,23 @@ nonisolated enum CrewCloudRecord {
             if isFloat && double.rounded() != double { return .decimal(double) }
             return .whole(number.intValue)
         }
+    }
+}
+
+/// Who made a record, who changed it last, and when iCloud saved that. Set by
+/// iCloud, never by the phone that wrote the record: a `memberID` field is
+/// only what that phone said. An ID is iCloud's for the person in the crew
+/// container (`CKCurrentUserDefaultName` for the account signed in here), and
+/// nil where iCloud didn't say.
+nonisolated struct CrewRecordOrigin: Codable, Equatable {
+    var createdBy: String?
+    var changedBy: String?
+    var savedAt: Date?
+}
+
+nonisolated extension CrewRecordOrigin {
+    init(_ ck: CKRecord) {
+        self.init(createdBy: ck.creatorUserRecordID?.recordName, changedBy: ck.lastModifiedUserRecordID?.recordName,
+                  savedAt: ck.modificationDate)
     }
 }

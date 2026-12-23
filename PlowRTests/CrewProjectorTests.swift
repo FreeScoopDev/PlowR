@@ -92,7 +92,7 @@ struct CrewProjectorTests {
                      "placeNotes", "equipmentNotes", "expectedServiceIDs"],
         "CrewService": ["format", "serviceID", "name", "category", "unitType", "unitLabel", "isActive",
                         "sortOrder"],
-        "CrewReceipt": ["format", "reportID", "importedAt", "serviceRecordID", "problem"]
+        "CrewReceipt": ["format", "reportID", "importedAt", "serviceRecordID", "problem", "revision"]
     ]
 
     @Test func everyOwnerRecordWritesExactlyItsAllowedFields() throws {

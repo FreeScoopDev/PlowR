@@ -43,7 +43,9 @@ nonisolated struct CrewOutboxEntry: Codable, Equatable {
     var memberID: String
     var madeAt: Date
     var sentAt: Date?
-    /// The business's receipt came. The state follows once nothing newer waits.
+    /// The latest version of the report the business said it took in, and
+    /// when it did. Only that one or an older one reads as received.
+    var receivedRevision: Int?
     var receivedAt: Date?
     /// iCloud's own bookkeeping for the record, once it was saved: needed to
     /// save it again (`CrewCloudRecord.systemFields`).
@@ -57,12 +59,16 @@ nonisolated struct CrewOutboxEntry: Codable, Equatable {
     var tooLargeCount = 0
     /// A photo whose picture is no longer on the phone: there is nothing to send.
     var pictureIsGone = false
-    /// When the business took in the version of this report that this one
-    /// replaced, a pass (`CrewOutbox.save`): that receipt isn't for this one.
-    var passReceivedAt: Date?
-    /// It replaced a pass, and iCloud hasn't confirmed it yet: a receipt
-    /// that comes now is for the pass.
+    /// The last version of this report that was a pass, where a done one has
+    /// taken its place (`CrewOutbox.save`): a receipt for that one or an
+    /// older one doesn't say that the business has the job.
+    var passRevision: Int?
+    /// It replaced a pass, and iCloud hasn't confirmed it yet.
     var replacesPass = false
+    /// iCloud has what it says, under an older number (Undo put it back):
+    /// "sent" is true of it, and it still goes again, so that the business's
+    /// receipt can name the version it is now.
+    var isRenumbered = false
     /// A photo that can't be sent, and the helper has seen that it wasn't.
     /// Until then it keeps its report, which says whose place it was of.
     var isToldNotSent = false
@@ -90,16 +96,26 @@ nonisolated struct CrewOutboxEntry: Codable, Equatable {
     /// iCloud has it as it stands. Anything else is this phone's only copy.
     var isConfirmed: Bool { state == .sent || state == .received }
 
+    /// There is something for iCloud to save, if only the number.
+    var needsSending: Bool { !isConfirmed || isRenumbered }
+
     /// The business has it, a change made here since or not: its office
-    /// changes it from now on.
-    var isWithBusiness: Bool { state == .received || receivedAt != nil }
+    /// changes it from now on. Not a done job whose receipt was for a pass.
+    var isWithBusiness: Bool { receivedRevision.map { $0 > passRevision ?? -1 } ?? false }
+
+    /// The business has this very version, or a newer one.
+    var isCovered: Bool {
+        guard let receivedRevision, let report else { return false }
+        return receivedRevision >= report.revision
+    }
 
     /// iCloud has it, or was handed it and hasn't answered.
     var mayBeSent: Bool { isConfirmed || systemFields != nil || isHandedOver }
 
-    /// A report the business has, changed here since: only the change waits.
+    /// A report iCloud or the business has, changed here since: only the
+    /// change waits. The business may have it when iCloud no longer does.
     /// Not a done job in place of a pass, which the business hasn't heard of.
-    var isUnsentChange: Bool { !isConfirmed && systemFields != nil && !replacesPass && report != nil }
+    var isUnsentChange: Bool { !isConfirmed && report != nil && (isWithBusiness || (systemFields != nil && !replacesPass)) }
 
     /// A job or a photo that somebody must still be asked about if it can't
     /// go. One that can't be read may be. A run alone isn't: it says only
@@ -165,10 +181,52 @@ nonisolated extension CrewOutboxEntry {
         problem = try? container.decodeIfPresent(Problem.self, forKey: .problem)
         tooLargeCount = try container.decodeIfPresent(Int.self, forKey: .tooLargeCount) ?? 0
         pictureIsGone = try container.decodeIfPresent(Bool.self, forKey: .pictureIsGone) ?? false
-        passReceivedAt = try container.decodeIfPresent(Date.self, forKey: .passReceivedAt)
+        receivedRevision = try container.decodeIfPresent(Int.self, forKey: .receivedRevision)
+        passRevision = try container.decodeIfPresent(Int.self, forKey: .passRevision)
+        isRenumbered = try container.decodeIfPresent(Bool.self, forKey: .isRenumbered) ?? false
         replacesPass = try container.decodeIfPresent(Bool.self, forKey: .replacesPass) ?? false
         isToldNotSent = try container.decodeIfPresent(Bool.self, forKey: .isToldNotSent) ?? false
         isHandedOver = try container.decodeIfPresent(Bool.self, forKey: .isHandedOver) ?? false
+        if record.type == CrewRecordType.stopReport.rawValue, record.fields["revision"] == nil {
+            let old = try decoder.container(keyedBy: OldKeys.self)
+            countVersions(passWasReceived: try old.decodeIfPresent(Date.self, forKey: .passReceivedAt) != nil)
+        }
+    }
+
+    private enum OldKeys: String, CodingKey { case passReceivedAt }
+
+    /// A file from before versions were counted. What iCloud or the business
+    /// was given had no number, which reads as 0; what came after it is 1.
+    private mutating func countVersions(passWasReceived: Bool) {
+        if state == .received {
+            receivedRevision = 0
+            return
+        }
+        if receivedAt == nil {
+            if passWasReceived || replacesPass {
+                passRevision = 0
+            } else if state == .sent || systemFields == nil {
+                return
+            }
+        }
+        if receivedAt != nil || passWasReceived { receivedRevision = 0 }
+        record.fields["revision"] = .whole(1)
+        isRenumbered = state == .sent
+    }
+
+    /// Gives a report still to go a number above `theirs`, iCloud's copy of
+    /// it, if that says something else: this phone lost count (its file was
+    /// damaged, or removed by an Undo while iCloud had the job). False: it
+    /// needs none.
+    @discardableResult
+    mutating func number(above theirs: CrewRecord) -> Bool {
+        guard needsSending, var report, theirs.type == record.type else { return false }
+        let number = theirs.whole("revision") ?? 0
+        let isSame = record.record.saysTheSame(as: theirs)
+        guard isSame ? number > report.revision : number >= report.revision else { return false }
+        report.revision = isSame ? number : number + 1
+        record = CrewStoredRecord(report.record)
+        return true
     }
 }
 
@@ -263,6 +321,16 @@ nonisolated extension CrewLostWork.Stop {
         return [(photos.count - unsure, false), (unsure, true)].filter { $0.0 > 0 }.map {
             .init(id: report.stopID, name: report.clientName, photos: $0.0, why: .photos, mayBeSent: $0.1)
         }
+    }
+}
+
+private nonisolated extension CrewStopReport {
+    /// `before`, a done report with no departure, and nothing more than one.
+    func onlyAddsDeparture(to before: CrewStopReport) -> Bool {
+        guard before.outcome == .done, before.leftAt == nil, leftAt != nil else { return false }
+        var rest = self
+        rest.leftAt = nil
+        return rest == before
     }
 }
 
@@ -870,7 +938,7 @@ final class CrewOutbox {
 
     private func isSendable(_ entry: CrewOutboxEntry, as writer: CrewWriter, at time: Date,
                             report: (String) -> CrewOutboxEntry?) -> Bool {
-        !entry.isConfirmed && !entry.isGivenUp && !entry.isHeld(at: time) && entry.isBy(writer)
+        entry.needsSending && !entry.isGivenUp && !entry.isHeld(at: time) && entry.isBy(writer)
             && hasItsReport(entry, report: report)
     }
 
@@ -954,6 +1022,9 @@ final class CrewOutbox {
     @discardableResult
     func save(_ report: CrewStopReport, by writer: CrewWriter, heldUntil: Date? = nil) throws -> CrewOutboxEntry? {
         guard report.memberID == writer.memberID else { throw CrewOutboxRefusal.notTheWritersOwn }
+        var report = report
+        let before = try files.readWork(named: report.recordName)?.report
+        report.revision = before.map { $0.record.saysTheSame(as: report.record) ? $0.revision : $0.revision + 1 } ?? 1
         return try put(report.record, by: writer, heldUntil: heldUntil, isDone: report.outcome == .done)
     }
 
@@ -968,23 +1039,29 @@ final class CrewOutbox {
                                     madeAt: before?.madeAt ?? now())
         entry.systemFields = before?.systemFields
         entry.replacesPass = passed || before?.replacesPass == true
-        entry.passReceivedAt = passed ? before?.receivedAt : before?.passReceivedAt
+        entry.passRevision = passed ? before?.report?.revision : before?.passRevision
+        entry.receivedRevision = before?.receivedRevision
+        entry.receivedAt = before?.receivedAt
         try write(entry)
         return before
     }
 
     /// Changes a report made before. One iCloud has waits to be sent again;
-    /// one still held stays held.
+    /// one still held stays held. A done job the business has takes one
+    /// change: when its helper left, where that wasn't known. PlowR notes it
+    /// after Done, so the receipt is often here first.
     func edit(report name: String, by writer: CrewWriter, _ change: (inout CrewStopReport) -> Void) throws {
         guard var entry = try files.readWork(named: name), let before = entry.report else { throw CrewOutboxRefusal.notThere }
-        try check(entry, for: writer)
         var report = before
         change(&report)
+        try check(entry, for: writer, evenReceived: report.onlyAddsDeparture(to: before))
         guard report != before else { return }
         guard report.recordName == name, report.memberID == writer.memberID else { throw CrewOutboxRefusal.notTheWritersOwn }
+        report.revision = before.revision + 1
         entry.record = CrewStoredRecord(report.record)
         entry.problem = nil
-        if entry.state == .sent {
+        entry.isRenumbered = false
+        if entry.isConfirmed {
             entry.state = .waiting
             entry.sentAt = nil
         }
@@ -1107,14 +1184,22 @@ final class CrewOutbox {
     }
 
     /// Undo: takes the report of a completion back, and puts back `before`,
-    /// the one it replaced, with what iCloud and the business said since.
+    /// the one it replaced, with what iCloud and the business said since. It
+    /// comes back as a new version: a number never goes down. One iCloud had
+    /// already is still sent, with nothing in it to lose, and goes again.
     func withdraw(report name: String, restoring before: CrewOutboxEntry?) throws {
         let current = try files.readWork(named: name)
         guard current?.isConfirmed != true else { throw CrewOutboxRefusal.alreadySent }
         if var before {
             before.systemFields = current?.systemFields ?? before.systemFields
-            before.receivedAt = current?.receivedAt ?? before.receivedAt ?? current?.passReceivedAt
-            if before.state == .sent, before.receivedAt != nil { before.state = .received }
+            before.receivedAt = current?.receivedAt ?? before.receivedAt
+            before.receivedRevision = [current?.receivedRevision, before.receivedRevision].compactMap { $0 }.max()
+            if var report = before.report {
+                report.revision = max(report.revision, current?.report?.revision ?? 0) + 1
+                before.record = CrewStoredRecord(report.record)
+                before.isRenumbered = before.isConfirmed
+                if before.isConfirmed { before.state = .sent }
+            }
             try write(before)
         } else {
             try files.removeWork(named: name)
@@ -1149,14 +1234,18 @@ final class CrewOutbox {
     // MARK: What iCloud and the business said
 
     /// iCloud handed `saved` back as saved. Changed here since it was sent,
-    /// it still waits: only its bookkeeping is kept, for the next save.
+    /// it still waits: its bookkeeping is kept, for the next save, and its
+    /// number goes above the saved one's, which a receipt may name. With
+    /// nothing changed but its number it is sent, and goes again (`isRenumbered`).
     func confirm(_ saved: CrewRecord, systemFields: Data, as writer: CrewWriter) throws {
         guard var entry = try files.readWork(named: saved.name), entry.isBy(writer) else { return }
         entry.systemFields = systemFields
         entry.problem = nil
         entry.isHandedOver = false
-        if !entry.isConfirmed, !entry.isHeld(at: now()), entry.record.record.matchesServerCopy(saved) {
-            entry.state = entry.receivedAt == nil ? .sent : .received
+        if !entry.record.record.saysTheSame(as: saved) { entry.number(above: saved) }
+        if entry.needsSending, !entry.isHeld(at: now()), entry.record.record.saysTheSame(as: saved) {
+            entry.state = entry.isCovered ? .received : .sent
+            entry.isRenumbered = !entry.isCovered && entry.record.record.whole("revision") != saved.whole("revision")
             entry.heldUntil = nil
             entry.sentAt = now()
             entry.replacesPass = false
@@ -1167,11 +1256,12 @@ final class CrewOutbox {
     /// iCloud's bookkeeping for a record it has, and nothing more: it says
     /// neither that this version was saved nor that it wasn't. Nil: iCloud
     /// has no such record, so the next save makes it anew. False when there
-    /// is no such work here.
+    /// is no such work here. `theirs`: the record itself, as iCloud has it.
     @discardableResult
-    func keepBookkeeping(_ systemFields: Data?, named name: String, in zone: CrewZoneIdentity) throws -> Bool {
+    func keepBookkeeping(_ systemFields: Data?, named name: String, in zone: CrewZoneIdentity, theirs: CrewRecord? = nil) throws -> Bool {
         guard var entry = try files.readWork(named: name), entry.zone == zone else { return false }
-        guard entry.systemFields != systemFields else { return true }
+        let isNumbered = theirs.map { entry.number(above: $0) } ?? false
+        guard isNumbered || entry.systemFields != systemFields else { return true }
         entry.systemFields = systemFields
         try write(entry)
         return true
@@ -1179,7 +1269,7 @@ final class CrewOutbox {
 
     /// iCloud didn't take it: it waits, and says why.
     func note(_ problem: CrewOutboxEntry.Problem, named name: String, as writer: CrewWriter) throws {
-        guard var entry = try files.readWork(named: name), entry.isBy(writer), !entry.isConfirmed,
+        guard var entry = try files.readWork(named: name), entry.isBy(writer), entry.needsSending,
               entry.problem != problem else { return }
         entry.problem = problem
         try write(entry)
@@ -1222,29 +1312,28 @@ final class CrewOutbox {
         return !entry.isGivenUp
     }
 
-    /// The business's receipt for a report. A change still waiting here is
-    /// sent first.
-    func markReceived(report name: String, as writer: CrewWriter) throws {
-        try markReceived(report: name, in: writer.zone, importedAt: now())
-    }
-
-    /// Whoever's report it is: the name is that one report's, and the
-    /// business has it. `importedAt` is the receipt's own time: one for a
-    /// pass this report has replaced since doesn't count for it.
-    func markReceived(report name: String, in zone: CrewZoneIdentity, importedAt: Date) throws {
+    /// The business's receipt for version `revision` of a report, whoever's
+    /// it is: the name is that one report's. The report here reads as
+    /// received only if it is that version or an older one, whatever the
+    /// clocks say: `importedAt`, the business's own time, is only kept.
+    func markReceived(report name: String, in zone: CrewZoneIdentity, revision: Int, importedAt: Date) throws {
         guard var entry = try files.readWork(named: name), entry.report != nil, entry.zone == zone,
-              entry.receivedAt == nil else { return }
-        if entry.replacesPass {
-            guard entry.passReceivedAt.map({ $0 < importedAt }) ?? true else { return }
-            entry.passReceivedAt = importedAt
-        } else {
-            if let passReceivedAt = entry.passReceivedAt, importedAt <= passReceivedAt { return }
-            // First: once the receipt is on file it isn't looked at again.
-            if entry.report?.outcome == .done { try noteTooLate(name) }
-            entry.receivedAt = importedAt
-            if entry.state == .sent { entry.state = .received }
+              revision > entry.receivedRevision ?? -1 else { return }
+        entry.receivedRevision = revision
+        entry.receivedAt = importedAt
+        // First: once the receipt is on file it isn't looked at again.
+        if entry.isWithBusiness, entry.report?.outcome == .done { try noteTooLate(name) }
+        if entry.state == .sent, entry.isCovered {
+            entry.state = .received
+            entry.isRenumbered = false
         }
         try write(entry)
+    }
+
+    /// The same, for the version here now.
+    func markReceived(report name: String, as writer: CrewWriter) throws {
+        guard let revision = try files.readWork(named: name)?.report?.revision else { return }
+        try markReceived(report: name, in: writer.zone, revision: revision, importedAt: now())
     }
 
     /// `row` is on screen: if it says that photos can't be sent, their helper
@@ -1289,7 +1378,7 @@ final class CrewOutbox {
         guard !all.isEmpty else { return }
         let byName = Dictionary(all.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         let photos = Dictionary(grouping: all.filter { !$0.isConfirmed && $0.photo != nil }, by: { $0.photo?.reportID ?? "" })
-        for entry in all where entry.isConfirmed {
+        for entry in all where !entry.needsSending {
             if let sentAt = entry.sentAt, time.timeIntervalSince(sentAt) > Self.keepsSentWork,
                photos[entry.name, default: []].allSatisfy({ $0.isGivenUp && $0.isToldNotSent }) {
                 for photo in photos[entry.name, default: []] { try? files.removeWork(named: photo.name) }

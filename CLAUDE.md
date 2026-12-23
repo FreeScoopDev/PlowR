@@ -512,6 +512,18 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   Route takes Done's place, and what was entered meanwhile is named as too
   late. A done report takes
   a pass's place even after the business received the pass.
+  **Which version the business has is a number** (`CrewStopReport.revision`
+  on the report, `CrewReceipt.revision` on the receipt), never a time: only
+  `CrewOutbox` sets it, up with every change, Undo included, and a job reads
+  as received only when the receipt's is at least its own
+  (`CrewVersionTests`). A received job takes one change, a missing departure
+  time. A report Undo put back that iCloud already had is sent, and goes
+  again for its number alone (`isRenumbered`: `isConfirmed` says whether work
+  could be lost, `needsSending` whether anything is to go).
+  On the business's side `CrewSync` keeps who made and last changed a record
+  from iCloud, never from its fields (`CrewRecordOrigin`), and lists what it
+  couldn't read (`CrewSyncState.unread`), fetched again by name: a picture at
+  each return to the app, the rest once PlowR is another build.
   A field added to a crew record goes in `CrewSchema` and
   `cloudkit/crew-schema.ckdb` together. Every erase path removes the folder but
   a `leave-owed.json` still owed (a list; a leave marked as another

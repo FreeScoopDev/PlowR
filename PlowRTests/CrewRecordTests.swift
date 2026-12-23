@@ -60,10 +60,15 @@ struct CrewRecordTests {
         var report = Self.report
         report.completedServiceIDs = ["a", "b"]
         report.quantities = ["4", ""]
+        report.serviceNames = ["Mowing", ""]
+        report.revision = 7
+        var receipt = Self.receipt
+        receipt.revision = 7
         var photo = Self.photo
         photo.captureSource = "camera"
         #expect(try CrewRun(record: run.record) == run)
         #expect(try CrewStopReport(record: report.record) == report)
+        #expect(try CrewReceipt(record: receipt.record) == receipt)
         #expect(try CrewPhoto(record: photo.record) == photo)
     }
 
@@ -73,11 +78,14 @@ struct CrewRecordTests {
         run.fields["routeName"] = nil
         run.fields["totalStops"] = nil
         var report = Self.report.record
-        report.fields["quantities"] = nil
+        for field in ["quantities", "serviceNames", "revision"] { report.fields[field] = nil }
+        var receipt = Self.receipt.record
+        receipt.fields["revision"] = nil
         var photo = Self.photo.record
         photo.fields["captureSource"] = nil
         #expect(try CrewRun(record: run) == Self.run)
-        #expect(try CrewStopReport(record: report) == Self.report)
+        #expect(try CrewStopReport(record: report) == Self.report && Self.report.revision == 0)
+        #expect(try CrewReceipt(record: receipt) == Self.receipt && Self.receipt.revision == 0)
         #expect(try CrewPhoto(record: photo) == Self.photo)
     }
 

@@ -108,7 +108,7 @@ struct CrewHelperSendTests {
                     outcome: CrewStopReport.Outcome = .done, arrivedAt: Date? = nil, leftAt: Date? = nil) -> CrewStopReport {
             CrewStopReport(runID: run, stopID: stop, routeID: "route", clientID: "c", clientName: "Pat", address: "1 Main St",
                            outcome: outcome, finishedAt: harness.now, arrivedAt: arrivedAt, leftAt: leftAt, notes: "", memberID: member, memberName: "Mike",
-                           appVersion: "2.2.0")
+                           appVersion: "2.2.0", revision: 1)
         }
 
         func state(_ name: String) -> CrewOutboxEntry.State? { outbox.entry(named: name)?.state }
@@ -137,9 +137,9 @@ struct CrewHelperSendTests {
                        startedAt: start, endedAt: ended ? start + 60 : nil, updatedAt: start).record
     }
 
-    private static func receipt(_ report: String, at time: TimeInterval = 1_800_000_100) -> CrewRecord {
+    private static func receipt(_ report: String, at time: TimeInterval = 1_800_000_100, revision: Int = 1) -> CrewRecord {
         CrewReceipt(reportID: report, importedAt: Date(timeIntervalSince1970: time), serviceRecordID: "x",
-                    problem: "changed after invoicing").record
+                    problem: "changed after invoicing", revision: revision).record
     }
 
     // MARK: The last check, and the order
@@ -741,7 +741,10 @@ struct CrewHelperSendTests {
         #expect(await phone.sync.sendNow() == .allSent)
         #expect(phone.engine.sentNames == [["report-r-s"], ["report-r-s"]])
         #expect(phone.engine.batches.last?.first?["notes"] as? String == "")
-        #expect(phone.outbox.entry(named: "report-r-s")?.report == phone.report())
+        // Numbered above iCloud's copy, which said something else.
+        var mine = phone.report()
+        mine.revision = 2
+        #expect(phone.outbox.entry(named: "report-r-s")?.report == mine)
     }
 
     @Test func aRecordAlwaysSaidToHaveChangedIsNotSentForEver() async throws {

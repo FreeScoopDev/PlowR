@@ -81,7 +81,7 @@ struct CrewRecorderTests {
         #expect(done.outcome == .done && done.minutes == 10)
         #expect(done.startedAt == start && done.finishedAt == start + 660 && done.arrivedAt == start + 60)
         #expect(done.completedServiceIDs == [h.mowing.id.uuidString])   // only what the catalog has
-        #expect(done.quantities == [""])
+        #expect(done.quantities == [""] && done.serviceNames == ["Mowing"] && done.revision == 1)
         #expect(done.clientID == stops[0].clientID.uuidString && done.address == "0 Elm St")
         #expect(done.routeID == h.route.id.uuidString && done.memberID == "_me" && done.appVersion == "2.2.0")
         #expect(h.entry(stops[0])?.state == .held)
@@ -171,6 +171,26 @@ struct CrewRecorderTests {
         #expect(h.reports().isEmpty)
         #expect(stop.completedServiceIDs.isEmpty)
         #expect(h.run()?.completedCount == 0)
+    }
+
+    /// The receipt comes before the phone leaves the area, as it often does.
+    @Test func aDepartureAfterTheReceiptIsStillReported() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        store.start(h.route)
+        let stop = h.route.sortedStops[0]
+        store.completeCurrentStop(expecting: stop.id)
+        h.work.now += 31
+        let name = try #require(h.entry(stop)?.name)
+        try h.work.confirm(name)
+        try h.outbox.markReceived(report: name, as: h.work.writer)
+        #expect(h.entry(stop)?.state == .received)
+        h.work.now += 60
+        store.siteExited(stop.id.uuidString, at: h.work.now)
+        #expect(h.report(stop)?.leftAt == h.work.now && h.report(stop)?.revision == 2)
+        #expect(h.outbox.toSend(as: h.work.writer).contains { $0.name == name })
+        #expect(h.outbox.isWithBusiness(stop.id, run: store.runID))
     }
 
     @Test func whenUndoIsOverTheReportMayBeSent() throws {
@@ -281,7 +301,7 @@ struct CrewRecorderTests {
         h.context.insert(edging)
         let store = h.makeStore()
         let stop = try backAtTheFirstStop(h, store)
-        let first = try #require(h.report(stop))
+        var first = try #require(h.report(stop))
         let job = CrewJobAtStop(at: stop, run: store.runID, catalog: [h.mowing, edging], outbox: h.outbox)
         var form = job.form
         #expect(form.isTicked(try #require(form.services.first { $0.name == "Mowing" })))
@@ -295,6 +315,7 @@ struct CrewRecorderTests {
         #expect(report.customItemNames == ["Raked"])
         #expect(report.minutes == first.minutes && report.finishedAt == first.finishedAt)
         #expect(store.undoLastCompletion(expecting: stop.id) == .undone)
+        first.revision = 3
         #expect(h.report(stop) == first)
     }
 
@@ -897,7 +918,7 @@ struct CrewRecorderTests {
         #expect(CrewJobSaving.save(form, to: entry.name, outbox: h.outbox) == .saved)
         #expect(h.outbox.entry(named: entry.name)?.report?.notes == "Bin moved")
         #expect(h.outbox.entry(named: entry.name)?.state == .waiting)
-        try h.outbox.markReceived(report: entry.name, in: h.work.writer.zone, importedAt: h.work.now)
+        try h.outbox.markReceived(report: entry.name, as: h.work.writer)
         form.notes = "Late"
         #expect(CrewJobSaving.save(form, to: entry.name, outbox: h.outbox) == .received)
         #expect(h.outbox.entry(named: entry.name)?.report?.notes == "Bin moved")
@@ -976,14 +997,18 @@ struct CrewRecorderTests {
         var expected = try #require(first.report)
         expected.completedServiceIDs.append(edging.id.uuidString)
         expected.quantities.append("")
+        expected.serviceNames.append("Edging")
         expected.notes = "Ice"
+        expected.revision = 2
         #expect(h.report(stop) == expected && expected.minutes == 10)
         #expect(stop.actualMinutes == 10)
         // Leaving this time isn't leaving the visit it tells of.
         store.siteExited(stop.id.uuidString, at: h.work.now + 5)
         #expect(h.report(stop)?.leftAt == nil)
         #expect(store.undoLastCompletion(expecting: stop.id) == .undone)
-        #expect(h.entry(stop) == first)
+        var before = try #require(first.report)
+        before.revision = 3
+        #expect(h.report(stop) == before && h.entry(stop)?.state == first.state)
         #expect(store.currentStopID == stop.id)
     }
 
@@ -1019,7 +1044,9 @@ struct CrewRecorderTests {
         store.completeCurrentStop(expecting: stops[0].id)
         #expect(h.report(stops[0])?.outcome == .done && h.report(stops[0])?.minutes == 10)
         #expect(store.undoLastCompletion(expecting: stops[0].id) == .undone)
-        #expect(h.entry(stops[0]) == passed)
+        // As it was, under a number of its own.
+        #expect(h.entry(stops[0])?.record.record.saysTheSame(as: passed.record.record) == true)
+        #expect(h.report(stops[0])?.revision == 3 && h.entry(stops[0])?.state == passed.state)
     }
 
     /// The business has the report: it stays, and the route isn't stuck.
@@ -1226,8 +1253,9 @@ struct CrewRecorderTests {
         let name = try #require(h.entry(stops[0])?.name)
         try h.work.confirm(name)
         let zone = h.work.writer.zone
-        let first = h.work.now + 5
-        try h.outbox.markReceived(report: name, in: zone, importedAt: first)
+        // Its clock is an hour ahead of this phone's.
+        let first = h.work.now + 3_600
+        try h.outbox.markReceived(report: name, in: zone, revision: 1, importedAt: first)
         let received = try #require(h.entry(stops[0]))
         #expect(received.state == .received)
         stops[1].order = -1
@@ -1241,17 +1269,25 @@ struct CrewRecorderTests {
         #expect(h.entry(stops[0])?.state == .held && h.entry(stops[0])?.systemFields == received.systemFields)
         if undoes {
             #expect(store.undoLastCompletion(expecting: stops[0].id) == .undone)
-            #expect(h.entry(stops[0]) == received)
+            let back = try #require(h.entry(stops[0]))
+            #expect(back.record.record.saysTheSame(as: received.record.record) && back.report?.revision == 3)
+            // Nothing in it is new to the business, but its number is.
+            #expect(back.state == .sent && !back.isUnsentWork && h.outbox.toSend(as: h.work.writer).contains { $0.name == name })
+            try h.work.confirm(name)
+            #expect(h.entry(stops[0])?.state == .sent && h.outbox.toSend(as: h.work.writer).allSatisfy { $0.name != name })
+            try h.outbox.markReceived(report: name, in: zone, revision: 3, importedAt: first)
+            #expect(h.entry(stops[0])?.state == .received)
             return
         }
         h.work.now += 31
         #expect(h.outbox.toSend(as: h.work.writer).contains { $0.name == name })
         // The pass's receipt, read again: not for this.
-        try h.outbox.markReceived(report: name, in: zone, importedAt: first)
+        try h.outbox.markReceived(report: name, in: zone, revision: 1, importedAt: first)
         try h.work.confirm(name)
-        try h.outbox.markReceived(report: name, in: zone, importedAt: first)
-        #expect(h.entry(stops[0])?.state == .sent)
-        try h.outbox.markReceived(report: name, in: zone, importedAt: first + 900)
+        try h.outbox.markReceived(report: name, in: zone, revision: 1, importedAt: first + 900)
+        #expect(h.entry(stops[0])?.state == .sent && !h.outbox.isDoneWithBusiness(name))
+        // Its own, by a clock that went back.
+        try h.outbox.markReceived(report: name, in: zone, revision: 2, importedAt: first - 900)
         #expect(h.entry(stops[0])?.state == .received)
     }
 
@@ -1266,10 +1302,11 @@ struct CrewRecorderTests {
         try h.outbox.save(pass, by: h.writer)
         try h.confirm("report-r-s")
         let before = try #require(try h.outbox.save(h.report(), by: h.writer, heldUntil: h.now + 30))
-        try h.outbox.markReceived(report: "report-r-s", in: h.writer.zone, importedAt: h.now)
+        try h.outbox.markReceived(report: "report-r-s", in: h.writer.zone, revision: 1, importedAt: h.now)
         if undoes {
             try h.outbox.withdraw(report: "report-r-s", restoring: before)
-            #expect(h.state("report-r-s") == .received && h.outbox.entry(named: "report-r-s")?.report == pass)
+            pass.revision = 3
+            #expect(h.state("report-r-s") == .sent && h.outbox.entry(named: "report-r-s")?.report == pass)
             return
         }
         h.now += 31
@@ -1449,8 +1486,8 @@ struct CrewRecorderTests {
                    "currentStopID", "completedCount", "totalStops", "updatedAt"],
             .stopReport: ["format", "runID", "stopID", "routeID", "clientID", "propertyID", "clientName", "address",
                           "outcome", "cantServiceReason", "startedAt", "finishedAt", "minutes", "arrivedAt", "leftAt",
-                          "completedServiceIDs", "quantities", "customItemNames", "notes", "memberID", "memberName",
-                          "appVersion"],
+                          "completedServiceIDs", "quantities", "serviceNames", "customItemNames", "notes", "memberID",
+                          "memberName", "appVersion", "revision"],
             .photo: ["format", "reportID", "isBefore", "takenAt", "capturedAt", "captureSource", "caption"]
         ]
         for (type, record) in [(CrewRecordType.run, CrewRecordTests.run.record),

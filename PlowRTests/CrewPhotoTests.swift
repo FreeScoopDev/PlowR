@@ -305,7 +305,7 @@ struct CrewPhotoTests {
         try comeBack(h, store, to: stop)
         #expect(try enter(h, store) { $0.addPhotos(2) } == .saved)
         let name = try #require(h.entry(stop)?.name)
-        try h.outbox.markReceived(report: name, in: h.work.writer.zone, importedAt: h.work.now)
+        try h.outbox.markReceived(report: name, in: h.work.writer.zone, revision: 1, importedAt: h.work.now)
         #expect(store.completeCurrentStop(expecting: stop.id) != .notRecorded)
         #expect(photos(h).isEmpty)
         #expect(store.jobsEntered(in: h.outbox) == CrewEnteredJobs(tooLate: ["Pat 0 (2 photos)"]))

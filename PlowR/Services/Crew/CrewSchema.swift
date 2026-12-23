@@ -51,7 +51,8 @@ nonisolated enum CrewSchema {
             "unitLabel": .text, "isActive": .bool, "sortOrder": .whole
         ],
         CrewRecordType.receipt.rawValue: [
-            "format": .whole, "reportID": .text, "importedAt": .date, "serviceRecordID": .text, "problem": .text
+            "format": .whole, "reportID": .text, "importedAt": .date, "serviceRecordID": .text, "problem": .text,
+            "revision": .whole
         ],
         CrewRecordType.run.rawValue: [
             "format": .whole, "runID": .text, "routeID": .text, "routeName": .text, "memberID": .text,
@@ -63,8 +64,8 @@ nonisolated enum CrewSchema {
             "propertyID": .text, "clientName": .text, "address": .text, "outcome": .text,
             "cantServiceReason": .text, "startedAt": .date, "finishedAt": .date, "minutes": .whole,
             "arrivedAt": .date, "leftAt": .date, "completedServiceIDs": .textList, "quantities": .textList,
-            "customItemNames": .textList,
-            "notes": .text, "memberID": .text, "memberName": .text, "appVersion": .text
+            "serviceNames": .textList, "customItemNames": .textList,
+            "notes": .text, "memberID": .text, "memberName": .text, "appVersion": .text, "revision": .whole
         ],
         CrewRecordType.photo.rawValue: [
             "format": .whole, "reportID": .text, "isBefore": .bool, "takenAt": .date, "capturedAt": .date,

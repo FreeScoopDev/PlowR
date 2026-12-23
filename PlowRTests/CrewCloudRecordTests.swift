@@ -104,6 +104,34 @@ struct CrewCloudRecordTests {
         #expect(back.record == CrewRecordTests.photo.record)
     }
 
+    /// A record as iCloud gives it back: only iCloud can set these.
+    final class Saved: CKRecord, @unchecked Sendable {
+        var creator: String?, changer: String?, time: Date?
+        override var creatorUserRecordID: CKRecord.ID? { creator.map { CKRecord.ID(recordName: $0) } }
+        override var lastModifiedUserRecordID: CKRecord.ID? { changer.map { CKRecord.ID(recordName: $0) } }
+        override var modificationDate: Date? { time }
+
+        static func make(_ record: CrewRecord, by creator: String, changedBy changer: String, at time: Date) -> Saved {
+            let saved = Saved(recordType: record.type, recordID: CKRecord.ID(recordName: record.name, zoneID: CrewCloudRecordTests.zone))
+            let plain = CrewCloudRecord.ckRecord(from: record, zoneID: CrewCloudRecordTests.zone)
+            for key in plain.allKeys() { saved[key] = plain[key] }
+            (saved.creator, saved.changer, saved.time) = (creator, changer, time)
+            return saved
+        }
+    }
+
+    /// iCloud says who made a record; its fields are only what a phone said.
+    @Test func whoMadeARecordComesFromICloud() throws {
+        let time = Date(timeIntervalSince1970: 1_800_000_000.123)
+        let ck = Saved.make(CrewRecordTests.report.record, by: "_maker", changedBy: "_changer", at: time)
+        let back = try #require(CrewCloudRecord.crewRecord(from: ck))
+        #expect(back.origin == CrewRecordOrigin(createdBy: "_maker", changedBy: "_changer", savedAt: time))
+        #expect(back.record == CrewRecordTests.report.record)
+        // One iCloud never saved says nothing.
+        let own = CrewCloudRecord.ckRecord(from: CrewRecordTests.report.record, zoneID: Self.zone)
+        #expect(try #require(CrewCloudRecord.crewRecord(from: own)).origin == CrewRecordOrigin())
+    }
+
     /// Re-saving starts from iCloud's copy; a field the record lost goes.
     @Test func aResaveUsesTheServerCopy() throws {
         var run = CrewRecordTests.run

@@ -1485,11 +1485,13 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             triesInARow[record.name] = nil
             onTheirWay.remove(record.name)
             let wasHandedOver = handedOver.removeValue(forKey: record.name)
+            // Before `confirm`, which may raise its number: no change made here.
+            let atAnswer = outbox.entry(named: record.name)?.record.record
             guard noted({ try outbox.confirm(record, systemFields: CrewCloudRecord.systemFields(of: ck), as: writer) }),
-                  let entry = outbox.toSend(named: record.name, as: writer) else { continue }
+                  outbox.toSend(named: record.name, as: writer) != nil else { continue }
             // Changed here while it was on its way, or kept differently by
             // iCloud, which another try wouldn't change.
-            if let wasHandedOver, wasHandedOver != entry.record.record {
+            if let wasHandedOver, wasHandedOver != atAnswer {
                 again.append(record.name)
             } else {
                 noted { try outbox.note(.couldNotSend, named: record.name, as: writer) }
@@ -1524,8 +1526,11 @@ final class CrewHelperSync: CrewHelperEngineHandler {
                   server.recordID.recordName == name else { break }
             guard mayTryAgain(name) else { break }
             // Only this person writes this record: iCloud's bookkeeping,
-            // and this phone's fields.
-            return noted { try outbox.keepBookkeeping(CrewCloudRecord.systemFields(of: server), named: name, in: writer.zone) }
+            // and this phone's fields, numbered above iCloud's.
+            return noted {
+                try outbox.keepBookkeeping(CrewCloudRecord.systemFields(of: server), named: name, in: writer.zone,
+                                           theirs: CrewCloudRecord.crewRecord(from: server)?.record)
+            }
         case .answerLost:
             // The engine doesn't keep this one. If it was saved after all,
             // iCloud says "changed" next time. Not refused, so the next
@@ -1599,14 +1604,15 @@ final class CrewHelperSync: CrewHelperEngineHandler {
                 if type == .receipt, let receipt = try? CrewReceipt(record: record) {
                     // A name no phone gives its work is refused: not one of these.
                     do {
-                        try outbox.markReceived(report: receipt.reportID, in: membership.zone, importedAt: receipt.importedAt)
+                        try outbox.markReceived(report: receipt.reportID, in: membership.zone, revision: receipt.revision,
+                                                importedAt: receipt.importedAt)
                     } catch CrewOutboxRefusal.badName {}
                 }
                 guard CrewHelperOutgoing.types.contains(type) else { continue }
                 var isThisPhones = false
                 do {
                     isThisPhones = try outbox.keepBookkeeping(CrewCloudRecord.systemFields(of: ck), named: record.name,
-                                                              in: membership.zone)
+                                                              in: membership.zone, theirs: record)
                 } catch CrewOutboxRefusal.badName {}
                 guard type == .run, !isThisPhones, let run = try? CrewRun(record: record) else { continue }
                 if run.endedAt == nil {
