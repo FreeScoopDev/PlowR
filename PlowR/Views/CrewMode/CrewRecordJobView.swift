@@ -12,7 +12,8 @@ struct CrewRecordJobView: View {
     @Environment(\.dismiss) private var dismiss
     /// Whoever opened it holds the form: it outlives this screen.
     @Binding private var form: CrewJobForm
-    @State private var opened: CrewJobForm
+    /// What it said when it opened, or was last kept from outside.
+    private let opened: CrewJobForm
     @State private var problem: Problem?
 
     @State private var camera: Camera?
@@ -45,14 +46,14 @@ struct CrewRecordJobView: View {
         var id: Bool { isBefore }
     }
 
-    init(form: Binding<CrewJobForm>, company: String?, isReceived: Bool = false,
+    init(form: Binding<CrewJobForm>, opened: CrewJobForm, company: String?, isReceived: Bool = false,
          outbox: CrewOutbox, save: @escaping (CrewJobForm) -> CrewJobSaving.Outcome) {
         self.company = company
         self.isReceived = isReceived
         self.outbox = outbox
         self.save = save
         _form = form
-        _opened = State(initialValue: form.wrappedValue)
+        self.opened = opened
     }
 
     var body: some View {

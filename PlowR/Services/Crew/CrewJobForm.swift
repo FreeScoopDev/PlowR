@@ -30,6 +30,8 @@ nonisolated struct CrewJobDraft: Codable, Equatable {
     /// A later save came once the route had left the stop: its helper was
     /// told that it won't be sent, and what it said isn't kept.
     var isMissed = false
+    /// The stop was done by then, each time: that is why.
+    var missedWasDone = true
     /// How many photos were new on it.
     var missedPhotos = 0
 
@@ -61,6 +63,7 @@ nonisolated extension CrewJobDraft {
         services = try container.decodeIfPresent([String].self, forKey: .services)
         notes = try container.decodeIfPresent(String.self, forKey: .notes)
         photos = try container.decodeIfPresent([CrewJobPhoto].self, forKey: .photos) ?? []
+        missedWasDone = try container.decodeIfPresent(Bool.self, forKey: .missedWasDone) ?? true
         missedPhotos = try container.decodeIfPresent(Int.self, forKey: .missedPhotos) ?? 0
     }
 }
@@ -137,8 +140,9 @@ nonisolated struct CrewJobForm: Equatable {
     var notes: String
     /// In the order they were added.
     private(set) var photos: [CrewJobPhoto]
-    /// Library photos picked and still being read.
-    private(set) var arriving = 0
+    /// Library photos picked and still being read, by an ID of their own.
+    private(set) var arrivals: [UUID] = []
+    var arriving: Int { arrivals.count }
     /// Photos that couldn't be added, until the next is.
     private(set) var notAdded = 0
     /// Of the photos in the outbox: those taken off here, and those given
@@ -168,14 +172,24 @@ nonisolated struct CrewJobForm: Equatable {
     var photosLeft: Int { max(0, CrewJobPhoto.atMost - photos.count - arriving) }
 
     /// `count` were picked, and are being read.
-    mutating func expectPhotos(_ count: Int) {
-        arriving += count
+    @discardableResult
+    mutating func expectPhotos(_ count: Int) -> [UUID] {
+        let new = (0..<count).map { _ in UUID() }
+        arrivals += new
         notAdded = 0
+        return new
     }
 
-    /// One that was expected; nil: it couldn't be read.
-    mutating func arrived(_ photo: CrewJobPhoto?) {
-        arriving = max(0, arriving - 1)
+    /// Not waited for any more: that one, or all.
+    mutating func stopWaiting(for id: UUID? = nil) {
+        arrivals.removeAll { id == nil || $0 == id }
+    }
+
+    /// The one expected as `id`, or the first; nil: it couldn't be read. One
+    /// not waited for any more is left out.
+    mutating func arrived(_ photo: CrewJobPhoto?, as id: UUID? = nil) {
+        if let id, !arrivals.contains(id) { return }
+        if let id = id ?? arrivals.first { stopWaiting(for: id) }
         guard let photo, photos.count < CrewJobPhoto.atMost else {
             notAdded += 1
             return
@@ -287,6 +301,9 @@ struct CrewEnteredJobs: Hashable {
     /// there is sent without these. Photos that came too late at a stop
     /// ahead again (Undo) too: finishing it doesn't send them.
     var tooLate: [String] = []
+    /// What was saved while the route wasn't at the stop, which is done now
+    /// or ahead again: sent with nothing.
+    var late: [String] = []
 }
 
 extension ActiveRouteStore {
@@ -317,8 +334,10 @@ extension ActiveRouteStore {
             behind: names(drafts) { !aheadIDs.contains($0) && onRoute.contains($0) }
                 + names(missed.notDone, isMissed: true) { onRoute.contains($0) },
             removed: names(drafts) { !onRoute.contains($0) } + names(missed.notDone, isMissed: true) { !onRoute.contains($0) },
-            tooLate: names(missed.done, isMissed: true) { _ in true }
-                + photosTooLateAhead(in: outbox).map { outbox.said($0, isMissed: true) })
+            tooLate: names(missed.done.filter(\.missedWasDone), isMissed: true) { _ in true }
+                + photosTooLateAhead(in: outbox).filter(\.missedWasDone).map { outbox.said($0, isMissed: true) },
+            late: names(missed.done.filter { !$0.missedWasDone }, isMissed: true) { _ in true }
+                + photosTooLateAhead(in: outbox).filter { !$0.missedWasDone }.map { outbox.said($0, isMissed: true) })
         if let (job, isDone) = open {
             let name = CrewRunCopy.job(at: job.clientName, photos: job.newPhotoCount)
             if isDone {
@@ -346,7 +365,14 @@ extension ActiveRouteStore {
     func stopsTooLate(in outbox: CrewOutbox) -> [String] {
         guard let runID else { return [] }
         let open = outbox.unsavedOpenJob(run: runID).flatMap { $0.isDone ? $0.job.id.uuidString : nil }
-        return (outbox.missed(run: runID).done + photosTooLateAhead(in: outbox)).map(\.stopID) + [open].compactMap { $0 }
+        return (outbox.missed(run: runID).done + photosTooLateAhead(in: outbox)).filter(\.missedWasDone).map(\.stopID)
+            + [open].compactMap { $0 }
+    }
+
+    /// Those of `CrewEnteredJobs.late`, likewise.
+    func stopsLate(in outbox: CrewOutbox) -> [String] {
+        guard let runID else { return [] }
+        return (outbox.missed(run: runID).done + photosTooLateAhead(in: outbox)).filter { !$0.missedWasDone }.map(\.stopID)
     }
 }
 
@@ -358,8 +384,14 @@ final class CrewJobAtStop: Identifiable {
     nonisolated let id: UUID
     let run: UUID?
     let clientName: String
-    let opened: CrewJobForm
+    private(set) var opened: CrewJobForm
     var form: CrewJobForm
+
+    /// What the form says now is kept: only what comes after is new.
+    func wasKept() {
+        opened = form
+        opened.stopWaiting()
+    }
 
     var isChanged: Bool { !form.saysTheSame(as: opened) }
     /// Photos no save has: the others were entered or sent before.
@@ -369,8 +401,34 @@ final class CrewJobAtStop: Identifiable {
         id = stop.id
         self.run = run
         clientName = stop.clientName
-        opened = CrewJobSaving.form(for: stop, run: run, catalog: catalog, outbox: outbox)
-        form = opened
+        let form = CrewJobSaving.form(for: stop, run: run, catalog: catalog, outbox: outbox)
+        opened = form
+        self.form = form
+    }
+}
+
+/// Record Job, open on a job already recorded (the recap): kept by the
+/// outbox, so that a crew ending under it saves what it can and names the rest.
+@MainActor
+@Observable
+final class CrewRecordedJob: Identifiable {
+    /// The report's name.
+    nonisolated let id: String
+    let stopID: String
+    let clientName: String
+    let opened: CrewJobForm
+    var form: CrewJobForm
+    let isReceived: Bool
+
+    var isChanged: Bool { !form.saysTheSame(as: opened) }
+
+    init(id: String, stopID: String, clientName: String, form: CrewJobForm, isReceived: Bool) {
+        self.id = id
+        self.stopID = stopID
+        self.clientName = clientName
+        opened = form
+        self.isReceived = isReceived
+        self.form = form
     }
 }
 
@@ -423,9 +481,10 @@ enum CrewJobSaving {
         func isDone(_ run: UUID) -> Bool {
             outbox.entry(named: CrewStopReport.recordName(runID: run.uuidString, stopID: job.id.uuidString))?.report?.outcome == .done
         }
-        guard let run = store.runID else {
+        // Another run than it was opened on: that one is over too.
+        guard let run = store.runID, run == job.run else {
             if isChanged {
-                outbox.noteAtEnd(job.clientName, photos: form.newPhotos(since: job.opened), isDone: job.run.map(isDone) ?? false)
+                outbox.noteAtEnd(job, photos: form.newPhotos(since: job.opened), isDone: job.run.map(isDone) ?? false)
             }
             return .stopChanged
         }
@@ -435,7 +494,7 @@ enum CrewJobSaving {
             if isChanged {
                 do {
                     try outbox.noteMissed(name, stopID: job.id.uuidString, clientName: job.clientName, at: store.currentTime,
-                                          photos: form.newPhotos(since: job.opened))
+                                          photos: form.newPhotos(since: job.opened), wasDone: isDone(run))
                 } catch {
                     return .notSaved
                 }
@@ -444,14 +503,8 @@ enum CrewJobSaving {
             return store.isBehindCurrentStop(job.id) && isDone(run) ? .stopDone : .stopChanged
         }
         let form = form.saved
-        let isWork = !form.ticked.isEmpty || !form.customItemNames.isEmpty
-            || isDone(run)
         do {
-            try outbox.save(CrewJobDraft(quantities: form.quantities, customItemNames: form.customItemNames,
-                                         savedAt: store.currentTime, stopID: job.id.uuidString,
-                                         clientName: stop.clientName, isWork: isWork,
-                                         hasNotes: !form.notes.isEmpty, services: form.ticked, notes: form.notes,
-                                         photos: form.photos.filter { !$0.isReported }), for: name)
+            try outbox.save(draft(form, of: job, isDone: isDone(run), at: store.currentTime), for: name)
         } catch {
             return .notSaved
         }
@@ -459,6 +512,26 @@ enum CrewJobSaving {
         stop.completedNotes = form.notes
         do { try stop.modelContext?.save() } catch { return .notSaved }
         return changeReportedPhotos(form, of: name, outbox: outbox)
+    }
+
+    private static func draft(_ form: CrewJobForm, of job: CrewJobAtStop, isDone: Bool, at time: Date) -> CrewJobDraft {
+        CrewJobDraft(quantities: form.quantities, customItemNames: form.customItemNames, savedAt: time,
+                     stopID: job.id.uuidString, clientName: job.clientName,
+                     isWork: !form.ticked.isEmpty || !form.customItemNames.isEmpty || isDone,
+                     hasNotes: !form.notes.isEmpty, services: form.ticked, notes: form.notes,
+                     photos: form.photos.filter { !$0.isReported })
+    }
+
+    /// Save, with nobody to tap it: the stop is done from outside PlowR, or
+    /// the copy closes. A photo still being read stays new on the form while
+    /// that is open; closed, it is noted as late (`keepOpenWork`).
+    static func keep(_ job: CrewJobAtStop, isDone: Bool, at time: Date, outbox: CrewOutbox) throws {
+        guard let run = job.run else { throw CrewOutboxRefusal.notThere }
+        let name = CrewStopReport.recordName(runID: run.uuidString, stopID: job.id.uuidString)
+        let form = job.form.saved
+        try outbox.save(draft(form, of: job, isDone: isDone, at: time), for: name)
+        guard changeReportedPhotos(form, of: name, outbox: outbox) != .notSaved else { throw CrewOutboxRefusal.notThere }
+        job.wasKept()
     }
 
     /// What the form did to photos in the outbox already. At once, at a stop

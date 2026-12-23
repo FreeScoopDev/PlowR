@@ -16,18 +16,24 @@ struct CrewPhotoSection: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var pickedBefore: [PhotosPickerItem] = []
     @State private var pickedAfter: [PhotosPickerItem] = []
+    @State private var loads = CrewPhotoLoads()
 
     var body: some View {
         if !isReceived || !form.photos.isEmpty {
             Section {
                 group(isBefore: true)
                 group(isBefore: false)
-                if form.arriving > 0 {
+                // Save waits for these, so each can be given up on.
+                ForEach(form.arrivals, id: \.self) { id in
                     HStack(spacing: PlowRLayout.space2) {
                         ProgressView()
-                        Text(CrewRunCopy.addingPhotos).foregroundStyle(PlowRColor.inkSecondary)
+                        Text(CrewRunCopy.addingPhoto).foregroundStyle(PlowRColor.inkSecondary)
+                        Spacer(minLength: 0)
+                        removeButton(CrewRunCopy.stopAdding) {
+                            form.stopWaiting(for: id)
+                            loads.stop(id)
+                        }
                     }
-                    .accessibilityElement(children: .combine)
                 }
                 if form.notAdded > 0 {
                     Label(PhotoNotice.message(notAdded: form.notAdded), systemImage: PlowRSymbol.warning.name)
@@ -105,15 +111,19 @@ struct CrewPhotoSection: View {
             .accessibilityValue(CrewRunCopy.photo(standing, company: company))
             Spacer(minLength: 0)
             if standing == .cantBeSent, !isReceived {
-                Button { form.removePhoto(photo.id) } label: {
-                    Label(photo.isBefore ? "Remove Before Photo" : "Remove After Photo", systemImage: "minus.circle.fill")
-                        .labelStyle(.iconOnly)
-                        .foregroundStyle(PlowRColor.Status.overdue.text)
-                        .frame(minWidth: PlowRLayout.minTapTarget, minHeight: PlowRLayout.minTapTarget)
-                }
-                .buttonStyle(.borderless)
+                removeButton(RecordedWorkCopy.removePhoto(isBefore: photo.isBefore)) { form.removePhoto(photo.id) }
             }
         }
+    }
+
+    private func removeButton(_ title: String, _ remove: @escaping () -> Void) -> some View {
+        Button(action: remove) {
+            Label(title, systemImage: "minus.circle.fill")
+                .labelStyle(.iconOnly)
+                .foregroundStyle(PlowRColor.Status.overdue.text)
+                .frame(minWidth: PlowRLayout.minTapTarget, minHeight: PlowRLayout.minTapTarget)
+        }
+        .buttonStyle(.borderless)
     }
 
     private func buttons(isBefore: Bool) -> some View {
@@ -149,15 +159,15 @@ struct CrewPhotoSection: View {
     private func add(_ items: [PhotosPickerItem], isBefore: Bool) {
         guard !items.isEmpty else { return }
         if isBefore { pickedBefore = [] } else { pickedAfter = [] }
-        form.expectPhotos(items.count)
+        let expected = form.expectPhotos(items.count)
         Task {
             // One after another: six full pictures at once is a lot of memory.
-            for item in items {
-                var photo: CrewJobPhoto?
-                if let data = try? await item.loadTransferable(type: Data.self) {
-                    photo = await CrewJobPhoto.picked(data, isBefore: isBefore)
+            for (id, item) in zip(expected, items) {
+                let photo = await loads.load(id) {
+                    guard let data = try? await item.loadTransferable(type: Data.self) else { return nil }
+                    return await CrewJobPhoto.picked(data, isBefore: isBefore)
                 }
-                form.arrived(photo)
+                form.arrived(photo, as: id)
             }
         }
     }

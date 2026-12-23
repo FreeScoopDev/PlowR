@@ -24,7 +24,9 @@ import UIKit
 /// (mid-route), `runlast` (at the last stop), `record` (Record Job, with
 /// photos), `recordfull` (with as many as a job may have), `recapsent`, `recapwaiting`, `recapfull` (the business's iCloud is full),
 /// `received`, `sentwork` (one photo iCloud won't take), `otherrun` (someone else is running it),
-/// `lapsedstart`, and `firstroute` (the sheet before the first route). An invite state with
+/// `lapsedstart`, and `firstroute` (the sheet before the first route); and
+/// jobs that didn't go: `unsent` (the crew ended first), `leaveunsent` (Leave
+/// Crew with jobs waiting), and `otheraccount` (another Apple Account's). An invite state with
 /// `-crewSyncDebugOn NO` shows the "Update PlowR" alert instead.
 @MainActor
 final class CrewHelperDemo {
@@ -34,6 +36,7 @@ final class CrewHelperDemo {
         case ended, business, leave, cantleave, delete, signin
         case run, runlast, record, recordfull, recapsent, recapwaiting, recapfull, received, sentwork
         case otherrun, lapsedstart, firstroute
+        case unsent, leaveunsent, otheraccount
     }
 
     /// The launch's sample state, or nil for an ordinary launch.
@@ -68,7 +71,7 @@ final class CrewHelperDemo {
     var signsIn: Bool { [.invitebusiness, .business, .delete].contains(state) }
 
     /// Crew mode opens on Settings.
-    var startsInSettings: Bool { [.leave, .cantleave, .delete].contains(state) }
+    var startsInSettings: Bool { [.leave, .cantleave, .delete, .leaveunsent].contains(state) }
 
     private var settingsActionTaken = false
 
@@ -94,12 +97,17 @@ final class CrewHelperDemo {
         switch state {
         case .reading, .unread, .empty, .on, .lapsed, .update, .signedout, .business, .leave, .cantleave, .delete,
              .signin, .run, .runlast, .record, .recordfull, .recapsent, .recapwaiting, .recapfull, .received, .sentwork,
-             .otherrun, .lapsedstart, .firstroute:
+             .otherrun, .lapsedstart, .firstroute, .leaveunsent, .otheraccount:
             var membership = CrewMembership(zone: Self.zone, joinedAt: Date())
             membership.companyName = Self.company
             membership.firstRouteSeen = state != .firstroute
             membership.startFullFetch()
             try? files.save(membership)
+            if state == .leaveunsent { recordJobs(by: Self.memberID) }
+            if state == .otheraccount { recordJobs(by: "_demo-other-helper") }
+        case .unsent:
+            recordJobs(by: Self.memberID)
+            try? files.save(CrewEnding(companyName: Self.company, reason: .ended))
         case .stale:
             prefillStale()
         case .othercrew:
@@ -112,7 +120,7 @@ final class CrewHelperDemo {
         case .invite, .invitebusiness, .ownlink, .refused, .nocloud, .offline, .notplowr:
             break
         }
-        let business: [State] = [.ended, .business, .signin]
+        let business: [State] = [.ended, .business, .signin, .unsent]
         let role = (isInvite && state != .othercrew) || business.contains(state) ? UserRole.business : UserRole.crew
         UserDefaults.standard.set(role, forKey: UserRole.key)
         sync.start()
@@ -121,6 +129,33 @@ final class CrewHelperDemo {
         CrewInvites.arrived(isAvailable: CrewFeature.isAvailable,
                             askToUpdate: { CrewJoinWindow.shared.askToUpdate(in: nil) },
                             take: { sync.received(invite) })
+    }
+
+    static let memberID = "_demo-helper"
+
+    /// Three jobs iCloud doesn't have, one with a photo.
+    private func recordJobs(by member: String) {
+        let outbox = CrewOutbox(files: files)
+        let writer = CrewWriter(zone: Self.zone, memberID: member, memberName: "")
+        let start = Date(timeIntervalSinceNow: -9_000)
+        try? outbox.save(CrewRun(runID: "demo-run", routeID: Self.monday, routeName: "Monday Mornings", memberID: member,
+                                 memberName: "", startedAt: start, endedAt: Date(), currentStopID: "", completedCount: 3,
+                                 totalStops: 3, updatedAt: Date()), by: writer)
+        for (index, name) in ["Priya Nolan", "Casey Whitlock", "Lee Sandoval"].enumerated() {
+            let begun = start.addingTimeInterval(Double(index) * 1_800)
+            var report = CrewStopReport(runID: "demo-run", stopID: "stop\(index)", routeID: Self.monday, clientID: "", propertyID: "",
+                                        clientName: name, address: "", outcome: .done, startedAt: begun,
+                                        finishedAt: begun.addingTimeInterval(1_500), arrivedAt: nil, leftAt: nil, notes: "",
+                                        memberID: member, memberName: "", appVersion: Self.appVersion)
+            report.minutes = 25
+            report.completedServiceIDs = [Self.mowing]
+            report.quantities = [""]
+            try? outbox.save(report, by: writer)
+            guard index == 0 else { continue }
+            try? outbox.add(CrewJobPhoto(isBefore: false, takenAt: begun, picture: nil).record(for: report.recordName),
+                            picture: Self.picture(0), by: writer)
+        }
+        try? files.save([CrewWorkNames(zone: Self.zone, companyName: Self.company, services: [Self.mowing: .init(name: "Mowing")])])
     }
 
     // MARK: A helper's run
@@ -381,7 +416,7 @@ private final class DemoCrewHelperEngine: CrewHelperEngine {
     }
 
     func whoAmI(_ zone: CrewZoneIdentity) async -> CrewHelperIdentity? {
-        CrewHelperIdentity(memberID: "_demo-helper", memberName: "Sam Keene")
+        CrewHelperIdentity(memberID: CrewHelperDemo.memberID, memberName: "Sam Keene")
     }
 
     func stop() { handler = nil }

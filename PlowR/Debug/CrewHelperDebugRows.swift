@@ -174,6 +174,8 @@ struct CrewHelperDebugRows: View {
         case .couldNotRemove: "Off the crew, but the copy is still here"
         case .notLeft: "Not left: couldn't reach iCloud"
         case .notAMember: "Not on a crew"
+        case .routeRunning: "Not left: a route is running"
+        case .jobsWaiting(let left): "Not left: \(left.jobs) jobs not sent"
         }
     }
 }

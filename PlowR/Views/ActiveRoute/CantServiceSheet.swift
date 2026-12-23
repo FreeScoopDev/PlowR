@@ -12,6 +12,9 @@ struct CantServiceSheet: View {
     /// Skips the stop with this reason and note (CantService.reason) and
     /// moves on.
     let save: (_ preset: String, _ note: String) -> Void
+    /// Told of what is picked and typed as it changes, for a route screen
+    /// that must say what is lost when its route goes.
+    let changed: (_ preset: String, _ note: String) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var preset: String
@@ -20,9 +23,11 @@ struct CantServiceSheet: View {
     /// `draft`: what was picked and typed when the stop couldn't be skipped
     /// (the long-run question was open), shown again rather than lost.
     init(clientName: String, draft: CantService.Draft? = nil, footer: String = Self.businessNote,
+         changed: @escaping (_ preset: String, _ note: String) -> Void = { _, _ in },
          save: @escaping (_ preset: String, _ note: String) -> Void) {
         self.clientName = clientName
         self.footer = footer
+        self.changed = changed
         self.save = save
         _preset = State(initialValue: draft?.preset ?? CantService.presets[0])
         _note = State(initialValue: draft?.note ?? "")
@@ -76,6 +81,8 @@ struct CantServiceSheet: View {
                 }
             }
             .interactiveDismissDisabled(!note.isEmpty)
+            .onChange(of: preset) { changed(preset, note) }
+            .onChange(of: note) { changed(preset, note) }
         }
     }
 }

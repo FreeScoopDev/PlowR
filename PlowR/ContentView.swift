@@ -106,6 +106,9 @@ struct ContentView: View {
                         .background(PlowRColor.ground)
                 } else {
                     SignInView(backToCrew: wayBackToCrew, onBackToCrew: backToCrew)
+                        .safeAreaInset(edge: .top) {
+                            if !helperSync.unsent.isEmpty { CrewUnsentRows(sync: helperSync).padding(PlowRLayout.space4) }
+                        }
                         #if DEBUG
                         // A helper's phone may never sign in: the stand-in
                         // Join is here too, with the crew switch on.
@@ -181,6 +184,8 @@ struct ContentView: View {
         } message: {
             if let message = rootAlert?.message { Text(message) }
         }
+        .modifier(CrewUnsentQuestion(sync: helperSync, isBusy: rootAlert != nil || joinWindow.isShowing
+                                     || accountErase.coversApp || removalPending))
     }
 
     /// The sign-in screen's way back, while this phone is on a crew (or its
@@ -319,11 +324,12 @@ struct ContentView: View {
     /// What the root has to say, first first: a refused switch (just
     /// tapped), a crew that ended (kept in `ended.json` until seen; the join
     /// window says it itself when it is up), what the helper's delete left,
-    /// then a request it can't open here.
+    /// what went with a run that ended by itself, then a request it can't open here.
     private enum RootAlert {
         case refusal(CrewRoleSwitch.Outcome)
         case ending(CrewEnding)
         case notice(CrewHelperSync.Notice)
+        case lost(CrewLostWork)
         case link(title: String, message: String)
 
         var title: String {
@@ -331,6 +337,7 @@ struct ContentView: View {
             case .refusal(let outcome): CrewRoleSwitch.refusal(outcome) ?? ""
             case .ending(let ending): CrewEndingCopy.title(ending)
             case .notice(let notice): CrewNoticeCopy.title(notice)
+            case .lost(let work): work.title
             case .link(let title, _): title
             }
         }
@@ -340,6 +347,7 @@ struct ContentView: View {
             case .refusal: nil
             case .ending(let ending): CrewEndingCopy.text(ending)
             case .notice(let notice): CrewNoticeCopy.text(notice)
+            case .lost(let work): work.text
             case .link(_, let message): message
             }
         }
@@ -349,6 +357,7 @@ struct ContentView: View {
         if let switchRefusal { return .refusal(switchRefusal) }
         if !joinWindow.isShowing, let ending = helperSync.ending { return .ending(ending) }
         if let notice = helperSync.notice { return .notice(notice) }
+        if let work = helperSync.outbox.lost.first { return .lost(work) }
         switch route {
         case .signIn where !signInAcknowledged:
             return .link(title: "Sign In to Add This Request",
@@ -375,6 +384,7 @@ struct ContentView: View {
         case .refusal: switchRefusal = nil
         case .ending: helperSync.dismissEnding()
         case .notice: helperSync.dismissNotice()
+        case .lost(let work): helperSync.outbox.lostWasSaid(work)
         case .link, nil:
             switch route {
             case .signIn: signInAcknowledged = true

@@ -15,8 +15,8 @@ struct CrewRunView: View {
     @State private var message: CrewRunMessage?
     @State private var askingToEnd = false
     @State private var askingBelowTrigger: StopRef?
-    @State private var cantServiceStop: StopRef?
-    @State private var cantServiceDraft: CantService.Draft?
+    /// Siri asked for a text to the client at this stop.
+    @State private var textStop: TextRef?
     /// Said once the sheet it came from has closed: iOS won't show an alert
     /// over a sheet.
     @State private var messageAfterSheet: CrewRunMessage?
@@ -29,8 +29,14 @@ struct CrewRunView: View {
         let name: String
     }
 
+    private struct TextRef: Identifiable {
+        let id: UUID
+        let phone: String
+    }
+
     private var isPresentingSomething: Bool {
-        message != nil || askingToEnd || askingBelowTrigger != nil || cantServiceStop != nil || sync.outbox.openJob != nil
+        message != nil || askingToEnd || askingBelowTrigger != nil || sync.outbox.openReason != nil || sync.outbox.openJob != nil
+            || textStop != nil
     }
 
     var body: some View {
@@ -65,19 +71,26 @@ struct CrewRunView: View {
         }
         .safeAreaInset(edge: .bottom) { pinned }
         .task(id: store.undoOffer) { await followUndo() }
-        .onAppear { store.sceneBecameActive() }
+        .onAppear {
+            store.sceneBecameActive()
+            openRequestedText()
+        }
+        .onChange(of: RouteSessionManager.shared.textRequest) { openRequestedText() }
+        .onChange(of: isPresentingSomething) { openRequestedText() }
+        // Nothing is recorded by it, and nothing is typed in it for them.
+        .sheet(item: $textStop) { MessageComposer(recipients: [$0.phone], body: "") { _ in textStop = nil } }
         #if DEBUG
         .task { await showSampleJob() }
         #endif
         .modifier(alerts)
-        .sheet(item: $cantServiceStop, onDismiss: sayAfterSheet) { stop in
-            CantServiceSheet(clientName: stop.name,
-                             draft: cantServiceDraft?.stopID == stop.id ? cantServiceDraft : nil,
+        .sheet(item: Binding(get: { sync.outbox.openReason }, set: { sync.outbox.openReason = $0 }), onDismiss: sayAfterSheet) { open in
+            CantServiceSheet(clientName: open.clientName, draft: open.draft,
                              footer: CrewRunCopy.cantServiceNote(company: company),
-                             save: { cantService(stop, preset: $0, note: $1) })
+                             changed: { open.draft = CantService.Draft(stopID: open.id, preset: $0, note: $1) },
+                             save: { cantService(open, preset: $0, note: $1) })
         }
         .sheet(item: Binding(get: { sync.outbox.openJob }, set: { sync.outbox.openJob = $0 }), onDismiss: sayAfterSheet) { open in
-            CrewRecordJobView(form: Binding(get: { open.form }, set: { open.form = $0 }), company: company,
+            CrewRecordJobView(form: Binding(get: { open.form }, set: { open.form = $0 }), opened: open.opened, company: company,
                               outbox: sync.outbox) { form in
                 let outcome = CrewJobSaving.save(form, in: open, store: store, outbox: sync.outbox)
                 // With the run over, the routes' own alert says it.
@@ -139,7 +152,9 @@ struct CrewRunView: View {
             // Not beside work entered here, as on the business's screen.
             if work(at: stop).mayPass {
                 Button {
-                    cantServiceStop = StopRef(id: stop.id, name: stop.clientName)
+                    sync.outbox.openReason = CrewReasonAtStop(stopID: stop.id, run: store.runID, clientName: stop.clientName,
+                                                              draft: sync.outbox.unsavedReason?.id == stop.id
+                                                                  ? sync.outbox.unsavedReason?.draft : nil)
                 } label: {
                     Label(CrewRunCopy.cantService, systemImage: PlowRSymbol.cantService.name)
                 }
@@ -245,12 +260,24 @@ struct CrewRunView: View {
         sync.outbox.openJob = CrewJobAtStop(at: stop, run: store.runID, catalog: services, outbox: sync.outbox)
     }
 
-    private func cantService(_ stop: StopRef, preset: String, note: String) {
+    /// Siri's "Notify next client": an empty text to the client they are on
+    /// the way to, once nothing else is up (`NotifyNextAction.stopToOpen`).
+    private func openRequestedText() {
+        guard let request = RouteSessionManager.shared.textRequest, !isPresentingSomething, !store.isLongRunQuestionOpen else { return }
+        RouteSessionManager.shared.textRequest = nil
+        guard MessageComposer.canSendText, let stop = NotifyNextAction.stopToOpen(request, in: store) else { return }
+        textStop = TextRef(id: stop.id, phone: stop.clientPhone)
+    }
+
+    private func cantService(_ stop: CrewReasonAtStop, preset: String, note: String) {
         let result = store.skipCurrentStop(expecting: stop.id, reason: CantService.reason(preset: preset, note: note))
         // Not skipped: what was picked and typed is there when it is opened again.
-        cantServiceDraft = result == .notRecorded || result == .longRunQuestionOpen
-            ? CantService.Draft(stopID: stop.id, preset: preset, note: note) : nil
+        stop.draft = CantService.Draft(stopID: stop.id, preset: preset, note: note)
+        sync.outbox.unsavedReason = result == .notRecorded || result == .longRunQuestionOpen ? stop : nil
         messageAfterSheet = CrewRunMessage.after(result)
+        if result == .stopChanged || result == .allStopsAlreadyDone {
+            messageAfterSheet = .reasonLost(name: stop.clientName, isDone: sync.outbox.isDone(stop.id, run: stop.run))
+        }
     }
 
     private func sayAfterSheet() {
@@ -324,7 +351,8 @@ private struct CrewRunAlerts: ViewModifier {
                 // Said, so the change under the last tap is seen too.
                 Button("OK", role: .cancel) { if shown == .routeChanged { store.markCurrentStopSeen() } }
             } message: { shown in
-                Text(shown.text(company: company, behind: entered.behind, removed: entered.removed, tooLate: entered.tooLate))
+                Text(shown.text(company: company, behind: entered.behind, removed: entered.removed, tooLate: entered.tooLate,
+                                late: entered.late))
             }
             // The business took away the stop the helper was at. Siri and
             // Control Center complete nothing until this is answered.
@@ -334,7 +362,17 @@ private struct CrewRunAlerts: ViewModifier {
                 Button("OK", role: .cancel) { store.markCurrentStopSeen() }
             } message: {
                 Text(CrewRunMessage.routeChanged.text(company: company, behind: entered.behind, removed: entered.removed,
-                                                      tooLate: entered.tooLate))
+                                                      tooLate: entered.tooLate, late: entered.late))
+            }
+            // Control Center's Complete Stop, when it couldn't complete the stop.
+            .alert("Complete Stop", isPresented: Binding(
+                get: { RouteSessionManager.shared.completeStopMessage != nil && !isBusy && !store.isLongRunQuestionOpen
+                    && !store.stopChangedUnseen },
+                set: { if !$0 { RouteSessionManager.shared.completeStopMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(RouteSessionManager.shared.completeStopMessage ?? "")
             }
             .alert("Route Still Running", isPresented: Binding(
                 get: { store.isLongRunQuestionOpen && !isBusy }, set: { _ in }
@@ -343,14 +381,16 @@ private struct CrewRunAlerts: ViewModifier {
                 Button("End Route", role: .destructive, action: onEnd)
             } message: {
                 Text(CrewRunCopy.longRunText(runStartedAt: store.runStartedAt ?? .now, entered: entered.ahead,
-                                             behind: entered.behind, removed: entered.removed, tooLate: entered.tooLate))
+                                             behind: entered.behind, removed: entered.removed, tooLate: entered.tooLate,
+                                             late: entered.late))
             }
             .alert(CrewRunCopy.endTitle, isPresented: $askingToEnd) {
                 Button(CrewRunCopy.endRoute, role: .destructive, action: onEnd)
                 Button(CrewRunCopy.keepGoing, role: .cancel) {}
             } message: {
                 Text(CrewRunCopy.endText(notDone: store.stopsAhead.map(\.clientName), entered: entered.ahead,
-                                         behind: entered.behind, removed: entered.removed, tooLate: entered.tooLate))
+                                         behind: entered.behind, removed: entered.removed, tooLate: entered.tooLate,
+                                         late: entered.late))
             }
     }
 }

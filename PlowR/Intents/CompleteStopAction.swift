@@ -34,7 +34,7 @@ enum CompleteStopAction {
     /// brings in meanwhile is caught.
     static func siri(in store: ActiveRouteStore, role: String?) -> Reply {
         guard UserRole.runsRoutes(role) else { return noRoute }
-        let reply = run(in: store, expecting: store.currentStopID)
+        let reply = run(in: store, expecting: store.currentStopID, role: role)
         // Done from outside the app: its tip isn't needed.
         if reply.completed { PlowRTips.done(SiriTip(), SiriTip.completedFromOutside) }
         return reply
@@ -53,7 +53,7 @@ enum CompleteStopAction {
         guard UserRole.runsRoutes(role) else { return nil }
         // The control stays put and redraws for the next stop: a second tap
         // a moment after the first may be a bounce (CompletionLockout).
-        let reply = run(in: store, expecting: stopID, guardingRepeat: true)
+        let reply = run(in: store, expecting: stopID, guardingRepeat: true, role: role)
         if reply.completed { PlowRTips.done(SiriTip(), SiriTip.completedFromOutside) }
         // A route left running: the route screen, which the control opens,
         // asks itself whether to continue it.
@@ -65,7 +65,9 @@ enum CompleteStopAction {
     /// (Siri: the store's current stop; Control Center: the one the widget
     /// showed), and says what happened, for Siri to read out.
     /// `guardingRepeat`: Control Center's (`completeCurrentStop(guardingRepeat:)`).
-    static func run(in store: ActiveRouteStore, expecting stopID: UUID?, guardingRepeat: Bool = false) -> Reply {
+    static func run(in store: ActiveRouteStore, expecting stopID: UUID?, guardingRepeat: Bool = false,
+                    role: String? = nil) -> Reply {
+        let changed = role == UserRole.crew ? changedForCrew : changed
         store.validate()
         guard store.isActive else { return noRoute }
         // Running for hours (LongRun): the driver says first, in PlowR,
@@ -113,6 +115,10 @@ enum CompleteStopAction {
     }
 
     private static let noRoute = Reply(text: "No route is in progress.", completed: false)
+
+    /// A helper's route is changed by the business, not on a device of theirs.
+    private static let changedForCrew = Reply(
+        text: "The route changed, so no stop was marked complete. Check the stop you're at in PlowR.", completed: false)
 
     private static let changed = Reply(
         text: "The route changed on another device, so no stop was marked complete. Check the stop you're at in PlowR.",

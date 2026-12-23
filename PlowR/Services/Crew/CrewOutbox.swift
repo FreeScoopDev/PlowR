@@ -199,15 +199,13 @@ nonisolated extension CrewHelperFiles {
     }
 
     /// An ending: what iCloud confirmed goes with the copy. A file that can't
-    /// be read may be unsent work, so it stays, as unconfirmed work does. So
-    /// does the report of a photo that may still be sent: only it says whose
-    /// place that is of, and back on the crew the photo can't go without it.
-    /// A photo that never can goes with its report.
+    /// be read may be unsent work, so it stays, as an unconfirmed report does,
+    /// with its photos. A photo goes with its confirmed report, sent or not:
+    /// the ending names it first (`CrewOutbox.photosGoing`).
     func removeConfirmedWork() throws {
         let all = readWork()
-        let needed = Set(all.filter { !$0.isConfirmed && !$0.isGivenUp }.compactMap { $0.photo?.reportID })
-        for entry in all where entry.isConfirmed && !needed.contains(entry.name) {
-            for photo in all where photo.isGivenUp && photo.photo?.reportID == entry.name { try removeWork(named: photo.name) }
+        for entry in all where entry.isConfirmed {
+            for photo in all where photo.photo?.reportID == entry.name { try removeWork(named: photo.name) }
             try removeWork(named: entry.name)
         }
         removeStrayPictures()
@@ -267,6 +265,13 @@ final class CrewOutbox {
         return files.readDrafts()[name]
     }
 
+    /// Whether `job`'s stop has a done report on its run.
+    func isDone(_ job: CrewJobAtStop) -> Bool { isDone(job.id, run: job.run) }
+
+    func isDone(_ stop: UUID, run: UUID?) -> Bool {
+        entry(named: CrewStopReport.recordName(runID: run?.uuidString ?? "", stopID: stop.uuidString))?.report?.outcome == .done
+    }
+
     /// Kept until its run is over: Undo may bring the stop back. The
     /// pictures of its new photos first, so none is listed without one.
     func save(_ draft: CrewJobDraft, for name: String) throws {
@@ -299,6 +304,7 @@ final class CrewOutbox {
     func clearMissed(_ name: String) -> Bool {
         change(name) {
             $0.isMissed = false
+            $0.missedWasDone = true
             $0.missedPhotos = 0
         }
     }
@@ -330,9 +336,12 @@ final class CrewOutbox {
     /// Record Job was saved for the report `name` once the route had left the
     /// stop. What an earlier save there said stays. `photos`: how many were
     /// new on it.
-    func noteMissed(_ name: String, stopID: String, clientName: String, at time: Date, photos: Int = 0) throws {
+    /// `wasDone`: the stop was done by then, which is why.
+    func noteMissed(_ name: String, stopID: String, clientName: String, at time: Date, photos: Int = 0,
+                    wasDone: Bool = true) throws {
         var draft = draft(for: name)
             ?? CrewJobDraft(savedAt: time, stopID: stopID, clientName: clientName, isWork: false, used: .init())
+        draft.missedWasDone = wasDone && (!draft.isMissed || draft.missedWasDone)
         draft.isMissed = true
         draft.missedPhotos += photos
         try save(draft, for: name)
@@ -360,11 +369,37 @@ final class CrewOutbox {
     /// Record Job, open at the stop the route is at; nil: closed. Kept here,
     /// not by the screen, so that a run ending under it can name its stop.
     var openJob: CrewJobAtStop?
+    /// Can't Service, likewise.
+    var openReason: CrewReasonAtStop?
+    /// A reason whose save couldn't be stored, there again when Can't Service
+    /// is next opened at its stop.
+    var unsavedReason: CrewReasonAtStop?
+    /// Those that would go unsaid with `run`, or with any: not one whose stop
+    /// was finished another way since.
+    private func reasonsEntered(run: UUID?) -> [CrewReasonAtStop] {
+        let kept = unsavedReason.flatMap { $0.id == openReason?.id || isDone($0.id, run: $0.run) ? nil : $0 }
+        return [openReason, kept].compactMap { $0 }.filter { $0.isEntered && (run == nil || $0.run == run) }
+    }
+    /// Record Job, open on a job already recorded.
+    var openChange: CrewRecordedJob?
+
+    /// The screens go with the copy: a change being made to a recorded job is
+    /// saved, as it still goes with that job, or named.
+    func keepOpenChange() {
+        guard let change = openChange else { return }
+        openChange = nil
+        guard change.isChanged, !change.isReceived else { return }
+        let arriving = change.form.arriving
+        let isSaved = CrewJobSaving.save(change.form, to: change.id, outbox: self) == .saved
+        guard !isSaved || arriving > 0 else { return }
+        note(.init(id: change.stopID, name: change.clientName,
+                   photos: isSaved ? arriving : change.form.newPhotos(since: change.opened), why: .late), run: nil)
+    }
 
     /// `openJob`, when `run` ending now loses what it says: nil with nothing
     /// changed on it, or with its stop named already for an earlier save.
     func unsavedOpenJob(run: UUID) -> (job: CrewJobAtStop, isDone: Bool)? {
-        guard let job = openJob, job.isChanged else { return nil }
+        guard let job = openJob, job.run == run, job.isChanged else { return nil }
         let name = CrewStopReport.recordName(runID: run.uuidString, stopID: job.id.uuidString)
         if let draft = draft(for: name), draft.isMissed || draft.isEntered(hasReport: hasReport(name)) { return nil }
         return (job, entry(named: name)?.report?.outcome == .done)
@@ -376,42 +411,150 @@ final class CrewOutbox {
     /// late is said by itself. `withOpen`: what Record Job, open there, has
     /// besides, too.
     func said(_ draft: CrewJobDraft, isMissed: Bool = false, isAhead: Bool = false, withOpen: Bool = false) -> String {
-        let open = withOpen && openJob?.id.uuidString == draft.stopID ? openJob?.newPhotoCount ?? 0 : 0
-        return CrewRunCopy.job(at: draft.clientName,
-                               photos: (isMissed ? 0 : draft.photos.count) + (isAhead ? 0 : draft.missedPhotos) + open)
+        CrewRunCopy.job(at: draft.clientName, photos: photosSaid(of: draft, isMissed: isMissed, isAhead: isAhead, withOpen: withOpen))
     }
 
-    /// The stops, by name, whose entered jobs went with the run that ended
-    /// last, for a run its helper didn't end.
-    @ObservationIgnored private(set) var enteredAtEnd: [String] = []
+    private func photosSaid(of draft: CrewJobDraft, isMissed: Bool = false, isAhead: Bool = false, withOpen: Bool = false) -> Int {
+        let open = withOpen && openJob?.id.uuidString == draft.stopID ? openJob?.newPhotoCount ?? 0 : 0
+        return (isMissed ? 0 : draft.photos.count) + (isAhead ? 0 : draft.missedPhotos) + open
+    }
+
+    /// What went with runs that ended with no End Route here, oldest first,
+    /// until each is said (`lost-jobs.json`).
+    private(set) var lost: [CrewLostWork] = []
+    /// The stops, by name, whose entered jobs went with the last such run.
+    var enteredAtEnd: [String] { lost.last?.names(.notDone) ?? [] }
     /// Likewise, those saved when the stop was already done.
-    @ObservationIgnored private(set) var tooLateAtEnd: [String] = []
-    /// Both, by the clients' names alone.
-    @ObservationIgnored private var namedAtEnd: Set<String> = []
+    var tooLateAtEnd: [String] { lost.last?.names(.alreadyDone) ?? [] }
+
+    /// What was lost and not said before PlowR was last closed.
+    func loadLost() {
+        if lost.isEmpty { lost = files.readLost() }
+    }
+
+    /// It was said: `work`, or all of it.
+    func lostWasSaid(_ work: CrewLostWork? = nil) {
+        lost = work.map { said in lost.filter { $0 != said } } ?? []
+        saveLost()
+    }
+
+    /// The recap of the run says it.
+    func lostWasSaid(run: String) {
+        lost.removeAll { $0.runID == run }
+        saveLost()
+    }
+
+    private func note(_ work: CrewLostWork) {
+        guard !work.isSilent else { return }
+        lost.append(work)
+        saveLost()
+    }
+
+    private func saveLost() {
+        do { try files.save(lost) } catch { Self.log.error("What went with a helper's run couldn't be kept") }
+    }
 
     /// A run is over: what was entered and never done goes with it.
-    func forgetDrafts(endingRun run: UUID) {
-        let missed = missed(run: run)
-        let entered = enteredNotDone(run: run)
-        enteredAtEnd = entered.map { said($0, withOpen: true) } + missed.notDone.map { said($0, isMissed: true, withOpen: true) }
-        tooLateAtEnd = missed.done.map { said($0, isMissed: true, withOpen: true) }
-        namedAtEnd = Set((entered + missed.notDone + missed.done).map(\.clientName))
-        if let open = unsavedOpenJob(run: run) {
-            noteAtEnd(open.job.clientName, photos: open.job.newPhotoCount, isDone: open.isDone)
+    func forgetDrafts(endingRun run: UUID, as ended: CrewLostWork.Ended = .unshared) {
+        let name = entry(named: CrewRecordType.run.name(run.uuidString))?.run?.routeName ?? ""
+        note(CrewLostWork(runID: run.uuidString, routeName: name, ended: ended, stops: stopsLost(run: run)))
+        clearDrafts(of: run)
+    }
+
+    /// What was entered on a run that is no longer here to end.
+    func forgetLeftDrafts() {
+        guard openJob != nil || openReason != nil || unsavedReason != nil || files.fileManager.fileExists(atPath: files.draftsFile.path)
+                || files.fileManager.fileExists(atPath: files.draftPicturesFolder.path) else { return }
+        note(CrewLostWork(ended: .leftover, stops: stopsLost(run: nil)))
+        clearDrafts()
+    }
+
+    /// What was entered and is in no report, on any run, as the screen that
+    /// deletes it names it.
+    func enteredNow() -> [CrewLostWork.Stop] {
+        _ = revision
+        return stopsLost(run: nil)
+    }
+
+    /// What goes with `run`, or with any run at all: a stop once.
+    private func stopsLost(run: UUID?) -> [CrewLostWork.Stop] {
+        let drafts = (run.map(drafts(of:)) ?? files.readDrafts()).sorted { $0.value.savedAt < $1.value.savedAt }
+        var stops: [CrewLostWork.Stop] = []
+        for (name, draft) in drafts where draft.isEntered(hasReport: hasReport(name)) {
+            stops.append(.init(id: draft.stopID, name: draft.clientName, photos: photosSaid(of: draft, withOpen: true), why: .notDone))
         }
-        forgetDrafts(of: run)
+        for (name, draft) in drafts where draft.isMissed && !draft.isEntered(hasReport: hasReport(name)) {
+            let isDone = entry(named: name)?.report?.outcome == .done
+            stops.append(.init(id: draft.stopID, name: draft.clientName,
+                               photos: photosSaid(of: draft, isMissed: true, withOpen: true),
+                               why: !isDone ? .notDone : draft.missedWasDone ? .alreadyDone : .late))
+        }
+        if let run = run ?? openJob?.run, let open = unsavedOpenJob(run: run) {
+            stops.append(.init(id: open.job.id.uuidString, name: open.job.clientName, photos: open.job.newPhotoCount,
+                               why: open.isDone ? .alreadyDone : .notDone))
+        }
+        for reason in reasonsEntered(run: run) {
+            stops.append(.init(id: reason.id.uuidString, name: reason.clientName, why: .reason))
+        }
+        return stops
     }
 
     /// Also for a Save tapped with the run already over.
-    func noteAtEnd(_ clientName: String, photos: Int = 0, isDone: Bool) {
-        guard namedAtEnd.insert(clientName).inserted else { return }
-        let name = CrewRunCopy.job(at: clientName, photos: photos)
-        if isDone { tooLateAtEnd.append(name) } else { enteredAtEnd.append(name) }
+    func noteAtEnd(_ job: CrewJobAtStop, photos: Int = 0, isDone: Bool) {
+        note(.init(id: job.id.uuidString, name: job.clientName, photos: photos, why: isDone ? .alreadyDone : .notDone), run: job.run)
+    }
+
+    private func note(_ stop: CrewLostWork.Stop, run: UUID?) {
+        if let index = lost.lastIndex(where: { $0.runID != nil && $0.runID == run?.uuidString }) {
+            guard !lost[index].stops.contains(where: { $0.id == stop.id && $0.why != .reason }) else { return }
+            lost[index].stops.append(stop)
+            saveLost()
+        } else {
+            note(CrewLostWork(runID: run?.uuidString, ended: .leftover, stops: [stop]))
+        }
+    }
+
+    /// The copy closes with `run` saved to come back: what Record Job says is
+    /// kept with what was saved before, and what can't be is named.
+    /// `currentStop`: the one the route is at.
+    func keepOpenWork(run: UUID, currentStop: UUID?) {
+        defer {
+            openJob = nil
+            openReason = nil
+            unsavedReason = nil
+        }
+        for reason in reasonsEntered(run: nil) {
+            note(.init(id: reason.id.uuidString, name: reason.clientName, why: .reason), run: nil)
+        }
+        guard let job = openJob, job.isChanged else { return }
+        guard job.run == run else {
+            return note(.init(id: job.id.uuidString, name: job.clientName, photos: job.newPhotoCount, why: .notDone), run: job.run)
+        }
+        let name = CrewStopReport.recordName(runID: run.uuidString, stopID: job.id.uuidString)
+        let isDone = entry(named: name)?.report?.outcome == .done
+        do {
+            if job.id == currentStop {
+                try CrewJobSaving.keep(job, isDone: isDone, at: now(), outbox: self)
+                // Photos still being read have nowhere to come to any more.
+                if job.newPhotoCount > 0 {
+                    try noteMissed(name, stopID: job.id.uuidString, clientName: job.clientName, at: now(),
+                                   photos: job.newPhotoCount, wasDone: false)
+                }
+            } else {
+                try noteMissed(name, stopID: job.id.uuidString, clientName: job.clientName, at: now(),
+                               photos: job.newPhotoCount, wasDone: isDone)
+            }
+        } catch {
+            note(.init(id: job.id.uuidString, name: job.clientName, photos: job.newPhotoCount,
+                       why: isDone ? .alreadyDone : .notDone), run: nil)
+        }
     }
 
     /// Those of `run`, and of any other with a draft here.
-    func forgetDrafts(of run: UUID? = nil) {
+    private func clearDrafts(of run: UUID? = nil) {
         openJob = nil
+        openReason = nil
+        unsavedReason = nil
         // Photos put in the outbox for a report that was never written, or
         // was undone (PlowR was ended between the two), whether or not their
         // helper took them off since: they can never be sent.
@@ -424,6 +567,22 @@ final class CrewOutbox {
         for item in [files.draftsFile, files.draftPicturesFolder] { try? files.removeIfPresent(item) }
         revision += 1
     }
+
+    /// The photos an ending removes with their sent jobs, by stop
+    /// (`CrewHelperFiles.removeConfirmedWork`): not sent yet, or never to be
+    /// and nobody was told. `among`: only the jobs it takes.
+    func photosGoing(among isIncluded: (CrewOutboxEntry) -> Bool = { _ in true }) -> [CrewLostWork.Stop] {
+        let all = entries()
+        return all.filter { $0.isConfirmed && isIncluded($0) }.compactMap(\.report).compactMap { report in
+            let photos = all.filter {
+                $0.photo?.reportID == report.recordName && !$0.isConfirmed && !($0.isGivenUp && $0.isToldNotSent)
+            }.count
+            return photos == 0 ? nil : .init(id: report.stopID, name: report.clientName, photos: photos, why: .photos)
+        }
+    }
+
+    /// The same, for work with no ending to say it.
+    func notePhotosGoing() { note(CrewLostWork(ended: .leftover, stops: photosGoing())) }
 
     // MARK: Reading
 
@@ -865,6 +1024,23 @@ final class CrewOutbox {
             if entry.state == .sent { entry.state = .received }
         }
         try write(entry)
+    }
+
+    /// `row` is on screen: if it says that photos can't be sent, their helper
+    /// has been told.
+    func noteTold(by row: CrewJobRow) {
+        if row.photosGivenUp > 0 { noteToldNotSent(of: [row.id]) }
+    }
+
+    // MARK: Work that can't be sent from here
+
+    /// Delete Them: the jobs of `work`, their photos, and the runs they were on.
+    func delete(_ work: CrewUnsentWork, on membership: CrewMembership?) throws {
+        defer { noteChange() }
+        for entry in files.readWork() where entry.zone == work.zone && !CrewUnsentWork.isWaiting(entry, on: membership) {
+            try files.removeWork(named: entry.name)
+        }
+        try files.save(files.readNames().filter { $0.zone != work.zone })
     }
 
     // MARK: Tidying

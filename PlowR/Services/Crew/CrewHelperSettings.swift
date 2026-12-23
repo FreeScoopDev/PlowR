@@ -11,7 +11,7 @@ enum CrewRoleSwitch {
     enum Outcome: Equatable {
         /// The role to store.
         case switched(to: String)
-        /// A business route is running: "Finish or end your route first."
+        /// A route is running: "Finish or end your route first."
         case finishRouteFirst
         /// The crew file can't be read now (a phone not unlocked since it
         /// started, or a file that won't read): nothing to switch to yet.
@@ -28,9 +28,11 @@ enum CrewRoleSwitch {
     }
 
     /// To the business (Switch to My Business, or Use PlowR for My Own
-    /// Business, which then shows the sign-in screen). A crew
-    /// route in progress isn't asked about yet.
-    static func toBusiness() -> Outcome { .switched(to: UserRole.business) }
+    /// Business, which then shows the sign-in screen). Refused while a crew
+    /// route runs, likewise.
+    static func toBusiness(crewRouteRunning: Bool) -> Outcome {
+        crewRouteRunning ? .finishRouteFirst : .switched(to: UserRole.business)
+    }
 
     /// What a refused switch says, wherever it was asked: nil when it wasn't.
     static func refusal(_ outcome: Outcome) -> String? {
@@ -119,12 +121,17 @@ enum CrewLeaveResult: Equatable {
     case notLeft
     /// Off the crew, but the copy is still here; tried again at the next read.
     case copyStayed
+    case routeRunning
+    /// Asked about by themselves: Try Sending Again, Leave Anyway, Cancel.
+    case jobsWaiting(CrewLeftBehind)
 
     static func make(_ outcome: CrewHelperSync.LeaveOutcome) -> CrewLeaveResult {
         switch outcome {
         case .left, .hadEnded, .notAMember: .endingSays
         case .notLeft: .notLeft
         case .couldNotRemove: .copyStayed
+        case .routeRunning: .routeRunning
+        case .jobsWaiting(let left): .jobsWaiting(left)
         }
     }
 
@@ -133,12 +140,15 @@ enum CrewLeaveResult: Equatable {
         case .endingSays: nil
         case .notLeft: "Couldn't reach iCloud"
         case .copyStayed: CrewEndingCopy.title(.init(companyName: company ?? "", reason: .left))
+        case .routeRunning: CrewUnsentCopy.endRouteFirst
+        case .jobsWaiting(let left): CrewUnsentCopy.leaveTitle(left, company: company)
         }
     }
 
     func text(company: String?) -> String? {
         switch self {
-        case .endingSays: nil
+        case .endingSays, .routeRunning: nil
+        case .jobsWaiting(let left): CrewUnsentCopy.leaveText(left)
         case .notLeft: "You have not left \(CrewCompany.name(company))'s crew. Check your connection, then try again."
         case .copyStayed:
             "Their routes couldn't be removed from this phone yet. PlowR tries again the next time it checks for changes."
@@ -174,9 +184,10 @@ enum CrewSettingsCopy {
 
     static let leaveAndDelete = "Leave Crew & Delete"
 
-    static func deleteLines(company: String?, businessSignedIn: Bool) -> [String] {
+    static func deleteLines(company: String?, businessSignedIn: Bool, risk: CrewWorkAtRisk = CrewWorkAtRisk()) -> [String] {
         [
-            "This takes you off \(CrewCompany.name(company))'s crew and deletes their routes from this phone.",
+            "This takes you off \(CrewCompany.name(company))'s crew and deletes their routes from this phone."
+        ] + risk.deleteLines + [
             comeBack(company: company),
             businessSignedIn ? ownBusinessNotDeleted : nil
         ].compactMap { $0 }
@@ -230,7 +241,13 @@ enum CrewEndingCopy {
         }
     }
 
+    /// Why, then what went with the crew.
     static func text(_ ending: CrewEnding) -> String {
+        [reason(ending), CrewRunCopy.lostText(ending.lost)]
+            .compactMap { $0 }.joined(separator: " ")
+    }
+
+    private static func reason(_ ending: CrewEnding) -> String {
         let company = ending.companyName
         switch ending.reason {
         case .ended:
@@ -250,11 +267,13 @@ enum CrewNoticeCopy {
         switch notice {
         case .leaveOwed: "Couldn't reach iCloud"
         case .couldNotRemove: "Couldn't finish deleting"
+        case .sendingFromBefore(let company, let jobs): CrewUnsentCopy.sendingFromBefore(jobs, company: company)
         }
     }
 
-    static func text(_ notice: CrewHelperSync.Notice) -> String {
+    static func text(_ notice: CrewHelperSync.Notice) -> String? {
         switch notice {
+        case .sendingFromBefore: nil
         case .leaveOwed(let company):
             "\(CrewCompany.capitalized(company))'s routes are off this phone, but you haven't left their crew yet. PlowR tries again each time it opens with a connection."
         case .couldNotRemove(let company):

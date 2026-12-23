@@ -10,7 +10,6 @@ struct CrewRecapView: View {
     let onDone: () -> Void
 
     @Query private var services: [ServiceItem]
-    @State private var job: CrewOpenJob?
     /// The stops whose jobs were changed here: what the run's end said of
     /// them no longer holds.
     @State private var changed: Set<String> = []
@@ -29,7 +28,7 @@ struct CrewRecapView: View {
                 if let proof = counts.proof(company: company) {
                     Text(proof).foregroundStyle(PlowRColor.ink)
                 }
-                if let line = counts.photosLine { Text(line).foregroundStyle(PlowRColor.ink) }
+                if let line = counts.photosLine(company: company) { Text(line).foregroundStyle(PlowRColor.ink) }
                 if let lost = recap.lost(changedSince: changed) {
                     Label(lost, systemImage: PlowRSymbol.warning.name).foregroundStyle(PlowRColor.ink)
                 }
@@ -60,8 +59,8 @@ struct CrewRecapView: View {
                 .padding(.vertical, PlowRLayout.space2)
                 .background(.ultraThinMaterial)
         }
-        .sheet(item: $job) { open in
-            CrewRecordJobView(form: Binding(get: { open.form }, set: { open.form = $0 }), company: company,
+        .sheet(item: Binding(get: { sync.outbox.openChange }, set: { sync.outbox.openChange = $0 })) { open in
+            CrewRecordJobView(form: Binding(get: { open.form }, set: { open.form = $0 }), opened: open.opened, company: company,
                               isReceived: open.isReceived, outbox: sync.outbox) { form in
                 let outcome = CrewJobSaving.save(form, to: open.id, outbox: sync.outbox)
                 if [.saved, .photoStays].contains(outcome), !form.saysTheSame(as: open.opened) { changed.insert(open.stopID) }
@@ -72,28 +71,10 @@ struct CrewRecapView: View {
 
     private func open(_ row: CrewJobRow) {
         guard let report = sync.outbox.entry(named: row.id)?.report else { return }
-        job = CrewOpenJob(id: row.id, stopID: report.stopID, form: CrewJobForm(
+        sync.outbox.openChange = CrewRecordedJob(id: row.id, stopID: report.stopID, clientName: report.clientName, form: CrewJobForm(
             services: CrewJobForm.services(services, expected: [], kept: report.completedServiceIDs), report: report,
             photos: sync.outbox.jobPhotos(of: row.id)),
                           isReceived: row.status == .received)
-    }
-}
-
-@MainActor
-@Observable
-private final class CrewOpenJob: Identifiable {
-    nonisolated let id: String
-    let stopID: String
-    var form: CrewJobForm
-    let opened: CrewJobForm
-    let isReceived: Bool
-
-    init(id: String, stopID: String, form: CrewJobForm, isReceived: Bool) {
-        self.id = id
-        self.stopID = stopID
-        self.form = form
-        opened = form
-        self.isReceived = isReceived
     }
 }
 
@@ -182,7 +163,7 @@ struct CrewJobRowView: View {
     }
 
     private func noteTold() {
-        if row.photosGivenUp > 0 { outbox.noteToldNotSent(of: [row.id]) }
+        outbox.noteTold(by: row)
     }
 
     private var chipStatus: PlowRColor.Status {

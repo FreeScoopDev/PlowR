@@ -215,6 +215,8 @@ nonisolated struct CrewHelperFiles {
     static let draftsName = "job-drafts.json"
     /// The pictures of those jobs' photos. They go with it.
     static let draftPicturesName = "job-photos"
+    /// Entered jobs that went with a run, until that is said (`CrewLostWork`).
+    static let lostName = "lost-jobs.json"
     /// What this phone recorded, until the business has it (`CrewOutbox`).
     static let outboxName = "outbox"
 
@@ -284,14 +286,17 @@ nonisolated struct CrewHelperFiles {
     /// The copy and its membership, in the order an ending takes: the store
     /// and its sidecar files, then what is said about the ending
     /// (`ending`, when there is one; a failure to write it doesn't stop the
-    /// wipe, and the message is still shown in this launch), then the
+    /// wipe, and the message is still shown in this launch, unless it names
+    /// what the wipe takes: that isn't removed before it is written), then the
     /// recorded work iCloud confirmed, then `membership.json`. Any other
     /// file in the folder stays, and above all work iCloud has not
     /// confirmed, with its photos: only its helper can say that it goes.
     /// The store must not be open.
     func wipeCopy(saying ending: CrewEnding? = nil) throws {
         try removeStore()
-        if let ending { try? save(ending) }
+        if let ending {
+            do { try save(ending) } catch { if !ending.lost.isEmpty { throw error } }
+        }
         try removeConfirmedWork()
         try removeIfPresent(membershipFile)
     }
@@ -417,13 +422,15 @@ nonisolated struct CrewHelperFiles {
     /// missing, or was read and isn't one, can never be ended, so it is
     /// deleted. A membership that can't be read yet (a locked phone) keeps
     /// it. Returns whether it was deleted. Other files in the folder stay.
+    /// `beforeRemoving`: names what would be lost with it.
     @discardableResult
-    func removeOrphanStore() throws -> Bool {
+    func removeOrphanStore(beforeRemoving: () -> Void = {}) throws -> Bool {
         guard hasStore else { return false }
         switch readMembership() {
         case .member, .cannotReadYet: return false
         case .none, .unreadable: break
         }
+        beforeRemoving()
         try removeStore()
         try removeConfirmedWork()
         return true
@@ -443,9 +450,12 @@ nonisolated struct CrewHelperFiles {
 
     /// The copy alone, when the iCloud account changed: the store, the
     /// other helpers' runs, and jobs not completed, with their pictures. It
-    /// must not be open.
-    func removeStore() throws {
-        for file in storeFiles + [runsFile, draftsFile, draftPicturesFolder] { try removeIfPresent(file) }
+    /// must not be open. `keepingDrafts`: a run is saved, and comes back for
+    /// the person who started it with what they had entered.
+    func removeStore(keepingDrafts: Bool = false) throws {
+        for file in storeFiles + [runsFile] { try removeIfPresent(file) }
+        guard !keepingDrafts else { return }
+        for file in [draftsFile, draftPicturesFolder] { try removeIfPresent(file) }
     }
 
     func removeIfPresent(_ url: URL) throws {
@@ -493,6 +503,18 @@ nonisolated struct CrewEnding: Codable, Equatable {
 
     var companyName: String
     var reason: Reason
+    /// What was entered and went with a run the ending took, and the photos
+    /// of sent jobs that hadn't gone, or couldn't.
+    var lost: [CrewLostWork.Stop] = []
+}
+
+nonisolated extension CrewEnding {
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        companyName = try container.decode(String.self, forKey: .companyName)
+        reason = try container.decode(Reason.self, forKey: .reason)
+        lost = try container.decodeIfPresent([CrewLostWork.Stop].self, forKey: .lost) ?? []
+    }
 }
 
 /// Removes everything of a helper's copy from this device, and (Delete
