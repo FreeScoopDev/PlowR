@@ -161,7 +161,8 @@ struct UndoCenterTests {
         #expect(center.offer == nil)
         #expect(try visits(h).isEmpty)
         let stop = try #require(store.currentStop)
-        #expect(ServiceLog.visitForStop(stop, of: h.client, run: UUID(), on: h.clock, in: h.context) == nil)
+        #expect(ServiceLog.visitForStop(StopWork(stop, of: h.client, run: UUID(), startedAt: h.clock, runDay: nil),
+                                        in: h.context) == nil)
     }
 
     @Test func undoingADeleteLeavesTheVisitUntouched() throws {

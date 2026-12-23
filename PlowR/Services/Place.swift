@@ -71,7 +71,12 @@ nonisolated struct Place: Equatable {
     /// The ID of `client`'s place with `propertyID`, found or not: which
     /// place work was at, as the Service Log keeps it.
     static func id(of client: Client, propertyID: String) -> String {
-        propertyID.isEmpty ? client.id.uuidString : propertyID
+        id(clientID: client.id.uuidString, propertyID: propertyID)
+    }
+
+    /// The same by the client's ID, without the client.
+    static func id(clientID: String, propertyID: String) -> String {
+        propertyID.isEmpty ? clientID : propertyID
     }
 
     /// `id(of:propertyID:)` for a stop, without fetching its client.
