@@ -475,6 +475,13 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   (`CrewRecorder.complete`). Jobs that can't go from here (the crew ended, or
   another Apple Account's) are `CrewUnsentWork`: asked about at each launch,
   shared as text, or deleted by the person, and never said to be anyone's.
+  A change to a job the business has is a "job change", never a job
+  (`CrewOutboxEntry.isUnsentChange`), and a photo iCloud hasn't answered for
+  "may not have been sent". Their services' names go to `crew-names.json`
+  before the copy: until that is written (a full phone), the copy and the
+  membership stay, and an earlier Apple Account's copy is never opened
+  (`isCopyOld`). The root's alerts are `RootAlerts`: the join window takes a
+  crew message down unread, and it comes back if it still holds.
   Leave Crew and every delete try to send first and say the count.
   `CrewHelperSync` sends the outbox: every engine start queues all that waits
   again, a report held for Undo goes when the hold runs out (Done in the

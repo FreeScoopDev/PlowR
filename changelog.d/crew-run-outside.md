@@ -9,3 +9,7 @@
 - Crew sharing: joining a crew over an ending nobody had read no longer throws away the list of what was lost with it, because that was its only record. On a full phone, entered jobs and their photos stay until what names them could be written down.
 - Crew sharing: a photo not sent, of a job that was, is counted and named as a photo, because the business has the job. Work that may be another person's is never said to be what "you" entered or recorded.
 - OK on one of the app's own alerts is about the alert that was read, not about whatever there is to say by then.
+- Crew sharing: opening an invite takes the app's own crew message off the screen, unread, because joining can make it untrue. Still owed, it comes back after, and lost work is said once.
+- Crew sharing: after an Apple Account change, a route's end is no longer said to the next person, and nothing is said to be sent, because those jobs aren't theirs and don't go.
+- Crew sharing: on a full phone, the business's copy stays until the names of the services on unsent jobs are written down, because without them a summary couldn't say what was done. A run with no unsent job goes with the crew, because nobody was ever asked about it.
+- Crew sharing: a change to a job the business has is said to be a change that wasn't sent, not a job that never arrived. A photo iCloud hasn't answered for "may not have been sent". A photo is not said to be gone while it is kept, and a change the phone had no room for is no longer said to have come too late.
