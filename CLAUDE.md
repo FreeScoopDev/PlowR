@@ -478,9 +478,16 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   A change to a job the business has is a "job change", never a job
   (`CrewOutboxEntry.isUnsentChange`), and a photo iCloud hasn't answered for
   "may not have been sent". Their services' names go to `crew-names.json`
-  before the copy: until that is written (a full phone), the copy and the
-  membership stay, and an earlier Apple Account's copy is never opened
-  (`isCopyOld`). The root's alerts are `RootAlerts`: the join window takes a
+  before the copy: until that is written (a full phone, or a copy that can't
+  be read just then, which isn't one with no services), the copy and the
+  membership stay, and neither may be opened again. An ending that couldn't
+  finish is marked on the membership (`endingPending`): crew mode says so
+  instead of the routes, `finishEnding` tries at each launch and opening, and
+  anything that reads, sends, or opens goes by `activeMembership`, never
+  `membership`. An earlier Apple Account's copy stays shut the same way
+  (`isCopyOld`). Both marks go through `CrewHelperFiles.saveMark`, which
+  uses the room of `spare.bin` (kept from joining on) and, with none even
+  then, renames the membership's file to say it. The root's alerts are `RootAlerts`: the join window takes a
   crew message down unread, and it comes back if it still holds.
   Leave Crew and every delete try to send first and say the count.
   `CrewHelperSync` sends the outbox: every engine start queues all that waits
@@ -500,7 +507,10 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   comes back only for the person who started it, and waits with the crew
   store closed until that is known. A route can come back to a stop already done (stops reordered
   mid-run): Done leaves its report as it is unless Record Job was saved on that
-  visit, and then only the work in it changes. A done report takes
+  visit, and then only the work in it changes. Once the business has the done
+  job (`CrewOutbox.isWithBusiness`), Record Job opens to look at, Continue
+  Route takes Done's place, and what was entered meanwhile is named as too
+  late. A done report takes
   a pass's place even after the business received the pass.
   A field added to a crew record goes in `CrewSchema` and
   `cloudkit/crew-schema.ckdb` together. Every erase path removes the folder but
