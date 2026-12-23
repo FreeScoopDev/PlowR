@@ -186,10 +186,12 @@ struct CrewClosedCopyTests {
                 #expect(!(title + CrewEndingCopy.pendingText(isFull: isFull)).contains("off this phone"))
             }
         }
-        for reason in [CrewEnding.Reason.ended, .left, .accountChanged] {
+        for reason in [CrewEnding.Reason.ended, .left] {
             #expect(CrewEndingCopy.pendingTitle(.init(companyName: "Pat", reason: reason, mayBeAnothers: true))
                 == "This phone is no longer on Pat's crew")
         }
+        #expect(CrewEndingCopy.pendingTitle(.init(companyName: "Pat", reason: .accountChanged))
+            == "The Apple Account on this phone is not on Pat's crew")
         // Only where room is the trouble.
         #expect(!CrewEndingCopy.pendingText(isFull: false).contains("space"))
     }
@@ -215,6 +217,25 @@ struct CrewClosedCopyTests {
             #expect(phone.sync.unsent.map(\.whose) == [.unknown], "\(when)")
             #expect(phone.outbox.lost.map(\.text) == ["The job entered at Lee wasn't done yet, so it won't be sent."], "\(when)")
         }
+    }
+
+    /// Read by whoever is signed in now: an ending that waits because the
+    /// Apple Account changed says that, though who was on the crew is gone.
+    @Test func anAccountChangesEndingThatWaitsSaysSo() async throws {
+        let phone = try await phoneWithAService()
+        defer { phone.finish() }
+        phone.engine.identity = nil
+        phone.engine.handler?.handle(.switchedAccounts)
+        phone.isFull = true
+        phone.engine.look = .notThere
+        await phone.sync.refresh()
+        let member = try #require(phone.sync.membership)
+        #expect(member.endingPending == .accountChanged && member.accountChanged && member.memberID.isEmpty)
+        guard case .endingPending(let ending, _) = phone.sync.status else { return #expect(Bool(false), "waits") }
+        #expect(CrewEndingCopy.pendingTitle(ending) == "The Apple Account on this phone is not on \(member.companyName)'s crew")
+        phone.isFull = false
+        await phone.relaunch()
+        #expect(phone.sync.ending?.reason == .accountChanged && phone.sync.ending?.mayBeAnothers == false)
     }
 
     // MARK: A copy that can't be read

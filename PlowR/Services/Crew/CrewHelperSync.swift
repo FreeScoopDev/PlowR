@@ -329,7 +329,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         if let ending { return .ended(ending) }
         guard let membership else { return .notAMember }
         if let reason = membership.endingPending {
-            return .endingPending(.init(companyName: membership.companyName, reason: reason, mayBeAnothers: membership.memberID.isEmpty),
+            return .endingPending(.init(companyName: membership.companyName, reason: reason,
+                                        mayBeAnothers: membership.mayEndAsAnothers(reason)),
                                   isFull: isEndingShortOfRoom)
         }
         if noAccount { return .needsICloud }
@@ -1890,10 +1891,13 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// from before may be read by somebody else.
     private func workMayBeAnothers() {
         outbox.lostMayBeAnothers()
-        if var unread = ending, unread.lost.contains(where: { !$0.mayBeAnothers }) {
+        if var unread = ending {
             unread.lost = unread.lost.mayBeAnothers
-            ending = unread
-            do { try dependencies.files.save(unread) } catch { Self.log.error("An ending couldn't be changed") }
+            unread.mayBeAnothers = unread.reason != .accountChanged
+            if unread != ending {
+                ending = unread
+                do { try dependencies.files.save(unread) } catch { Self.log.error("An ending couldn't be changed") }
+            }
         }
         owedNames?.memberID = nil
         // Its ending waits, and may be read by somebody else: also in a PlowR
@@ -1951,7 +1955,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         let lost = (outbox.lost.flatMap(\.stops) + outbox.photosGoing())
             .filter { stop in !earlier.contains { $0.id == stop.id && $0.why == stop.why } }
         let ending = Ending(companyName: membership.companyName, reason: reason,
-                            lost: (needsWho ? earlier.mayBeAnothers : earlier) + lost)
+                            lost: (needsWho ? earlier.mayBeAnothers : earlier) + lost,
+                            mayBeAnothers: membership.mayEndAsAnothers(reason))
         do {
             guard isNamed else { throw namesFailure ?? CocoaError(.fileWriteUnknown) }
             try dependencies.files.wipeCopy(saying: ending)

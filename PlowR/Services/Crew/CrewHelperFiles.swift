@@ -114,6 +114,13 @@ nonisolated struct CrewMembership: Codable, Equatable {
         return kept
     }
 
+    /// Whether an ending for `reason` may be read by somebody other than who
+    /// was on the crew: the Apple Account changed before it was said. When
+    /// that change is the reason, its own words already say so.
+    func mayEndAsAnothers(_ reason: CrewEnding.Reason) -> Bool {
+        accountChanged && reason != .accountChanged
+    }
+
     /// Drops the engine's saved state, so the next fetch brings every record
     /// and no deletions, and starts tracking what it brings. When it
     /// finishes without error, `CrewMaterializer.finishFullFetch` removes
@@ -620,8 +627,9 @@ nonisolated struct CrewEnding: Codable, Equatable {
     /// What was entered and went with a run the ending took, and the photos
     /// of sent jobs that hadn't gone, or couldn't.
     var lost: [CrewLostWork.Stop] = []
-    /// Who was on the crew isn't known any more: never said to be the person
-    /// reading it. Only of an ending that waits (`CrewHelperSync.status`).
+    /// The Apple Account on this phone changed since: who was on the crew is
+    /// never said to be the person reading it. Never set with the reason
+    /// `accountChanged`, which has words of its own.
     var mayBeAnothers = false
 }
 

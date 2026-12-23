@@ -563,6 +563,52 @@ struct CrewUnsentTests {
         #expect(phone.outbox.lost.isEmpty)
     }
 
+    /// The crew ended, and another Apple Account came before the message was
+    /// read: it says nothing of the reader, after a relaunch too.
+    @Test(arguments: [CrewEnding.Reason.ended, .left], [true, false])
+    func anUnreadEndingIsNotTheNextPersons(_ reason: CrewEnding.Reason, _ hasLost: Bool) async throws {
+        let phone = try await hasLost ? phoneWithAJobSaved() : Phone.readingStops()
+        defer { phone.finish() }
+        let company = try #require(phone.sync.membership?.companyName)
+        if reason == .left {
+            if hasLost { try phone.store.end() }
+            #expect(await phone.sync.leave(leavingJobs: true) == .left)
+        } else {
+            await remove(phone)
+        }
+        let own = try #require(phone.sync.ending)
+        #expect(own.reason == reason && !own.mayBeAnothers && own.lost.isEmpty == !hasLost)
+        #expect(CrewEndingCopy.title(own) == (reason == .left ? "You left \(company)'s crew" : "You're no longer on \(company)'s crew"))
+        phone.harness.notices.post(name: .CKAccountChanged, object: nil)
+        await CrewHelperSendTests.until("marked") { phone.sync.ending != own }
+        for when in ["at once", "after a relaunch"] {
+            if when == "after a relaunch" { await phone.relaunch() }
+            let ending = try #require(phone.sync.ending)
+            #expect(CrewEndingCopy.title(ending) == "This phone is no longer on \(company)'s crew", "\(when)")
+            #expect(CrewEndingCopy.text(ending) == "Their routes are off this phone."
+                + (hasLost ? " The job entered at Lot 1 (2 photos) wasn't done yet, so it won't be sent." : ""), "\(when)")
+        }
+    }
+
+    /// One that ended because the Apple Account changed keeps its own words
+    /// when it changes again.
+    @Test func anUnreadAccountChangeKeepsItsWords() async throws {
+        let phone = try await phoneWithAJobSaved()
+        defer { phone.finish() }
+        await remove(phone)
+        var ending = try #require(phone.sync.ending)
+        ending.reason = .accountChanged
+        try phone.harness.files.save(ending)
+        await phone.relaunch()
+        #expect(phone.sync.ending == ending)
+        phone.harness.notices.post(name: .CKAccountChanged, object: nil)
+        await CrewHelperSendTests.until("marked") { phone.sync.ending != ending }
+        let after = try #require(phone.sync.ending)
+        #expect(CrewEndingCopy.title(after) == CrewEndingCopy.title(ending))
+        #expect(CrewEndingCopy.text(after).hasPrefix("The Apple Account on this phone is not on "))
+        #expect(CrewEndingCopy.text(after).contains("The job entered at Lot 1"))
+    }
+
     /// No room to keep it: not joined, and the message is still there.
     @Test func joiningWaitsUntilWhatWasLostIsKept() async throws {
         let phone = try await phoneWithAJobSaved()

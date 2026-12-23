@@ -250,6 +250,7 @@ enum CrewSettingsCopy {
 enum CrewEndingCopy {
     static func title(_ ending: CrewEnding) -> String {
         let company = ending.companyName
+        if ending.mayBeAnothers { return "This phone is no longer on \(CrewCompany.name(company))'s crew" }
         switch ending.reason {
         case .ended: return "You're no longer on \(CrewCompany.name(company))'s crew"
         case .left: return "You left \(CrewCompany.name(company))'s crew"
@@ -260,8 +261,7 @@ enum CrewEndingCopy {
     /// The crew is over, and its copy couldn't be removed yet. Nothing is
     /// said of their routes being gone.
     static func pendingTitle(_ ending: CrewEnding) -> String {
-        if ending.mayBeAnothers { return "This phone is no longer on \(CrewCompany.name(ending.companyName))'s crew" }
-        return ending.reason == .accountChanged
+        ending.reason == .accountChanged
             ? "The Apple Account on this phone is not on \(CrewCompany.name(ending.companyName))'s crew" : title(ending)
     }
 
@@ -278,6 +278,7 @@ enum CrewEndingCopy {
 
     private static func reason(_ ending: CrewEnding) -> String {
         let company = ending.companyName
+        if ending.mayBeAnothers { return "Their routes are off this phone." }
         switch ending.reason {
         case .ended:
             return "\(CrewCompany.capitalized(company)) removed you or stopped sharing. Their routes are off this phone."
