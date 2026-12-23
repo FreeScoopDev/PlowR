@@ -1679,7 +1679,9 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         orphanStays = false
         _ = try? dependencies.files.removeOrphanStore {
             self.outbox.forgetLeftDrafts()
-            let isNamed = self.outbox.notePhotosGoing() && self.keepNamesOfOrphans()
+            // The photos last: they are said to be gone, so nothing may
+            // still keep the copy here.
+            let isNamed = self.keepNamesOfOrphans() && self.outbox.notePhotosGoing()
             self.orphanStays = !isNamed
             return isNamed
         }
