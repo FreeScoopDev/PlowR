@@ -337,7 +337,8 @@ struct CrewRunModeTests {
     @Test func noRunStringMentionsMoneyOrSnow() {
         let starts: [CrewStart] = [.proEnded, .finishFirst(route: nil), .notKnownYet, .someoneElse(Self.run()), .ownElsewhere(Self.run())]
         var strings = starts.flatMap { [$0.title, $0.text(company: nil, now: Self.now), $0.goOn] }.compactMap { $0 }
-        for message in [CrewRunMessage.notSaved, .routeChanged, .stopDone] { strings += [message.title, message.text(company: nil)] }
+        for message in [CrewRunMessage.notSaved, .routeChanged, .stopDone, .reasonLost(name: "Pat", isDone: true),
+                        .reasonLost(name: "Pat", isDone: false)] { strings += [message.title, message.text(company: nil)] }
         for problem in [nil, CrewOutboxEntry.Problem.ownersICloudFull, .notPermitted, .couldNotSend] {
             for sent in 0...2 {
                 let counts = CrewJobCounts(total: 2, sent: sent, waiting: 2 - sent, problem: problem)
@@ -346,7 +347,7 @@ struct CrewRunModeTests {
         }
         strings += CrewRunCopy.firstPoints(company: nil) + CantService.presets
         strings += [CrewRunCopy.photosTitle, CrewRunCopy.takePhoto, CrewRunCopy.choosePhoto, CrewRunCopy.photoLimit,
-                    CrewRunCopy.addingPhotos, CrewRunCopy.photoStaysTitle, CrewRunCopy.photoStays(company: nil),
+                    CrewRunCopy.addingPhoto, CrewRunCopy.stopAdding, CrewRunCopy.lostTitle, CrewRunCopy.photoStaysTitle, CrewRunCopy.photoStays(company: nil),
                     CrewRunCopy.discardTitle, CrewRunCopy.discardText, CrewRunCopy.job(at: "Pat", photos: 2)]
         strings += [CrewOutbox.PhotoStanding.onItsWay, .sent, .cantBeSent].map { CrewRunCopy.photo($0, company: nil) }
         strings += [CrewRunCopy.startRoute, CrewRunCopy.noStops, CrewRunCopy.sentWork, CrewRunCopy.sentWorkEmpty,
@@ -364,6 +365,7 @@ struct CrewRunModeTests {
                     CrewRunCopy.received(company: nil), LongRun.question(runStartedAt: Self.now)]
         strings += [CrewRunCopy.lostText(CrewEnteredJobs(ahead: ["Pat"], removed: ["Lee"])),
                     CrewRunCopy.lostText(CrewEnteredJobs(ahead: ["Pat", "Lee"], removed: ["Kim", "Jo"])),
+                    CrewRunCopy.lateText(["Pat"]), CrewRunCopy.reasonText(["Pat"]),
                     CrewRunCopy.tooLateText(["Pat"]), CrewRunCopy.tooLateText(["Pat", "Lee"])].compactMap { $0 }
         #expect(strings.count > 50)
         for string in strings {

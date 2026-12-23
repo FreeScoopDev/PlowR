@@ -550,7 +550,8 @@ struct CrewHelperSettingsTests {
         #expect(CrewRoleSwitch.toCrew(onCrew: true, businessRouteRunning: false) == .switched(to: UserRole.crew))
         #expect(CrewRoleSwitch.toCrew(onCrew: true, businessRouteRunning: true) == .finishRouteFirst)
         #expect(CrewRoleSwitch.toCrew(onCrew: false, businessRouteRunning: false) == .cantOpenCrew)
-        #expect(CrewRoleSwitch.toBusiness() == .switched(to: UserRole.business))
+        #expect(CrewRoleSwitch.toBusiness(crewRouteRunning: false) == .switched(to: UserRole.business))
+        #expect(CrewRoleSwitch.toBusiness(crewRouteRunning: true) == .finishRouteFirst)
         // Each refusal says its own reason.
         #expect(CrewRoleSwitch.refusal(.finishRouteFirst) == "Finish or end your route first.")
         #expect(CrewRoleSwitch.refusal(.cantOpenCrew) == CrewModeCopy.storeProblem(company: nil))
@@ -713,7 +714,7 @@ struct CrewHelperSettingsTests {
 
     @Test func noPriceOrPlanWordInTheSettingsCopy() {
         let all = [CrewSettingsCopy.leaveText(company: "Pat"), CrewSettingsCopy.crewRoutesFooter(company: "Pat"),
-                   CrewNoticeCopy.text(.leaveOwed(companyName: "Pat")), CrewNoticeCopy.text(.couldNotRemove(companyName: "Pat")),
+                   CrewNoticeCopy.text(.leaveOwed(companyName: "Pat")) ?? "", CrewNoticeCopy.text(.couldNotRemove(companyName: "Pat")) ?? "",
                    CrewSettingsCopy.switchToBusiness, CrewSettingsCopy.useForOwnBusiness]
             + CrewSettingsCopy.deleteLines(company: "Pat", businessSignedIn: true)
         for text in all {

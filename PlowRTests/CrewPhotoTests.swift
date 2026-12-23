@@ -438,32 +438,30 @@ struct CrewPhotoTests {
         #expect(h.outbox.toSend(as: h.work.writer).filter { $0.photo != nil }.map(\.name) == kept)
     }
 
-    /// Off the crew with a photo unsent: its report stays, to name the place.
-    @Test func anUnsentPhotoKeepsItsReport() throws {
+    /// Off the crew with a photo unsent, of a job that was: both go, and the
+    /// photo is named first.
+    @Test func anUnsentPhotoGoesWithItsSentReport() throws {
         let h = try Harness()
         defer { h.finish() }
         let (entry, _) = try recorded(h, photos: 1)
         try h.outbox.confirm(entry.record.record, systemFields: Data([1]), as: h.work.writer)
+        #expect(CrewRunCopy.lostText(h.outbox.photosGoing()) == "1 photo at Pat 0 wasn't sent, and is no longer on this phone.")
         try h.outbox.files.wipeCopy()
-        #expect(h.outbox.entry(named: entry.name) != nil && photos(h).count == 1)
-        let photo = try #require(photos(h).first)
-        try h.outbox.confirm(photo.record.record, systemFields: Data([1]), as: h.work.writer)
-        try h.outbox.files.wipeCopy()
-        #expect(h.outbox.entry(named: entry.name) == nil && photos(h).isEmpty)
+        #expect(h.outbox.entry(named: entry.name) == nil && photos(h).isEmpty && pictures(h.outbox.files.picturesFolder) == 0)
     }
 
-    /// One that never can be sent goes with its report; not while another
-    /// photo of that report still may be.
+    /// One that never can be sent goes with its report too, and is named with
+    /// those that still may be.
     @Test(arguments: [1, 2])
-    func aPhotoThatCantBeSentDoesntKeepItsReport(_ count: Int) throws {
+    func aPhotoThatCantBeSentGoesWithItsReport(_ count: Int) throws {
         let h = try Harness()
         defer { h.finish() }
         let (entry, _) = try recorded(h, photos: count)
         try h.outbox.confirm(entry.record.record, systemFields: Data([1]), as: h.work.writer)
         try h.outbox.notePictureGone(named: try #require(photos(h).first?.name), as: h.work.writer)
+        #expect(h.outbox.photosGoing().map(\.photos) == [count])
         try h.outbox.files.wipeCopy()
-        #expect((h.outbox.entry(named: entry.name) != nil) == (count == 2))
-        #expect(photos(h).count == (count == 2 ? 2 : 0))
+        #expect(h.outbox.entry(named: entry.name) == nil && photos(h).isEmpty)
     }
 
     // MARK: Said
@@ -495,18 +493,46 @@ struct CrewPhotoTests {
             store.validate()
         }
         let jobs = store.jobsEntered(in: h.outbox)
-        #expect(jobs == CrewEnteredJobs(ahead: ["Pat 0 (2 photos)"], tooLate: ["Pat 0 (1 photo)"]))
-        #expect(CrewRunCopy.endText(notDone: ["Pat 0"], entered: jobs.ahead, tooLate: jobs.tooLate)
+        // Only a stop that was done is called done.
+        #expect(jobs == (isUndone ? CrewEnteredJobs(ahead: ["Pat 0 (2 photos)"], tooLate: ["Pat 0 (1 photo)"])
+            : CrewEnteredJobs(ahead: ["Pat 0 (2 photos)"], late: ["Pat 0 (1 photo)"])))
+        let late = isUndone
+            ? "The last changes you entered at Pat 0 (1 photo) won't be sent, because that stop was already marked done."
+            : "The last changes you entered at Pat 0 (1 photo) came too late, so they won't be sent."
+        #expect(CrewRunCopy.endText(notDone: ["Pat 0"], entered: jobs.ahead, tooLate: jobs.tooLate, late: jobs.late)
             == "1 stop isn't done: Pat 0. The job you entered at Pat 0 (2 photos) won't be sent unless you finish that stop first. "
-            + "The last changes you entered at Pat 0 (1 photo) won't be sent, because that stop was already marked done. "
+            + late + " "
             + "The jobs at stops you finished are saved.")
         let lost = "The job you entered at Pat 0 (2 photos) wasn't done yet, so it won't be sent. "
-            + "The last changes you entered at Pat 0 (1 photo) won't be sent, because that stop was already marked done."
+            + late
         #expect(CrewRecap(store, outbox: h.outbox)?.lost == lost)
         while store.currentStopID != stop.id { #expect(store.completeShownStop() != .notRecorded) }
         store.completeCurrentStop(expecting: stop.id)
         #expect(photos(h).count == 2)
-        #expect(store.jobsEntered(in: h.outbox) == CrewEnteredJobs(tooLate: ["Pat 0 (1 photo)"]))
+        #expect(store.jobsEntered(in: h.outbox)
+            == (isUndone ? CrewEnteredJobs(tooLate: ["Pat 0 (1 photo)"]) : CrewEnteredJobs(late: ["Pat 0 (1 photo)"])))
+    }
+
+    /// Photos that wait say why, when it isn't the connection.
+    @Test func photosWaitingSayWhy() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let (entry, _) = try recorded(h, photos: 2)
+        var membership = CrewMembership(zone: h.work.writer.zone, joinedAt: h.work.now)
+        membership.memberID = h.work.writer.memberID
+        try h.outbox.confirm(entry.record.record, systemFields: Data([1]), as: h.work.writer)
+        try h.outbox.note(.ownersICloudFull, named: try #require(photos(h).first?.name), as: h.work.writer)
+        func line(isSignedOut: Bool) -> String? {
+            let counts = CrewJobCounts(h.outbox.entries(), outbox: h.outbox, membership: membership, isSignedOut: isSignedOut)
+            #expect(counts.hasProblem)
+            // Every job is with them all the same.
+            #expect(counts.proof(company: "Pat") == "1 job sent to Pat.")
+            #expect(counts.photosLine(company: "Pat") == counts.line(company: "Pat"))
+            return counts.photosLine(company: "Pat")
+        }
+        #expect(line(isSignedOut: false)
+            == "Pat's iCloud storage is full, so 2 photos can't be sent yet. Let them know. Your photos are safe on this phone.")
+        #expect(line(isSignedOut: true) == "Sign in to iCloud in the Settings app to send 2 photos.")
     }
 
     /// Every job sent, and a photo not: that is said, with Send Now.
@@ -519,10 +545,10 @@ struct CrewPhotoTests {
         func counts() -> CrewJobCounts {
             CrewJobCounts(h.outbox.entries(), outbox: h.outbox, membership: membership, isSignedOut: false)
         }
-        #expect(counts().photosLine == nil && counts().isAnythingWaiting)
+        #expect(counts().photosLine(company: nil) == nil && counts().isAnythingWaiting)
         try h.outbox.confirm(entry.record.record, systemFields: Data([1]), as: h.work.writer)
         #expect(counts().waiting == 0 && counts().isAnythingWaiting)
-        #expect(counts().photosLine == "2 photos waiting to send." && counts().line(company: nil) == "2 photos waiting to send.")
+        #expect(counts().photosLine(company: nil) == "2 photos waiting to send." && counts().line(company: nil) == "2 photos waiting to send.")
         for photo in photos(h) { try h.outbox.confirm(photo.record.record, systemFields: Data([1]), as: h.work.writer) }
         #expect(!counts().isAnythingWaiting && counts().line(company: nil) == nil)
     }
@@ -553,6 +579,78 @@ struct CrewPhotoTests {
         form.addPhotos(4)
         #expect(form.photos.count == 6 && form.photosLeft == 0 && form.notAdded == 1)
         #expect(CrewRunCopy.photoLimit == "6 photos per job. Remove one to add another.")
+    }
+
+    /// One photo that won't load is given up on: the rest arrive, and a
+    /// picture that comes for it later is left out.
+    @Test func onePhotoCanBeGivenUpOn() async {
+        var form = CrewJobForm(services: [], ticked: [], quantities: [:], customItemNames: [], notes: "")
+        let empty = form
+        let ids = form.expectPhotos(2)
+        let picture = CrewJobPhoto(isBefore: true, takenAt: .now, picture: Data([9]))
+        form.stopWaiting(for: ids[0])
+        #expect(form.arriving == 1)
+        form.arrived(picture, as: ids[0])
+        #expect(form.photos.isEmpty && form.arriving == 1 && form.notAdded == 0)
+        form.arrived(picture, as: ids[1])
+        #expect(form.photos == [picture] && form.arriving == 0)
+        form.removePhoto(picture.id)
+        #expect(form.saysTheSame(as: empty))
+
+        let loads = CrewPhotoLoads()
+        var isStuck = false
+        let stuck = Task { await loads.load(ids[0]) {
+            isStuck = true
+            try? await Task.sleep(for: .seconds(60))
+            return picture
+        } }
+        while !isStuck { await Task.yield() }
+        loads.stop(ids[0])
+        #expect(await stuck.value == nil)
+        // Stopped before its turn came.
+        loads.stop(ids[1])
+        #expect(await loads.load(ids[1]) { picture } == nil)
+        #expect(await loads.load(UUID()) { picture } == picture)
+    }
+
+    /// Nothing of the device or the person in a picture's file is kept.
+    private func expectNoDevice(_ picture: Data) throws {
+        let source = try #require(CGImageSourceCreateWithData(picture as CFData, nil))
+        let all = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        let tiff = all[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+        let exif = all[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+        for key in [kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel, kCGImagePropertyTIFFSoftware, kCGImagePropertyTIFFArtist] {
+            #expect(tiff[key] == nil, "\(key)")
+        }
+        for key in [kCGImagePropertyExifBodySerialNumber, kCGImagePropertyExifCameraOwnerName, kCGImagePropertyExifLensModel,
+                    kCGImagePropertyExifUserComment] {
+            #expect(exif[key] == nil, "\(key)")
+        }
+        #expect(all[kCGImagePropertyMakerAppleDictionary] == nil && all[kCGImagePropertyIPTCDictionary] == nil)
+    }
+
+    private static let device: [CFString: Any] = [
+        kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Apple", kCGImagePropertyTIFFModel: "iPhone 17",
+                                         kCGImagePropertyTIFFSoftware: "27.2", kCGImagePropertyTIFFArtist: "Sam"],
+        kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2026:12:20 08:30:00",
+                                         kCGImagePropertyExifBodySerialNumber: "SERIAL", kCGImagePropertyExifCameraOwnerName: "Sam",
+                                         kCGImagePropertyExifLensModel: "Back Camera", kCGImagePropertyExifUserComment: "Home"]
+    ]
+
+    @Test func whatTookAPhotoIsNotKept() async throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 200), format: format).image {
+            UIColor.green.setFill()
+            $0.fill(CGRect(x: 0, y: 0, width: 400, height: 200))
+        }
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(image.cgImage), Self.device as CFDictionary)
+        #expect(CGImageDestinationFinalize(destination))
+        try expectNoDevice(try #require(await CrewJobPhoto.picked(data as Data, isBefore: true)?.picture))
+        let metadata = Dictionary(uniqueKeysWithValues: Self.device.map { ($0.key as String, $0.value) })
+        try expectNoDevice(try #require(CrewJobPhoto.taken(image, metadata: metadata, isBefore: true)?.picture))
     }
 
     /// A photo from the library, with where it was taken in its file: smaller,

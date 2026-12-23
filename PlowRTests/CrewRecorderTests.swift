@@ -690,14 +690,19 @@ struct CrewRecorderTests {
         }
         #expect(!store.isActive && h.outbox.openJob == nil)
 
-        // A job saved before its stop was done is in the report.
-        let isLost = state.isChanged || (state.isSaved && leaving != .doneOutside)
+        // What the stop's done report took is in it: a job saved before, and
+        // what Record Job said, open there.
+        let isSent = (state.isSaved || state.isChanged) && leaving == .doneOutside
+        let isLost = (state.isChanged || state.isSaved) && !isSent
         #expect(!texts.isEmpty)
-        let isSent = state.isSaved && leaving == .doneOutside
-        let photos = !hasPhotos ? 0 : (state.isSaved && !isSent ? 2 : 0) + (state.isChanged ? 1 : 0)
+        let entered = !hasPhotos ? 0 : (state.isSaved ? 2 : 0) + (state.isChanged ? 1 : 0)
+        let photos = isSent ? 0 : entered
+        if isSent, !hasPhotos {
+            #expect(h.report(stop)?.customItemNames == (state.isSaved ? ["Raked"] : []) + (state.isChanged ? ["Swept"] : []))
+        }
         let files = h.outbox.files
         #expect(!FileManager.default.fileExists(atPath: files.draftPicturesFolder.path))
-        #expect(h.outbox.entries().compactMap(\.photo).count == (hasPhotos && isSent ? 2 : 0))
+        #expect(h.outbox.entries().compactMap(\.photo).count == (isSent ? entered : 0))
         for text in texts {
             #expect(text.contains("entered at Pat 1 (\(CrewRunCopy.photos(photos))) ") == (photos > 0), "\(text)")
             #expect(text.contains("entered at Pat 1 ") == isLost, "\(text)")
@@ -1367,7 +1372,9 @@ struct CrewRecorderTests {
     @Test func anEndingEndsTheRunAndKeepsTheWork() async throws {
         let (harness, sync, store) = try await running()
         defer { harness.finish() }
-        #expect(await sync.leave() == .left)
+        harness.engine.look = .notThere
+        harness.engine.handler?.handle(.zoneDeleted(CrewHelperSyncTests.zone))
+        for _ in 0..<2_000 where sync.membership != nil { try? await Task.sleep(for: .milliseconds(2)) }
         #expect(sync.container == nil && sync.openRouteStore == nil)
         #expect(!store.isOpen && !store.isActive && !store.hasRun)
         #expect(!harness.files.hasStore)
@@ -1450,7 +1457,12 @@ struct CrewRecorderTests {
         surfaces.calls = []
         sites.watched = []
         switch closing {
-        case .leaving: #expect(await sync.leave() == .left)
+        case .leaving:
+            // Refused with a route going: the owner takes them off instead.
+            #expect(await sync.leave() == .routeRunning && store.isActive)
+            harness.engine.look = .notThere
+            harness.engine.handler?.handle(.zoneDeleted(CrewHelperSyncTests.zone))
+            for _ in 0..<2_000 where sync.membership != nil { try? await Task.sleep(for: .milliseconds(2)) }
         case .signingOut: harness.engine.handler?.handle(.signedOut)
         case .erasing: try sync.eraseAll()
         case .switchingOff:
