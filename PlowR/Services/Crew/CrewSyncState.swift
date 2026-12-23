@@ -21,7 +21,11 @@ nonisolated struct CrewSyncState: Codable, Equatable {
     /// The crew's own records (runs, stop reports, photos) fetched and not
     /// imported yet, by name. Nothing reads them into the business's data
     /// in this version.
-    var inbox: [String: CrewStoredRecord] = [:]
+    var inbox: [String: CrewInboxRecord] = [:]
+    /// The crew's records this PlowR couldn't read, by name: listed, and
+    /// fetched again (`CrewSync.readAgain`), since iCloud's change token has
+    /// moved past them and they aren't offered twice.
+    var unread: [String: CrewUnreadRecord] = [:]
     /// The zone was deleted (Delete Everything or Stop Sharing on another
     /// device, or in iCloud's settings): nothing is published until the
     /// owner starts sharing again, or the zone would come back.
@@ -48,7 +52,8 @@ extension CrewSyncState {
         zoneSaved = try container.decodeIfPresent(Bool.self, forKey: .zoneSaved) ?? false
         sent = try container.decodeIfPresent([String: CrewStoredRecord].self, forKey: .sent) ?? [:]
         serverFields = try container.decodeIfPresent([String: Data].self, forKey: .serverFields) ?? [:]
-        inbox = try container.decodeIfPresent([String: CrewStoredRecord].self, forKey: .inbox) ?? [:]
+        inbox = try container.decodeIfPresent([String: CrewInboxRecord].self, forKey: .inbox) ?? [:]
+        unread = try container.decodeIfPresent([String: CrewUnreadRecord].self, forKey: .unread) ?? [:]
         stoppedAfterZoneDelete = try container.decodeIfPresent(Bool.self, forKey: .stoppedAfterZoneDelete) ?? false
         pendingDeletes = try container.decodeIfPresent(Set<String>.self, forKey: .pendingDeletes) ?? []
         setupRequested = try container.decodeIfPresent(Bool.self, forKey: .setupRequested) ?? false
@@ -69,6 +74,66 @@ nonisolated struct CrewStoredRecord: Codable, Equatable {
 
     var record: CrewRecord {
         CrewRecord(type: type, name: name, fields: fields.mapValues(\.value))
+    }
+}
+
+/// A crew member's record as the inbox keeps it, with what iCloud says of it.
+/// In the file the two are side by side, so an inbox from before the origin
+/// was kept still reads, with none.
+nonisolated struct CrewInboxRecord: Codable, Equatable {
+    var stored: CrewStoredRecord
+    var origin: CrewRecordOrigin
+
+    init(_ record: CrewRecord, origin: CrewRecordOrigin) {
+        stored = CrewStoredRecord(record)
+        self.origin = origin
+    }
+
+    init(from decoder: any Decoder) throws {
+        stored = try CrewStoredRecord(from: decoder)
+        origin = try CrewRecordOrigin(from: decoder)
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        try stored.encode(to: encoder)
+        try origin.encode(to: encoder)
+    }
+
+    var record: CrewRecord { stored.record }
+}
+
+/// A crew member's record that is in iCloud and couldn't be kept here.
+nonisolated struct CrewUnreadRecord: Codable, Equatable {
+    enum Reason: String, Codable {
+        /// Written in a later format: a newer PlowR reads it.
+        case newerFormat
+        /// It holds a value this PlowR doesn't have (an outcome).
+        case unknownValue
+        /// Something it can't do without is missing.
+        case incomplete
+        /// The photo is there and its picture couldn't be copied.
+        case noPicture
+    }
+
+    var type: String
+    var name: String
+    var reason: Reason
+    /// The build that couldn't read it: another one may.
+    var build: String
+
+    /// Whether to fetch it again in `build`. A picture may copy the next time;
+    /// anything else reads the same until PlowR is another build.
+    func isWorthReading(in build: String) -> Bool { reason == .noPicture || self.build != build }
+}
+
+nonisolated extension CrewUnreadRecord.Reason {
+    init(_ error: any Error) {
+        self = switch error as? CrewDecodeError {
+        case .needsNewerPlowR: .newerFormat
+        case .unknownValue: .unknownValue
+        case .missingField, .wrongType: .incomplete
+        case nil: .noPicture
+        }
     }
 }
 
@@ -156,16 +221,24 @@ nonisolated struct CrewSyncFiles {
     }
 
     /// Keeps a fetched photo's picture (iCloud's file goes when the fetch
-    /// ends). Returns where it was kept.
+    /// ends). Returns where it was kept. One kept before stays until the new
+    /// one is whole.
     @discardableResult
     func keepPhoto(from file: URL, named name: String, for operatorID: String) throws -> URL {
         let folder = photosFolder(for: operatorID)
         try prepare(folder)
-        let destination = folder.appending(path: name)
-        if fileManager.fileExists(atPath: destination.path) { try fileManager.removeItem(at: destination) }
-        try fileManager.copyItem(at: file, to: destination)
-        try fileManager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
-                                      ofItemAtPath: destination.path)
+        let destination = folder.appending(path: name), copy = folder.appending(path: name + ".new")
+        if fileManager.fileExists(atPath: copy.path) { try fileManager.removeItem(at: copy) }
+        do {
+            try fileManager.copyItem(at: file, to: copy)
+            try fileManager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                          ofItemAtPath: copy.path)
+            if fileManager.fileExists(atPath: destination.path) { try fileManager.removeItem(at: destination) }
+            try fileManager.moveItem(at: copy, to: destination)
+        } catch {
+            try? fileManager.removeItem(at: copy)
+            throw error
+        }
         return destination
     }
 

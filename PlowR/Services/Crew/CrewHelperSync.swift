@@ -1524,8 +1524,11 @@ final class CrewHelperSync: CrewHelperEngineHandler {
                   server.recordID.recordName == name else { break }
             guard mayTryAgain(name) else { break }
             // Only this person writes this record: iCloud's bookkeeping,
-            // and this phone's fields.
-            return noted { try outbox.keepBookkeeping(CrewCloudRecord.systemFields(of: server), named: name, in: writer.zone) }
+            // and this phone's fields, numbered above iCloud's.
+            return noted {
+                try outbox.keepBookkeeping(CrewCloudRecord.systemFields(of: server), named: name, in: writer.zone,
+                                           theirs: CrewCloudRecord.crewRecord(from: server)?.record)
+            }
         case .answerLost:
             // The engine doesn't keep this one. If it was saved after all,
             // iCloud says "changed" next time. Not refused, so the next
@@ -1599,14 +1602,15 @@ final class CrewHelperSync: CrewHelperEngineHandler {
                 if type == .receipt, let receipt = try? CrewReceipt(record: record) {
                     // A name no phone gives its work is refused: not one of these.
                     do {
-                        try outbox.markReceived(report: receipt.reportID, in: membership.zone, importedAt: receipt.importedAt)
+                        try outbox.markReceived(report: receipt.reportID, in: membership.zone, revision: receipt.revision,
+                                                importedAt: receipt.importedAt)
                     } catch CrewOutboxRefusal.badName {}
                 }
                 guard CrewHelperOutgoing.types.contains(type) else { continue }
                 var isThisPhones = false
                 do {
                     isThisPhones = try outbox.keepBookkeeping(CrewCloudRecord.systemFields(of: ck), named: record.name,
-                                                              in: membership.zone)
+                                                              in: membership.zone, theirs: record)
                 } catch CrewOutboxRefusal.badName {}
                 guard type == .run, !isThisPhones, let run = try? CrewRun(record: record) else { continue }
                 if run.endedAt == nil {

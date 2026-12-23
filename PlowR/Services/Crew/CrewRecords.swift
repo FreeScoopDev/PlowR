@@ -215,19 +215,22 @@ nonisolated struct CrewReceipt: CrewRecordValue {
     var importedAt: Date
     var serviceRecordID: String
     var problem: String
+    /// The version of the report the business took in (`CrewStopReport.revision`).
+    var revision: Int
 
     var recordName: String { Self.recordType.name(reportID) }
 
     var fieldValues: [String: CrewValue] {
         ["reportID": .text(reportID), "importedAt": .date(importedAt),
-         "serviceRecordID": .text(serviceRecordID), "problem": .text(problem)]
+         "serviceRecordID": .text(serviceRecordID), "problem": .text(problem), "revision": .whole(revision)]
     }
 
-    init(reportID: String, importedAt: Date, serviceRecordID: String, problem: String = "") {
+    init(reportID: String, importedAt: Date, serviceRecordID: String, problem: String = "", revision: Int = 0) {
         self.reportID = reportID
         self.importedAt = importedAt
         self.serviceRecordID = serviceRecordID
         self.problem = problem
+        self.revision = revision
     }
 
     init(checked record: CrewRecord) throws {
@@ -235,6 +238,7 @@ nonisolated struct CrewReceipt: CrewRecordValue {
         importedAt = record.date("importedAt") ?? .distantPast
         serviceRecordID = record.text("serviceRecordID") ?? ""
         problem = record.text("problem") ?? ""
+        revision = record.whole("revision") ?? 0
     }
 }
 
@@ -337,12 +341,20 @@ nonisolated struct CrewStopReport: CrewRecordValue {
     /// for a service counted in units, empty text where none was entered.
     /// A count of work, never an amount of money.
     var quantities: [String]
+    /// What each of `completedServiceIDs` was called, in the same order, so
+    /// one deleted from the catalog since can still be named. Empty text
+    /// where the name wasn't known.
+    var serviceNames: [String]
     /// Names only: what was done that isn't on the catalog. Never a price.
     var customItemNames: [String]
     var notes: String
     var memberID: String
     var memberName: String
     var appVersion: String
+    /// Which version of the report this is, from 1. Only `CrewOutbox` sets
+    /// it: up with every change to what the report says, Undo included, and
+    /// never down. 0: written before versions were counted.
+    var revision: Int
 
     static func recordName(runID: String, stopID: String) -> String {
         recordType.name("\(runID)-\(stopID)")
@@ -357,9 +369,9 @@ nonisolated struct CrewStopReport: CrewRecordValue {
             "address": .text(address), "outcome": .text(outcome.rawValue),
             "cantServiceReason": .text(cantServiceReason), "minutes": .whole(minutes),
             "completedServiceIDs": .textList(completedServiceIDs), "quantities": .textList(quantities),
-            "customItemNames": .textList(customItemNames),
+            "serviceNames": .textList(serviceNames), "customItemNames": .textList(customItemNames),
             "notes": .text(notes), "memberID": .text(memberID), "memberName": .text(memberName),
-            "appVersion": .text(appVersion)
+            "appVersion": .text(appVersion), "revision": .whole(revision)
         ]
         if let startedAt { fields["startedAt"] = .date(startedAt) }
         if let finishedAt { fields["finishedAt"] = .date(finishedAt) }
@@ -372,8 +384,8 @@ nonisolated struct CrewStopReport: CrewRecordValue {
          clientName: String, address: String, outcome: Outcome, cantServiceReason: String = "",
          startedAt: Date? = nil, finishedAt: Date? = nil, minutes: Int = 0, arrivedAt: Date? = nil,
          leftAt: Date? = nil, completedServiceIDs: [String] = [], quantities: [String] = [],
-         customItemNames: [String] = [],
-         notes: String = "", memberID: String, memberName: String, appVersion: String) {
+         serviceNames: [String] = [], customItemNames: [String] = [],
+         notes: String = "", memberID: String, memberName: String, appVersion: String, revision: Int = 0) {
         self.runID = runID
         self.stopID = stopID
         self.routeID = routeID
@@ -390,11 +402,13 @@ nonisolated struct CrewStopReport: CrewRecordValue {
         self.leftAt = leftAt
         self.completedServiceIDs = completedServiceIDs
         self.quantities = quantities
+        self.serviceNames = serviceNames
         self.customItemNames = customItemNames
         self.notes = notes
         self.memberID = memberID
         self.memberName = memberName
         self.appVersion = appVersion
+        self.revision = revision
     }
 
     init(checked record: CrewRecord) throws {
@@ -421,10 +435,12 @@ nonisolated struct CrewStopReport: CrewRecordValue {
         leftAt = record.date("leftAt")
         completedServiceIDs = record.textList("completedServiceIDs") ?? []
         quantities = record.textList("quantities") ?? []
+        serviceNames = record.textList("serviceNames") ?? []
         customItemNames = record.textList("customItemNames") ?? []
         notes = record.text("notes") ?? ""
         memberName = record.text("memberName") ?? ""
         appVersion = record.text("appVersion") ?? ""
+        revision = record.whole("revision") ?? 0
     }
 }
 

@@ -56,6 +56,8 @@ struct CrewRecorder: RouteRecorder {
         let earlier = outbox.entry(named: report.recordName)
         report.quantities = stop.completedServiceIDs.map { entered?.quantities[$0] ?? "" }
         report.customItemNames = entered?.customItemNames ?? []
+        let catalog = (try? context?.fetch(FetchDescriptor<ServiceItem>())) ?? []
+        report.serviceNames = (earlier?.report ?? report).names(of: stop.completedServiceIDs, catalog: catalog.namesByID)
         let heldUntil = work.finishedAt.addingTimeInterval(ActiveRouteStore.undoWindow)
         // The photos go first: a report on disk never lacks one entered for it.
         let photos: [String]
@@ -85,7 +87,7 @@ struct CrewRecorder: RouteRecorder {
         // The business was told this stop was passed, and now it's done: the
         // done report takes that one's place, and is sent.
         let passed = outbox.entry(named: report.recordName)
-        if passed?.receivedAt != nil, passed?.isBy(writer) == true, passed?.report?.outcome != .done {
+        if passed?.isWithBusiness == true, passed?.isBy(writer) == true, passed?.report?.outcome != .done {
             Self.log.notice("A stop the business had as passed was done after all: its report is sent again")
         }
         var before: CrewOutboxEntry?
@@ -216,7 +218,8 @@ struct CrewRecorder: RouteRecorder {
         return services.filter(known.contains)
     }
 
-    /// An edit to the stop's report, sent again if it had been. False: the
+    /// An edit to the stop's report, sent again if it had been, and the one
+    /// change a job the business has still takes (`CrewOutbox.edit`). False: the
     /// route's database has nothing to save for it.
     func departed(run: UUID, stop: UUID, at time: Date, in context: ModelContext?) -> Bool {
         guard let writer = writer() else { return false }
@@ -297,6 +300,7 @@ private extension CrewStopReport {
         var both = self
         both.completedServiceIDs = later.completedServiceIDs
         both.quantities = later.quantities
+        both.serviceNames = later.serviceNames
         both.customItemNames = later.customItemNames
         both.notes = later.notes
         return both
@@ -354,11 +358,13 @@ private struct CrewCompletion: RecordedCompletion {
     let after: CrewStopReport
     let photosAfter: Set<String>
 
-    /// Its departure aside, which Undo takes back with the rest.
+    /// Its departure aside, which Undo takes back with the rest, and its
+    /// number, which the outbox gave it.
     var fieldsChanged: Bool {
         guard var now = outbox.entry(named: after.recordName)?.report,
               let kept = try? CrewStopReport(record: after.record) else { return true }
         now.leftAt = kept.leftAt
+        now.revision = kept.revision
         return now != kept
     }
 

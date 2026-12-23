@@ -101,6 +101,11 @@ final class CrewSync: CrewEngineHandler {
         var syncOff: () -> Bool = { DeviceSync.isOff() || DeviceSync.isRemovalPending() }
         var plan: () -> Access.Plan = { Subscription.shared.plan }
         var makeEngine: @MainActor () -> any CrewEngine = { CloudCrewEngine() }
+        /// This PlowR, version and build: another one may read what this one can't.
+        var build: () -> String = {
+            let info = Bundle.main.infoDictionary ?? [:]
+            return ["CFBundleShortVersionString", "CFBundleVersion"].map { info[$0] as? String ?? "" }.joined(separator: " ")
+        }
         /// How long a scheduled pass waits for things to settle.
         var wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(2)) }
     }
@@ -149,6 +154,11 @@ final class CrewSync: CrewEngineHandler {
         case couldNotAsk
     }
     @ObservationIgnored private var look = Look.notYet
+    /// The next pass fetches what couldn't be read again: once a launch, and
+    /// each time the app comes to the front, not at every store save.
+    @ObservationIgnored private var readsAgain = true
+    /// The last time it did, so a test can wait for it.
+    @ObservationIgnored private(set) var readingAgain: Task<Void, Never>?
     /// Why the owner's last setup failed, said until they try again.
     @ObservationIgnored private var setupFailure: Problem?
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
@@ -215,8 +225,9 @@ final class CrewSync: CrewEngineHandler {
     }
 
     /// The app came to the front: a pass, and a look that couldn't be made
-    /// before is tried again.
+    /// before is tried again, as is what couldn't be read.
     func appBecameActive() {
+        readsAgain = true
         if look == .couldNotAsk { look = .notYet }
         scheduleSync()
     }
@@ -412,6 +423,32 @@ final class CrewSync: CrewEngineHandler {
             engineStarted = true
         }
         publish(input, to: engine)
+        if readsAgain {
+            readsAgain = false
+            // By itself: a slow answer holds up nothing that is to be published.
+            readingAgain = Task { [weak self] in await self?.readAgain(from: engine) }
+        }
+    }
+
+    /// Fetches by name the crew's records that couldn't be read and may be
+    /// now: iCloud's changes don't bring them twice. One that still can't be
+    /// stays listed. With no answer from iCloud, all do.
+    private func readAgain(from engine: any CrewEngine) async {
+        let build = dependencies.build(), business = operatorID
+        let names = state.unread.values.filter { $0.isWorthReading(in: build) }.map(\.name).sorted()
+        guard !names.isEmpty else { return }
+        guard let answer = try? await engine.fetch(names) else {
+            Self.log.info("Crew records that couldn't be read weren't fetched again")
+            return
+        }
+        // Signed out, stopped, or another business while waiting.
+        guard engine === self.engine, business == operatorID, !stopping, !erased else { return }
+        for ck in answer.records where isOwn(ck.recordID.zoneID) && state.unread[ck.recordID.recordName] != nil {
+            guard let (record, image, origin) = CrewCloudRecord.crewRecord(from: ck) else { continue }
+            receive(record, imageFile: image, origin: origin)
+        }
+        for name in answer.gone { state.unread[name] = nil }
+        saveState()
     }
 
     /// What the projector reads, fetched once per pass.
@@ -570,6 +607,7 @@ final class CrewSync: CrewEngineHandler {
         sendProblem = nil
         setupFailure = nil
         look = .notYet
+        readsAgain = true
         state = operatorID.isEmpty ? CrewSyncState() : dependencies.files.load(for: operatorID)
         scheduleSync()
     }
@@ -679,7 +717,7 @@ final class CrewSync: CrewEngineHandler {
                 shareRevision += 1
                 continue
             }
-            guard let (record, image) = CrewCloudRecord.crewRecord(from: ck) else { continue }
+            guard let (record, image, origin) = CrewCloudRecord.crewRecord(from: ck) else { continue }
             if CrewRecordType.projectedTypes.contains(record.type) {
                 // An owner record iCloud has: kept to re-save from. If it
                 // differs from what this device sent (crew wrote to it, or
@@ -687,7 +725,7 @@ final class CrewSync: CrewEngineHandler {
                 state.serverFields[record.name] = CrewCloudRecord.systemFields(of: ck)
                 if let wanted = state.sent[record.name]?.record, !wanted.matchesServerCopy(record) { resend.append(record.name) }
             } else {
-                receive(record, imageFile: image)
+                receive(record, imageFile: image, origin: origin)
             }
         }
         for deletion in deletions where deletion.zoneName == Self.zoneName {
@@ -699,7 +737,7 @@ final class CrewSync: CrewEngineHandler {
                 // An owner record deleted by someone else: put back, as new.
                 state.serverFields[deletion.name] = nil
                 resend.append(deletion.name)
-            } else if state.inbox.removeValue(forKey: deletion.name) != nil {
+            } else if forget(deletion.name) {
                 dependencies.files.removePhoto(named: deletion.name, for: operatorID)
             } else {
                 // An old shared item, gone: no longer counted.
@@ -813,28 +851,38 @@ final class CrewSync: CrewEngineHandler {
 
     // MARK: What crew send
 
+    /// Whether `name` was here, read or not.
+    private func forget(_ name: String) -> Bool {
+        let isUnread = state.unread.removeValue(forKey: name) != nil
+        return state.inbox.removeValue(forKey: name) != nil || isUnread
+    }
+
     /// The one place the crew's records (runs, stop reports, photos) arrive.
     /// For now it only keeps them, with a photo's picture, for the import
     /// that turns them into Service Log records later: nothing is written to
     /// the business's data. A record this build can't read (a later format,
-    /// a missing ID) is left out.
-    func receive(_ record: CrewRecord, imageFile: URL?) {
+    /// a missing ID), or whose picture couldn't be copied, is listed in
+    /// `unread`; a version of it kept before stays.
+    private func receive(_ record: CrewRecord, imageFile: URL?, origin: CrewRecordOrigin) {
         do {
             switch CrewRecordType(rawValue: record.type) {
             case .run: _ = try CrewRun(record: record)
             case .stopReport: _ = try CrewStopReport(record: record)
             case .photo:
                 _ = try CrewPhoto(record: record)
-                if let imageFile {
-                    try dependencies.files.keepPhoto(from: imageFile, named: record.name, for: operatorID)
-                }
+                guard let imageFile else { throw CocoaError(.fileNoSuchFile) }
+                try dependencies.files.keepPhoto(from: imageFile, named: record.name, for: operatorID)
             default: return
             }
         } catch {
-            Self.log.debug("A crew record wasn't kept: \(String(describing: error), privacy: .public)")
+            let reason = CrewUnreadRecord.Reason(error)
+            Self.log.error("A crew record couldn't be read: \(reason.rawValue, privacy: .public)")
+            state.unread[record.name] = CrewUnreadRecord(type: record.type, name: record.name, reason: reason,
+                                                         build: dependencies.build())
             return
         }
-        state.inbox[record.name] = CrewStoredRecord(record)
+        state.unread[record.name] = nil
+        state.inbox[record.name] = CrewInboxRecord(record, origin: origin)
     }
 
     /// The owner records whose iCloud copy is kept to re-save from.
@@ -842,6 +890,13 @@ final class CrewSync: CrewEngineHandler {
 
     /// The crew's records kept so far, by name.
     var received: [CrewRecord] { state.inbox.values.map(\.record).sorted { $0.name < $1.name } }
+
+    /// What iCloud says of a kept record: who made it, who changed it last,
+    /// and when.
+    func origin(of name: String) -> CrewRecordOrigin? { state.inbox[name]?.origin }
+
+    /// The crew's records in iCloud that this PlowR couldn't read, by name.
+    var unread: [CrewUnreadRecord] { state.unread.values.sorted { $0.name < $1.name } }
 
     /// Where a received photo's picture is kept.
     func photoFile(named name: String) -> URL? {

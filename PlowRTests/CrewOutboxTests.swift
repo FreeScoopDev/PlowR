@@ -36,11 +36,12 @@ struct CrewOutboxTests {
             }
         }
 
+        /// With the number the outbox gives a new one.
         func report(_ stop: String = "s", run: String = "r", member: String = "_me") -> CrewStopReport {
             CrewStopReport(runID: run, stopID: stop, routeID: "route", clientID: "c", clientName: "Pat",
                            address: "1 Main St", outcome: .done, finishedAt: now, minutes: 10,
                            completedServiceIDs: ["a"], quantities: [""], notes: "", memberID: member,
-                           memberName: "Mike", appVersion: "2.2.0")
+                           memberName: "Mike", appVersion: "2.2.0", revision: 1)
         }
 
         func run(_ id: String = "r", ended: Bool = false) -> CrewRun {
@@ -278,9 +279,11 @@ struct CrewOutboxTests {
         try h.outbox.save(h.report(), by: h.writer)
         try h.confirm("report-r-s")
         try h.outbox.edit(report: "report-r-s", by: h.writer) { $0.notes = "Ice" }
-        try h.outbox.markReceived(report: "report-r-s", as: h.writer)
+        try h.outbox.markReceived(report: "report-r-s", in: h.writer.zone, revision: 1, importedAt: h.now)
         #expect(h.outbox.toSend(as: h.writer).count == 1)
         try h.confirm("report-r-s")
+        #expect(h.state("report-r-s") == .sent && h.outbox.isDoneWithBusiness("report-r-s"))
+        try h.outbox.markReceived(report: "report-r-s", in: h.writer.zone, revision: 2, importedAt: h.now)
         #expect(h.state("report-r-s") == .received)
     }
 
@@ -298,12 +301,15 @@ struct CrewOutboxTests {
         changed.notes = "Ice"
         let before = try #require(try h.outbox.save(changed, by: h.writer, heldUntil: h.now + 30))
         try h.outbox.confirm(h.report().record, systemFields: Data([2]), as: h.writer)
-        if wasSent { try h.outbox.markReceived(report: "report-r-s", as: h.writer) }
+        if wasSent { try h.outbox.markReceived(report: "report-r-s", in: h.writer.zone, revision: 1, importedAt: h.now) }
         #expect(h.state("report-r-s") == .held)
         try h.outbox.withdraw(report: "report-r-s", restoring: before)
         let entry = try #require(h.outbox.entry(named: "report-r-s"))
-        #expect(entry.report == h.report())
-        #expect(entry.state == (wasSent ? .received : .waiting))
+        // The same words, as a version of their own.
+        var again = h.report()
+        again.revision = 3
+        #expect(entry.report == again)
+        #expect(entry.state == (wasSent ? .sent : .waiting) && entry.isWithBusiness == wasSent)
         #expect(entry.systemFields == Data([2]))
         #expect((entry.receivedAt != nil) == wasSent)
     }

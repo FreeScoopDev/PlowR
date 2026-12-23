@@ -253,7 +253,7 @@ struct CrewRunModeTests {
         try h.outbox.add(CrewPhoto(photoID: "p", reportID: "report-r-a", isBefore: true, takenAt: Self.now), picture: Data([9]), by: h.writer)
         try h.confirm("report-r-a")
         try h.confirm("report-r-gone")
-        try h.outbox.markReceived(report: "report-r-gone", in: Self.zone, importedAt: Self.now)
+        try h.outbox.markReceived(report: "report-r-gone", in: Self.zone, revision: 1, importedAt: Self.now)
         #expect(rows().map { $0.state(company: Self.company) } == ["Sent", "Waiting to send", nil, "Received by Green Valley"])
         #expect(rows()[0].photos == "1 photo · 0 sent" && rows()[1].photos == nil)
         try h.outbox.note(.ownersICloudFull, named: "report-r-b", as: h.writer)

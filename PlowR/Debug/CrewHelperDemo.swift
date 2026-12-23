@@ -178,6 +178,7 @@ final class CrewHelperDemo {
             report.minutes = 25
             report.completedServiceIDs = [Self.mowing]
             report.quantities = [""]
+            report.serviceNames = ["Mowing"]
             try? outbox.save(report, by: writer)
             guard index == 0 else { continue }
             try? outbox.add(CrewJobPhoto(isBefore: false, takenAt: begun, picture: nil).record(for: report.recordName),
@@ -474,9 +475,10 @@ private final class DemoCrewHelperEngine: CrewHelperEngine {
         handler.handle(.sent(saved: records.filter { $0 !== refused },
                              failed: refused.map { [CrewHelperFailedSave(name: $0.recordID.recordName, problem: .tooLarge)] } ?? []))
         guard state == .received || state == .sentwork else { return }
-        let reports = records.map(\.recordID.recordName).filter { CrewRecordType.stopReport.id(fromName: $0) != nil }
+        let reports = records.filter { $0.recordType == CrewRecordType.stopReport.rawValue }
         let receipts = (state == .received ? reports : Array(reports.prefix(1))).map {
-            CrewReceipt(reportID: $0, importedAt: Date(), serviceRecordID: "", problem: "").record
+            CrewReceipt(reportID: $0.recordID.recordName, importedAt: Date(), serviceRecordID: "",
+                        revision: $0["revision"] as? Int ?? 0).record
         }
         handler.handle(.fetched(records: receipts.map { CrewCloudRecord.ckRecord(from: $0, zoneID: zone.zoneID) },
                                 deletions: []))

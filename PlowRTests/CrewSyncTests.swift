@@ -39,6 +39,14 @@ final class FakeCrewEngine: CrewEngine {
         if !saves.isEmpty { self.saves.append(saves) }
         if !deletes.isEmpty { self.deletes.append(deletes) }
     }
+    /// What iCloud has of the records asked for by name; nil: it can't be asked.
+    var answer: CrewRecordsAgain?
+    var asked: [[String]] = []
+    func fetch(_ names: [String]) async throws -> CrewRecordsAgain {
+        asked.append(names)
+        guard let answer else { throw CKError(.networkUnavailable) }
+        return answer
+    }
     func deleteZone() async throws {
         deleteZoneCalls += 1
         stoppedBeforeZoneDelete = stops > 0
@@ -62,6 +70,8 @@ struct CrewSyncTests {
         var skips = false
         var syncOff = false
         var plan: Access.Plan = .pro
+        /// The PlowR on this device; another one is an update.
+        var build = "2.2.0 1"
         var passes = 0
         /// What iCloud answers every engine's look with.
         var look = CrewZoneLook.noZone
@@ -100,6 +110,7 @@ struct CrewSyncTests {
                     engines.append(engine)
                     return engine
                 },
+                build: { [weak self] in self?.build ?? "" },
                 wait: wait)
             let sync = CrewSync(dependencies: dependencies)
             sync.configure(context: context, observingSaves: false)

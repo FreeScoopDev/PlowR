@@ -55,6 +55,15 @@ nonisolated struct CrewRecord: Equatable, Hashable {
         return true
     }
 
+    /// As `matchesServerCopy`, whatever the two are numbered: a report's
+    /// `revision` says which version it is, not what it says.
+    func saysTheSame(as other: CrewRecord) -> Bool {
+        var mine = self, theirs = other
+        mine.fields["revision"] = nil
+        theirs.fields["revision"] = nil
+        return mine.matchesServerCopy(theirs)
+    }
+
     private var comparedFields: [String: CrewValue] {
         fields.filter { $0.value != .textList([]) }
     }

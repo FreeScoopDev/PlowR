@@ -74,7 +74,7 @@ struct CrewRecapView: View {
         sync.outbox.openChange = CrewRecordedJob(id: row.id, stopID: report.stopID, clientName: report.clientName, form: CrewJobForm(
             services: CrewJobForm.services(services, expected: [], kept: report.completedServiceIDs), report: report,
             photos: sync.outbox.jobPhotos(of: row.id)),
-                          isReceived: row.status == .received)
+                          isReceived: sync.outbox.isDoneWithBusiness(row.id))
     }
 }
 

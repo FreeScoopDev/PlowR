@@ -119,6 +119,8 @@ private final class DemoCrewEngine: CrewEngine {
         }
     }
 
+    func fetch(_ names: [String]) async throws -> CrewRecordsAgain { CrewRecordsAgain() }
+
     func deleteZone() async throws {}
 
     func stop() { handler = nil }
