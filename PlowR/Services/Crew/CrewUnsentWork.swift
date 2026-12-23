@@ -165,7 +165,7 @@ struct CrewWorkAtRisk: Equatable {
             let how = switch jobs.whose {
             case .theirs: "you recorded"
             case .unknown: "recorded on this phone"
-            case .another: "recorded with another Apple Account"
+            case .another: "recorded earlier on this phone"
             }
             let isOne = jobs.count + jobs.changes == 1
             return "\(CrewUnsentCopy.what(jobs: jobs.count, changes: jobs.changes, photos: 0)) \(how) \(isOne ? "hasn't" : "haven't") reached "
@@ -273,7 +273,7 @@ enum CrewUnsentCopy {
             return "\(what(work)) \(how) \(CrewCompany.name(work.companyName))"
         }
         let how = work.jobs + work.changes.count == 0 ? "added" : "recorded"
-        return "\(what(work)) \(work.count == 1 ? "was" : "were") \(how) with another Apple Account"
+        return "\(what(work)) \(how) earlier \(work.count == 1 ? "is" : "are") still on this phone"
     }
 
     /// Photos alone, some of which may have been sent.
@@ -298,7 +298,8 @@ enum CrewUnsentCopy {
         }
         let sent = ([changesText(work.changes)].compactMap { $0 } + photos).map { $0 + " " }.joined()
         if work.isOtherAccount {
-            return sent + "Sign in to iCloud with the account that joined \(company)'s crew to send \(them). Or share a summary, or delete \(them)."
+            return sent + "To send \(them), sign in to iCloud with the account that joined \(company)'s crew, then open \(company)'s invite link again. "
+                + "Or share a summary, or delete \(them)."
         }
         return sent + "\(work.whose == .theirs ? "You" : "This phone") came off the crew before \(work.count == 1 ? "it" : "they") could be sent. "
             + "\(work.count == 1 ? "It's" : "They're") still on this phone. You can share a summary with \(company), or delete \(them)."

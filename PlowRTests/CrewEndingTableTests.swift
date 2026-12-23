@@ -230,7 +230,7 @@ struct CrewEndingTableTests {
         // The first job done is there to be sent, or asked about.
         let jobs = CrewRunCopy.jobs(notSent)
         let isCounted = notSent > 0 && texts.contains { text in
-            ["didn't reach ", "\(notSent == 1 ? "was" : "were") recorded with another Apple Account", "you recorded haven't reached ",
+            ["didn't reach ", "recorded earlier \(notSent == 1 ? "is" : "are") still on this phone", "you recorded haven't reached ",
              "you recorded hasn't reached ", "recorded on this phone haven't reached ", "recorded on this phone hasn't reached "]
                 .contains { text.contains("\(jobs) \($0)") }
         }

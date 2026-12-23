@@ -87,7 +87,7 @@ struct CrewUnsentTests {
             #expect(phone.sync.notice == nil)
             let work = try #require(phone.sync.unsentToAsk)
             #expect(work.isOtherAccount && work.jobs == 2)
-            #expect(CrewUnsentCopy.title(work) == "2 jobs were recorded with another Apple Account")
+            #expect(CrewUnsentCopy.title(work) == "2 jobs recorded earlier are still on this phone")
         }
     }
 
@@ -773,8 +773,8 @@ struct CrewUnsentTests {
         #expect(phone.sync.membership?.memberID == "_you" && !phone.sync.isWorkWaiting)
         let work = try #require(phone.sync.unsentToAsk)
         #expect(work.jobs == 0 && work.photoCount == 1)
-        #expect(CrewUnsentCopy.title(work) == "1 photo was added with another Apple Account")
-        #expect(CrewUnsentCopy.text(work).hasPrefix("1 photo at Lot 0 hasn't been sent, but the job was. Sign in to iCloud with "))
+        #expect(CrewUnsentCopy.title(work) == "1 photo added earlier is still on this phone")
+        #expect(CrewUnsentCopy.text(work).hasPrefix("1 photo at Lot 0 hasn't been sent, but the job was. To send it, sign in to iCloud with the account that joined "))
         #expect(CrewUnsentCopy.deleteTitle(work) == "Delete 1 photo?")
         let summary = phone.sync.summary(of: work)
         #expect(summary.text.contains("This job was sent, but not 1 photo") && summary.pictures.count == 1)
@@ -796,7 +796,7 @@ struct CrewUnsentTests {
         let work = phone.sync.unsent
         try #require(work.map(\.whose) == [.theirs, .another] && work.map(\.jobs) == [1, 2])
         #expect(CrewUnsentCopy.text(work[0]).hasPrefix("You came off the crew before it could be sent."))
-        #expect(CrewUnsentCopy.title(work[1]) == "2 jobs were recorded with another Apple Account")
+        #expect(CrewUnsentCopy.title(work[1]) == "2 jobs recorded earlier are still on this phone")
         #expect(!CrewUnsentCopy.text(work[1]).contains("You"))
         // One's go, and the other's stay, with the names they are told by.
         phone.sync.delete(work[1])
