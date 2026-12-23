@@ -85,6 +85,8 @@ enum CrewSettingsStatus: Equatable {
     case checking
     case couldNotCheck
     case lapsed
+    /// The crew is over, and its copy is still to be removed.
+    case endingPending(CrewEnding, isFull: Bool)
     /// Nothing to say (reading for the first time, an update needed, iCloud
     /// needed: the Routes tab says those).
     case none
@@ -92,11 +94,12 @@ enum CrewSettingsStatus: Equatable {
     /// "Checking…" only while a check is awaited; then a failed read, the
     /// owner's Pro, and the time of the last good read.
     static func make(status: CrewHelperSync.Status, isChecking: Bool, crewActive: Bool) -> CrewSettingsStatus {
+        if case .endingPending(let ending, let isFull) = status { return .endingPending(ending, isFull: isFull) }
         if isChecking { return .checking }
         switch status {
         case .stale: return .couldNotCheck
         case .upToDate(let asOf): return crewActive ? .upToDate(asOf) : .lapsed
-        case .notAMember, .reading, .unread, .needsUpdate, .needsICloud, .ended: return .none
+        case .notAMember, .reading, .unread, .needsUpdate, .needsICloud, .endingPending, .ended: return .none
         }
     }
 
@@ -106,6 +109,8 @@ enum CrewSettingsStatus: Equatable {
         case .checking: CrewSettingsCopy.checking
         case .couldNotCheck: CrewSettingsCopy.couldNotCheck
         case .lapsed: CrewModeCopy.lapsed(company: company)
+        case .endingPending(let ending, let isFull):
+            "\(CrewEndingCopy.pendingTitle(ending)). \(CrewEndingCopy.pendingText(isFull: isFull))"
         case .none: nil
         }
     }
@@ -119,17 +124,20 @@ enum CrewLeaveResult: Equatable {
     case endingSays
     /// iCloud couldn't be asked: still on the crew, nothing wiped.
     case notLeft
-    /// Off the crew, but the copy is still here; tried again at the next read.
-    case copyStayed
+    /// Off the crew, but the copy is still here; tried again each time PlowR
+    /// is opened. `isFull`: for lack of room.
+    case copyStayed(isFull: Bool)
     case routeRunning
     /// Asked about by themselves: Try Sending Again, Leave Anyway, Cancel.
     case jobsWaiting(CrewLeftBehind)
 
-    static func make(_ outcome: CrewHelperSync.LeaveOutcome) -> CrewLeaveResult {
+    /// `status`: the sync's, after it.
+    static func make(_ outcome: CrewHelperSync.LeaveOutcome, status: CrewHelperSync.Status) -> CrewLeaveResult {
         switch outcome {
         case .left, .hadEnded, .notAMember: .endingSays
         case .notLeft: .notLeft
-        case .couldNotRemove: .copyStayed
+        case .couldNotRemove:
+            if case .endingPending(_, isFull: true) = status { .copyStayed(isFull: true) } else { .copyStayed(isFull: false) }
         case .routeRunning: .routeRunning
         case .jobsWaiting(let left): .jobsWaiting(left)
         }
@@ -150,8 +158,7 @@ enum CrewLeaveResult: Equatable {
         case .endingSays, .routeRunning: nil
         case .jobsWaiting(let left): CrewUnsentCopy.leaveText(left)
         case .notLeft: "You have not left \(CrewCompany.name(company))'s crew. Check your connection, then try again."
-        case .copyStayed:
-            "Their routes couldn't be removed from this phone yet. PlowR tries again the next time it checks for changes."
+        case .copyStayed(let isFull): CrewEndingCopy.pendingText(isFull: isFull)
         }
     }
 }
@@ -184,13 +191,22 @@ enum CrewSettingsCopy {
 
     static let leaveAndDelete = "Leave Crew & Delete"
 
-    static func deleteLines(company: String?, businessSignedIn: Bool, risk: CrewWorkAtRisk = CrewWorkAtRisk()) -> [String] {
+    /// `hasSent`: jobs of theirs were sent. `isOver`: they are off the crew
+    /// already, and only its copy is still here.
+    static func deleteLines(company: String?, businessSignedIn: Bool, risk: CrewWorkAtRisk = CrewWorkAtRisk(),
+                            hasSent: Bool = false, isOver: Bool = false) -> [String] {
         [
-            "This takes you off \(CrewCompany.name(company))'s crew and deletes their routes from this phone."
+            isOver ? "This deletes \(CrewCompany.name(company))'s routes from this phone."
+                : "This takes you off \(CrewCompany.name(company))'s crew and deletes their routes from this phone."
         ] + risk.deleteLines + [
-            comeBack(company: company),
+            hasSent ? sentJobsStay(company: company) : nil,
+            isOver ? nil : comeBack(company: company),
             businessSignedIn ? ownBusinessNotDeleted : nil
         ].compactMap { $0 }
+    }
+
+    static func sentJobsStay(company: String?) -> String {
+        "Jobs you already sent stay with \(CrewCompany.name(company)), with your name on them."
     }
 
     /// So "Leave Crew & Delete" can't be read as deleting the business too.
@@ -239,6 +255,19 @@ enum CrewEndingCopy {
         case .left: return "You left \(CrewCompany.name(company))'s crew"
         case .accountChanged: return "\(CrewCompany.capitalized(company))'s routes are off this phone"
         }
+    }
+
+    /// The crew is over, and its copy couldn't be removed yet. Nothing is
+    /// said of their routes being gone.
+    static func pendingTitle(_ ending: CrewEnding) -> String {
+        if ending.mayBeAnothers { return "This phone is no longer on \(CrewCompany.name(ending.companyName))'s crew" }
+        return ending.reason == .accountChanged
+            ? "The Apple Account on this phone is not on \(CrewCompany.name(ending.companyName))'s crew" : title(ending)
+    }
+
+    static func pendingText(isFull: Bool) -> String {
+        isFull ? "This phone is out of space, so their routes couldn't be removed yet. Free up space, then open PlowR again."
+            : "Their routes couldn't be removed from this phone yet. Open PlowR again to try once more."
     }
 
     /// Why, then what went with the crew.

@@ -216,6 +216,17 @@ struct CrewRunModeTests {
         #expect(proof(9, 6, 3, .couldNotSend, out: true) == "Sign in to iCloud in the Settings app to send 3 jobs.")
         #expect(CrewJobCounts(total: 1, waiting: 1).line(company: nil) == "1 job waiting to send.")
         #expect(CrewJobCounts(total: 3, waiting: 3).line(company: nil) == "3 jobs waiting to send.")
+        // Sent, and changed here since: the change waits, not the job.
+        let change = CrewJobCounts(total: 1, waiting: 1, changesWaiting: 1)
+        #expect(change.shortLine(company: nil) == "1 job change waiting to send")
+        #expect(change.line(company: nil) == "1 job change waiting to send.")
+        #expect(change.proof(company: "Pat") == "1 job sent to Pat. 1 job change waiting to send.")
+        let some = CrewJobCounts(total: 9, sent: 5, waiting: 4, changesWaiting: 2)
+        #expect(some.shortLine(company: nil) == "2 jobs and 2 job changes waiting to send")
+        #expect(some.proof(company: "Pat") == "7 of 9 jobs sent. 2 are waiting for a connection. 2 job changes waiting to send.")
+        #expect(CrewJobCounts(total: 1, waiting: 1, changesWaiting: 1, problem: .ownersICloudFull).line(company: "Pat")
+            == "Pat's iCloud storage is full, so 1 job change can't be sent yet. Let them know. Your change is safe on this phone.")
+        #expect(CrewJobCounts(total: 1, waiting: 1).shortLine(company: nil) == "1 job waiting to send")
         #expect(CrewJobCounts(total: 3, sent: 3).line(company: nil) == nil)
     }
 
@@ -248,6 +259,11 @@ struct CrewRunModeTests {
         try h.outbox.note(.ownersICloudFull, named: "report-r-b", as: h.writer)
         var counts = CrewJobCounts(recap.entries(in: h.outbox.entries()), outbox: h.outbox, membership: h.membership, isSignedOut: false)
         #expect(counts == CrewJobCounts(total: 3, sent: 2, waiting: 1, photosWaiting: 1, problem: .ownersICloudFull))
+        // Changed since it was sent.
+        try h.outbox.edit(report: "report-r-a", by: h.writer) { $0.notes = "Later" }
+        counts = CrewJobCounts(recap.entries(in: h.outbox.entries()), outbox: h.outbox, membership: h.membership, isSignedOut: false)
+        #expect(counts == CrewJobCounts(total: 3, sent: 1, waiting: 2, changesWaiting: 1, photosWaiting: 1, problem: .ownersICloudFull))
+        try h.confirm("report-r-a")
         // Off the crew: what wasn't sent never will be from here.
         counts = CrewJobCounts(recap.entries(in: h.outbox.entries()), outbox: h.outbox, membership: nil, isSignedOut: false)
         #expect(counts == CrewJobCounts(total: 3, sent: 2, waiting: 0))
@@ -351,7 +367,7 @@ struct CrewRunModeTests {
                     CrewRunCopy.discardTitle, CrewRunCopy.discardText, CrewRunCopy.job(at: "Pat", photos: 2)]
         strings += [CrewOutbox.PhotoStanding.onItsWay, .sent, .cantBeSent].map { CrewRunCopy.photo($0, company: nil) }
         strings += [CrewRunCopy.startRoute, CrewRunCopy.noStops, CrewRunCopy.sentWork, CrewRunCopy.sentWorkEmpty,
-                    CrewRunCopy.sendNow, CrewRunCopy.sending, CrewRunCopy.stillWaiting, CrewRunCopy.waiting(2),
+                    CrewRunCopy.sendNow, CrewRunCopy.sending, CrewRunCopy.stillWaiting, CrewRunCopy.waiting("2 jobs"), CrewRunCopy.goOn,
                     CrewRunCopy.running(stop: 1, of: 2), CrewRunCopy.runningAllDone, CrewRunCopy.stop(1, of: 2), CrewRunCopy.runWaits,
                     CrewRunCopy.firstTitle, CrewRunCopy.firstContinue, CrewRunCopy.notNow, CrewRunCopy.recordJob,
                     CrewRunCopy.cantService, CrewRunCopy.belowTrigger, CrewRunCopy.endRoute, CrewRunCopy.keepGoing,

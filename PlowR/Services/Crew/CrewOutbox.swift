@@ -90,6 +90,10 @@ nonisolated struct CrewOutboxEntry: Codable, Equatable {
     /// iCloud has it as it stands. Anything else is this phone's only copy.
     var isConfirmed: Bool { state == .sent || state == .received }
 
+    /// The business has it, a change made here since or not: its office
+    /// changes it from now on.
+    var isWithBusiness: Bool { state == .received || receivedAt != nil }
+
     /// iCloud has it, or was handed it and hasn't answered.
     var mayBeSent: Bool { isConfirmed || systemFields != nil || isHandedOver }
 
@@ -309,6 +313,19 @@ final class CrewOutbox {
     /// Whether `job`'s stop has a done report on its run.
     func isDone(_ job: CrewJobAtStop) -> Bool { isDone(job.id, run: job.run) }
 
+    /// Whether the business has the done job of `stop`: nothing entered there
+    /// can go any more. Not one it was told was passed, which may still be done.
+    func isWithBusiness(_ stop: UUID, run: UUID?) -> Bool {
+        isDoneWithBusiness(CrewStopReport.recordName(runID: run?.uuidString ?? "", stopID: stop.uuidString))
+    }
+
+    /// The same, by the job's record name.
+    func isDoneWithBusiness(_ name: String) -> Bool { isDoneWithBusiness(entry(named: name)) }
+
+    private func isDoneWithBusiness(_ entry: CrewOutboxEntry?) -> Bool {
+        entry?.isWithBusiness == true && entry?.report?.outcome == .done
+    }
+
     func isDone(_ stop: UUID, run: UUID?) -> Bool {
         entry(named: CrewStopReport.recordName(runID: run?.uuidString ?? "", stopID: stop.uuidString))?.report?.outcome == .done
     }
@@ -386,6 +403,26 @@ final class CrewOutbox {
         draft.isMissed = true
         draft.missedPhotos += photos
         try save(draft, for: name)
+    }
+
+    /// The business has the done job `name`, so what was entered for it and is
+    /// in no report yet can't go with it: said, as other late work is. With
+    /// nothing in it that the job hasn't, there is nothing to say.
+    func noteTooLate(_ name: String) throws {
+        guard var draft = files.readDrafts()[name], draft.used == nil, let report = try files.readWork(named: name)?.report else { return }
+        let new = try draft.photos.filter { try files.readWork(named: CrewRecordType.photo.name($0.id)) == nil }.count
+        draft.used = .init(services: draft.services ?? [], notes: draft.notes ?? "")
+        if new > 0 || draft.saysMore(than: report) {
+            draft.isMissed = true
+            draft.missedPhotos += new
+        }
+        try save(draft, for: name)
+    }
+
+    /// Can't Service, saved at a stop the business has the job of: its reason
+    /// goes nowhere.
+    func noteReasonLost(at stop: UUID, clientName: String, run: UUID) {
+        note(.init(id: stop.uuidString, name: clientName, why: .reason), run: run)
     }
 
     /// Those of `run`, by whether their stop has a done report. Not one that
@@ -516,6 +553,21 @@ final class CrewOutbox {
     func lostMayBeAnothers() {
         loadLost()
         let marked = lost.map(\.mayBeAnothers).filter { !$0.isSilent }
+        guard marked != lost else { return }
+        lost = marked
+        saveLost()
+    }
+
+    /// The crew is over, and its message is still to come: nothing says that
+    /// the jobs done "will be sent", nor that one route went.
+    func lostWithTheCrew() {
+        loadLost()
+        let marked = lost.map { work in
+            guard work.ended == .unshared else { return work }
+            var work = work
+            work.ended = .leftover
+            return work
+        }.filter { !$0.isSilent }
         guard marked != lost else { return }
         lost = marked
         saveLost()
@@ -1083,7 +1135,7 @@ final class CrewOutbox {
 
     private func check(_ entry: CrewOutboxEntry, for writer: CrewWriter, evenReceived: Bool = false) throws {
         guard entry.isBy(writer) else { throw CrewOutboxRefusal.notTheWritersOwn }
-        guard evenReceived || (entry.state != .received && entry.receivedAt == nil) else { throw CrewOutboxRefusal.received }
+        guard evenReceived || (!entry.isWithBusiness) else { throw CrewOutboxRefusal.received }
     }
 
     private func write(_ entry: CrewOutboxEntry) throws {
@@ -1187,6 +1239,8 @@ final class CrewOutbox {
             entry.passReceivedAt = importedAt
         } else {
             if let passReceivedAt = entry.passReceivedAt, importedAt <= passReceivedAt { return }
+            // First: once the receipt is on file it isn't looked at again.
+            if entry.report?.outcome == .done { try noteTooLate(name) }
             entry.receivedAt = importedAt
             if entry.state == .sent { entry.state = .received }
         }
@@ -1202,9 +1256,10 @@ final class CrewOutbox {
     // MARK: Work that can't be sent from here
 
     /// Delete Them: the jobs of `work`, their photos, and the runs they were on.
-    func delete(_ work: CrewUnsentWork, on membership: CrewMembership?) throws {
+    /// `names`: what `work` was told apart by.
+    func delete(_ work: CrewUnsentWork, on membership: CrewMembership?, names: [CrewWorkNames]) throws {
         defer { noteChange() }
-        let names = files.readNames().first { $0.zone == work.zone }
+        let names = names.first { $0.zone == work.zone }
         for entry in files.readWork() where entry.zone == work.zone
             && CrewUnsentWork.whose(entry, on: membership, names: names) == work.whose {
             try files.removeWork(named: entry.name)

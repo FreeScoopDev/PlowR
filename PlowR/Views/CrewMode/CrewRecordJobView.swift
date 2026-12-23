@@ -4,6 +4,7 @@ import SwiftUI
 /// those that are counted, anything not on the list, notes, and photos. No price.
 struct CrewRecordJobView: View {
     let company: String?
+    let clientName: String
     /// The business has this job: shown, and no longer changed here.
     let isReceived: Bool
     let outbox: CrewOutbox
@@ -32,10 +33,11 @@ struct CrewRecordJobView: View {
             }
         }
 
-        func text(company: String?) -> String? {
+        /// `lost`: what the form says that isn't saved, as its stop.
+        func text(company: String?, lost: String?) -> String? {
             switch self {
             case .notSaved: StopNotSaved.text
-            case .received: nil
+            case .received: lost.flatMap { CrewRunCopy.lateText([$0]) }
             case .photoStays: CrewRunCopy.photoStays(company: company)
             }
         }
@@ -46,9 +48,10 @@ struct CrewRecordJobView: View {
         var id: Bool { isBefore }
     }
 
-    init(form: Binding<CrewJobForm>, opened: CrewJobForm, company: String?, isReceived: Bool = false,
+    init(form: Binding<CrewJobForm>, opened: CrewJobForm, company: String?, clientName: String, isReceived: Bool = false,
          outbox: CrewOutbox, save: @escaping (CrewJobForm) -> CrewJobSaving.Outcome) {
         self.company = company
+        self.clientName = clientName
         self.isReceived = isReceived
         self.outbox = outbox
         self.save = save
@@ -112,7 +115,7 @@ struct CrewRecordJobView: View {
                    presenting: problem) { shown in
                 Button("OK", role: .cancel) { if shown != .notSaved { dismiss() } }
             } message: { shown in
-                if let text = shown.text(company: company) { Text(text) }
+                if let text = shown.text(company: company, lost: lost) { Text(text) }
             }
         }
     }
@@ -173,6 +176,10 @@ struct CrewRecordJobView: View {
             }
         }
         .listRowBackground(PlowRColor.surface)
+    }
+
+    private var lost: String? {
+        form.saysTheSame(as: opened) ? nil : CrewRunCopy.job(at: clientName, photos: form.newPhotos(since: opened))
     }
 
     private func cancel() {

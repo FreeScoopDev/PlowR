@@ -86,6 +86,8 @@ struct RootAlerts: Equatable {
         let isStale = switch shown {
         case .ending(let ending): crew.isJoining || crew.ending != ending
         case .lost(let work): crew.isJoining || !crew.lost.contains(work)
+        // "You haven't left yet", once they are off it or on it again.
+        case .notice(.leaveOwed(let company)): crew.notice != .leaveOwed(companyName: company)
         case .refusal, .notice, .link, nil: false
         }
         if isStale { shown = nil }

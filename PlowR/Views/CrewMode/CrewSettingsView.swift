@@ -37,9 +37,9 @@ struct CrewSettingsTab: View {
                         .text(company: company) {
                         Text(line).font(.subheadline).foregroundStyle(PlowRColor.inkSecondary)
                     }
-                    let counts = CrewJobCounts(sync.outbox.entries(), outbox: sync.outbox, membership: sync.membership,
+                    let counts = CrewJobCounts(sync.outbox.entries(), outbox: sync.outbox, membership: sync.activeMembership,
                                                isSignedOut: false)
-                    if let line = counts.waiting > 0 ? CrewRunCopy.waiting(counts.waiting) : counts.photosLine(company: company) {
+                    if let line = counts.shortLine(company: company) {
                         Text(line).font(.subheadline).foregroundStyle(PlowRColor.inkSecondary)
                         CrewSendNowRow(sync: sync)
                     }
@@ -66,7 +66,7 @@ struct CrewSettingsTab: View {
                             ProgressView()
                             Text(CrewSettingsCopy.leaving).foregroundStyle(PlowRColor.inkSecondary)
                         }
-                    } else {
+                    } else if sync.activeMembership != nil {
                         Button(role: .destructive) {
                             if sync.openRouteStore?.isActive == true { leaveResult = .routeRunning } else { askingToLeave = true }
                         } label: {
@@ -150,7 +150,7 @@ struct CrewSettingsTab: View {
     /// so. Otherwise this screen says what happened.
     private func leave(leavingJobs: Bool = false) async {
         leaving = true
-        let result = CrewLeaveResult.make(await sync.leave(leavingJobs: leavingJobs))
+        let result = CrewLeaveResult.make(await sync.leave(leavingJobs: leavingJobs), status: sync.status)
         leaving = false
         if result != .endingSays { leaveResult = result }
     }
@@ -188,7 +188,8 @@ struct CrewDeleteDataView: View {
 
     private var company: String? { sync.membership?.companyName }
     private var lines: [String] {
-        CrewSettingsCopy.deleteLines(company: company, businessSignedIn: authManager.isSignedIn, risk: risk)
+        CrewSettingsCopy.deleteLines(company: company, businessSignedIn: authManager.isSignedIn, risk: risk,
+                                     hasSent: sync.hasSentJobs, isOver: sync.activeMembership == nil)
     }
     private var risk: CrewWorkAtRisk { sync.workAtRisk }
 

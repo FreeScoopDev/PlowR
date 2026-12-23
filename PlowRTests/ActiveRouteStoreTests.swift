@@ -514,6 +514,31 @@ struct ActiveRouteStoreTests {
         #expect(store.currentStopIndex == 1)
     }
 
+    // The store can't be read while the route runs: nothing is known of its
+    // stops, so neither it nor its stops are taken for deleted.
+    @Test func anUnreadableStoreLeavesTheRunAlone() throws {
+        struct Unreadable: Error {}
+        let h = try Harness(stopCount: 3)
+        let surfaces = FakeRouteSurfaces()
+        var failing = false
+        let store = h.makeStore(surfaces, fetchRoutes: { context in
+            if failing { throw Unreadable() }
+            return try context.fetch(FetchDescriptor<PlowRoute>())
+        })
+        store.start(h.route)
+        let current = try #require(store.currentStopID)
+        let calls = surfaces.calls
+        failing = true
+        h.context.delete(h.route.sortedStops[0])
+        try h.context.save()
+        store.validate()
+        #expect(store.isActive && surfaces.calls == calls && !store.stopChangedUnseen)
+        #expect(h.defaults.data(forKey: ActiveRouteStore.checkpointKey) != nil)
+        failing = false
+        store.validate()
+        #expect(store.isActive && store.currentStopID != current && store.stopChangedUnseen)
+    }
+
     // Deleting a later stop changes "of N" without touching the current stop.
     @Test func deletingALaterStopUpdatesTheTotal() throws {
         let h = try Harness(stopCount: 3)

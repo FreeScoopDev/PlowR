@@ -42,8 +42,13 @@ nonisolated extension CrewHelperFiles {
 
     /// Adds what is known of a crew now. What was known before and isn't any
     /// more (its catalog has gone) stays.
-    func keep(_ names: CrewWorkNames) throws {
-        var all = readNames()
+    func keep(_ names: CrewWorkNames) throws { try save(readNames().adding(names)) }
+}
+
+nonisolated extension [CrewWorkNames] {
+    /// With `names`, and what was known before of the same crew.
+    func adding(_ names: CrewWorkNames) -> [CrewWorkNames] {
+        var all = self
         var one = names
         if let index = all.firstIndex(where: { $0.zone == names.zone }) {
             let before = all.remove(at: index)
@@ -52,7 +57,7 @@ nonisolated extension CrewHelperFiles {
             one.routes.merge(before.routes) { now, _ in now }
         }
         all.append(one)
-        try save(all)
+        return all
     }
 }
 
@@ -79,6 +84,9 @@ struct CrewUnsentWork: Identifiable, Equatable {
     var changes: [String] = []
     /// Photos that could still go, of jobs that were sent.
     var photos: [CrewLostWork.Stop] = []
+    /// A photo of any of `reports` may be in iCloud: nothing may say that all
+    /// of it was never sent.
+    var mayBePartlySent = false
 
     var id: String { "\(zone.name)/\(zone.ownerName)/\(whose.rawValue)" }
     var isOtherAccount: Bool { whose == .another }
@@ -96,9 +104,12 @@ struct CrewUnsentWork: Identifiable, Equatable {
                 let work = all.filter { $0.zone == zone && Self.whose($0, on: membership, names: known) == whose }
                 let jobs = jobs(among: work), changes = changes(among: work), photos = photos(among: work, all: all)
                 guard !jobs.isEmpty || !changes.isEmpty || !photos.isEmpty else { return nil }
-                return CrewUnsentWork(zone: zone, companyName: company ?? "", whose: whose,
-                                      reports: jobs + changes.map(\.recordName) + photos.map(\.report),
-                                      jobs: jobs.count, changes: changes.map(\.clientName), photos: photos.map(\.stop))
+                let reports = jobs + changes.map(\.recordName) + photos.map(\.report)
+                return CrewUnsentWork(zone: zone, companyName: company ?? "", whose: whose, reports: reports,
+                                      jobs: jobs.count, changes: changes.map(\.clientName), photos: photos.map(\.stop),
+                                      mayBePartlySent: all.contains {
+                                          !$0.isConfirmed && $0.mayBeSent && reports.contains($0.photo?.reportID ?? "")
+                                      })
             }
         }
     }
@@ -205,7 +216,10 @@ struct CrewWorkSummary: Identifiable, Equatable {
     static func == (one: CrewWorkSummary, two: CrewWorkSummary) -> Bool { one.text == two.text && one.pictures == two.pictures }
 
     /// One block per job, first done first. Nobody's name but the client's.
-    init(_ work: CrewUnsentWork, among all: [CrewOutboxEntry], names: CrewWorkNames?, files: CrewHelperFiles) {
+    /// `areServicesUnread`: `names` is without the crew's list, which couldn't
+    /// be read, so a service missing there may still be on it.
+    init(_ work: CrewUnsentWork, among all: [CrewOutboxEntry], names: CrewWorkNames?, areServicesUnread: Bool = false,
+         files: CrewHelperFiles) {
         let wanted = Set(work.reports)
         let runs = Dictionary(all.compactMap(\.run).map { ($0.runID, $0.routeName) }, uniquingKeysWith: { first, _ in first })
         var pictures: [URL] = []
@@ -216,7 +230,8 @@ struct CrewWorkSummary: Identifiable, Equatable {
         let blocks = reports.map { report -> String in
             let isSent = sent.contains(report.recordName)
             // Of a job that was sent, those that weren't.
-            let photos = all.filter { !isSent || !$0.isConfirmed }.compactMap(\.photo).filter { $0.reportID == report.recordName }
+            let entries = all.filter { (!isSent || !$0.isConfirmed) && $0.photo?.reportID == report.recordName }
+            let photos = entries.compactMap(\.photo), unsure = entries.filter(\.mayBeSent).count
             let there = photos.map { files.pictureFile(photoID: $0.photoID) }
                 .filter { files.fileManager.fileExists(atPath: $0.path) }
             // One iCloud has may have been tidied away.
@@ -226,7 +241,7 @@ struct CrewWorkSummary: Identifiable, Equatable {
             let day = report.finishedAt?.formatted(.dateTime.weekday(.wide).month(.abbreviated).day().hour().minute()) ?? ""
             let services = report.completedServiceIDs.map { id -> String in
                 let service = names?.services[id]
-                let name = service?.name ?? "A service no longer on the list"
+                let name = service?.name ?? (areServicesUnread ? "A service PlowR couldn't read" : "A service no longer on the list")
                 guard let count = report.quantitiesByService[id] else { return name }
                 return "\(name): \([count, service?.unit].compactMap { $0 }.joined(separator: " "))"
             }
@@ -236,7 +251,7 @@ struct CrewWorkSummary: Identifiable, Equatable {
                     services.isEmpty ? "" : "Services: \(services.joined(separator: ", "))",
                     report.customItemNames.isEmpty ? "" : "Also: \(report.customItemNames.joined(separator: ", "))",
                     report.notes.isEmpty ? "" : "Notes: \(report.notes)",
-                    isSent ? CrewUnsentCopy.sentWithout(photos.count, change: changed.contains(report.recordName)) : there.isEmpty ? "" : CrewRunCopy.photos(there.count),
+                    isSent ? CrewUnsentCopy.sentWithout(photos.count - unsure, unsure: unsure, change: changed.contains(report.recordName)) : there.isEmpty ? "" : CrewRunCopy.photos(there.count),
                     missing == 0 ? "" : "\(CrewRunCopy.photos(missing)) no longer on this phone"]
                 .filter { !$0.isEmpty }.joined(separator: "\n")
         }
@@ -253,6 +268,7 @@ enum CrewUnsentCopy {
     static let later = "Later"
     static let delete = "Delete"
     static let deleteText = "They were never sent. This can't be undone."
+    static let deleteTextUnsure = "They may not have been sent. This can't be undone."
     static let trySending = "Try Sending Again"
     static let leaveAnyway = "Leave Anyway"
     static let endRouteFirst = "End your route first."
@@ -269,7 +285,7 @@ enum CrewUnsentCopy {
 
     static func title(_ work: CrewUnsentWork) -> String {
         guard work.isOtherAccount else {
-            let how = isUnsure(work.jobs + work.changes.count, work.photos) ? "may not have reached" : "didn't reach"
+            let how = work.photos.contains(where: \.mayBeSent) ? "may not have reached" : "didn't reach"
             return "\(what(work)) \(how) \(CrewCompany.name(work.companyName))"
         }
         let how = work.jobs + work.changes.count == 0 ? "added" : "recorded"
@@ -305,15 +321,19 @@ enum CrewUnsentCopy {
             + "\(work.count == 1 ? "It's" : "They're") still on this phone. You can share a summary with \(company), or delete \(them)."
     }
 
-    /// In a summary, of a job the business has.
-    static func sentWithout(_ photos: Int, change: Bool = false) -> String {
-        "This job was sent, but not " + [change ? "its last change" : nil, photos == 0 ? nil : CrewRunCopy.photos(photos)]
-            .compactMap { $0 }.joined(separator: " or ")
+    /// In a summary, of a job the business has: `photos` certainly weren't; `unsure` may have been.
+    static func sentWithout(_ photos: Int, unsure: Int = 0, change: Bool = false) -> String {
+        let not = [change ? "its last change" : nil, photos == 0 ? nil : CrewRunCopy.photos(photos)].compactMap { $0 }
+        let sent = "This job was sent" + (not.isEmpty ? "" : ", but not " + not.joined(separator: " or "))
+        return unsure == 0 ? sent : "\(sent). \(CrewRunCopy.photos(unsure)) may not have been."
     }
 
     static func deleteTitle(_ work: CrewUnsentWork) -> String { "Delete \(what(work))?" }
     static func deleteText(_ work: CrewUnsentWork) -> String {
-        work.count == 1 ? "It was never sent. This can't be undone." : deleteText
+        if work.mayBePartlySent || work.photos.contains(where: \.mayBeSent) {
+            return work.count == 1 ? "It may not have been sent. This can't be undone." : deleteTextUnsure
+        }
+        return work.count == 1 ? "It was never sent. This can't be undone." : deleteText
     }
 
     static func sendingFromBefore(jobs: Int, changes: Int = 0, photos: Int = 0, company: String?) -> String {

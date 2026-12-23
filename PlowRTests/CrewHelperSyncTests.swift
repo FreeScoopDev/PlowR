@@ -1196,13 +1196,13 @@ struct CrewHelperSyncTests {
         defer { harness.finish() }
         let stuck = StuckFiles()
         harness.files.fileManager = stuck
-        let sync = try await harness.joined()
+        let sync = try await harness.joined { $0.memberID = "_me" }
         sync.start()
         await sync.refresh()
         stuck.isStuck = true
         #expect(await sync.leave() == .couldNotRemove)
         #expect(sync.membership != nil)
-        #expect(sync.status == .stale(asOf: harness.now, .couldNotStore))
+        #expect(sync.status == .endingPending(.init(companyName: "Pat's Lawn & Snow", reason: .left), isFull: false))
         #expect(sync.membership?.hasLeft == true)
         stuck.isStuck = false
         harness.engine.look = .notThere

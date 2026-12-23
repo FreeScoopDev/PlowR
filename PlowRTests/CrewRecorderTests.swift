@@ -1042,6 +1042,155 @@ struct CrewRecorderTests {
         #expect(h.entry(stop) == received)
     }
 
+    /// The stop the route is at, back again, with its job sent.
+    private func sentAndBack(_ h: Harness, _ store: ActiveRouteStore) throws -> (RouteStop, String) {
+        let stop = try backAtTheFirstStop(h, store)
+        let name = try #require(h.entry(stop)?.name)
+        try h.work.confirm(name)
+        return (stop, name)
+    }
+
+    private func openJob(_ h: Harness, _ store: ActiveRouteStore) throws -> CrewJobAtStop {
+        CrewJobAtStop(at: try #require(store.currentStop), run: store.runID, catalog: [h.mowing], outbox: h.outbox)
+    }
+
+    private static let tooLate = CrewEnteredJobs(tooLate: ["Pat 0"])
+
+    /// The business gets the job after more was saved for it here: whichever
+    /// way the route moves on, that is named, and the job stays as it is.
+    @Test(arguments: ["done", "passed", "can't service"], [true, false])
+    func workSavedBeforeTheReceiptIsNamed(_ how: String, _ isRepeated: Bool) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        let (stop, name) = try sentAndBack(h, store)
+        let job = try openJob(h, store)
+        #expect(!job.isReceived && !h.outbox.isWithBusiness(stop.id, run: store.runID))
+        if !isRepeated { job.form.newItem = "Raked" }
+        #expect(CrewJobSaving.save(job.form, in: job, store: store, outbox: h.outbox) == .saved)
+        try h.outbox.markReceived(report: name, as: h.work.writer)
+        let received = try #require(h.entry(stop))
+        #expect(h.outbox.isWithBusiness(stop.id, run: store.runID))
+        // The same as the job has already is no loss.
+        let expected = isRepeated ? CrewEnteredJobs() : Self.tooLate
+        #expect(store.jobsEntered(in: h.outbox) == expected)
+        let result = switch how {
+        case "done": store.completeCurrentStop(expecting: stop.id)
+        case "passed": store.passCurrentStop(expecting: stop.id)
+        default: store.skipCurrentStop(expecting: stop.id, reason: "Gate locked")
+        }
+        #expect(result == .advanced(nextStopIndex: 2) && h.entry(stop) == received)
+        #expect(store.jobsEntered(in: h.outbox) == expected)
+        store.end()
+        #expect(h.outbox.lost.flatMap(\.stops).contains { $0.why == .reason && $0.name == "Pat 0" } == (how == "can't service"))
+    }
+
+    /// The receipt comes while Record Job is open: Save says so, and what was
+    /// entered is named. One opened after is to look at.
+    @Test(arguments: [true, false])
+    func aReceiptUnderRecordJobNamesWhatWasEntered(_ isClosedForThem: Bool) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        let (stop, name) = try sentAndBack(h, store)
+        let job = try openJob(h, store)
+        job.form.newItem = "Raked"
+        try h.outbox.markReceived(report: name, as: h.work.writer)
+        let received = try #require(h.entry(stop))
+        if isClosedForThem {
+            try CrewJobSaving.keep(job, isDone: true, at: h.work.now, outbox: h.outbox)
+            #expect(!job.isChanged)
+        } else {
+            #expect(CrewJobSaving.save(job.form, in: job, store: store, outbox: h.outbox) == .received)
+        }
+        #expect(store.jobsEntered(in: h.outbox) == Self.tooLate && h.entry(stop) == received)
+        let again = try openJob(h, store)
+        #expect(again.isReceived && again.form.customItemNames.isEmpty)
+        #expect(CrewJobSaving.save(again.form, in: again, store: store, outbox: h.outbox) == .received)
+        #expect(store.jobsEntered(in: h.outbox) == Self.tooLate)
+    }
+
+    enum After: CaseIterable { case nothing, siri, controlCenter }
+
+    /// The business gets the job in the seconds a changed one can be undone:
+    /// what Undo gives back can't go any more, and is named so. Done from
+    /// outside PlowR moves on from there, and the job stays as it is.
+    @Test(arguments: After.allCases, [true, false])
+    func whatAnUndoGivesBackAfterTheReceiptIsNamed(_ after: After, _ isRepeated: Bool) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        let (stop, name) = try sentAndBack(h, store)
+        let job = try openJob(h, store)
+        if !isRepeated { job.form.newItem = "Raked" }
+        #expect(CrewJobSaving.save(job.form, in: job, store: store, outbox: h.outbox) == .saved)
+        #expect(store.completeCurrentStop(expecting: stop.id) == .advanced(nextStopIndex: 2))
+        h.work.now += 5
+        try h.outbox.markReceived(report: name, as: h.work.writer)
+        #expect(store.undoLastCompletion(expecting: stop.id) == .undone && store.currentStopID == stop.id)
+        let received = try #require(h.entry(stop))
+        #expect(h.outbox.isWithBusiness(stop.id, run: store.runID) && received.report?.customItemNames.isEmpty == true)
+        // The same as the job has already is no loss.
+        let expected = isRepeated ? CrewEnteredJobs() : Self.tooLate
+        #expect(store.jobsEntered(in: h.outbox) == expected)
+        #expect(!endText(store, store.jobsEntered(in: h.outbox)).contains("unless you finish"))
+        h.work.now += 10
+        switch after {
+        case .nothing: return
+        case .siri: #expect(CompleteStopAction.siri(in: store, role: UserRole.crew).completed)
+        case .controlCenter: #expect(CompleteStopAction.controlCenter(stopID: stop.id, in: store, role: UserRole.crew) == nil)
+        }
+        #expect(store.currentStopID != stop.id && h.entry(stop) == received)
+        #expect(store.jobsEntered(in: h.outbox) == expected)
+    }
+
+    /// The phone fills up as Undo gives it back, so it isn't noted then: Done
+    /// from outside PlowR still moves the route on, and names it.
+    @Test(arguments: [After.siri, .controlCenter])
+    func doneFromOutsideNamesWhatTheBusinessCantTakeAnyMore(_ after: After) throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        let (stop, name) = try sentAndBack(h, store)
+        let job = try openJob(h, store)
+        job.form.newItem = "Raked"
+        #expect(CrewJobSaving.save(job.form, in: job, store: store, outbox: h.outbox) == .saved)
+        #expect(store.completeCurrentStop(expecting: stop.id) == .advanced(nextStopIndex: 2))
+        h.work.now += 5
+        try h.outbox.markReceived(report: name, as: h.work.writer)
+        // For the entered job as it was, and the report: not for the note.
+        h.work.roomFor = 2
+        #expect(store.undoLastCompletion(expecting: stop.id) == .undone)
+        h.work.roomFor = nil
+        let received = try #require(h.entry(stop))
+        #expect(h.outbox.isWithBusiness(stop.id, run: store.runID) && h.outbox.draft(for: name)?.used == nil)
+        h.work.now += 10
+        if after == .siri {
+            #expect(CompleteStopAction.siri(in: store, role: UserRole.crew).completed)
+        } else {
+            #expect(CompleteStopAction.controlCenter(stopID: stop.id, in: store, role: UserRole.crew) == nil)
+        }
+        #expect(store.currentStopID != stop.id && h.entry(stop) == received)
+        #expect(store.jobsEntered(in: h.outbox) == Self.tooLate)
+    }
+
+    /// No room to name it: the route stays, and so does what was entered.
+    @Test func theRouteStaysUntilWhatWasLateIsNamed() throws {
+        let h = try Harness()
+        defer { h.finish() }
+        let store = h.makeStore()
+        let (stop, name) = try sentAndBack(h, store)
+        let job = try openJob(h, store)
+        try h.outbox.markReceived(report: name, as: h.work.writer)
+        job.form.newItem = "Raked"
+        h.work.isFull = true
+        #expect(CrewJobSaving.save(job.form, in: job, store: store, outbox: h.outbox) == .notSaved)
+        h.work.isFull = false
+        #expect(CrewJobSaving.save(job.form, in: job, store: store, outbox: h.outbox) == .received)
+        #expect(store.passCurrentStop(expecting: stop.id) == .advanced(nextStopIndex: 2))
+        #expect(store.jobsEntered(in: h.outbox) == Self.tooLate)
+    }
+
     /// The same for a stop the business was told couldn't be serviced.
     @Test func aReceivedPassLetsTheRouteMoveOn() throws {
         let h = try Harness()

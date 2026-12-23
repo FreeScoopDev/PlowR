@@ -70,6 +70,12 @@ nonisolated struct CrewMembership: Codable, Equatable {
     var asksName = false
     /// They have seen what recording a route shows the business.
     var firstRouteSeen = false
+    /// The crew has ended, and why, but its copy couldn't be removed yet (a
+    /// full phone). It stays ended: the copy is never opened again, and its
+    /// removal is tried at each launch and each time PlowR is opened.
+    var endingPending: CrewEnding.Reason?
+    /// A job of theirs reached the business.
+    var hasSentJobs = false
 
     init(zone: CrewZoneIdentity, joinedAt: Date) {
         self.zone = zone
@@ -144,6 +150,8 @@ extension CrewMembership {
         asksWhoThisIs = try container.decodeIfPresent(Bool.self, forKey: .asksWhoThisIs) ?? false
         asksName = try container.decodeIfPresent(Bool.self, forKey: .asksName) ?? false
         firstRouteSeen = try container.decodeIfPresent(Bool.self, forKey: .firstRouteSeen) ?? false
+        endingPending = try container.decodeIfPresent(CrewEnding.Reason.self, forKey: .endingPending)
+        hasSentJobs = try container.decodeIfPresent(Bool.self, forKey: .hasSentJobs) ?? false
     }
 }
 
@@ -163,6 +171,41 @@ nonisolated enum CrewMembershipRead: Equatable {
     var membership: CrewMembership? {
         if case .member(let membership) = self { return membership }
         return nil
+    }
+}
+
+/// What a membership set aside is marked with, by its file's name
+/// (`CrewHelperFiles.saveMark`).
+nonisolated struct CrewMembershipMark: Equatable {
+    var ending: CrewEnding.Reason?
+    var accountChanged: Bool
+
+    static let all: [CrewMembershipMark] = [nil, .ended, .left, .accountChanged].flatMap { ending in
+        [true, false].map { CrewMembershipMark(ending: ending, accountChanged: $0) }
+    }.filter { $0.ending != nil || $0.accountChanged }
+
+    private init(ending: CrewEnding.Reason?, accountChanged: Bool) {
+        self.ending = ending
+        self.accountChanged = accountChanged
+    }
+
+    /// With neither, the copy still may not be opened: the account's is the
+    /// one that is read again.
+    init(_ membership: CrewMembership) {
+        self.init(ending: membership.endingPending,
+                  accountChanged: membership.accountChanged || membership.endingPending == nil)
+    }
+
+    var fileName: String {
+        "membership-\(ending?.rawValue ?? "open")\(accountChanged ? "-other-account" : "").json"
+    }
+
+    /// `membership`, as it was before the mark, with it.
+    func marking(_ membership: CrewMembership) -> CrewMembership {
+        var marked = accountChanged ? membership.signedOut() : membership
+        marked.endingPending = ending
+        marked.hasLeft = ending == .left
+        return marked
     }
 }
 
@@ -202,6 +245,10 @@ nonisolated struct CrewHelperFiles {
     }
 
     static let membershipName = "membership.json"
+    /// Room kept from joining on, for a mark on the membership that must be
+    /// saved on a full phone (`saveMark`).
+    static let spareName = "spare.bin"
+    static let spareSize = 64 * 1024
     static let storeName = "crew.store"
     /// Only between an ending and its message being seen (`CrewEnding`).
     static let endedName = "ended.json"
@@ -229,6 +276,7 @@ nonisolated struct CrewHelperFiles {
     }
 
     var membershipFile: URL { root.appending(path: Self.membershipName) }
+    var spareFile: URL { root.appending(path: Self.spareName) }
     var storeFile: URL { root.appending(path: Self.storeName) }
     var endedFile: URL { root.appending(path: Self.endedName) }
     var leaveOwedFile: URL { root.appending(path: Self.leaveOwedName) }
@@ -265,19 +313,76 @@ nonisolated struct CrewHelperFiles {
         try folder.setResourceValues(values)
     }
 
-    /// The membership, if any, and whether it could be read at all.
+    /// The membership, if any, and whether it could be read at all. One set
+    /// aside (`saveMark`) has the mark its file's name says.
     func readMembership() -> CrewMembershipRead {
-        guard fileManager.fileExists(atPath: membershipFile.path) else { return .none }
+        let mark = fileManager.fileExists(atPath: membershipFile.path) ? nil : markSetAside
+        let file = mark.map(setAsideFile) ?? membershipFile
+        guard fileManager.fileExists(atPath: file.path) else { return .none }
         let data: Data
-        do { data = try readData(membershipFile) } catch { return .cannotReadYet }
+        do { data = try readData(file) } catch { return .cannotReadYet }
         guard let membership = try? JSONDecoder().decode(CrewMembership.self, from: data) else { return .unreadable }
-        return .member(membership)
+        return .member(mark?.marking(membership) ?? membership)
     }
 
     func save(_ membership: CrewMembership) throws {
         try prepare()
-        let data = try JSONEncoder().encode(membership)
-        try data.write(to: membershipFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try writeWork(JSONEncoder().encode(membership), membershipFile)
+        // It says what theirs did, and more.
+        for mark in CrewMembershipMark.all { try? removeIfPresent(setAsideFile(mark)) }
+    }
+
+    // MARK: A mark that must be saved
+
+    /// Saves a membership whose copy may not be opened again: its ending
+    /// couldn't be finished, or the Apple Account changed. On a full phone it
+    /// is tried once more in the spare file's room. With no room even then,
+    /// the file there gets a name that says it, which needs none.
+    func saveMark(_ membership: CrewMembership) throws {
+        do { try save(membership) } catch {
+            try? removeIfPresent(spareFile)
+            do { try save(membership) } catch { try setAside(as: CrewMembershipMark(membership)) }
+        }
+    }
+
+    private func setAsideFile(_ mark: CrewMembershipMark) -> URL { root.appending(path: mark.fileName) }
+
+    private var markSetAside: CrewMembershipMark? {
+        CrewMembershipMark.all.first { fileManager.fileExists(atPath: setAsideFile($0).path) }
+    }
+
+    /// The membership is known by its file's name only: to be written whole
+    /// when there is room.
+    var isMembershipSetAside: Bool {
+        !fileManager.fileExists(atPath: membershipFile.path) && markSetAside != nil
+    }
+
+    private func setAside(as mark: CrewMembershipMark) throws {
+        let isWhole = fileManager.fileExists(atPath: membershipFile.path)
+        guard let from = isWhole ? membershipFile : markSetAside.map(setAsideFile) else { throw CocoaError(.fileNoSuchFile) }
+        let file = setAsideFile(mark)
+        guard from != file else { return }
+        for old in CrewMembershipMark.all where setAsideFile(old) != from { try removeIfPresent(setAsideFile(old)) }
+        try fileManager.moveItem(at: from, to: file)
+    }
+
+    /// Keeps the room for a mark, unless it is there.
+    func keepSpare() throws {
+        guard !fileManager.fileExists(atPath: spareFile.path) else { return }
+        try prepare()
+        try writeWork(Data(repeating: 0xA5, count: Self.spareSize), spareFile)
+    }
+
+    private func removeMembership() throws {
+        for file in [spareFile, membershipFile] + CrewMembershipMark.all.map(setAsideFile) { try removeIfPresent(file) }
+    }
+
+    /// Whether a file couldn't be written because the phone is full.
+    static func isOutOfSpace(_ error: any Error) -> Bool {
+        let error = error as NSError
+        if error.domain == NSCocoaErrorDomain, error.code == CocoaError.fileWriteOutOfSpace.rawValue { return true }
+        if error.domain == NSPOSIXErrorDomain, [ENOSPC, EDQUOT].contains(Int32(error.code)) { return true }
+        return error.underlyingErrors.contains { isOutOfSpace($0) }
     }
 
     /// Whether the helper's store is on this device.
@@ -295,12 +400,13 @@ nonisolated struct CrewHelperFiles {
     func wipeCopy(saying ending: CrewEnding? = nil) throws {
         // Its going makes room for the message, which may name the jobs entered.
         try removeStore(keepingDrafts: true)
+        try? removeIfPresent(spareFile)
         if let ending {
             do { try save(ending) } catch { if !ending.lost.isEmpty { throw error } }
         }
         try removeDrafts()
         try removeConfirmedWork()
-        try removeIfPresent(membershipFile)
+        try removeMembership()
     }
 
     // MARK: The crew's open runs
@@ -436,6 +542,8 @@ nonisolated struct CrewHelperFiles {
         guard beforeRemoving() else { return false }
         try removeStore()
         try removeConfirmedWork()
+        // None, or a damaged one.
+        try removeMembership()
         return true
     }
 
@@ -512,6 +620,9 @@ nonisolated struct CrewEnding: Codable, Equatable {
     /// What was entered and went with a run the ending took, and the photos
     /// of sent jobs that hadn't gone, or couldn't.
     var lost: [CrewLostWork.Stop] = []
+    /// Who was on the crew isn't known any more: never said to be the person
+    /// reading it. Only of an ending that waits (`CrewHelperSync.status`).
+    var mayBeAnothers = false
 }
 
 nonisolated extension CrewEnding {
@@ -520,6 +631,7 @@ nonisolated extension CrewEnding {
         companyName = try container.decode(String.self, forKey: .companyName)
         reason = try container.decode(Reason.self, forKey: .reason)
         lost = try container.decodeIfPresent([CrewLostWork.Stop].self, forKey: .lost) ?? []
+        mayBeAnothers = try container.decodeIfPresent(Bool.self, forKey: .mayBeAnothers) ?? false
     }
 }
 

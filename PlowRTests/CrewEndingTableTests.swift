@@ -1,3 +1,4 @@
+import CloudKit
 import Foundation
 import SwiftData
 import Testing
@@ -102,7 +103,11 @@ struct CrewEndingTableTests {
     /// Everything the app says after it, each as it would be read.
     private func said(_ phone: Phone) -> [String] {
         let sync = phone.sync
-        return [sync.ending.map { CrewEndingCopy.text($0) }].compactMap { $0 } + sync.outbox.lost.map { "\($0.title) \($0.text)" }
+        var pending: [String] = []
+        if case .endingPending(let ending, let isFull) = sync.status {
+            pending = [CrewEndingCopy.pendingTitle(ending), CrewEndingCopy.pendingText(isFull: isFull)]
+        }
+        return pending + [sync.ending.map { CrewEndingCopy.text($0) }].compactMap { $0 } + sync.outbox.lost.map { "\($0.title) \($0.text)" }
             + sync.unsent.flatMap { [CrewUnsentCopy.title($0), CrewUnsentCopy.text($0), sync.summary(of: $0).text] }
     }
 
@@ -266,6 +271,121 @@ struct CrewEndingTableTests {
                 for claim in ["you entered", "you recorded", "You came off"] { #expect(!text.contains(claim), "\(text)") }
             }
         }
+    }
+
+    // MARK: On a full phone
+
+    enum FullEnding: CaseIterable {
+        case removed, leaving, otherAccount, signedOut
+        /// The crew's end, and then another Apple Account.
+        case removedThenOtherAccount, leavingThenOtherAccount
+
+        var isLeaving: Bool { self == .leaving || self == .leavingThenOtherAccount }
+        var isTheCrewsEnd: Bool { self != .otherAccount && self != .signedOut }
+        /// Whoever reads it isn't, or may not be, who was on the crew.
+        var isReadByAnother: Bool { self != .removed && self != .leaving }
+    }
+
+    /// Of the crew or its work: what the reader can do now is theirs.
+    private static func saysYou(_ text: String) -> Bool {
+        text.replacingOccurrences(of: "You can share a summary", with: "").range(of: #"\byou(r|'re)?\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// The copy as it stands: shut, its routes never listed.
+    private func expectShut(_ phone: Phone, _ when: String) {
+        let sync = phone.sync
+        #expect(sync.container == nil && sync.openRouteStore == nil && !phone.engine.isRunning, "\(when)")
+        #expect(phone.harness.files.hasStore, "\(when): it couldn't go")
+        let screen = CrewRoutesScreen.make(status: sync.status, routeCount: 2, crewActive: true, storeOpen: sync.container != nil)
+        #expect(screen.main != .routes && screen.main != .empty && screen.topLines(company: "Pat").isEmpty, "\(when): \(sync.status)")
+    }
+
+    /// No room to write anything as the crew ends, or the Apple Account goes:
+    /// the copy stays shut, PlowR opened again or not, and once there is room
+    /// it goes, with everything entered named or still here.
+    @Test(arguments: FullEnding.allCases, Holding.allCases)
+    func aFullPhoneKeepsTheCopyShutAndNamesEverything(_ ending: FullEnding, _ holding: Holding) async throws {
+        let phone = try await Phone.readingStops()
+        defer { phone.finish() }
+        let store = try await prepare(phone, holding)
+        let company = try #require(phone.sync.membership?.companyName)
+        let context = try #require(phone.sync.container?.mainContext)
+        for route in try context.fetch(FetchDescriptor<PlowRoute>()) where route.name != "Monday" { route.name = "The first person's" }
+        try context.save()
+        var texts: [String] = []
+        if ending.isLeaving {
+            texts.append(CrewRecap(store, outbox: phone.outbox)?.lost ?? "")
+            store.end()
+            phone.outbox.lostWasSaid()
+        }
+        // The recap was still the first person's to read.
+        let saidBefore = texts.count
+        let isTheCrewsEnd = ending.isTheCrewsEnd
+
+        phone.isFull = true
+        switch ending {
+        case .removed, .removedThenOtherAccount:
+            phone.engine.look = .notThere
+            phone.engine.handler?.handle(.zoneDeleted(Self.zone))
+            await CrewHelperSendTests.until("tried") { phone.sync.container == nil }
+        case .leaving, .leavingThenOtherAccount: #expect(await phone.sync.leave(leavingJobs: true) == .couldNotRemove)
+        case .otherAccount, .signedOut:
+            phone.engine.identity = nil
+            phone.engine.handler?.handle(ending == .signedOut ? .signedOut : .switchedAccounts)
+            phone.engine.identity = ending == .signedOut ? nil : CrewHelperIdentity(memberID: "_you", memberName: "Robin")
+        }
+        if isTheCrewsEnd, ending.isReadByAnother {
+            phone.engine.identity = CrewHelperIdentity(memberID: "_you", memberName: "Robin")
+            phone.harness.notices.post(name: .CKAccountChanged, object: nil)
+            await CrewHelperSendTests.until("marked") { phone.sync.membership?.memberID.isEmpty == true }
+        }
+        for when in ["at once", "after a refresh", "after a relaunch", "after another"] {
+            if when == "after a refresh" { await phone.sync.refresh() }
+            if when.contains("relaunch") || when == "after another" { await phone.relaunch() }
+            expectShut(phone, when)
+            texts += said(phone)
+            guard isTheCrewsEnd else { continue }
+            let reason: CrewEnding.Reason = ending.isLeaving ? .left : .ended
+            let over = CrewEnding(companyName: company, reason: reason, mayBeAnothers: ending.isReadByAnother)
+            #expect(phone.sync.status == .endingPending(over, isFull: true), "\(when)")
+            if ending.isReadByAnother {
+                let lines = CrewSettingsCopy.deleteLines(company: company, businessSignedIn: false, risk: phone.sync.workAtRisk,
+                                                         hasSent: phone.sync.hasSentJobs, isOver: phone.sync.activeMembership == nil)
+                for text in texts.dropFirst(saidBefore) + lines { #expect(!Self.saysYou(text), "\(when): \(text)") }
+            }
+            #expect(phone.sync.ending == nil && phone.harness.files.readEnding() == nil)
+            #expect(phone.sync.unsent.allSatisfy { $0.companyName == company }, "asked about in full")
+        }
+        for text in texts {
+            #expect(!text.contains("off this phone"), "\(text)")
+            // Off the crew, nothing here will be.
+            if isTheCrewsEnd { #expect(!text.contains("will be sent"), "\(text)") }
+        }
+        #expect(phone.harness.files.readMembership().membership?.hasSentJobs != nil)
+
+        phone.isFull = false
+        await phone.relaunch()
+        texts += said(phone)
+        if isTheCrewsEnd {
+            #expect(phone.sync.membership == nil && !phone.harness.files.hasStore)
+            #expect(phone.sync.ending?.reason == (ending.isLeaving ? .left : .ended))
+            phone.sync.dismissEnding()
+            await phone.relaunch()
+            #expect(phone.sync.ending == nil && phone.sync.status == .notAMember, "said once")
+        } else {
+            #expect(!phone.harness.files.isMembershipSetAside)
+            let routes = try phone.sync.container?.mainContext.fetch(FetchDescriptor<PlowRoute>()) ?? []
+            #expect(!routes.contains { $0.name == "The first person's" })
+        }
+        for text in texts.dropFirst(saidBefore) where ending.isReadByAnother {
+            // The ending itself, once finished, is said of whoever was on the crew.
+            if !isTheCrewsEnd { #expect(!Self.saysYou(text), "\(text)") }
+            for claim in ["you entered", "you recorded", "You came off", "you already sent"] { #expect(!text.contains(claim), "\(text)") }
+        }
+        // The job done first is asked about, or waits for its own person.
+        if isTheCrewsEnd || ending == .otherAccount { #expect(texts.contains { $0.contains("Lot 0") }, "\(texts)") }
+        guard ![.nothing, .sentWithPhoto, .whoPending].contains(holding), !ending.isLeaving || holding != .reason else { return }
+        #expect(isKept(phone, holding) || texts.contains { $0.contains(Self.place) }, "\(ending) \(holding): \(texts)")
     }
 }
 

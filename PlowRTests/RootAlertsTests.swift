@@ -101,7 +101,7 @@ struct RootAlertsTests {
         #expect(RootAlerts.next(refusal: nil, crew: crew, link: link) == link)
         crew = .init(isJoining: false, lost: [work("Pat")])
         #expect(RootAlerts.next(refusal: nil, crew: crew, link: link) == .lost(work("Pat")))
-        for alert in [RootAlert.refusal(.finishRouteFirst), .notice(notice), link] {
+        for alert in [RootAlert.refusal(.finishRouteFirst), .notice(.couldNotRemove(companyName: "Pat")), link] {
             var alerts = RootAlerts()
             alerts.show(alert)
             let isHidden = alerts.hideStale(.init(isJoining: true))
