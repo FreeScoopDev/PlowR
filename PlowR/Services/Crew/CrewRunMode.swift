@@ -214,6 +214,8 @@ struct CrewJobCounts: Equatable {
     var sent = 0
     /// Held for Undo, or on the phone until iCloud confirms it.
     var waiting = 0
+    /// Those of `waiting` that were sent, and changed here since.
+    var changesWaiting = 0
     /// Photos that wait, of any job.
     var photosWaiting = 0
     /// Why the waiting jobs wait, or with none, the photos.
@@ -234,9 +236,12 @@ struct CrewJobCounts: Equatable {
             total += 1
             switch outbox.status(of: entry, on: membership) {
             case .sent, .received: sent += 1
-            case .held: waiting += 1
+            case .held:
+                waiting += 1
+                changesWaiting += entry.isUnsentChange ? 1 : 0
             case .waiting:
                 waiting += 1
+                changesWaiting += entry.isUnsentChange ? 1 : 0
                 problem = Self.first(problem, entry.problem)
             case .notSent: break
             }
@@ -244,8 +249,9 @@ struct CrewJobCounts: Equatable {
         if waiting == 0 { problem = photosProblem }
     }
 
-    init(total: Int = 0, sent: Int = 0, waiting: Int = 0, photosWaiting: Int = 0, problem: CrewOutboxEntry.Problem? = nil,
-         isSignedOut: Bool = false) {
+    init(total: Int = 0, sent: Int = 0, waiting: Int = 0, changesWaiting: Int = 0, photosWaiting: Int = 0,
+         problem: CrewOutboxEntry.Problem? = nil, isSignedOut: Bool = false) {
+        self.changesWaiting = changesWaiting
         self.photosWaiting = photosWaiting
         self.total = total
         self.sent = sent
@@ -281,8 +287,19 @@ struct CrewJobCounts: Equatable {
     /// neither.
     func line(company: String?) -> String? {
         guard waiting > 0 else { return photosLine(company: company) }
-        return line(CrewRunCopy.jobs(waiting), company: company,
-                    safe: waiting == 1 ? "Your job is safe on this phone." : "Your jobs are safe on this phone.")
+        let what = waiting == changesWaiting ? "change" : "job"
+        return line(waitingJobs, company: company,
+                    safe: waiting == 1 ? "Your \(what) is safe on this phone." : "Your \(what)s are safe on this phone.")
+    }
+
+    /// "1 job", "1 job change", or both.
+    private var waitingJobs: String {
+        CrewUnsentCopy.what(jobs: waiting - changesWaiting, changes: changesWaiting, photos: 0)
+    }
+
+    /// Settings' line: how many wait, or else photos.
+    func shortLine(company: String?) -> String? {
+        waiting > 0 ? CrewRunCopy.waiting(waitingJobs) : photosLine(company: company)
     }
 
     private func line(_ jobs: String, company: String?, safe: String) -> String {
@@ -306,6 +323,15 @@ struct CrewJobCounts: Equatable {
                 : "All \(total) jobs sent to \(CrewCompany.name(company))."
         }
         if waiting > 0, hasProblem { return line(company: company) }
+        if changesWaiting > 0 {
+            // The jobs were sent; what was changed since waits.
+            var jobs = self
+            jobs.sent += changesWaiting
+            jobs.waiting -= changesWaiting
+            jobs.changesWaiting = 0
+            let changes = CrewUnsentCopy.what(jobs: 0, changes: changesWaiting, photos: 0)
+            return [jobs.proof(company: company), CrewRunCopy.waiting(changes) + "."].compactMap { $0 }.joined(separator: " ")
+        }
         let sentLine = "\(sent) of \(CrewRunCopy.jobs(total)) sent."
         if waiting == 0 { return sentLine }
         if sent == 0, waiting == total {
@@ -504,7 +530,7 @@ enum CrewRunCopy {
     /// A stop with something entered, as a message that it won't be sent
     /// names it: "Pat (2 photos)".
     static func job(at name: String, photos count: Int) -> String { count == 0 ? name : "\(name) (\(photos(count)))" }
-    static func waiting(_ count: Int) -> String { "\(jobs(count)) waiting to send" }
+    static func waiting(_ what: String) -> String { "\(what) waiting to send" }
 
     static func running(stop: Int, of total: Int) -> String { "Running · stop \(stop) of \(total)" }
     static let runningAllDone = "Running · all stops done"
@@ -685,6 +711,8 @@ enum CrewRunCopy {
     static let somethingElseField = "Something not on the list"
     static func howMany(_ unit: String) -> String { "How many \(unit)?" }
     static func notesField(company: String?) -> String { "Notes for \(CrewCompany.name(company))" }
+    /// Leaves a stop whose job the business has.
+    static let goOn = "Continue Route"
     static func received(company: String?) -> String {
         "\(CrewCompany.capitalized(company)) has this job. To change it, call the office."
     }

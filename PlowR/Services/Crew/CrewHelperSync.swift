@@ -103,6 +103,9 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         /// The routes need a newer PlowR.
         case needsUpdate
         case needsICloud
+        /// The crew is over, and its copy couldn't be removed yet: closed, and
+        /// tried again. `isFull`: the phone is out of space.
+        case endingPending(Ending, isFull: Bool)
         case ended(Ending)
     }
 
@@ -200,6 +203,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     private(set) var ending: Ending?
     /// Said once by the app's root, then dropped (`dismissNotice`).
     private(set) var notice: Notice?
+    /// The crew that a `leaveOwed` notice is about.
+    @ObservationIgnored private var noticeZone: CrewZoneIdentity?
     /// Not-sent work whose question was put off (Later): until PlowR is next
     /// launched, or its row is tapped.
     private var unsentPutOff: Set<String> = []
@@ -211,6 +216,14 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// What a crew's unsent jobs are told by, until it is on file: nothing
     /// that has it goes before then.
     @ObservationIgnored private var owedNames: CrewWorkNames?
+    /// The copy couldn't be opened to read the services for `owedNames`:
+    /// which isn't that it has none. It is tried again, and they aren't kept
+    /// before it worked.
+    @ObservationIgnored private var areServicesUnread = false
+    /// Why `owedNames` couldn't be kept.
+    @ObservationIgnored private var namesFailure: (any Error)?
+    /// The ending that waits, does so for lack of room.
+    private var isEndingShortOfRoom = false
     /// The copy here is an earlier Apple Account's, and couldn't go yet: it
     /// is never opened for another, and goes before a new one is made.
     @ObservationIgnored private var isCopyOld = false
@@ -305,11 +318,19 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             && (CrewFeature.isAvailable(defaults: dependencies.defaults) || dependencies.leavesWithSwitchOff)
     }
 
+    /// The crew this phone is on: not one that is over, whose copy couldn't
+    /// be removed yet (`CrewMembership.endingPending`). Nothing of that one is
+    /// opened, read, or sent.
+    var activeMembership: CrewMembership? { membership?.endingPending == nil ? membership : nil }
+
     /// First match wins: ended, iCloud, an update, reading or unread, then
     /// the routes with how old they are.
     var status: Status {
         if let ending { return .ended(ending) }
         guard let membership else { return .notAMember }
+        if let reason = membership.endingPending {
+            return .endingPending(.init(companyName: membership.companyName, reason: reason), isFull: isEndingShortOfRoom)
+        }
         if noAccount { return .needsICloud }
         if membership.needsUpdate(appVersion: dependencies.appVersion,
                                   ignoringMinimum: dependencies.ignoresMinimumVersion) { return .needsUpdate }
@@ -339,6 +360,15 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// Whether a job can be recorded as somebody.
     var knowsWho: Bool { writer != nil }
 
+    /// Whether jobs of whoever is known to be here were sent to this crew,
+    /// tidied away since or not.
+    var hasSentJobs: Bool {
+        guard let membership, !needsWho else { return false }
+        return membership.hasSentJobs || outbox.entries().contains {
+            $0.zone == membership.zone && $0.memberID == membership.memberID && $0.report != nil && $0.systemFields != nil
+        }
+    }
+
     /// A run saved here may still come back: until it does, or is ended, the
     /// Live Activity and the widget are its (`RouteStores`).
     var hasRunToBringBack: Bool {
@@ -362,9 +392,9 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// Who this phone records as; nil until iCloud has said who they are.
     /// Sending never uses it: only a membership's own ID may be sent as.
     private var writer: CrewWriter? {
-        if let known = CrewWriter(membership) { return known }
+        if let known = CrewWriter(activeMembership) { return known }
         #if DEBUG
-        if let membership, dependencies.defaults.bool(forKey: Self.debugWriterKey) {
+        if let membership = activeMembership, dependencies.defaults.bool(forKey: Self.debugWriterKey) {
             return CrewWriter(zone: membership.zone, memberID: Self.debugMemberID, memberName: "")
         }
         #endif
@@ -390,7 +420,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// said who this is it stays saved, with the store closed, and another
     /// person's is ended.
     private func openRoutes() {
-        guard let container, membership?.firstFetchDone == true else { return }
+        guard let container, activeMembership?.firstFetchDone == true else { return }
         if let runID = routeStore.savedRunID {
             guard let writer else { return }
             let work = outbox.entries().filter { ($0.run?.runID ?? $0.report?.runID) == runID.uuidString }
@@ -426,9 +456,11 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         loadEnding()
         outbox.loadLost()
         load()
+        finishEnding()
         settleRuns()
-        guard let membership else { return }
+        guard let membership = activeMembership else { return }
         if !membership.accountChanged { startEngine() }
+        keepSpare()
         requestRefresh()
     }
 
@@ -439,15 +471,25 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         outbox.loadLost()
         if orphanStays { removeOrphanStore() }
         load()
+        finishEnding()
+        if dependencies.files.isMembershipSetAside { save() }
         if isCopyOld { removeOldCopy() }
         settleRuns()
-        if membership != nil {
+        if activeMembership != nil {
+            keepSpare()
             checkedForSave = false
             outbox.tidy()
             openRouteStore?.sceneBecameActive()
             queueWork()
             requestRefresh()
         }
+    }
+
+    /// Room for a mark on the membership, made again if one has used it. Not
+    /// while something waits for room itself.
+    private func keepSpare() {
+        guard !isCopyOld, owedNames == nil else { return }
+        do { try dependencies.files.keepSpare() } catch { Self.log.notice("No room to spare for a crew membership") }
     }
 
     /// Runs whose last write failed: written now, or, if PlowR was ended
@@ -501,13 +543,15 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         isCopyOld = found.accountChanged && found.engineState == nil && dependencies.files.hasStore
         let refetch = found.launchNeedsFullFetch(appVersion: dependencies.appVersion)
         begin(found)
-        if refetch { save() }
+        if refetch || dependencies.files.isMembershipSetAside { save() }
         if isCopyOld { removeOldCopy() }
     }
 
-    /// An ending heard before and not yet seen (`ended.json`): said again.
+    /// An ending heard before and not yet seen (`ended.json`): said again. Not
+    /// one that isn't finished: that is said once it is (`end`).
     private func loadEnding() {
-        guard ending == nil, let saved = dependencies.files.readEnding() else { return }
+        guard ending == nil, let saved = dependencies.files.readEnding(),
+              (membership ?? dependencies.files.readMembership().membership)?.endingPending == nil else { return }
         ending = saved
     }
 
@@ -642,6 +686,11 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         case .cannotReadYet: return .couldNotStore
         case .none, .member, .unreadable: load()
         }
+        // That crew is over, whatever its copy does: first it goes.
+        if let over = membership, over.endingPending != nil {
+            guard finishEnding(), let ending else { return .couldNotStore }
+            if over.zone != invite.zone { return .otherCrewEnded(ending) }
+        }
         if membership?.zone == invite.zone, invite.status == .accepted {
             requestRefresh()
             return .alreadyOn
@@ -702,6 +751,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         // Back on this crew: a leave still owed for it would take them off
         // again, and an old ending is over.
         try? dependencies.files.removeEveryLeaveOwed(for: invite.zone)
+        dropLeaveNotice(for: invite.zone)
         leftThisLaunch.remove(invite.zone)
         try? dependencies.files.removeEnding()
         stopEngine()
@@ -709,6 +759,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         hasWorkFromBefore = hadLeft && hasUnsent(for: invite.zone)
         noAccount = false
         begin(joined)
+        keepSpare()
         requestRefresh()
         return .joined
     }
@@ -745,6 +796,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// One turn: a read, who this person is if iCloud hasn't said, and
     /// what waits to be sent, which nothing here waits for.
     private func pass() async {
+        if finishEnding() || membership?.endingPending != nil { return }
         await read()
         await getReadyToSend()
         queueWork()
@@ -788,7 +840,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// switched with no engine running to hear of it. After a read that
     /// couldn't reach iCloud, asked only when work waits for the answer.
     private func learnWhoThisIs() async {
-        guard mayUseICloud, let membership, needsWho || membership.asksName, !noAccount,
+        guard mayUseICloud, let membership = activeMembership, needsWho || membership.asksName, !noAccount,
               problem != .couldNotReach || (needsWho && isAnythingUnsent(for: membership.zone)) else { return }
         let started = era
         let engine = currentEngine()
@@ -982,7 +1034,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     // MARK: Events
 
     func handle(_ event: CrewHelperEvent) {
-        guard let membership else { return }
+        guard let membership = activeMembership else { return }
         switch event {
         case .signedOut:
             accountWentAway(signedOut: true)
@@ -1147,7 +1199,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// What may be sent from here now: the jobs iCloud doesn't have, and the
     /// photos still to go of those it has.
     var waiting: CrewLeftBehind {
-        guard let membership else { return CrewLeftBehind() }
+        guard let membership = activeMembership else { return CrewLeftBehind() }
         let all = outbox.entries()
         let work = all.filter { CrewUnsentWork.isWaiting($0, on: membership) }
         return CrewLeftBehind(jobs: CrewUnsentWork.jobs(among: work).count, changes: CrewUnsentWork.changes(among: work).count,
@@ -1159,7 +1211,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// The same, as an ending treats it: a job iCloud doesn't have stays; a
     /// photo of one it has goes.
     private var leftBehind: CrewLeftBehind {
-        guard let membership else { return CrewLeftBehind(photos: outbox.photosGoing()) }
+        guard let membership = activeMembership else { return CrewLeftBehind(photos: outbox.photosGoing()) }
         let isIncluded = { CrewUnsentWork.isWaiting($0, on: membership) }
         let work = outbox.entries().filter(isIncluded)
         return CrewLeftBehind(jobs: CrewUnsentWork.jobs(among: work).count, changes: CrewUnsentWork.changes(among: work).count,
@@ -1174,7 +1226,13 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         guard mayUseICloud, !membershipNotReadYet else { return [] }
         let entries = outbox.entries()
         guard !entries.isEmpty else { return [] }
-        return CrewUnsentWork.groups(entries, membership: membership, names: dependencies.files.readNames())
+        return CrewUnsentWork.groups(entries, membership: activeMembership, names: knownNames)
+    }
+
+    /// What each crew's jobs are told by, with what isn't on file yet.
+    private var knownNames: [CrewWorkNames] {
+        let names = dependencies.files.readNames()
+        return owedNames.map(names.adding) ?? names
     }
 
     /// The one to ask about now: again at each launch, until it is settled.
@@ -1185,25 +1243,29 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     func askAgain(_ work: CrewUnsentWork) { unsentPutOff.remove(work.id) }
 
     func summary(of work: CrewUnsentWork) -> CrewWorkSummary {
-        keepNames()
-        let names = owedNames.flatMap { $0.zone == work.zone ? $0 : nil } ?? dependencies.files.readNames().first { $0.zone == work.zone }
+        // Of a crew that is over, they were kept as it ended, or are owed.
+        if activeMembership != nil { keepNames() }
+        let names = knownNames.first { $0.zone == work.zone }
         return CrewWorkSummary(work, among: outbox.entries(), names: names, files: dependencies.files)
     }
 
     /// Delete Them, confirmed. What couldn't be removed is still asked about.
     func delete(_ work: CrewUnsentWork) {
         do {
-            try outbox.delete(work, on: membership)
+            try outbox.delete(work, on: activeMembership, names: knownNames)
         } catch {
-            Self.log.error("Jobs that were never sent couldn't be removed")
+            Self.log.error("Jobs that couldn't be sent couldn't be removed")
             putOff(work)
         }
+        // It may have made the room that an ending waits for.
+        finishEnding()
     }
 
     /// What deleting everything here would take with it.
     var workAtRisk: CrewWorkAtRisk {
         guard mayUseICloud, membership != nil || !outbox.entries().isEmpty else { return CrewWorkAtRisk() }
         var risk = CrewWorkAtRisk()
+        let membership = activeMembership
         let company = membership?.companyName ?? ""
         if membership != nil {
             let left = leftBehind
@@ -1217,7 +1279,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             .init(companyName: $0.companyName, count: $0.jobs, changes: $0.changes.count, whose: $0.whose)
         }
         // Those that can't go any more too, by crew.
-        let names = dependencies.files.readNames()
+        let names = knownNames
         var zones: [CrewZoneIdentity] = []
         for entry in outbox.entries() where !zones.contains(entry.zone) { zones.append(entry.zone) }
         for zone in zones {
@@ -1247,11 +1309,14 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         guard let membership else { return true }
         guard hasUnsent(for: membership.zone) else {
             owedNames = nil
+            areServicesUnread = false
             return true
         }
-        var names = CrewWorkNames(zone: membership.zone, companyName: membership.companyName, services: servicesHere(),
+        let services = servicesHere()
+        areServicesUnread = services == nil
+        var names = CrewWorkNames(zone: membership.zone, companyName: membership.companyName, services: services ?? [:],
                                   isOtherAccount: isOtherAccount, memberID: needsWho ? nil : membership.memberID)
-        for run in outbox.entries().filter({ $0.zone == membership.zone }).compactMap(\.run) { names.routes[run.runID] = run.routeName }
+        names.routes = routeNames(in: membership.zone)
         owedNames = names
         if keepOwedNames() { return true }
         // Of the copy, this names nothing: its going may make the room.
@@ -1260,17 +1325,29 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         return keepOwedNames()
     }
 
-    /// The services as the crew's copy names them. Closed by a try that
-    /// couldn't write them down, they are in `owedNames`; in a PlowR ended
-    /// since, the copy is opened to look.
-    private func servicesHere() -> [String: CrewWorkNames.Service] {
+    private func routeNames(in zone: CrewZoneIdentity) -> [String: String] {
+        let runs = outbox.entries().filter { $0.zone == zone }.compactMap(\.run)
+        return Dictionary(runs.map { ($0.runID, $0.routeName) }, uniquingKeysWith: { _, last in last })
+    }
+
+    /// The services as the crew's copy names them; nil: it couldn't be read
+    /// now. Closed by a try that couldn't write them down, they are in
+    /// `owedNames`; in a PlowR ended since, the copy is opened to look.
+    private func servicesHere() -> [String: CrewWorkNames.Service]? {
         let files = dependencies.files
-        if container == nil, let owedNames { return owedNames.services }
-        guard let container = container ?? (files.hasStore ? try? dependencies.openStore(files) : nil) else { return [:] }
+        if container == nil, let owedNames, !areServicesUnread { return owedNames.services }
+        guard container != nil || files.hasStore else { return [:] }
         var services: [String: CrewWorkNames.Service] = [:]
-        for item in (try? container.mainContext.fetch(FetchDescriptor<ServiceItem>())) ?? [] {
-            let unit = item.unitLabel.trimmingCharacters(in: .whitespaces)
-            services[item.id.uuidString] = .init(name: item.name, unit: item.unitType == "perUnit" ? (unit.isEmpty ? "units" : unit) : nil)
+        do {
+            let copy = try container ?? dependencies.openStore(files)
+            for item in try copy.mainContext.fetch(FetchDescriptor<ServiceItem>()) {
+                let unit = item.unitLabel.trimmingCharacters(in: .whitespaces)
+                services[item.id.uuidString] = .init(name: item.name, unit: item.unitType == "perUnit" ? (unit.isEmpty ? "units" : unit) : nil)
+            }
+        } catch {
+            Self.log.error("A crew's services couldn't be read")
+            namesFailure = error
+            return nil
         }
         return services
     }
@@ -1278,8 +1355,10 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// There may be room again.
     private func keepOwedNames() -> Bool {
         guard let owed = owedNames else { return true }
+        guard !areServicesUnread else { return false }
         do { try dependencies.files.keep(owed) } catch {
             Self.log.error("What a crew's jobs are told by couldn't be kept")
+            namesFailure = error
             return false
         }
         owedNames = nil
@@ -1334,7 +1413,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     func sendNow() async -> SendOutcome {
         guard mayUseICloud else { return .notAMember }
         load()
-        guard membership != nil else { return .notAMember }
+        guard activeMembership != nil else { return .notAMember }
         checkedForSave = false
         await answer(within: dependencies.timeout, else: ()) {
             // A read may never end on a bad connection, so none is asked for
@@ -1348,7 +1427,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             self.queueWork()
             await self.send(with: engine)
         }
-        guard membership != nil else { return .notAMember }
+        guard activeMembership != nil else { return .notAMember }
         return membership?.memberID.isEmpty == true || hasWork ? .stillWaiting : .allSent
     }
 
@@ -1406,6 +1485,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         for failure in failed where failure.problem != .answerLost { notOnItsWay(failure.name) }
         for failure in failed where noteFailure(failure, as: writer) { again.append(failure.name) }
         outbox.dropNames()
+        if membership?.hasSentJobs == false, hasSentJobs { change { $0.hasSentJobs = true } }
         if !again.isEmpty { engine?.queue(saves: again) }
     }
 
@@ -1544,18 +1624,20 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// zone, the company's name, and the mark stay.
     private func accountWentAway(signedOut: Bool) {
         accountChangedWithLeavesOwed()
-        guard let membership else { return }
+        guard let membership = activeMembership else { return }
         stopEngine()
-        let isNamed = keepNames(isClosing: true)
+        // First, as a change to a job that was sent makes it one to send.
         keepOpenWork()
+        let isNamed = keepNames(isClosing: true)
         closeRoutes(endingRun: false)
         container = nil
         begin(membership.signedOut())
         noAccount = signedOut
         copyRevision += 1
         // The membership first: a store gone from under one that says "read"
-        // would open as a crew with no routes.
-        save()
+        // would open as a crew with no routes. And it must be saved: the copy
+        // is never opened for the next person, in a PlowR opened again either.
+        saveMark()
         removeCopy(isNamed: isNamed)
         workMayBeAnothers()
         requestRefresh()
@@ -1594,13 +1676,41 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         orphanStays = false
         _ = try? dependencies.files.removeOrphanStore {
             self.outbox.forgetLeftDrafts()
-            let isNamed = self.outbox.notePhotosGoing()
+            let isNamed = self.outbox.notePhotosGoing() && self.keepNamesOfOrphans()
             self.orphanStays = !isNamed
             return isNamed
         }
     }
 
+    /// A copy with no membership (missing, or damaged): what the unsent jobs
+    /// here are told by, before it goes. Whose copy it was isn't known, so its
+    /// services are kept for each crew with such a job: they are told by ID.
+    private func keepNamesOfOrphans() -> Bool {
+        let zones = outbox.entries().filter(\.isUnsentWork).map(\.zone)
+        guard !zones.isEmpty else { return true }
+        guard let services = servicesHere() else { return false }
+        do {
+            for zone in zones {
+                var names = dependencies.files.readNames().first { $0.zone == zone } ?? CrewWorkNames(zone: zone)
+                names.services.merge(services) { _, now in now }
+                names.routes.merge(routeNames(in: zone)) { _, now in now }
+                try dependencies.files.keep(names)
+            }
+            return true
+        } catch {
+            Self.log.error("What a crew's jobs are told by couldn't be kept")
+            return false
+        }
+    }
+
     // MARK: Ending
+
+    /// The ending that couldn't be finished, once more. True: it is now.
+    @discardableResult
+    private func finishEnding() -> Bool {
+        guard let reason = membership?.endingPending else { return false }
+        return end(reason)
+    }
 
     /// Leave Crew, after the person confirmed it: iCloud first, then the
     /// copy. Not with a route in progress. Jobs that wait are sent first;
@@ -1610,6 +1720,9 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         guard mayUseICloud else { return .notAMember }
         load()
         guard membership != nil else { return .notAMember }
+        if let reason = membership?.endingPending {
+            return !finishEnding() ? .couldNotRemove : reason == .left ? .left : .hadEnded
+        }
         guard openRouteStore?.isActive != true else { return .routeRunning }
         if !leavingJobs {
             await trySendingFirst()
@@ -1658,8 +1771,12 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         load()
         await trySendingFirst()
         let company = membership?.companyName ?? ""
+        var zoneLeft: CrewZoneIdentity?
         let left = await serially { () -> Bool? in
+            // Off it already: only its copy is still here.
+            if self.membership?.endingPending != nil { return true }
             guard let zone = self.membership?.zone ?? self.retryableLeaves().first else { return nil }
+            zoneLeft = zone
             // Before asking, as in Leave Crew: if the copy then can't be
             // wiped, the crew still reads as gone because they left.
             if self.membership != nil { self.change { $0.hasLeft = true } }
@@ -1677,6 +1794,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         setBusinessRole()
         guard left else {
             notice = .leaveOwed(companyName: company)
+            noticeZone = zoneLeft
             return .leaveOwed
         }
         return .done
@@ -1691,8 +1809,14 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         dropIdleEngine()
         guard answer != .couldNotAsk else { return false }
         try? dependencies.files.removeLeaveOwed(zone)
+        dropLeaveNotice(for: zone)
         leftThisLaunch.insert(zone)
         return true
+    }
+
+    /// Off `zone` in iCloud by now, or on it again: "you haven't left" is over.
+    private func dropLeaveNotice(for zone: CrewZoneIdentity) {
+        if case .leaveOwed = notice, noticeZone == zone { notice = nil }
     }
 
     /// The leaves owed that may be tried now: the signed-in account's own,
@@ -1750,6 +1874,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             do { try dependencies.files.save(unread) } catch { Self.log.error("An ending couldn't be changed") }
         }
         owedNames?.memberID = nil
+        // Its ending waits, and may be read by somebody else.
+        if membership?.endingPending != nil { change { $0.memberID = "" } }
         let names = dependencies.files.readNames()
         guard names.contains(where: { $0.memberID != nil }) else { return }
         let unknown = names.map { crew in
@@ -1778,11 +1904,14 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// confirmed, then the membership, then the role. Work it hasn't
     /// confirmed stays (`CrewHelperFiles.wipeCopy`). If the
     /// files can't be removed, or what that work is told by can't be written,
-    /// the membership stays, so the next read tries again.
+    /// the membership stays, marked as over (`endingPending`): the copy stays
+    /// shut, and the rest is tried again (`finishEnding`).
     @discardableResult
     private func end(_ reason: EndReason) -> Bool {
         guard let membership else { return true }
         stopEngine()
+        // What the last try had to say, if it got as far as that.
+        let earlier = membership.endingPending == nil ? [] : dependencies.files.readEnding()?.lost ?? []
         outbox.keepOpenChange()
         let isNamed = keepNames(isOtherAccount: reason == .accountChanged, isClosing: true)
         closeRoutes(endingRun: true)
@@ -1792,16 +1921,22 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         copyRevision += 1
         // The ending says what went with the crew, once: also what a run that
         // ended before it hadn't said yet.
-        let ending = Ending(companyName: membership.companyName, reason: reason, lost: outbox.lost.flatMap(\.stops) + outbox.photosGoing())
+        let lost = (outbox.lost.flatMap(\.stops) + outbox.photosGoing())
+            .filter { stop in !earlier.contains { $0.id == stop.id && $0.why == stop.why } }
+        let ending = Ending(companyName: membership.companyName, reason: reason,
+                            lost: (needsWho ? earlier.mayBeAnothers : earlier) + lost)
         do {
-            guard isNamed else { throw CocoaError(.fileWriteOutOfSpace) }
+            guard isNamed else { throw namesFailure ?? CocoaError(.fileWriteUnknown) }
             try dependencies.files.wipeCopy(saying: ending)
         } catch {
             problem = .couldNotStore
-            change {
-                $0.zoneCheck = .owed
-                $0.hasLeft = $0.hasLeft || reason == .left
+            isEndingShortOfRoom = CrewHelperFiles.isOutOfSpace(error)
+            if membership.endingPending == nil {
+                self.membership?.endingPending = reason
+                self.membership?.hasLeft = membership.hasLeft || reason == .left
+                saveMark()
             }
+            outbox.lostWithTheCrew()
             Self.log.error("A helper's copy couldn't be removed")
             return false
         }
@@ -1827,6 +1962,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         noAccount = false
         restartOwed = false
         owedNames = nil
+        areServicesUnread = false
         isCopyOld = false
         engine = nil
         holdTimer?.cancel()
@@ -1849,7 +1985,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// open: records it brought would otherwise be lost.
     @discardableResult
     private func startEngine() -> Bool {
-        guard mayUseICloud, membership != nil else { return false }
+        guard mayUseICloud, activeMembership != nil else { return false }
         if container == nil {
             if isCopyOld { removeOldCopy() }
             guard !isCopyOld else {
@@ -1943,6 +2079,13 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         do { try dependencies.files.save(membership) } catch { Self.log.error("A crew membership couldn't be saved") }
     }
 
+    /// The same, for what an older file must not be without
+    /// (`CrewHelperFiles.saveMark`): that the copy may not be opened.
+    private func saveMark() {
+        guard let membership else { return }
+        do { try dependencies.files.saveMark(membership) } catch { Self.log.error("A crew membership couldn't be marked") }
+    }
+
     /// Runs `work` once everything asked for before it is done. Its own
     /// task, so a caller that goes away doesn't cancel it halfway.
     private func serially<Value>(_ work: @escaping @MainActor () async -> Value) async -> Value {
@@ -2001,8 +2144,8 @@ extension CrewHelperSync: CrewHelperErasing {
         await trySendingFirst()
         let left = await serially { () -> Bool in
             var zones: [CrewZoneIdentity] = []
-            if let zone = self.membership?.zone ?? self.dependencies.files.readMembership().membership?.zone {
-                zones.append(zone)
+            if let here = self.membership ?? self.dependencies.files.readMembership().membership, here.endingPending == nil {
+                zones.append(here.zone)
             }
             for zone in self.dependencies.files.readLeavesOwed().filter({ !$0.otherAccount }).map(\.zone)
             where !zones.contains(zone) { zones.append(zone) }

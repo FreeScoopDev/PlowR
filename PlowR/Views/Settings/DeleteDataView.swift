@@ -33,7 +33,7 @@ struct DeleteDataView: View {
     /// The crew this phone helps on, if any (never in a release build): both
     /// choices say what they do to it.
     private var helperCrew: String? {
-        CrewFeature.isAvailable ? CrewHelperSync.shared.membership?.companyName : nil
+        CrewFeature.isAvailable ? CrewHelperSync.shared.activeMembership?.companyName : nil
     }
 
     /// What a helper recorded here that both choices delete with the rest.

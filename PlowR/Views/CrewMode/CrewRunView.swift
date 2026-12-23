@@ -91,7 +91,7 @@ struct CrewRunView: View {
         }
         .sheet(item: Binding(get: { sync.outbox.openJob }, set: { sync.outbox.openJob = $0 }), onDismiss: sayAfterSheet) { open in
             CrewRecordJobView(form: Binding(get: { open.form }, set: { open.form = $0 }), opened: open.opened, company: company,
-                              outbox: sync.outbox) { form in
+                              clientName: open.clientName, isReceived: open.isReceived, outbox: sync.outbox) { form in
                 let outcome = CrewJobSaving.save(form, in: open, store: store, outbox: sync.outbox)
                 // With the run over, the routes' own alert says it.
                 if store.isActive, outcome == .stopChanged || outcome == .stopDone { messageAfterSheet = .after(outcome) }
@@ -150,7 +150,7 @@ struct CrewRunView: View {
     private func more(_ stop: RouteStop) -> some View {
         Menu {
             // Not beside work entered here, as on the business's screen.
-            if work(at: stop).mayPass {
+            if work(at: stop).mayPass, !isWithBusiness(stop) {
                 Button {
                     sync.outbox.openReason = CrewReasonAtStop(stopID: stop.id, run: store.runID, clientName: stop.clientName,
                                                               draft: sync.outbox.unsavedReason?.id == stop.id
@@ -184,6 +184,9 @@ struct CrewRunView: View {
         CrewVisitWork(at: stop, run: store.runID, startedAt: store.stopStartedAt, outbox: sync.outbox)
     }
 
+    /// Its job is with the business: it opens to look at, and the route goes on.
+    private func isWithBusiness(_ stop: RouteStop) -> Bool { sync.outbox.isWithBusiness(stop.id, run: store.runID) }
+
     private var pinned: some View {
         VStack(spacing: PlowRLayout.space2) {
             if let offer = shownUndo {
@@ -192,7 +195,12 @@ struct CrewRunView: View {
             }
             if let stop = store.currentStop {
                 let named = CrewDoneButton.services(at: stop, work: work(at: stop), catalog: services)
-                if entered.contains(where: { $0.id == stop.id }) {
+                let isWithBusiness = isWithBusiness(stop)
+                if isWithBusiness {
+                    Text(CrewRunCopy.received(company: company))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(PlowRColor.ink)
+                } else if entered.contains(where: { $0.id == stop.id }) {
                     Text(CrewRunCopy.entered)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(PlowRColor.ink)
@@ -203,9 +211,18 @@ struct CrewRunView: View {
                     Label(CrewRunCopy.recordJob, systemImage: PlowRSymbol.logWork.name)
                 }
                 .buttonStyle(.plowRSecondary)
-                Button { done(stop.id, recording: named) } label: { doneLabel(named.map(\.name)) }
-                    .buttonStyle(.plowRAction)
-                    .disabled(lockedOut)
+                Group {
+                    if isWithBusiness {
+                        // Nothing is recorded by it (`CrewRecorder.pass`).
+                        Button { say(store.passCurrentStop(expecting: stop.id)) } label: {
+                            Label(CrewRunCopy.goOn, systemImage: "arrow.right")
+                        }
+                    } else {
+                        Button { done(stop.id, recording: named) } label: { doneLabel(named.map(\.name)) }
+                    }
+                }
+                .buttonStyle(.plowRAction)
+                .disabled(lockedOut)
             } else if store.isActive {
                 Button(action: onEnd) { Label(CrewRunCopy.endRoute, systemImage: "flag.checkered") }
                     .buttonStyle(.plowRAction)

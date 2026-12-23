@@ -288,7 +288,7 @@ struct CrewUnsentTests {
         #expect(await phone.sync.leave() == .jobsWaiting(CrewLeftBehind(jobs: 2)))
         #expect(phone.engine.sendCount > sends, "it tries first")
         #expect(phone.engine.leaves.isEmpty && phone.sync.membership != nil)
-        #expect(CrewLeaveResult.make(.jobsWaiting(CrewLeftBehind(jobs: 2))) == .jobsWaiting(CrewLeftBehind(jobs: 2)))
+        #expect(CrewLeaveResult.make(.jobsWaiting(CrewLeftBehind(jobs: 2)), status: phone.sync.status) == .jobsWaiting(CrewLeftBehind(jobs: 2)))
         #expect(CrewUnsentCopy.leaveTitle(CrewLeftBehind(jobs: 2), company: "Pat") == "2 jobs haven't reached Pat")
         #expect(await phone.sync.leave(leavingJobs: true) == .left)
         #expect(phone.sync.unsentToAsk?.jobs == 2)

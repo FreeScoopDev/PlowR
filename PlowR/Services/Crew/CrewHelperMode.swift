@@ -271,6 +271,9 @@ struct CrewRoutesScreen: Equatable {
         case routes
         case needsUpdate
         case needsICloud
+        /// The crew is over, and its copy couldn't be removed yet: said, and
+        /// never the routes.
+        case endingPending(CrewEnding, isFull: Bool)
         /// No crew (ended, or none): the root falls back.
         case none
     }
@@ -303,6 +306,7 @@ struct CrewRoutesScreen: Equatable {
         switch status {
         case .ended, .notAMember: return CrewRoutesScreen(main: .none)
         case .needsICloud: return CrewRoutesScreen(main: .needsICloud)
+        case .endingPending(let ending, let isFull): return CrewRoutesScreen(main: .endingPending(ending, isFull: isFull))
         case .needsUpdate: return CrewRoutesScreen(main: .needsUpdate)
         case .reading: return CrewRoutesScreen(main: .reading)
         case .unread: return CrewRoutesScreen(main: .unread)

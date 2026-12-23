@@ -137,6 +137,7 @@ struct CrewHelperDebugRows: View {
             "From \(date.formatted(date: .omitted, time: .standard)) (\(text(problem)))"
         case .needsUpdate: "Needs a newer PlowR"
         case .needsICloud: "Not signed in to iCloud"
+        case .endingPending(let ending, let isFull): "Ending (\(ending.reason))\(isFull ? ", no room" : "")"
         case .ended(let ending): "Ended (\(ending.reason))"
         }
     }

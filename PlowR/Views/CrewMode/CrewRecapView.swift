@@ -16,7 +16,7 @@ struct CrewRecapView: View {
 
     var body: some View {
         let entries = sync.outbox.entries()
-        let counts = CrewJobCounts(recap.entries(in: entries), outbox: sync.outbox, membership: sync.membership,
+        let counts = CrewJobCounts(recap.entries(in: entries), outbox: sync.outbox, membership: sync.activeMembership,
                                    isSignedOut: sync.status == .needsICloud)
         List {
             Section {
@@ -37,7 +37,7 @@ struct CrewRecapView: View {
             .listRowBackground(PlowRColor.surface)
             Section(title: "Stops") {
                 ForEach(recap.rows(entries, names: services.namesByID, outbox: sync.outbox,
-                                   membership: sync.membership)) { row in
+                                   membership: sync.activeMembership)) { row in
                     if row.opensJob {
                         Button { open(row) } label: { CrewJobRowView(row: row, company: company, outbox: sync.outbox, opens: true) }
                             .buttonStyle(.plain)
@@ -61,7 +61,7 @@ struct CrewRecapView: View {
         }
         .sheet(item: Binding(get: { sync.outbox.openChange }, set: { sync.outbox.openChange = $0 })) { open in
             CrewRecordJobView(form: Binding(get: { open.form }, set: { open.form = $0 }), opened: open.opened, company: company,
-                              isReceived: open.isReceived, outbox: sync.outbox) { form in
+                              clientName: open.clientName, isReceived: open.isReceived, outbox: sync.outbox) { form in
                 let outcome = CrewJobSaving.save(form, to: open.id, outbox: sync.outbox)
                 if [.saved, .photoStays].contains(outcome), !form.saysTheSame(as: open.opened) { changed.insert(open.stopID) }
                 return outcome
@@ -95,8 +95,8 @@ struct CrewSentWorkView: View {
         let entries = sync.outbox.entries()
         let now = Date()
         let groups = CrewSentWork.groups(entries, names: services.namesByID, outbox: sync.outbox,
-                                         membership: sync.membership, now: now)
-        let counts = CrewJobCounts(entries, outbox: sync.outbox, membership: sync.membership,
+                                         membership: sync.activeMembership, now: now)
+        let counts = CrewJobCounts(entries, outbox: sync.outbox, membership: sync.activeMembership,
                                    isSignedOut: sync.status == .needsICloud)
         List {
             if let line = counts.line(company: company) {
@@ -201,7 +201,7 @@ struct CrewSendNowRow: View {
         _ = await sync.sendNow()
         isSending = false
         // From the jobs themselves; this row goes when none waits.
-        let counts = CrewJobCounts(sync.outbox.entries(), outbox: sync.outbox, membership: sync.membership, isSignedOut: false)
+        let counts = CrewJobCounts(sync.outbox.entries(), outbox: sync.outbox, membership: sync.activeMembership, isSignedOut: false)
         hadNoLuck = counts.isAnythingWaiting
         if hadNoLuck { AccessibilityNotification.Announcement(CrewRunCopy.stillWaiting).post() }
     }

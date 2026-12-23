@@ -44,6 +44,12 @@ nonisolated struct CrewJobDraft: Codable, Equatable {
     /// Something is lost if the stop is never done. One marked as used with
     /// no report here was undone, and the mark couldn't be taken off.
     func isEntered(hasReport: Bool) -> Bool { (isWork || hasNotes || !photos.isEmpty) && (used == nil || !hasReport) }
+
+    /// Its photos aside, whether it says anything that `report` doesn't.
+    func saysMore(than report: CrewStopReport) -> Bool {
+        services.map { Set($0) != Set(report.completedServiceIDs) } ?? false || quantities != report.quantitiesByService
+            || customItemNames != report.customItemNames || notes.map { $0 != report.notes } ?? false
+    }
 }
 
 nonisolated extension CrewJobDraft {
@@ -386,6 +392,8 @@ final class CrewJobAtStop: Identifiable {
     let clientName: String
     private(set) var opened: CrewJobForm
     var form: CrewJobForm
+    /// The business had the stop's job when it opened: to look at only.
+    let isReceived: Bool
 
     /// What the form says now is kept: only what comes after is new.
     func wasKept() {
@@ -401,6 +409,7 @@ final class CrewJobAtStop: Identifiable {
         id = stop.id
         self.run = run
         clientName = stop.clientName
+        isReceived = outbox.isWithBusiness(stop.id, run: run)
         let form = CrewJobSaving.form(for: stop, run: run, catalog: catalog, outbox: outbox)
         opened = form
         self.form = form
@@ -502,6 +511,17 @@ enum CrewJobSaving {
             // The business can move a stop behind the route with nothing done there.
             return store.isBehindCurrentStop(job.id) && isDone(run) ? .stopDone : .stopChanged
         }
+        // The business got the job while the form was open.
+        if outbox.isWithBusiness(job.id, run: run) {
+            guard isChanged else { return .received }
+            do {
+                try outbox.noteMissed(name, stopID: job.id.uuidString, clientName: job.clientName, at: store.currentTime,
+                                      photos: form.newPhotos(since: job.opened))
+            } catch {
+                return .notSaved
+            }
+            return .received
+        }
         let form = form.saved
         do {
             try outbox.save(draft(form, of: job, isDone: isDone(run), at: store.currentTime), for: name)
@@ -528,6 +548,14 @@ enum CrewJobSaving {
     static func keep(_ job: CrewJobAtStop, isDone: Bool, at time: Date, outbox: CrewOutbox) throws {
         guard let run = job.run else { throw CrewOutboxRefusal.notThere }
         let name = CrewStopReport.recordName(runID: run.uuidString, stopID: job.id.uuidString)
+        // Too late, where the business has the job.
+        if outbox.isWithBusiness(job.id, run: run) {
+            if job.isChanged {
+                try outbox.noteMissed(name, stopID: job.id.uuidString, clientName: job.clientName, at: time,
+                                      photos: job.newPhotoCount - job.form.arriving)
+            }
+            return job.wasKept()
+        }
         let form = job.form.saved
         try outbox.save(draft(form, of: job, isDone: isDone, at: time), for: name)
         guard changeReportedPhotos(form, of: name, outbox: outbox) != .notSaved else { throw CrewOutboxRefusal.notThere }

@@ -21,6 +21,8 @@ struct CrewHelperSendTests {
         private(set) var sync: CrewHelperSync
         let surfaces = FakeRouteSurfaces()
         var isFull = false
+        /// What there is still room for then.
+        var fitsWhenFull: (URL) -> Bool = { _ in false }
         /// Undos being waited on, and how to end one.
         private(set) var waits: [Duration] = []
         private var waiting: [CheckedContinuation<Void, Never>] = []
@@ -38,7 +40,7 @@ struct CrewHelperSendTests {
             sync = harness.sync()
             let write = harness.files.writeWork
             harness.files.writeWork = { [weak self] in
-                if self?.isFull == true { throw CocoaError(.fileWriteOutOfSpace) }
+                if let self, self.isFull, !self.fitsWhenFull($1) { throw CocoaError(.fileWriteOutOfSpace) }
                 try write($0, $1)
             }
             harness.sleep = { [weak self] duration in

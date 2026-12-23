@@ -26,6 +26,7 @@ import UIKit
 /// `received`, `sentwork` (one photo iCloud won't take), `otherrun` (someone else is running it),
 /// `lapsedstart`, `firstroute` (the sheet before the first route), and
 /// `unshared` (Record Job open, and its route goes some seconds later);
+/// `endingfull` (the crew ended, and a full phone keeps its copy);
 /// `rejoin` (the ended message, with work lost, and the invite tapped some
 /// seconds later); and
 /// jobs that didn't go: `unsent` (the crew ended first), `leaveunsent` (Leave
@@ -39,7 +40,7 @@ final class CrewHelperDemo {
         case ended, business, leave, cantleave, delete, signin
         case run, runlast, record, recordfull, recapsent, recapwaiting, recapfull, received, sentwork
         case otherrun, lapsedstart, firstroute, unshared
-        case unsent, leaveunsent, otheraccount, rejoin
+        case unsent, leaveunsent, otheraccount, rejoin, endingfull
     }
 
     /// The launch's sample state, or nil for an ordinary launch.
@@ -64,8 +65,15 @@ final class CrewHelperDemo {
         try? files.eraseAll()
     }
 
+    /// Takes nothing away: a phone with no room left.
+    private final class FullPhone: FileManager, @unchecked Sendable {
+        override func removeItem(at url: URL) throws { throw CocoaError(.fileWriteOutOfSpace) }
+    }
+
     var dependencies: CrewHelperSync.Dependencies {
         let state = self.state
+        var files = self.files
+        if state == .endingfull { files.fileManager = FullPhone() }
         return CrewHelperSync.Dependencies(files: files, skipsCloudKit: { false },
                                            makeEngine: { DemoCrewHelperEngine(state: state) })
     }
@@ -111,6 +119,11 @@ final class CrewHelperDemo {
         case .unsent:
             recordJobs(by: Self.memberID)
             try? files.save(CrewEnding(companyName: Self.company, reason: .ended))
+        case .endingfull:
+            var membership = CrewMembership(zone: Self.zone, joinedAt: Date())
+            membership.companyName = Self.company
+            membership.endingPending = .ended
+            try? files.save(membership)
         case .stale:
             prefillStale()
         case .othercrew:

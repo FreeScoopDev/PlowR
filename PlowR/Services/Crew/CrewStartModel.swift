@@ -87,7 +87,7 @@ extension CrewHelperSync {
                                     firstRouteSeen: membership?.firstRouteSeen ?? false)
         switch status {
         case .upToDate, .stale: facts.canRun = true
-        case .notAMember, .reading, .unread, .needsUpdate, .needsICloud, .ended: facts.canRun = false
+        case .notAMember, .reading, .unread, .needsUpdate, .needsICloud, .endingPending, .ended: facts.canRun = false
         }
         if routeStore.isActive {
             facts.runningRoute = routeStore.progress.routeName

@@ -198,7 +198,7 @@ private struct CrewRouteList: View {
     }
 
     private var waiting: CrewJobCounts {
-        CrewJobCounts(sync.outbox.entries(), outbox: sync.outbox, membership: sync.membership, isSignedOut: false)
+        CrewJobCounts(sync.outbox.entries(), outbox: sync.outbox, membership: sync.activeMembership, isSignedOut: false)
     }
 
     var body: some View {
@@ -285,7 +285,7 @@ private struct CrewRouteList: View {
 }
 
 /// Every state with no routes to list: reading, couldn't read, an update
-/// needed, iCloud needed.
+/// needed, iCloud needed, or a crew that is over.
 private struct CrewRoutesState: View {
     let sync: CrewHelperSync
     let screen: CrewRoutesScreen
@@ -326,6 +326,12 @@ private struct CrewRoutesState: View {
                     }
                     .buttonStyle(.plowRAction)
                 }
+            case .endingPending(let ending, let isFull):
+                ContentUnavailableView {
+                    Label(CrewEndingCopy.pendingTitle(ending), systemImage: PlowRSymbol.warning.name)
+                } description: {
+                    Text(CrewEndingCopy.pendingText(isFull: isFull))
+                }
             case .needsICloud:
                 ContentUnavailableView {
                     Image(systemName: "icloud.slash")
@@ -333,7 +339,7 @@ private struct CrewRoutesState: View {
                     VStack(spacing: PlowRLayout.space3) {
                         Text(CrewModeCopy.needsICloud(company: company))
                         // Jobs recorded before wait for it too.
-                        if let line = CrewJobCounts(sync.outbox.entries(), outbox: sync.outbox, membership: sync.membership,
+                        if let line = CrewJobCounts(sync.outbox.entries(), outbox: sync.outbox, membership: sync.activeMembership,
                                                     isSignedOut: true).line(company: company) {
                             Text(line)
                         }

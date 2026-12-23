@@ -140,8 +140,8 @@ struct CrewHelperSettingsTests {
         #expect(harness.files.readEnding() == nil)
         #expect(harness.files.readLeavesOwed().isEmpty)
         #expect(harness.defaults.string(forKey: UserRole.key) == UserRole.crew)
-        #expect(CrewLeaveResult.make(.notLeft).title(company: Self.company) == "Couldn't reach iCloud")
-        #expect(CrewLeaveResult.make(.notLeft).text(company: Self.company)
+        #expect(CrewLeaveResult.make(.notLeft, status: .notAMember).title(company: Self.company) == "Couldn't reach iCloud")
+        #expect(CrewLeaveResult.make(.notLeft, status: .notAMember).text(company: Self.company)
             == "You have not left Pat's Lawn & Snow's crew. Check your connection, then try again.")
     }
 
@@ -404,6 +404,7 @@ struct CrewHelperSettingsTests {
         failing.store = nil
         harness.engine.look = .notThere
         sync.handle(.zoneDeleted(Self.zone))
+        sync.appBecameActive()
         await until { sync.ending != nil }
         #expect(sync.ending?.reason == .left)
     }

@@ -1202,7 +1202,7 @@ struct CrewHelperSyncTests {
         stuck.isStuck = true
         #expect(await sync.leave() == .couldNotRemove)
         #expect(sync.membership != nil)
-        #expect(sync.status == .stale(asOf: harness.now, .couldNotStore))
+        #expect(sync.status == .endingPending(.init(companyName: "Pat's Lawn & Snow", reason: .left), isFull: false))
         #expect(sync.membership?.hasLeft == true)
         stuck.isStuck = false
         harness.engine.look = .notThere

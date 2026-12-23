@@ -296,7 +296,7 @@ struct CrewPhotoTests {
     // MARK: Too late
 
     /// The business has the job by the time more is entered there: the photos
-    /// can't go, and that is said, but not after Undo.
+    /// can't go, and that is said, after Undo too.
     @Test func photosForAJobTheBusinessHasAreNamed() throws {
         let h = try Harness()
         defer { h.finish() }
@@ -310,7 +310,7 @@ struct CrewPhotoTests {
         #expect(photos(h).isEmpty)
         #expect(store.jobsEntered(in: h.outbox) == CrewEnteredJobs(tooLate: ["Pat 0 (2 photos)"]))
         if store.undoLastCompletion(expecting: stop.id) == .undone {
-            #expect(store.jobsEntered(in: h.outbox) == CrewEnteredJobs(ahead: ["Pat 0 (2 photos)"]))
+            #expect(store.jobsEntered(in: h.outbox) == CrewEnteredJobs(tooLate: ["Pat 0 (2 photos)"]))
             store.completeCurrentStop(expecting: stop.id)
         }
         store.end()
