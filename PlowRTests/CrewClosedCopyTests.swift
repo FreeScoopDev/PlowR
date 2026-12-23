@@ -137,7 +137,7 @@ struct CrewClosedCopyTests {
         phone.isFull = true
         await end(phone)
         phone.engine.look = .there
-        phone.sync.received(Sync.invite())
+        phone.sync.received(Sync.invite(status: .accepted))
         #expect(await phone.sync.join() == .couldNotStore)
         #expect(phone.sync.container == nil && phone.sync.membership?.endingPending == .ended)
         #expect(!phone.sync.knowsWho && !phone.sync.isWorkWaiting && phone.sync.waiting.jobs == 0)
@@ -233,6 +233,8 @@ struct CrewClosedCopyTests {
         phone.outbox.openChange = open
         phone.engine.identity = CrewHelperIdentity(memberID: "_you", memberName: "Robin")
         phone.engine.handler?.handle(.switchedAccounts)
+        // Before anything is read again.
+        #expect(phone.harness.files.readNames().first?.services.values.map(\.name) == ["Mulch"])
         await phone.sync.refresh()
         let work = try #require(phone.sync.unsentToAsk)
         #expect(work.changes == ["Lot 0"])
