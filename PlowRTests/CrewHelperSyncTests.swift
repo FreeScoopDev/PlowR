@@ -1196,7 +1196,7 @@ struct CrewHelperSyncTests {
         defer { harness.finish() }
         let stuck = StuckFiles()
         harness.files.fileManager = stuck
-        let sync = try await harness.joined()
+        let sync = try await harness.joined { $0.memberID = "_me" }
         sync.start()
         await sync.refresh()
         stuck.isStuck = true
