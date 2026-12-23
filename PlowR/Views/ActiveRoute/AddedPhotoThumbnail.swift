@@ -57,7 +57,7 @@ struct AddedPhotoThumbnail: View {
             }
             .buttonStyle(.plain)
             .offset(x: Self.outset, y: -Self.outset)
-            .accessibilityLabel(isBefore ? "Remove Before Photo" : "Remove After Photo")
+            .accessibilityLabel(RecordedWorkCopy.removePhoto(isBefore: isBefore))
         }
     }
 }
