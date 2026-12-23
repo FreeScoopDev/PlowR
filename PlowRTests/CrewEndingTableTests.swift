@@ -206,10 +206,11 @@ struct CrewEndingTableTests {
             let business = ActiveRouteStore(defaults: phone.harness.defaults, surfaces: FakeRouteSurfaces())
             var role = UserRole.business
             let surfaces = phone.surfaces
-            phone.harness.makeRouteStore = { [unowned phone] in
+            // The store can be asked once more after the phone is gone, so it holds neither.
+            phone.harness.makeRouteStore = { [weak phone] in
                 ActiveRouteStore(defaults: $1, surfaces: surfaces, sites: FakeSiteWatching(), recorder: $0, keys: .crew, stores: {
-                    RouteStores(business: business, crew: { phone.sync.openRouteStore }, role: { role })
-                }, savesAtStart: true, now: { phone.harness.now })
+                    RouteStores(business: business, crew: { phone?.sync.openRouteStore }, role: { role })
+                }, savesAtStart: true, now: { phone?.harness.now ?? .distantPast })
             }
             await phone.relaunch()
             #expect(try !phone.store.isActive && phone.store.hasRun)
