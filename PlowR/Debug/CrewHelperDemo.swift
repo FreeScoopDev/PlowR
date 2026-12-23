@@ -26,6 +26,7 @@ import UIKit
 /// `received`, `sentwork` (one photo iCloud won't take), `otherrun` (someone else is running it),
 /// `lapsedstart`, `firstroute` (the sheet before the first route), and
 /// `unshared` (Record Job open, and its route goes some seconds later);
+/// `runreceived` (back at a stop whose job the business has);
 /// `endingfull` (the crew ended, and a full phone keeps its copy);
 /// `rejoin` (the ended message, with work lost, and the invite tapped some
 /// seconds later); and
@@ -40,7 +41,7 @@ final class CrewHelperDemo {
         case ended, business, leave, cantleave, delete, signin
         case run, runlast, record, recordfull, recapsent, recapwaiting, recapfull, received, sentwork
         case otherrun, lapsedstart, firstroute, unshared
-        case unsent, leaveunsent, otheraccount, rejoin, endingfull
+        case unsent, leaveunsent, otheraccount, rejoin, endingfull, runreceived
     }
 
     /// The launch's sample state, or nil for an ordinary launch.
@@ -108,7 +109,7 @@ final class CrewHelperDemo {
         switch state {
         case .reading, .unread, .empty, .on, .lapsed, .update, .signedout, .business, .leave, .cantleave, .delete,
              .signin, .run, .runlast, .record, .recordfull, .recapsent, .recapwaiting, .recapfull, .received, .sentwork,
-             .otherrun, .lapsedstart, .firstroute, .unshared, .leaveunsent, .otheraccount:
+             .otherrun, .lapsedstart, .firstroute, .unshared, .leaveunsent, .otheraccount, .runreceived:
             var membership = CrewMembership(zone: Self.zone, joinedAt: Date())
             membership.companyName = Self.company
             membership.firstRouteSeen = state != .firstroute
@@ -208,7 +209,7 @@ final class CrewHelperDemo {
     /// once the sample copy is read. Nil for a state about something else.
     /// `endRun`: End Route as the screens do it, which opens the recap.
     func sampleScreen(_ sync: CrewHelperSync, endRun: () -> CrewRecap?) async -> [CrewDestination]? {
-        let runs: [State] = [.run, .runlast, .record, .recordfull, .unshared, .recapsent, .recapwaiting, .recapfull, .received, .sentwork]
+        let runs: [State] = [.run, .runreceived, .runlast, .record, .recordfull, .unshared, .recapsent, .recapwaiting, .recapfull, .received, .sentwork]
         let starts: [State] = [.otherrun, .lapsedstart, .firstroute]
         guard runs.contains(state) || starts.contains(state), !screenTaken else { return nil }
         screenTaken = true
@@ -224,9 +225,13 @@ final class CrewHelperDemo {
             guard let stop = store.currentStop else { return }
             store.completeCurrentStop(expecting: stop.id, recordingServices: stop.expectedServiceIDs)
         }
-        if ![.run, .runlast, .record, .recordfull, .unshared].contains(state) { addPhotos(3, store, sync) }
+        if ![.run, .runreceived, .runlast, .record, .recordfull, .unshared].contains(state) { addPhotos(3, store, sync) }
         complete()
         if state == .run { return [.run] }
+        if state == .runreceived {
+            comeBackReceived(to: route, store, sync)
+            return [.run]
+        }
         if [.record, .recordfull, .unshared].contains(state) {
             addPhotos(state == .recordfull ? CrewJobPhoto.atMost : 3, store, sync)
             if state == .unshared { unshareSoon(sync) }
@@ -240,6 +245,20 @@ final class CrewHelperDemo {
         // A photo refused once is made smaller and tried again.
         if state == .sentwork { _ = await sync.sendNow() }
         return state == .sentwork ? [.sentWork] : [.recap(recap)]
+    }
+
+    /// The first stop's job is with the business, and the route comes to that
+    /// stop again after the next.
+    private func comeBackReceived(to route: PlowRoute, _ store: ActiveRouteStore, _ sync: CrewHelperSync) {
+        let stops = route.sortedStops
+        guard stops.count > 2, let entry = sync.outbox.entries().first(where: { $0.report != nil }) else { return }
+        try? sync.outbox.confirm(entry.record.record, systemFields: Data([1]), as: entry.writer)
+        try? sync.outbox.markReceived(report: entry.name, as: entry.writer)
+        for (order, stop) in [stops[1], stops[0], stops[2]].enumerated() { stop.order = order }
+        try? stops[0].modelContext?.save()
+        store.validate()
+        store.markCurrentStopSeen()
+        store.completeCurrentStop(expecting: stops[1].id)
     }
 
     /// The business took the route back: the next read says so.
