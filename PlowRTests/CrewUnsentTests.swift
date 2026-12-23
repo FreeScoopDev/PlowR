@@ -315,7 +315,7 @@ struct CrewUnsentTests {
         let job = CrewJobAtStop(at: try #require(store.currentStop), run: UUID(), catalog: [], outbox: phone.outbox)
         job.form.newItem = "Raked"
         phone.outbox.openJob = job
-        #expect(store.jobsEntered(in: phone.outbox) == CrewEnteredJobs())
+        #expect(store.jobsEntered(in: phone.outbox, withOpen: true) == CrewEnteredJobs())
         #expect(CrewJobSaving.save(job.form, in: job, store: store, outbox: phone.outbox) != .saved)
         store.end()
         try phone.startRoute()
