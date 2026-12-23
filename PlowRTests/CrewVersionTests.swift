@@ -172,6 +172,29 @@ struct CrewVersionTests {
         #expect(revision(h) == 6 && status(h) == .waiting)
     }
 
+    /// Done, sent, undone, and done again before iCloud answers: its answer
+    /// is for other words under the same number.
+    @Test func anAnswerForOtherWordsPutsTheNumberAboveIt() throws {
+        let h = Harness()
+        defer { h.finish() }
+        try h.outbox.save(h.report(), by: h.writer)
+        let first = try #require(h.outbox.entry(named: Self.name)).record.record
+        try h.outbox.withdraw(report: Self.name, restoring: nil)
+        var again = h.report()
+        again.notes = "Ice"
+        try h.outbox.save(again, by: h.writer)
+        try #require(revision(h) == 1)
+        try h.outbox.confirm(first, systemFields: Data([1]), as: h.writer)
+        #expect(revision(h) == 2 && status(h) == .waiting)
+        #expect(h.outbox.entry(named: Self.name)?.report?.notes == "Ice")
+        // The receipt for what iCloud had isn't for this one.
+        try receipt(h, 1, clock: 0)
+        try h.confirm(Self.name)
+        #expect(revision(h) == 2 && status(h) == .sent)
+        try receipt(h, 2, clock: 0)
+        #expect(status(h) == .received)
+    }
+
     /// The same, through iCloud's own refusal.
     @Test func aRefusedSaveGoesAgainAboveICloudsNumber() async throws {
         let phone = try await CrewHelperSendTests.Phone()
@@ -239,6 +262,30 @@ struct CrewVersionTests {
         #expect(status(h) == .received)
     }
 
+    /// iCloud no longer has the record, and the business has the job: what
+    /// waits is the change, and the job is never said to be unsent.
+    @Test func aReceivedJobGoneFromICloudIsStillOnlyAChange() throws {
+        let h = Harness()
+        defer { h.finish() }
+        try h.outbox.save(h.report(), by: h.writer)
+        try h.confirm(Self.name)
+        try receipt(h, 1, clock: 0)
+        try h.outbox.edit(report: Self.name, by: h.writer) { $0.leftAt = h.now + 600 }
+        try h.outbox.keepBookkeeping(nil, named: Self.name, in: h.writer.zone)
+        let entry = try #require(h.outbox.entry(named: Self.name))
+        try #require(entry.systemFields == nil && status(h) == .waiting)
+        #expect(entry.isUnsentChange)
+        let counts = CrewJobCounts([entry], outbox: h.outbox, membership: membership(h), isSignedOut: false)
+        #expect(counts.waiting == 1 && counts.changesWaiting == 1)
+        // The crew ended.
+        let names = CrewWorkNames(zone: h.writer.zone, companyName: "Pat's", memberID: h.writer.memberID)
+        let work = try #require(CrewUnsentWork.groups([entry], membership: nil, names: [names]).first)
+        #expect(work.jobs == 0 && work.changes == ["Pat"] && work.count == 1)
+        #expect(CrewUnsentCopy.title(work) == "1 job change didn't reach Pat's")
+        #expect(CrewUnsentCopy.text(work).hasPrefix("The last change to the job at Pat hasn't been sent, but the job was."))
+        #expect(CrewWorkSummary(work, among: [entry], names: names, files: h.files).text.contains("This job was sent"))
+    }
+
     /// Nobody left a stop that was passed.
     @Test func aReceivedPassTakesNoDeparture() throws {
         let h = Harness()
@@ -293,6 +340,69 @@ struct CrewVersionTests {
         try rewrite(h) { $0["state"] = "waiting"; $0["passReceivedAt"] = nil; $0["replacesPass"] = true }
         try receipt(h, 0, clock: 0)
         #expect(status(h) == .waiting && !h.outbox.isDoneWithBusiness(Self.name))
+    }
+
+    /// As a PlowR that counted no versions wrote it: iCloud has an older copy,
+    /// and a change waits. No receipt, and no pass before it.
+    private static let oldChangedFile = """
+    {
+      "record": {
+        "type": "CrewStopReport",
+        "name": "report-r-s",
+        "fields": {
+          "runID": {"text": {"_0": "r"}},
+          "stopID": {"text": {"_0": "s"}},
+          "routeID": {"text": {"_0": "route"}},
+          "clientID": {"text": {"_0": "c"}},
+          "propertyID": {"text": {"_0": ""}},
+          "clientName": {"text": {"_0": "Pat"}},
+          "address": {"text": {"_0": "1 Main St"}},
+          "outcome": {"text": {"_0": "done"}},
+          "cantServiceReason": {"text": {"_0": ""}},
+          "finishedAt": {"date": {"_0": 821692800}},
+          "minutes": {"whole": {"_0": 10}},
+          "completedServiceIDs": {"textList": {"_0": ["a"]}},
+          "quantities": {"textList": {"_0": [""]}},
+          "customItemNames": {"textList": {"_0": []}},
+          "notes": {"text": {"_0": "Ice"}},
+          "memberID": {"text": {"_0": "_me"}},
+          "memberName": {"text": {"_0": "Mike"}},
+          "appVersion": {"text": {"_0": "2.2.0"}}
+        }
+      },
+      "state": "STATE",
+      "zone": {"name": "PlowRCrew", "ownerName": "_test-owner"},
+      "memberID": "_me",
+      "madeAt": 821692800,
+      "systemFields": "AQ==",
+      "tooLargeCount": 0,
+      "pictureIsGone": false,
+      "replacesPass": false,
+      "isToldNotSent": false,
+      "isHandedOver": false
+    }
+    """
+
+    /// Its change goes above iCloud's copy, which had no number. Also one
+    /// Undo could still take back when PlowR was updated.
+    @Test(arguments: ["waiting", "held"])
+    func anOldFileWithAChangeWaitingGoesAboveICloudsCopy(_ state: String) throws {
+        let h = Harness()
+        defer { h.finish() }
+        try h.files.prepareOutbox()
+        try Data(Self.oldChangedFile.replacing("STATE", with: state).utf8).write(to: h.workFile(Self.name))
+        var expected = h.report()
+        expected.notes = "Ice"
+        let entry = try #require(h.outbox.entry(named: Self.name))
+        #expect(entry.report == expected && status(h) == .waiting)
+        #expect(entry.passRevision == nil && entry.receivedRevision == nil && entry.isUnsentChange)
+        #expect(h.outbox.toSend(as: h.writer).map(\.report?.revision) == [1])
+        // A receipt with no number is for iCloud's older copy.
+        try h.confirm(Self.name)
+        try receipt(h, 0, clock: 0)
+        #expect(status(h) == .sent)
+        try receipt(h, 1, clock: 0)
+        #expect(status(h) == .received)
     }
 
     // MARK: Service names

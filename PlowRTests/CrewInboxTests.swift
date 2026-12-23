@@ -160,6 +160,21 @@ struct CrewInboxTests {
         #expect(sync.unread.isEmpty && harness.makeSync().unread.isEmpty)
     }
 
+    /// The list only points into the zone; what was read is the business's.
+    @Test func theUnreadListGoesWithItsZoneAndTheInboxStays() async throws {
+        let harness = try Harness()
+        defer { harness.removeFiles() }
+        let sync = try await started(harness)
+        var other = CrewRecordTests.report
+        other.stopID = "t"
+        sync.handle(.fetched(records: [CrewCloudRecord.ckRecord(from: Self.report, zoneID: Self.zone),
+                                       CrewCloudRecord.ckRecord(from: newer(other.record), zoneID: Self.zone)], deletions: []))
+        try #require(sync.unread.map(\.name) == ["report-r-t"] && sync.received == [Self.report])
+        sync.handle(.zoneDeleted(zoneName: CrewSync.zoneName))
+        #expect(sync.unread.isEmpty && sync.received == [Self.report])
+        #expect(harness.saved().unread.isEmpty && harness.saved().inbox.count == 1)
+    }
+
     // MARK: The state file
 
     /// Written before the origin and the unread list were kept.

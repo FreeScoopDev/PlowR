@@ -112,9 +112,10 @@ nonisolated struct CrewOutboxEntry: Codable, Equatable {
     /// iCloud has it, or was handed it and hasn't answered.
     var mayBeSent: Bool { isConfirmed || systemFields != nil || isHandedOver }
 
-    /// A report the business has, changed here since: only the change waits.
+    /// A report iCloud or the business has, changed here since: only the
+    /// change waits. The business may have it when iCloud no longer does.
     /// Not a done job in place of a pass, which the business hasn't heard of.
-    var isUnsentChange: Bool { !isConfirmed && systemFields != nil && !replacesPass && report != nil }
+    var isUnsentChange: Bool { !isConfirmed && report != nil && (isWithBusiness || (systemFields != nil && !replacesPass)) }
 
     /// A job or a photo that somebody must still be asked about if it can't
     /// go. One that can't be read may be. A run alone isn't: it says only
@@ -202,8 +203,11 @@ nonisolated extension CrewOutboxEntry {
             return
         }
         if receivedAt == nil {
-            guard passWasReceived || replacesPass else { return }
-            passRevision = 0
+            if passWasReceived || replacesPass {
+                passRevision = 0
+            } else if state == .sent || systemFields == nil {
+                return
+            }
         }
         if receivedAt != nil || passWasReceived { receivedRevision = 0 }
         record.fields["revision"] = .whole(1)
@@ -214,6 +218,7 @@ nonisolated extension CrewOutboxEntry {
     /// it, if that says something else: this phone lost count (its file was
     /// damaged, or removed by an Undo while iCloud had the job). False: it
     /// needs none.
+    @discardableResult
     mutating func number(above theirs: CrewRecord) -> Bool {
         guard needsSending, var report, theirs.type == record.type else { return false }
         let number = theirs.whole("revision") ?? 0
@@ -1229,13 +1234,15 @@ final class CrewOutbox {
     // MARK: What iCloud and the business said
 
     /// iCloud handed `saved` back as saved. Changed here since it was sent,
-    /// it still waits: only its bookkeeping is kept, for the next save. With
+    /// it still waits: its bookkeeping is kept, for the next save, and its
+    /// number goes above the saved one's, which a receipt may name. With
     /// nothing changed but its number it is sent, and goes again (`isRenumbered`).
     func confirm(_ saved: CrewRecord, systemFields: Data, as writer: CrewWriter) throws {
         guard var entry = try files.readWork(named: saved.name), entry.isBy(writer) else { return }
         entry.systemFields = systemFields
         entry.problem = nil
         entry.isHandedOver = false
+        if !entry.record.record.saysTheSame(as: saved) { entry.number(above: saved) }
         if entry.needsSending, !entry.isHeld(at: now()), entry.record.record.saysTheSame(as: saved) {
             entry.state = entry.isCovered ? .received : .sent
             entry.isRenumbered = !entry.isCovered && entry.record.record.whole("revision") != saved.whole("revision")

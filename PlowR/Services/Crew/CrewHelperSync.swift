@@ -1485,11 +1485,13 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             triesInARow[record.name] = nil
             onTheirWay.remove(record.name)
             let wasHandedOver = handedOver.removeValue(forKey: record.name)
+            // Before `confirm`, which may raise its number: no change made here.
+            let atAnswer = outbox.entry(named: record.name)?.record.record
             guard noted({ try outbox.confirm(record, systemFields: CrewCloudRecord.systemFields(of: ck), as: writer) }),
-                  let entry = outbox.toSend(named: record.name, as: writer) else { continue }
+                  outbox.toSend(named: record.name, as: writer) != nil else { continue }
             // Changed here while it was on its way, or kept differently by
             // iCloud, which another try wouldn't change.
-            if let wasHandedOver, wasHandedOver != entry.record.record {
+            if let wasHandedOver, wasHandedOver != atAnswer {
                 again.append(record.name)
             } else {
                 noted { try outbox.note(.couldNotSend, named: record.name, as: writer) }

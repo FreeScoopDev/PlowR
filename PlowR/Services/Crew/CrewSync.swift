@@ -538,13 +538,15 @@ final class CrewSync: CrewEngineHandler {
     }
 
     /// Clears the bookkeeping about the zone, and only that: what crew sent
-    /// (the inbox and its photos) is the business's, and stays.
+    /// (the inbox and its photos) is the business's, and stays. The list of
+    /// what couldn't be read holds only names to fetch from the zone, so it goes.
     private func forgetZone() {
         state.engineState = nil
         state.zoneSaved = false
         state.sent = [:]
         state.serverFields = [:]
         state.pendingDeletes = []
+        state.unread = [:]
         state.setupRequested = false
         zoneSaveQueued = false
         sendProblem = nil
