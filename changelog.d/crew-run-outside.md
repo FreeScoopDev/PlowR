@@ -6,3 +6,6 @@
 - Crew sharing: switching to the phone's own business is refused while a crew route runs, and a crew route waiting on this phone no longer stops the business starting one. The business's route store no longer clears a helper's Live Activity at launch.
 - Crew sharing: one photo that won't load can be given up on without losing the rest of the job, and photos waiting to send say why when it isn't the connection.
 - The app's own alerts (a crew that ended, a request link that can't open here) are marked read only by OK, and stay up while the first screen changes under them. One shown at launch closed by itself when setup or sign-in replaced the loading screen, and was never said again.
+- Crew sharing: joining a crew over an ending nobody had read no longer throws away the list of what was lost with it, because that was its only record. On a full phone, entered jobs and their photos stay until what names them could be written down.
+- Crew sharing: a photo not sent, of a job that was, is counted and named as a photo, because the business has the job. Work that may be another person's is never said to be what "you" entered or recorded.
+- OK on one of the app's own alerts is about the alert that was read, not about whatever there is to say by then.

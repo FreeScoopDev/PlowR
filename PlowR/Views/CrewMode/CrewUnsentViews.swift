@@ -43,13 +43,13 @@ struct CrewUnsentQuestion: ViewModifier {
             } message: { work in
                 Text(CrewUnsentCopy.text(work))
             }
-            .alert(deleting.map { CrewUnsentCopy.deleteTitle($0.jobs) } ?? "",
+            .alert(deleting.map { CrewUnsentCopy.deleteTitle($0) } ?? "",
                    isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { work in
                 Button(CrewUnsentCopy.delete, role: .destructive) { sync.delete(work) }
                 // Asked about again: nothing was decided.
                 Button("Cancel", role: .cancel) {}
             } message: { work in
-                Text(CrewUnsentCopy.deleteText(work.jobs))
+                Text(CrewUnsentCopy.deleteText(work))
             }
             .onChange(of: deleting) { if deleting == nil { gap.begin() } }
             .onChange(of: summary) { if summary == nil { gap.begin() } }

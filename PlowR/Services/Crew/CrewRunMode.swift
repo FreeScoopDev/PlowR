@@ -553,12 +553,15 @@ enum CrewRunCopy {
             : "The jobs you entered at \(list) won't be sent unless you finish those stops first."
     }
 
+    /// `byYou`: certainly by whoever reads it.
+    private static func entered(_ byYou: Bool) -> String { byYou ? "you entered" : "entered" }
+
     /// Those entered at stops that weren't done, and can't be now.
-    static func notDoneText(_ names: [String]) -> String? {
+    static func notDoneText(_ names: [String], byYou: Bool = true) -> String? {
         guard !names.isEmpty else { return nil }
         let list = OneTapServices.englishList(names)
-        return names.count == 1 ? "The job you entered at \(list) wasn't done yet, so it won't be sent."
-            : "The jobs you entered at \(list) weren't done yet, so they won't be sent."
+        return names.count == 1 ? "The job \(entered(byYou)) at \(list) wasn't done yet, so it won't be sent."
+            : "The jobs \(entered(byYou)) at \(list) weren't done yet, so they won't be sent."
     }
 
     /// The jobs entered at stops the business took off the route.
@@ -570,23 +573,23 @@ enum CrewRunCopy {
     }
 
     /// What was entered at stops that were already done by Save.
-    static func tooLateText(_ names: [String]) -> String? {
+    static func tooLateText(_ names: [String], byYou: Bool = true) -> String? {
         guard !names.isEmpty else { return nil }
         let list = OneTapServices.englishList(names)
-        return names.count == 1 ? "The last changes you entered at \(list) won't be sent, because that stop was already marked done."
-            : "The last changes you entered at \(list) won't be sent, because those stops were already marked done."
+        return names.count == 1 ? "The last changes \(entered(byYou)) at \(list) won't be sent, because that stop was already marked done."
+            : "The last changes \(entered(byYou)) at \(list) won't be sent, because those stops were already marked done."
     }
 
     /// What was saved while the route wasn't at the stop.
-    static func lateText(_ names: [String]) -> String? {
+    static func lateText(_ names: [String], byYou: Bool = true) -> String? {
         guard !names.isEmpty else { return nil }
-        return "The last changes you entered at \(OneTapServices.englishList(names)) came too late, so they won't be sent."
+        return "The last changes \(entered(byYou)) at \(OneTapServices.englishList(names)) came too late, so they won't be sent."
     }
 
     /// Typed in Can't Service, and not saved when its run ended.
-    static func reasonText(_ names: [String]) -> String? {
+    static func reasonText(_ names: [String], byYou: Bool = true) -> String? {
         guard !names.isEmpty else { return nil }
-        return "The reason you entered at \(OneTapServices.englishList(names)) wasn't saved, so it won't be sent."
+        return "The reason \(entered(byYou)) at \(OneTapServices.englishList(names)) wasn't saved, so it won't be sent."
     }
 
     /// "2 photos at Pat and 1 photo at Lee", of jobs that were sent; nil: none.
@@ -600,12 +603,24 @@ enum CrewRunCopy {
         photosAt(stops).map { "\($0.text) \($0.count == 1 ? "wasn't sent, and is" : "weren't sent, and are") no longer on this phone." }
     }
 
+    /// Photos taken off, or relabeled, that iCloud had already.
+    static func photoStayedText(_ names: [String]) -> String? {
+        guard !names.isEmpty else { return nil }
+        let list = OneTapServices.englishList(names)
+        return names.count == 1 ? "A photo at \(list) couldn't be changed, because it was already on its way."
+            : "Photos at \(list) couldn't be changed, because they were already on their way."
+    }
+
     static let lostTitle = "Some work won't be sent"
 
     /// What went with a run that ended by itself; nil: nothing.
     static func lostText(_ stops: [CrewLostWork.Stop]) -> String? {
-        let lost = [notDoneText(stops.names(.notDone)), tooLateText(stops.names(.alreadyDone)), lateText(stops.names(.late)),
-                    reasonText(stops.names(.reason)), photosGoneText(stops)].compactMap { $0 }
+        let entered = [true, false].flatMap { byYou -> [String?] in
+            let some = stops.filter { $0.mayBeAnothers != byYou }
+            return [notDoneText(some.names(.notDone), byYou: byYou), tooLateText(some.names(.alreadyDone), byYou: byYou),
+                    lateText(some.names(.late), byYou: byYou), reasonText(some.names(.reason), byYou: byYou)]
+        }
+        let lost = (entered + [photoStayedText(stops.names(.photoStayed)), photosGoneText(stops)]).compactMap { $0 }
         return lost.isEmpty ? nil : lost.joined(separator: " ")
     }
 

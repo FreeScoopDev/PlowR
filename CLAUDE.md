@@ -466,7 +466,9 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   is named with its photos** (`CrewOutbox.said`, `whatIsLostIsAlwaysNamed`,
   and for every ending `CrewEndingTableTests`). A run that ends with no End
   Route here leaves what went with it in `lost-jobs.json` (`CrewLostWork`)
-  until the app's root or the ending's message has said it. An Apple Account
+  until the app's root or the ending's message has said it; the entered jobs
+  it names are deleted only once it is on file (`CrewOutbox.keepOwedLost`
+  tries again), and joining moves an unread ending's list there. An Apple Account
   change keeps the saved run's drafts with it, Record Job's open form
   included: `openRoutes` gives them back to the same person, or names them.
   Siri's or Control Center's Done saves an open Record Job first

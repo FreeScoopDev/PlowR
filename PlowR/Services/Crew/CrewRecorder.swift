@@ -242,7 +242,7 @@ struct CrewRecorder: RouteRecorder {
     func savedRunDropped(_ run: UUID, at time: Date) {
         // As whoever ran it: that may not be who is signed in now.
         let entry = outbox.entry(named: CrewRecordType.run.name(run.uuidString))
-        let isAnothers = entry.map { its in writer().map { !its.isBy($0) } ?? false } ?? false
+        let isAnothers = entry.map { its in writer().map { !its.isBy($0) } ?? true } ?? false
         outbox.forgetDrafts(endingRun: run, as: isAnothers ? .otherAccount : .unshared)
         guard let entry, var kept = entry.run, kept.endedAt == nil else { return }
         if writer().map(entry.isBy) == true || kept.updatedAt == .distantPast {

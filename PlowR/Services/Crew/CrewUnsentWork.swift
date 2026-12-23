@@ -21,6 +21,8 @@ nonisolated struct CrewWorkNames: Codable, Equatable {
     var routes: [String: String] = [:]
     /// It ended because the Apple Account changed.
     var isOtherAccount = false
+    /// Who came off the crew, by the ID on their work; none: not known.
+    var memberID: String?
 }
 
 nonisolated extension CrewHelperFiles {
@@ -54,32 +56,55 @@ nonisolated extension CrewHelperFiles {
     }
 }
 
-/// The jobs of one crew that are "Not sent".
+/// The work of one crew that is "Not sent", by who recorded it.
 struct CrewUnsentWork: Identifiable, Equatable {
+    enum Whose: String, CaseIterable {
+        /// Recorded by who came off the crew.
+        case theirs
+        /// That may be so, or not.
+        case unknown
+        /// Recorded with another Apple Account.
+        case another
+    }
+
     let zone: CrewZoneIdentity
     let companyName: String
-    /// Recorded with another Apple Account than the one here now.
-    let isOtherAccount: Bool
-    /// Their reports, by record name. One iCloud has counts while a photo of
-    /// it could still go.
+    let whose: Whose
+    /// The jobs iCloud doesn't have, and the sent ones of `photos`, by record name.
     let reports: [String]
+    /// Jobs iCloud doesn't have.
+    let jobs: Int
+    /// Photos that could still go, of jobs that were sent.
+    var photos: [CrewLostWork.Stop] = []
 
-    var id: String { "\(zone.name)/\(zone.ownerName)" }
-    var jobs: Int { reports.count }
+    var id: String { "\(zone.name)/\(zone.ownerName)/\(whose.rawValue)" }
+    var isOtherAccount: Bool { whose == .another }
+    var photoCount: Int { photos.map(\.photos).reduce(0, +) }
+    /// How many things there are to send.
+    var count: Int { jobs + photoCount }
 
-    static func groups(_ all: [CrewOutboxEntry], outbox: CrewOutbox, membership: CrewMembership?,
-                       names: [CrewWorkNames]) -> [CrewUnsentWork] {
+    static func groups(_ all: [CrewOutboxEntry], membership: CrewMembership?, names: [CrewWorkNames]) -> [CrewUnsentWork] {
         var zones: [CrewZoneIdentity] = []
         for entry in all where !zones.contains(entry.zone) { zones.append(entry.zone) }
-        return zones.compactMap { zone in
-            let isHere = membership?.zone == zone
-            let work = all.filter { $0.zone == zone && !isWaiting($0, on: membership) }
-            let reports = jobs(among: work, all: all)
-            guard !reports.isEmpty else { return nil }
+        return zones.flatMap { zone -> [CrewUnsentWork] in
             let known = names.first { $0.zone == zone }
-            return CrewUnsentWork(zone: zone, companyName: isHere ? membership?.companyName ?? "" : known?.companyName ?? "",
-                                  isOtherAccount: isHere || known?.isOtherAccount == true, reports: reports)
+            let company = membership?.zone == zone ? membership?.companyName : known?.companyName
+            return Whose.allCases.compactMap { whose in
+                let work = all.filter { $0.zone == zone && Self.whose($0, on: membership, names: known) == whose }
+                let jobs = jobs(among: work), photos = photos(among: work, all: all)
+                guard !jobs.isEmpty || !photos.isEmpty else { return nil }
+                return CrewUnsentWork(zone: zone, companyName: company ?? "", whose: whose, reports: jobs + photos.map(\.report),
+                                      jobs: jobs.count, photos: photos.map(\.stop))
+            }
         }
+    }
+
+    /// Who recorded `entry`, of the crew `names` tells of; nil: it waits.
+    static func whose(_ entry: CrewOutboxEntry, on membership: CrewMembership?, names: CrewWorkNames?) -> Whose? {
+        if membership?.zone == entry.zone { return isWaiting(entry, on: membership) ? nil : .another }
+        if names?.isOtherAccount == true { return .another }
+        guard let member = names?.memberID, !member.isEmpty else { return .unknown }
+        return member == entry.memberID ? .theirs : .another
     }
 
     /// Made for the crew this phone is on, by who it is now, or by somebody
@@ -89,40 +114,55 @@ struct CrewUnsentWork: Identifiable, Equatable {
         return membership.memberID.isEmpty || membership.memberID == entry.memberID
     }
 
-    /// The jobs in `work` that iCloud doesn't have whole, and could: a report
-    /// it hasn't confirmed, or one with a photo still to go.
-    static func jobs(among work: [CrewOutboxEntry], all: [CrewOutboxEntry]) -> [String] {
-        let withPhotos = Set(all.filter { !$0.isConfirmed && !$0.isGivenUp }.compactMap { $0.photo?.reportID })
-        return work.filter { $0.report != nil && (!$0.isConfirmed || withPhotos.contains($0.name)) }.map(\.name)
+    /// The jobs in `work` that iCloud hasn't confirmed.
+    static func jobs(among work: [CrewOutboxEntry]) -> [String] {
+        work.filter { $0.report != nil && !$0.isConfirmed }.map(\.name)
+    }
+
+    /// The photos still to go of the jobs in `work` that it has.
+    static func photos(among work: [CrewOutboxEntry], all: [CrewOutboxEntry]) -> [(report: String, stop: CrewLostWork.Stop)] {
+        let waiting = all.filter { !$0.isConfirmed && !$0.isGivenUp }.compactMap { $0.photo?.reportID }
+        return work.filter(\.isConfirmed).compactMap(\.report).compactMap { report in
+            let count = waiting.filter { $0 == report.recordName }.count
+            return count == 0 ? nil : (report.recordName, .init(id: report.stopID, name: report.clientName, photos: count, why: .photos))
+        }
     }
 }
 
 /// What Leave and each delete say of work on this phone.
 struct CrewWorkAtRisk: Equatable {
-    /// By crew: jobs the business doesn't have.
+    /// By crew, and by who recorded them: jobs the business doesn't have.
     struct Jobs: Equatable {
         var companyName: String
         var count: Int
-        var isOtherAccount = false
+        var whose = CrewUnsentWork.Whose.theirs
+    }
+
+    /// Photos not sent, of jobs that were.
+    struct Photos: Equatable {
+        var companyName: String
+        var stops: [CrewLostWork.Stop]
     }
 
     var jobs: [Jobs] = []
-    /// Photos not sent, of jobs that were.
-    var photos: [CrewLostWork.Stop] = []
-    var photosCompany = ""
+    var photos: [Photos] = []
     /// Entered in Record Job on a run still going, or saved.
     var entered: [CrewLostWork.Stop] = []
 
     /// One sentence each, for a screen that deletes them.
     var deleteLines: [String] {
         var lines = jobs.map { jobs in
-            let what = jobs.isOtherAccount
-                ? "\(CrewRunCopy.jobs(jobs.count)) recorded with another Apple Account" : "\(CrewRunCopy.jobs(jobs.count)) you recorded"
-            return "\(what) \(jobs.count == 1 ? "hasn't" : "haven't") reached \(CrewCompany.name(jobs.companyName)). "
+            let how = switch jobs.whose {
+            case .theirs: "you recorded"
+            case .unknown: "recorded on this phone"
+            case .another: "recorded with another Apple Account"
+            }
+            return "\(CrewRunCopy.jobs(jobs.count)) \(how) \(jobs.count == 1 ? "hasn't" : "haven't") reached \(CrewCompany.name(jobs.companyName)). "
                 + "Deleting removes \(jobs.count == 1 ? "it" : "them") for good."
         }
-        if let photos = CrewRunCopy.photosAt(photos) {
-            lines.append("\(photos.text) \(photos.count == 1 ? "hasn't" : "haven't") reached \(CrewCompany.name(photosCompany)). "
+        for crew in photos {
+            guard let photos = CrewRunCopy.photosAt(crew.stops) else { continue }
+            lines.append("\(photos.text) \(photos.count == 1 ? "hasn't" : "haven't") reached \(CrewCompany.name(crew.companyName)). "
                          + "Deleting removes \(photos.count == 1 ? "it" : "them") for good.")
         }
         if let entered = CrewRunCopy.lostText(entered) { lines.append(entered) }
@@ -136,6 +176,8 @@ struct CrewLeftBehind: Equatable {
     var jobs = 0
     /// Of jobs that were sent: they go.
     var photos: [CrewLostWork.Stop] = []
+
+    var photoCount: Int { photos.map(\.photos).reduce(0, +) }
 }
 
 // MARK: - Share a Summary
@@ -155,8 +197,11 @@ struct CrewWorkSummary: Identifiable, Equatable {
         var pictures: [URL] = []
         let reports = all.filter { wanted.contains($0.name) }.compactMap(\.report)
             .sorted { ($0.finishedAt ?? .distantPast) < ($1.finishedAt ?? .distantPast) }
+        let sent = Set(all.filter(\.isConfirmed).map(\.name))
         let blocks = reports.map { report -> String in
-            let photos = all.compactMap(\.photo).filter { $0.reportID == report.recordName }
+            let isSent = sent.contains(report.recordName)
+            // Of a job that was sent, those that weren't.
+            let photos = all.filter { !isSent || !$0.isConfirmed }.compactMap(\.photo).filter { $0.reportID == report.recordName }
             let there = photos.map { files.pictureFile(photoID: $0.photoID) }
                 .filter { files.fileManager.fileExists(atPath: $0.path) }
             // One iCloud has may have been tidied away.
@@ -176,7 +221,7 @@ struct CrewWorkSummary: Identifiable, Equatable {
                     services.isEmpty ? "" : "Services: \(services.joined(separator: ", "))",
                     report.customItemNames.isEmpty ? "" : "Also: \(report.customItemNames.joined(separator: ", "))",
                     report.notes.isEmpty ? "" : "Notes: \(report.notes)",
-                    there.isEmpty ? "" : CrewRunCopy.photos(there.count),
+                    isSent ? CrewUnsentCopy.sentWithout(photos.count) : there.isEmpty ? "" : CrewRunCopy.photos(there.count),
                     missing == 0 ? "" : "\(CrewRunCopy.photos(missing)) no longer on this phone"]
                 .filter { !$0.isEmpty }.joined(separator: "\n")
         }
@@ -199,25 +244,42 @@ enum CrewUnsentCopy {
 
     private static func them(_ count: Int) -> String { count == 1 ? "it" : "them" }
 
+    /// "2 jobs", "1 photo", or "2 jobs and 1 photo".
+    static func what(jobs: Int, photos: Int) -> String {
+        OneTapServices.englishList([jobs == 0 ? nil : CrewRunCopy.jobs(jobs), photos == 0 ? nil : CrewRunCopy.photos(photos)]
+            .compactMap { $0 })
+    }
+
+    private static func what(_ work: CrewUnsentWork) -> String { what(jobs: work.jobs, photos: work.photoCount) }
+
     static func title(_ work: CrewUnsentWork) -> String {
-        guard work.isOtherAccount else { return "\(CrewRunCopy.jobs(work.jobs)) didn't reach \(CrewCompany.name(work.companyName))" }
-        return "\(CrewRunCopy.jobs(work.jobs)) \(work.jobs == 1 ? "was" : "were") recorded with another Apple Account"
+        guard work.isOtherAccount else { return "\(what(work)) didn't reach \(CrewCompany.name(work.companyName))" }
+        return "\(what(work)) \(work.count == 1 ? "was" : "were") \(work.jobs == 0 ? "added" : "recorded") with another Apple Account"
     }
 
     static func text(_ work: CrewUnsentWork) -> String {
-        let (company, them) = (CrewCompany.name(work.companyName), them(work.jobs))
+        let (company, them) = (CrewCompany.name(work.companyName), them(work.count))
+        // The business has their jobs.
+        let photos = CrewRunCopy.photosAt(work.photos).map {
+            "\($0.text) \($0.count == 1 ? "hasn't" : "haven't") been sent, but \(work.photos.count == 1 ? "the job was" : "the jobs were"). "
+        } ?? ""
         if work.isOtherAccount {
-            return "Sign in to iCloud with the account that joined \(company)'s crew to send \(them). Or share a summary, or delete \(them)."
+            return photos + "Sign in to iCloud with the account that joined \(company)'s crew to send \(them). Or share a summary, or delete \(them)."
         }
-        return "You came off the crew before \(work.jobs == 1 ? "it" : "they") could be sent. "
-            + "\(work.jobs == 1 ? "It's" : "They're") still on this phone. You can share a summary with \(company), or delete \(them)."
+        return photos + "\(work.whose == .theirs ? "You" : "This phone") came off the crew before \(work.count == 1 ? "it" : "they") could be sent. "
+            + "\(work.count == 1 ? "It's" : "They're") still on this phone. You can share a summary with \(company), or delete \(them)."
     }
 
-    static func deleteTitle(_ count: Int) -> String { "Delete \(CrewRunCopy.jobs(count))?" }
-    static func deleteText(_ count: Int) -> String { count == 1 ? "It was never sent. This can't be undone." : deleteText }
+    /// In a summary, of a job the business has.
+    static func sentWithout(_ photos: Int) -> String { "This job was sent, but not \(CrewRunCopy.photos(photos))" }
 
-    static func sendingFromBefore(_ count: Int, company: String?) -> String {
-        "\(CrewRunCopy.jobs(count)) from before \(count == 1 ? "is" : "are") being sent to \(CrewCompany.name(company))."
+    static func deleteTitle(_ work: CrewUnsentWork) -> String { "Delete \(what(work))?" }
+    static func deleteText(_ work: CrewUnsentWork) -> String {
+        work.count == 1 ? "It was never sent. This can't be undone." : deleteText
+    }
+
+    static func sendingFromBefore(jobs: Int, photos: Int = 0, company: String?) -> String {
+        "\(what(jobs: jobs, photos: photos)) from before \(jobs + photos == 1 ? "is" : "are") being sent to \(CrewCompany.name(company))."
     }
 
     static func leaveTitle(_ left: CrewLeftBehind, company: String?) -> String {
@@ -244,7 +306,7 @@ enum CrewUnsentCopy {
             + "You can share a summary after, or come back with your invite link to send \(them(count))."
     }
 
-    static func waitingRow(_ count: Int, company: String?) -> String {
-        "\(CrewRunCopy.jobs(count)) for \(CrewCompany.name(company)) \(count == 1 ? "is" : "are") waiting to send."
+    static func waitingRow(jobs: Int, photos: Int = 0, company: String?) -> String {
+        "\(what(jobs: jobs, photos: photos)) for \(CrewCompany.name(company)) \(jobs + photos == 1 ? "is" : "are") waiting to send."
     }
 }

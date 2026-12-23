@@ -14,6 +14,7 @@ struct CrewEndingTableTests {
     enum Ending: CaseIterable {
         case removed, removedAfterSigningOut, leaving, deleting, sameAccountBack, otherAccount, signedOut
         case goneAtRelaunch, goneWithNoScreen, doneFromSiri, doneFromControlCenter, newRun, reopenedInBusinessMode
+        case removedInBusinessMode
     }
 
     enum Holding: CaseIterable {
@@ -136,6 +137,7 @@ struct CrewEndingTableTests {
         let store = try await prepare(phone, holding)
         var texts: [String] = []
         var isDeleted = false
+        let notSent = phone.outbox.entries().filter { $0.report != nil && !$0.isConfirmed }.count
 
         switch ending {
         case .removed: await removedByTheOwner(phone)
@@ -198,7 +200,7 @@ struct CrewEndingTableTests {
             store.end()
             try phone.startRoute()
             #expect(phone.outbox.openJob == nil && phone.outbox.openReason == nil)
-        case .reopenedInBusinessMode:
+        case .reopenedInBusinessMode, .removedInBusinessMode:
             phone.sync.switchWillTurnOff()
             texts += said(phone)
             let business = ActiveRouteStore(defaults: phone.harness.defaults, surfaces: FakeRouteSurfaces())
@@ -212,6 +214,13 @@ struct CrewEndingTableTests {
             await phone.relaunch()
             #expect(try !phone.store.isActive && phone.store.hasRun)
             #expect(isKept(phone, holding) || texts.joined().contains(Self.place))
+            if ending == .removedInBusinessMode {
+                phone.harness.defaults.set(role, forKey: UserRole.key)
+                await removedByTheOwner(phone)
+                #expect(phone.harness.defaults.string(forKey: UserRole.key) == UserRole.business)
+                #expect(phone.sync.ending != nil && phone.sync.routeStore.savedRunID == nil)
+                break
+            }
             role = UserRole.crew
             phone.sync.routesShown()
             #expect(try phone.store.isActive)
@@ -219,7 +228,14 @@ struct CrewEndingTableTests {
         texts += said(phone)
 
         // The first job done is there to be sent, or asked about.
-        let isCounted = texts.contains { $0.contains(" job") }
+        let jobs = CrewRunCopy.jobs(notSent)
+        let isCounted = notSent > 0 && texts.contains { text in
+            ["didn't reach ", "\(notSent == 1 ? "was" : "were") recorded with another Apple Account", "you recorded haven't reached ",
+             "you recorded hasn't reached ", "recorded on this phone haven't reached ", "recorded on this phone hasn't reached "]
+                .contains { text.contains("\(jobs) \($0)") }
+        }
+        // They can't go from here any more: that is said, with how many.
+        if phone.sync.membership == nil || ending == .otherAccount { #expect(isCounted == (notSent > 0), "\(texts)") }
         let isPhotoNamed = texts.contains { $0.contains("1 photo at Lot 0") }
         #expect(isPhotoNamed || (isDeleted ? isCounted : phone.outbox.entries().contains { $0.report != nil }))
         // A sent job goes with the crew, and its photo with it.
@@ -239,7 +255,16 @@ struct CrewEndingTableTests {
             }
             #expect(isNamed || isKept(phone, holding), "\(ending) \(holding): \(texts)")
         }
-        for text in texts { #expect(!text.contains("Mike") && !text.contains("Robin")) }
+        for text in texts {
+            #expect(!text.contains("Mike") && !text.contains("Robin"))
+            // Whoever reads it isn't, or may not be, who entered it.
+            if ending == .otherAccount || ending == .signedOut {
+                #expect(text.range(of: #"\byou(r|'re)?\b"#, options: [.regularExpression, .caseInsensitive]) == nil, "\(text)")
+            }
+            if ending == .removedAfterSigningOut || (holding == .whoPending && phone.sync.membership == nil) {
+                for claim in ["you entered", "you recorded", "You came off"] { #expect(!text.contains(claim), "\(text)") }
+            }
+        }
     }
 }
 

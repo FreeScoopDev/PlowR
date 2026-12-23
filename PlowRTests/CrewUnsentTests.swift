@@ -26,7 +26,7 @@ struct CrewUnsentTests {
         }
         store.end()
         phone.outbox.releaseHeld()
-        #expect(phone.sync.jobsWaiting == count && phone.sync.unsent.isEmpty)
+        #expect(phone.sync.waiting.jobs == count && phone.sync.unsent.isEmpty)
         return phone
     }
 
@@ -45,7 +45,7 @@ struct CrewUnsentTests {
         defer { phone.finish() }
         await remove(phone)
         let work = try #require(phone.sync.unsentToAsk)
-        #expect(phone.sync.jobsWaiting == 0 && phone.sync.ending != nil)
+        #expect(!phone.sync.isWorkWaiting && phone.sync.ending != nil)
         #expect(CrewUnsentCopy.title(work) == "2 jobs didn't reach \(work.companyName)")
         #expect(!work.companyName.isEmpty)
         #expect(CrewUnsentCopy.text(work) == "You came off the crew before they could be sent. They're still on this phone. "
@@ -77,7 +77,7 @@ struct CrewUnsentTests {
         #expect(await phone.sync.join() == .joined)
         await phone.sync.refresh()
         if isSame {
-            await CrewHelperSendTests.until("sent") { phone.sync.jobsWaiting == 0 }
+            await CrewHelperSendTests.until("sent") { !phone.sync.isWorkWaiting }
             #expect(phone.engine.inICloud.values.filter { $0.recordType == "CrewStopReport" }.count == 2)
             #expect(phone.sync.notice == .sendingFromBefore(companyName: phone.sync.membership?.companyName ?? "", jobs: 2))
             #expect(phone.sync.unsent.isEmpty)
@@ -103,7 +103,7 @@ struct CrewUnsentTests {
         await phone.sync.refresh()
         _ = await phone.sync.sendNow()
         #expect(phone.engine.inICloud.isEmpty && phone.sync.notice == nil)
-        #expect(phone.sync.unsentToAsk?.jobs == 2 && phone.sync.jobsWaiting == 0)
+        #expect(phone.sync.unsentToAsk?.jobs == 2 && !phone.sync.isWorkWaiting)
     }
 
     /// A job iCloud has, with a photo it hasn't: Leave and the deletes name
@@ -118,13 +118,15 @@ struct CrewUnsentTests {
         let photo = try #require(entries.first { $0.photo != nil })
         try phone.outbox.confirm(report.record.record, systemFields: Data([1]), as: report.writer)
         if !canGo { try phone.outbox.notePictureGone(named: photo.name, as: photo.writer) }
-        #expect(phone.sync.jobsWaiting == (canGo ? 1 : 0))
+        #expect(phone.sync.waiting.jobs == 0 && phone.sync.waiting.photoCount == (canGo ? 1 : 0))
+        let row = CrewUnsentCopy.waitingRow(jobs: 0, photos: 1, company: "Pat")
+        #expect(row == "1 photo for Pat is waiting to send.")
         let risk = phone.sync.workAtRisk
         #expect(risk.jobs.isEmpty && risk.deleteLines.count == 1)
         #expect(risk.deleteLines.first?.hasPrefix("1 photo at Lot 0 hasn't reached ") == true)
         if canGo {
             guard case .jobsWaiting(let left) = await phone.sync.leave() else { return #expect(Bool(false), "asked") }
-            #expect(left == CrewLeftBehind(photos: risk.photos))
+            #expect(left == CrewLeftBehind(photos: risk.photos.flatMap(\.stops)))
             #expect(CrewUnsentCopy.leaveTitle(left, company: "Pat") == "1 photo hasn't reached Pat")
             #expect(CrewUnsentCopy.leaveText(left)
                 == "1 photo at Lot 0 hasn't been sent. If you leave now it's removed from this phone.")
@@ -385,7 +387,7 @@ struct CrewUnsentTests {
         #expect(lost.title == CrewRunCopy.unshared(route: "Monday"))
         #expect(lost.text.contains("The jobs you entered at Pat and Pat"))
         phone.outbox.lostWasSaid(lost)
-        #expect(phone.outbox.files.readLost().isEmpty)
+        #expect(try phone.outbox.files.readLost().isEmpty)
     }
 
     /// Record Job open on a job already recorded: the crew ending under it
@@ -405,6 +407,277 @@ struct CrewUnsentTests {
         #expect(phone.outbox.entry(named: report.recordName)?.report?.customItemNames == ["Raked"])
         // The photo that hadn't loaded is named.
         #expect(CrewEndingCopy.text(try #require(phone.sync.ending)).contains("\(report.clientName) (1 photo)"))
+    }
+
+    /// The same, with a photo taken off that iCloud has by now: what was
+    /// typed is saved, and only the photo is said, as staying.
+    @Test func aPhotoThatStaysIsNotSaidToBeUnsent() async throws {
+        let phone = try await phone(jobs: 1, photos: 1)
+        defer { phone.finish() }
+        let report = try #require(phone.outbox.entries().compactMap(\.report).first)
+        let photo = try #require(phone.outbox.entries().first { $0.photo != nil })
+        try phone.outbox.confirm(photo.record.record, systemFields: Data([1]), as: photo.writer)
+        phone.outbox.lostWasSaid()
+        let open = CrewRecordedJob(id: report.recordName, stopID: report.stopID, clientName: report.clientName,
+                                   form: CrewJobForm(services: [], report: report, photos: phone.outbox.jobPhotos(of: report.recordName)),
+                                   isReceived: false)
+        open.form.removePhoto(try #require(open.form.photos.first).id)
+        open.form.newItem = "Raked"
+        phone.outbox.openChange = open
+        phone.outbox.keepOpenChange()
+        #expect(phone.outbox.entry(named: report.recordName)?.report?.customItemNames == ["Raked"])
+        let lost = try #require(phone.outbox.lost.first)
+        #expect(phone.outbox.lost.count == 1 && lost.title == CrewRunCopy.photoStaysTitle, "\(phone.outbox.lost)")
+        #expect(lost.text == "A photo at Lot 0 couldn't be changed, because it was already on its way.")
+    }
+
+    // MARK: Lost work is said, whatever comes between
+
+    /// A phone with a job and two photos saved at Lot 1, on a route still going.
+    private func phoneWithAJobSaved() async throws -> Phone {
+        let phone = try await Phone.readingStops()
+        let store = try phone.startRoute()
+        store.completeShownStop()
+        let job = CrewJobAtStop(at: try #require(store.currentStop), run: store.runID, catalog: [], outbox: phone.outbox)
+        job.form.addPhotos(2)
+        #expect(CrewJobSaving.save(job.form, in: job, store: store, outbox: phone.outbox) == .saved)
+        return phone
+    }
+
+    private static let lostAtLot1 = "The job entered at Lot 1 (2 photos) wasn't done yet, so it won't be sent."
+
+    /// Removed, and back by the link before the message was read: the join
+    /// ends the message, and what it named is still said, after a relaunch too.
+    @Test(arguments: [Sync.zone, Sync.otherZone])
+    func joiningOverAnUnreadEndingKeepsWhatWasLost(_ zone: CrewZoneIdentity) async throws {
+        let phone = try await phoneWithAJobSaved()
+        defer { phone.finish() }
+        await remove(phone)
+        #expect(phone.sync.ending?.lost.map(\.name) == ["Lot 1"])
+        phone.engine.look = .there
+        phone.sync.received(Sync.invite(zone: zone))
+        #expect(phone.sync.ending != nil)
+        #expect(await phone.sync.join() == .joined)
+        #expect(phone.sync.ending == nil && phone.harness.files.readEnding() == nil)
+        #expect(phone.outbox.lost.map(\.text) == [Self.lostAtLot1])
+        await phone.relaunch()
+        #expect(phone.outbox.lost.map(\.text) == [Self.lostAtLot1])
+        phone.outbox.lostWasSaid(try #require(phone.outbox.lost.first))
+        await phone.relaunch()
+        #expect(phone.outbox.lost.isEmpty)
+    }
+
+    /// No room to keep it: not joined, and the message is still there.
+    @Test func joiningWaitsUntilWhatWasLostIsKept() async throws {
+        let phone = try await phoneWithAJobSaved()
+        defer { phone.finish() }
+        await remove(phone)
+        let ending = try #require(phone.sync.ending)
+        phone.engine.look = .there
+        phone.sync.received(Sync.invite())
+        phone.isFull = true
+        #expect(await phone.sync.join() == .couldNotStore)
+        #expect(phone.sync.ending == ending && phone.harness.files.readEnding() == ending && phone.sync.membership == nil)
+        phone.isFull = false
+        #expect(await phone.sync.join() == .joined)
+        #expect(phone.outbox.lost.map(\.text) == [Self.lostAtLot1])
+    }
+
+    private func isJobStillHere(_ phone: Phone) -> Bool {
+        let photos = phone.outbox.files.readDrafts().values.first { $0.clientName == "Lot 1" }?.photos ?? []
+        return photos.count == 2 && photos.allSatisfy {
+            FileManager.default.fileExists(atPath: phone.outbox.files.draftPictureFile(photoID: $0.id).path)
+        }
+    }
+
+    /// The phone is full as the route goes: its job stays until what names it
+    /// is on file, PlowR ended meanwhile or not. Then it goes, said once.
+    @Test(arguments: [true, false])
+    func nothingGoesBeforeItIsNamedOnFile(_ isEndedMeanwhile: Bool) async throws {
+        let phone = try await phoneWithAJobSaved()
+        defer { phone.finish() }
+        let context = try #require(phone.sync.container?.mainContext)
+        phone.isFull = true
+        for route in try context.fetch(FetchDescriptor<PlowRoute>()) where route.name == "Monday" { context.delete(route) }
+        try context.save()
+        try phone.store.validate()
+        #expect(phone.outbox.lost.map { $0.stops.map(\.name) } == [["Lot 1"]] && isJobStillHere(phone))
+        if isEndedMeanwhile {
+            phone.engine.fetches = []
+            await phone.relaunch()
+            #expect(phone.outbox.lost.map { $0.stops.map(\.name) } == [["Lot 1"]] && isJobStillHere(phone))
+        }
+        phone.isFull = false
+        phone.sync.appBecameActive()
+        #expect(!isJobStillHere(phone) && phone.outbox.files.readDrafts().isEmpty)
+        #expect(try phone.outbox.files.readLost().map { $0.stops.map(\.name) } == [["Lot 1"]])
+        #expect(phone.outbox.lost.first?.text.contains("Lot 1 (2 photos)") == true)
+    }
+
+    /// Read while the phone is full: it goes, and isn't said again.
+    @Test func readWhileThePhoneIsFullItGoes() async throws {
+        let phone = try await phoneWithAJobSaved()
+        defer { phone.finish() }
+        let run = try #require(phone.store.runID)
+        phone.isFull = true
+        phone.outbox.forgetDrafts(endingRun: run)
+        #expect(isJobStillHere(phone))
+        phone.outbox.lostWasSaid(try #require(phone.outbox.lost.first))
+        #expect(phone.outbox.files.readDrafts().isEmpty && phone.outbox.lost.isEmpty)
+    }
+
+    /// A job entered on the next run isn't one of those that go.
+    @Test func theNextRunsJobStaysWhenTheLastOnesGo() async throws {
+        let phone = try await phoneWithAJobSaved()
+        defer { phone.finish() }
+        phone.isFull = true
+        phone.outbox.forgetDrafts(endingRun: try #require(phone.store.runID))
+        #expect(isJobStillHere(phone))
+        phone.isFull = false
+        let run = UUID(), stop = UUID().uuidString
+        let name = CrewStopReport.recordName(runID: run.uuidString, stopID: stop)
+        try phone.outbox.save(CrewJobDraft(customItemNames: ["Raked"], savedAt: phone.harness.now, stopID: stop, clientName: "Pat"), for: name)
+        phone.outbox.keepOwedLost()
+        #expect(Array(phone.outbox.files.readDrafts().keys) == [name])
+        #expect(try phone.outbox.files.readLost().flatMap(\.stops).map(\.name) == ["Lot 1"])
+    }
+
+    /// The crew ends on a full phone: nothing goes, and the next try says it.
+    @Test func anEndingOnAFullPhoneKeepsTheJobs() async throws {
+        let phone = try await phoneWithAJobSaved()
+        defer { phone.finish() }
+        phone.isFull = true
+        phone.engine.look = .notThere
+        phone.engine.handler?.handle(.zoneDeleted(Sync.zone))
+        await CrewHelperSendTests.until("tried") { phone.sync.container == nil }
+        #expect(phone.sync.membership != nil && phone.sync.ending == nil && isJobStillHere(phone))
+        phone.isFull = false
+        await phone.sync.refresh()
+        #expect(phone.sync.membership == nil && !isJobStillHere(phone))
+        #expect(phone.harness.files.readEnding()?.lost.map(\.name) == ["Lot 1"])
+    }
+
+    /// The Apple Account changes on a full phone, with a job of no run left.
+    @Test func anAccountChangeOnAFullPhoneKeepsTheJobs() async throws {
+        let phone = try await Phone.readingStops()
+        defer { phone.finish() }
+        let stop = UUID().uuidString
+        try phone.outbox.save(CrewJobDraft(customItemNames: ["Raked"], savedAt: phone.harness.now, stopID: stop, clientName: "Pat"),
+                              for: CrewStopReport.recordName(runID: UUID().uuidString, stopID: stop))
+        phone.isFull = true
+        phone.engine.identity = nil
+        phone.engine.handler?.handle(.signedOut)
+        #expect(phone.outbox.files.readDrafts().count == 1)
+        phone.isFull = false
+        phone.sync.appBecameActive()
+        #expect(phone.outbox.files.readDrafts().isEmpty)
+        #expect(try phone.outbox.files.readLost().map(\.text) == ["The job entered at Pat wasn't done yet, so it won't be sent."])
+    }
+
+    /// A store with no crew, on a full phone: a sent job's photo stays until
+    /// it is named.
+    @Test func anOrphanStoreStaysUntilItsPhotosAreNamed() async throws {
+        let phone = try await phone(jobs: 1, photos: 1)
+        defer { phone.finish() }
+        let report = try #require(phone.outbox.entries().first { $0.report != nil })
+        try phone.outbox.confirm(report.record.record, systemFields: Data([1]), as: report.writer)
+        phone.outbox.lostWasSaid()
+        phone.sync.openRouteStore?.putAway()
+        phone.engine.stop()
+        try FileManager.default.removeItem(at: phone.harness.files.membershipFile)
+        let sync = phone.harness.sync()
+        phone.isFull = true
+        sync.removeOrphanStore()
+        #expect(phone.harness.files.hasStore && sync.outbox.entries().contains { $0.photo != nil })
+        phone.isFull = false
+        sync.appBecameActive()
+        #expect(!phone.harness.files.hasStore && !sync.outbox.entries().contains { $0.photo != nil || $0.report != nil })
+        #expect(try phone.harness.files.readLost().map(\.text) == ["1 photo at Lot 0 wasn't sent, and is no longer on this phone."],
+                "\(sync.outbox.lost)")
+    }
+
+    // MARK: Whose it is
+
+    /// The business has the job, and not its photo: under another account
+    /// the photo is counted and named, and the job never said to be unsent.
+    @Test func anotherAccountsPhotoOfASentJobIsNotAJob() async throws {
+        let phone = try await phone(jobs: 1, photos: 1)
+        defer { phone.finish() }
+        let report = try #require(phone.outbox.entries().first { $0.report != nil })
+        try phone.outbox.confirm(report.record.record, systemFields: Data([1]), as: report.writer)
+        phone.engine.identity = CrewHelperIdentity(memberID: "_you", memberName: "Robin")
+        phone.engine.handler?.handle(.switchedAccounts)
+        await phone.sync.refresh()
+        #expect(phone.sync.membership?.memberID == "_you" && !phone.sync.isWorkWaiting)
+        let work = try #require(phone.sync.unsentToAsk)
+        #expect(work.jobs == 0 && work.photoCount == 1)
+        #expect(CrewUnsentCopy.title(work) == "1 photo was added with another Apple Account")
+        #expect(CrewUnsentCopy.text(work).hasPrefix("1 photo at Lot 0 hasn't been sent, but the job was. Sign in to iCloud with "))
+        #expect(CrewUnsentCopy.deleteTitle(work) == "Delete 1 photo?")
+        let summary = phone.sync.summary(of: work)
+        #expect(summary.text.contains("This job was sent, but not 1 photo") && summary.pictures.count == 1)
+        let lines = phone.sync.workAtRisk.deleteLines
+        #expect(lines.count == 1 && lines[0].hasPrefix("1 photo at Lot 0 hasn't reached "))
+    }
+
+    /// Two people's jobs for one crew, which then ends: each is told apart,
+    /// and only the last one's are "you".
+    @Test func theFirstPersonsJobsAreNeverTheSecondsToAnswerFor() async throws {
+        let phone = try await phone(jobs: 2)
+        defer { phone.finish() }
+        phone.engine.identity = CrewHelperIdentity(memberID: "_you", memberName: "Robin")
+        phone.engine.handler?.handle(.switchedAccounts)
+        await phone.sync.refresh()
+        let you = CrewWriter(zone: Sync.zone, memberID: "_you", memberName: "Robin")
+        try phone.outbox.save(phone.report(member: "_you"), by: you)
+        await remove(phone)
+        let work = phone.sync.unsent
+        #expect(work.map(\.whose) == [.theirs, .another] && work.map(\.jobs) == [1, 2])
+        #expect(CrewUnsentCopy.text(work[0]).hasPrefix("You came off the crew before it could be sent."))
+        #expect(CrewUnsentCopy.title(work[1]) == "2 jobs were recorded with another Apple Account")
+        #expect(!CrewUnsentCopy.text(work[1]).contains("You"))
+        // One's go, and the other's stay, with the names they are told by.
+        phone.sync.delete(work[1])
+        #expect(phone.sync.unsent == [work[0]] && phone.harness.files.readNames().count == 1)
+        // The Apple Account changes with no crew here: who reads it isn't known.
+        phone.harness.notices.post(name: .CKAccountChanged, object: nil)
+        await CrewHelperSendTests.until("marked") { phone.sync.unsent.map(\.whose) == [.unknown] }
+        let text = CrewUnsentCopy.text(try #require(phone.sync.unsent.first))
+        #expect(text.hasPrefix("This phone came off the crew before it could be sent."))
+    }
+
+    /// Said to whoever is here after an Apple Account change: not "you".
+    @Test func whatWasLostBeforeAnAccountChangeIsNotSaidToBeTheirs() async throws {
+        let phone = try await phoneWithAJobSaved()
+        defer { phone.finish() }
+        phone.outbox.forgetDrafts(endingRun: try #require(phone.store.runID))
+        #expect(phone.outbox.lost.first?.text.contains("The job you entered at Lot 1") == true)
+        phone.engine.identity = nil
+        phone.engine.handler?.handle(.switchedAccounts)
+        #expect(phone.outbox.lost.first?.text.contains("The job entered at Lot 1") == true)
+    }
+
+    // MARK: The names jobs are told by
+
+    /// They go with the last job that needs them: sent, or deleted.
+    @Test(arguments: [true, false])
+    func aCrewsNamesGoWithItsLastJob(_ isSent: Bool) async throws {
+        let phone = try await phone()
+        defer { phone.finish() }
+        await remove(phone)
+        #expect(phone.harness.files.readNames().count == 1)
+        if isSent {
+            phone.engine.look = .there
+            phone.engine.sends = .saves
+            phone.sync.received(Sync.invite())
+            #expect(await phone.sync.join() == .joined)
+            await phone.sync.refresh()
+            await CrewHelperSendTests.until("sent") { !phone.sync.isWorkWaiting }
+        } else {
+            phone.sync.delete(try #require(phone.sync.unsentToAsk))
+        }
+        await CrewHelperSendTests.until("gone") { phone.harness.files.readNames().isEmpty }
+        #expect(!FileManager.default.fileExists(atPath: phone.harness.files.namesFile.path))
     }
 
     // MARK: A phone with its own business
@@ -433,8 +706,8 @@ struct CrewUnsentTests {
     @Test func switchingToTheBusinessIsRefusedDuringACrewRoute() {
         #expect(CrewRoleSwitch.toBusiness(crewRouteRunning: true) == .finishRouteFirst)
         #expect(CrewRoleSwitch.refusal(.finishRouteFirst) == CrewSettingsCopy.finishRouteFirst)
-        #expect(CrewUnsentCopy.waitingRow(3, company: "Pat") == "3 jobs for Pat are waiting to send.")
-        #expect(CrewUnsentCopy.waitingRow(1, company: "Pat") == "1 job for Pat is waiting to send.")
+        #expect(CrewUnsentCopy.waitingRow(jobs: 3, company: "Pat") == "3 jobs for Pat are waiting to send.")
+        #expect(CrewUnsentCopy.waitingRow(jobs: 1, company: "Pat") == "1 job for Pat is waiting to send.")
     }
 
     // MARK: Siri
@@ -485,15 +758,17 @@ struct CrewUnsentTests {
             let left = [CrewLeftBehind(jobs: count), CrewLeftBehind(photos: photos), CrewLeftBehind(jobs: count, photos: photos)]
             strings += left.flatMap { [CrewUnsentCopy.leaveTitle($0, company: nil), CrewUnsentCopy.leaveText($0)] }
             strings.append(CrewRunCopy.lostText(photos) ?? "")
-            for isOther in [true, false] {
-                let work = CrewUnsentWork(zone: Sync.zone, companyName: "", isOtherAccount: isOther,
-                                          reports: (0..<count).map(String.init))
-                strings += [CrewUnsentCopy.title(work), CrewUnsentCopy.text(work), CrewUnsentCopy.deleteTitle(count),
-                            CrewUnsentCopy.deleteText(count)]
-                strings += CrewWorkAtRisk(jobs: [.init(companyName: "", count: count, isOtherAccount: isOther)],
-                                          photos: photos).deleteLines
+            for whose in CrewUnsentWork.Whose.allCases {
+                for (jobs, some) in [(count, []), (0, photos), (count, photos)] {
+                    let work = CrewUnsentWork(zone: Sync.zone, companyName: "", whose: whose, reports: [], jobs: jobs, photos: some)
+                    strings += [CrewUnsentCopy.title(work), CrewUnsentCopy.text(work), CrewUnsentCopy.deleteTitle(work),
+                                CrewUnsentCopy.deleteText(work)]
+                }
+                strings += CrewWorkAtRisk(jobs: [.init(companyName: "", count: count, whose: whose)],
+                                          photos: [.init(companyName: "", stops: photos)]).deleteLines
             }
-            strings += [CrewUnsentCopy.waitingRow(count, company: nil), CrewUnsentCopy.sendingFromBefore(count, company: nil)]
+            strings += [CrewUnsentCopy.waitingRow(jobs: count, photos: count, company: nil), CrewUnsentCopy.sentWithout(count),
+                        CrewUnsentCopy.sendingFromBefore(jobs: count, photos: count, company: nil)]
         }
         for string in strings {
             for word in ["plow", "snow", "customer", "$", "price", "invoice", "bill"] {

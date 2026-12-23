@@ -267,7 +267,8 @@ enum CrewNoticeCopy {
         switch notice {
         case .leaveOwed: "Couldn't reach iCloud"
         case .couldNotRemove: "Couldn't finish deleting"
-        case .sendingFromBefore(let company, let jobs): CrewUnsentCopy.sendingFromBefore(jobs, company: company)
+        case .sendingFromBefore(let company, let jobs, let photos):
+            CrewUnsentCopy.sendingFromBefore(jobs: jobs, photos: photos, company: company)
         }
     }
 

@@ -293,10 +293,12 @@ nonisolated struct CrewHelperFiles {
     /// confirmed, with its photos: only its helper can say that it goes.
     /// The store must not be open.
     func wipeCopy(saying ending: CrewEnding? = nil) throws {
-        try removeStore()
+        // Its going makes room for the message, which may name the jobs entered.
+        try removeStore(keepingDrafts: true)
         if let ending {
             do { try save(ending) } catch { if !ending.lost.isEmpty { throw error } }
         }
+        try removeDrafts()
         try removeConfirmedWork()
         try removeIfPresent(membershipFile)
     }
@@ -355,7 +357,7 @@ nonisolated struct CrewHelperFiles {
 
     func save(_ ending: CrewEnding) throws {
         try prepare()
-        try JSONEncoder().encode(ending).write(to: endedFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try writeWork(JSONEncoder().encode(ending), endedFile)
     }
 
     /// The ending not yet seen, if any. A file that can't be read now is
@@ -422,15 +424,16 @@ nonisolated struct CrewHelperFiles {
     /// missing, or was read and isn't one, can never be ended, so it is
     /// deleted. A membership that can't be read yet (a locked phone) keeps
     /// it. Returns whether it was deleted. Other files in the folder stay.
-    /// `beforeRemoving`: names what would be lost with it.
+    /// `beforeRemoving`: names what would be lost with it; false when that
+    /// couldn't be written, and then everything stays for another try.
     @discardableResult
-    func removeOrphanStore(beforeRemoving: () -> Void = {}) throws -> Bool {
+    func removeOrphanStore(beforeRemoving: () -> Bool = { true }) throws -> Bool {
         guard hasStore else { return false }
         switch readMembership() {
         case .member, .cannotReadYet: return false
         case .none, .unreadable: break
         }
-        beforeRemoving()
+        guard beforeRemoving() else { return false }
         try removeStore()
         try removeConfirmedWork()
         return true
@@ -454,7 +457,10 @@ nonisolated struct CrewHelperFiles {
     /// the person who started it with what they had entered.
     func removeStore(keepingDrafts: Bool = false) throws {
         for file in storeFiles + [runsFile] { try removeIfPresent(file) }
-        guard !keepingDrafts else { return }
+        if !keepingDrafts { try removeDrafts() }
+    }
+
+    private func removeDrafts() throws {
         for file in [draftsFile, draftPicturesFolder] { try removeIfPresent(file) }
     }
 

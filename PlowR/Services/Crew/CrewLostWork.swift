@@ -17,6 +17,9 @@ nonisolated struct CrewLostWork: Codable, Equatable {
             case reason
             /// Only photos: their job was sent.
             case photos
+            /// A photo taken off, or given another label, which iCloud had
+            /// by then: the rest of the change was kept.
+            case photoStayed
         }
 
         /// The stop's ID: two clients may have the same name.
@@ -24,6 +27,9 @@ nonisolated struct CrewLostWork: Codable, Equatable {
         var name: String
         var photos = 0
         var why: Why
+        /// Entered by somebody else, or by who isn't known: never said to
+        /// be what the person reading it entered.
+        var mayBeAnothers = false
     }
 
     /// Why its run ended.
@@ -50,7 +56,8 @@ nonisolated struct CrewLostWork: Codable, Equatable {
     @MainActor var title: String {
         switch ended {
         case .unshared where !routeName.isEmpty: CrewRunCopy.unshared(route: routeName)
-        case .unshared, .leftover, .otherAccount: CrewRunCopy.lostTitle
+        case .unshared, .leftover, .otherAccount:
+            !stops.isEmpty && stops.allSatisfy { $0.why == .photoStayed } ? CrewRunCopy.photoStaysTitle : CrewRunCopy.lostTitle
         }
     }
 
@@ -61,8 +68,28 @@ nonisolated struct CrewLostWork: Codable, Equatable {
 }
 
 extension [CrewLostWork.Stop] {
+    /// The same, for whoever reads it.
+    nonisolated var mayBeAnothers: [CrewLostWork.Stop] {
+        map { stop in
+            var stop = stop
+            stop.mayBeAnothers = true
+            return stop
+        }
+    }
+
     func names(_ why: CrewLostWork.Stop.Why) -> [String] {
         filter { $0.why == why }.map { CrewRunCopy.job(at: $0.name, photos: $0.photos) }
+    }
+}
+
+nonisolated extension CrewLostWork.Stop {
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        photos = try container.decodeIfPresent(Int.self, forKey: .photos) ?? 0
+        why = try container.decode(Why.self, forKey: .why)
+        mayBeAnothers = try container.decodeIfPresent(Bool.self, forKey: .mayBeAnothers) ?? false
     }
 }
 
@@ -104,8 +131,10 @@ final class CrewReasonAtStop: Identifiable {
 nonisolated extension CrewHelperFiles {
     var lostFile: URL { root.appending(path: Self.lostName) }
 
-    func readLost() -> [CrewLostWork] {
-        guard fileManager.fileExists(atPath: lostFile.path), let data = try? readData(lostFile) else { return [] }
+    /// Throws when it is there and can't be read now: nothing may replace it.
+    func readLost() throws -> [CrewLostWork] {
+        guard fileManager.fileExists(atPath: lostFile.path) else { return [] }
+        let data = try readData(lostFile)
         return (try? JSONDecoder().decode([CrewLostWork].self, from: data)) ?? []
     }
 

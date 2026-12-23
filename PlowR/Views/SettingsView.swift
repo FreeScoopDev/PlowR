@@ -302,9 +302,9 @@ struct SettingsView: View {
                     Button { switchToCrew() } label: {
                         Label(CrewSettingsCopy.crewRoutesRow(company: helperCrew), systemImage: "person.2")
                     }
-                    let waiting = helperSync.jobsWaiting
-                    if waiting > 0 {
-                        Text(CrewUnsentCopy.waitingRow(waiting, company: helperCrew))
+                    let waiting = helperSync.waiting
+                    if waiting != CrewLeftBehind() {
+                        Text(CrewUnsentCopy.waitingRow(jobs: waiting.jobs, photos: waiting.photoCount, company: helperCrew))
                             .font(.subheadline).foregroundStyle(PlowRColor.inkSecondary)
                     }
                 }
