@@ -1,0 +1,2 @@
+### Fixed
+- Crew sharing, still in no release build: when a crew ended and the phone's Apple Account changed before the message was read, the message told the new person "You left" or "You're no longer on" a crew that was somebody else's. It now says that this phone is no longer on that crew, and that its routes are off the phone. A person who left before iCloud had said who they are still reads "You left", and an ending caused by the account change says so while it waits.

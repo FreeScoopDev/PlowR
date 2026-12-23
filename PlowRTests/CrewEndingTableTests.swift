@@ -107,7 +107,7 @@ struct CrewEndingTableTests {
         if case .endingPending(let ending, let isFull) = sync.status {
             pending = [CrewEndingCopy.pendingTitle(ending), CrewEndingCopy.pendingText(isFull: isFull)]
         }
-        return pending + [sync.ending.map { CrewEndingCopy.text($0) }].compactMap { $0 } + sync.outbox.lost.map { "\($0.title) \($0.text)" }
+        return pending + (sync.ending.map { [CrewEndingCopy.title($0), CrewEndingCopy.text($0)] } ?? []) + sync.outbox.lost.map { "\($0.title) \($0.text)" }
             + sync.unsent.flatMap { [CrewUnsentCopy.title($0), CrewUnsentCopy.text($0), sync.summary(of: $0).text] }
     }
 
@@ -369,6 +369,11 @@ struct CrewEndingTableTests {
         if isTheCrewsEnd {
             #expect(phone.sync.membership == nil && !phone.harness.files.hasStore)
             #expect(phone.sync.ending?.reason == (ending.isLeaving ? .left : .ended))
+            if ending.isReadByAnother {
+                let over = try #require(phone.sync.ending)
+                #expect(CrewEndingCopy.title(over) == "This phone is no longer on \(company)'s crew")
+                #expect(CrewEndingCopy.text(over).hasPrefix("Their routes are off this phone."))
+            }
             phone.sync.dismissEnding()
             await phone.relaunch()
             #expect(phone.sync.ending == nil && phone.sync.status == .notAMember, "said once")
@@ -378,8 +383,7 @@ struct CrewEndingTableTests {
             #expect(!routes.contains { $0.name == "The first person's" })
         }
         for text in texts.dropFirst(saidBefore) where ending.isReadByAnother {
-            // The ending itself, once finished, is said of whoever was on the crew.
-            if !isTheCrewsEnd { #expect(!Self.saysYou(text), "\(text)") }
+            #expect(!Self.saysYou(text), "\(text)")
             for claim in ["you entered", "you recorded", "You came off", "you already sent"] { #expect(!text.contains(claim), "\(text)") }
         }
         // The job done first is asked about, or waits for its own person.

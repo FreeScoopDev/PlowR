@@ -1196,19 +1196,24 @@ struct CrewHelperSyncTests {
         defer { harness.finish() }
         let stuck = StuckFiles()
         harness.files.fileManager = stuck
-        let sync = try await harness.joined { $0.memberID = "_me" }
+        let sync = try await harness.joined()
         sync.start()
         await sync.refresh()
         stuck.isStuck = true
         #expect(await sync.leave() == .couldNotRemove)
         #expect(sync.membership != nil)
-        #expect(sync.status == .endingPending(.init(companyName: "Pat's Lawn & Snow", reason: .left), isFull: false))
+        // iCloud hasn't said who they are yet: still the one who left.
+        #expect(sync.membership?.memberID.isEmpty == true)
+        let pending = CrewEnding(companyName: "Pat's Lawn & Snow", reason: .left)
+        #expect(sync.status == .endingPending(pending, isFull: false))
+        #expect(CrewEndingCopy.pendingTitle(pending) == "You left Pat's Lawn & Snow's crew")
         #expect(sync.membership?.hasLeft == true)
         stuck.isStuck = false
         harness.engine.look = .notThere
         await sync.refresh()
         // They left: never "the owner removed you".
         #expect(sync.status == .ended(.init(companyName: "Pat's Lawn & Snow", reason: .left)))
+        #expect(CrewEndingCopy.title(try #require(sync.ending)) == "You left Pat's Lawn & Snow's crew")
         #expect(!harness.hasFolderContent)
     }
 
