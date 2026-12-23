@@ -878,7 +878,11 @@ final class ActiveRouteStore {
             updateSites()
             return
         }
-        if route.isDeleted || lookup(routeID).isMissing {
+        let found = lookup(routeID)
+        // Its database can't be read now, so nothing is known of its stops:
+        // the run stays as it is until the next look.
+        if case .unknown = found, !route.isDeleted { return }
+        if route.isDeleted || found.isMissing {
             // Never read the deleted models: end with what was last shown.
             let last = lastProgress ?? progress
             liveSurfaces?.end(last)
