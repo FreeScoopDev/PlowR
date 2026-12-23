@@ -23,6 +23,7 @@ struct CrewRecorder: RouteRecorder {
         // What the button named, by the button's own rule.
         let visit = CrewVisitWork(at: stop, run: work.runID, startedAt: work.startedAt, outbox: outbox)
         let entered = visit.draft
+        visit.putBack(on: stop)
         if visit.takesExpectedServices {
             let named = onTheCatalog(work.services, in: context)
             stop.completedServiceIDs = named
@@ -36,9 +37,18 @@ struct CrewRecorder: RouteRecorder {
         let earlier = outbox.entry(named: report.recordName)
         report.quantities = stop.completedServiceIDs.map { entered?.quantities[$0] ?? "" }
         report.customItemNames = entered?.customItemNames ?? []
+        let heldUntil = work.finishedAt.addingTimeInterval(ActiveRouteStore.undoWindow)
+        // The photos go first: a report on disk never lacks one entered for it.
+        var photos: [String] = [], areTooLate = false
+        switch hand(entered?.photos ?? [], to: report, at: stop, by: writer, heldUntil: heldUntil) {
+        case .added(let names): photos = names
+        case .tooLate: areTooLate = true
+        case .refused: return .refused
+        }
         // Once a report has it, what was entered isn't used again.
-        let draft = CrewDraftUse(outbox: outbox, name: report.recordName, isTaken: entered != nil)
-        let taken = CrewJobDraft.Used(services: stop.completedServiceIDs, notes: stop.completedNotes)
+        let draft = CrewDraftUse(outbox: outbox, name: report.recordName, isTaken: entered != nil,
+                                 used: .init(services: stop.completedServiceIDs, notes: stop.completedNotes), photos: photos,
+                                 notedMissed: areTooLate && entered?.isMissed == false)
         if let earlier, earlier.isBy(writer),
            earlier.isMovedPast(startedAt: work.startedAt), let first = earlier.report, first.outcome == .done {
             // With nothing entered on this visit, what is on the stop was left
@@ -48,9 +58,9 @@ struct CrewRecorder: RouteRecorder {
             // Leaving now isn't when they left the visit it tells of.
             recorded.awaitsDeparture = false
             if report == first {
-                draft.take(taken)
+                draft.take()
                 recorded.completion = draft.isTaken ? draft : nil
-                outbox.releaseHeld()
+                outbox.releaseHeld(except: photos)
                 return .recorded(recorded)
             }
         }
@@ -62,26 +72,26 @@ struct CrewRecorder: RouteRecorder {
         }
         var before: CrewOutboxEntry?
         do {
-            before = try outbox.save(report, by: writer,
-                                     heldUntil: work.finishedAt.addingTimeInterval(ActiveRouteStore.undoWindow))
+            before = try outbox.save(report, by: writer, heldUntil: heldUntil)
         } catch CrewOutboxRefusal.received {
             // The business has this stop's done report, and it stays as it is.
             Self.log.notice("A stop the business already had as done was completed again: nothing was written")
-            draft.take(taken)
+            draft.take()
             recorded.completion = draft.isTaken ? draft : nil
             outbox.releaseHeld()
             recorded.awaitsDeparture = false
             return .recorded(recorded)
         } catch {
             Self.log.error("A helper's job couldn't be stored")
+            outbox.withdraw(photos: photos)
             return .refused
         }
-        draft.take(taken)
+        draft.take()
         // Left by PlowR being ended before the route moved on: this same
         // completion, so Undo takes it back too, unless iCloud has it.
         if let left = before, !left.isMovedPast(startedAt: work.startedAt), left.systemFields == nil { before = nil }
         // The route moves on now, so the job before can't be undone.
-        outbox.releaseHeld(except: report.recordName)
+        outbox.releaseHeld(except: [report.recordName] + photos)
         recorded.completion = CrewCompletion(outbox: outbox, draft: draft, before: before, after: report,
                                              photosAfter: outbox.photos(of: report.recordName))
         return .recorded(recorded)
@@ -89,6 +99,9 @@ struct CrewRecorder: RouteRecorder {
 
     func pass(_ work: PassedStop, in context: ModelContext?) -> Bool {
         guard let writer = writer(), let runID = work.runID else { return false }
+        let visit = CrewVisitWork(at: work.stop, run: runID, startedAt: work.startedAt, outbox: outbox)
+        let entered = visit.draft
+        visit.putBack(on: work.stop)
         var report = report(for: work.stop, run: runID, by: writer, outcome: .belowTrigger, startedAt: work.startedAt,
                             finishedAt: work.passedAt, site: work.site)
         if case .cantService(let reason) = work.why {
@@ -103,20 +116,54 @@ struct CrewRecorder: RouteRecorder {
             outbox.releaseHeld()
             return true
         }
+        // A note entered here is in the report, and photos go with it. Work
+        // never does.
+        let isPassedOn = entered?.isWork == false
+        var photos: [String] = []
+        switch hand(isPassedOn ? entered?.photos ?? [] : [], to: report, at: work.stop, by: writer) {
+        case .added(let names): photos = names
+        case .tooLate: break
+        case .refused: return false
+        }
         do {
             try outbox.save(report, by: writer)
         } catch CrewOutboxRefusal.received {
             // The business has this stop's report: the route goes on.
         } catch {
             Self.log.error("A helper's job couldn't be stored")
+            outbox.withdraw(photos: photos)
             return false
         }
-        // A note entered here is in the report. Work never is.
-        if outbox.draft(for: report.recordName)?.isWork == false {
-            outbox.markDraft(report.recordName, used: .init(notes: work.stop.completedNotes))
-        }
+        if isPassedOn { outbox.markDraft(report.recordName, used: .init(notes: work.stop.completedNotes)) }
         outbox.releaseHeld()
         return true
+    }
+
+    private enum Handed {
+        case added([String])
+        /// The business has the stop's report: noted as missed.
+        case tooLate
+        /// There is no room to write them: the stop isn't done.
+        case refused
+    }
+
+    /// Puts the photos entered at `stop` in the outbox for `report`, about to
+    /// be written. When the business has that stop's report they can't go
+    /// with it any more: that is written down, so every message names them.
+    private func hand(_ photos: [CrewJobPhoto], to report: CrewStopReport, at stop: RouteStop, by writer: CrewWriter,
+                      heldUntil: Date? = nil) -> Handed {
+        do {
+            return .added(try outbox.add(photos, to: report.recordName, isDone: report.outcome == .done, by: writer,
+                                         heldUntil: heldUntil))
+        } catch CrewOutboxRefusal.received {
+            do {
+                try outbox.noteMissed(report.recordName, stopID: stop.id.uuidString, clientName: stop.clientName,
+                                      at: report.finishedAt ?? report.startedAt ?? .distantPast, photos: photos.count)
+                return .tooLate
+            } catch {}
+        } catch {}
+        Self.log.error("A helper's photos couldn't be stored")
+        return .refused
     }
 
     private func report(for stop: RouteStop, run: UUID, by writer: CrewWriter, outcome: CrewStopReport.Outcome,
@@ -230,15 +277,30 @@ private struct CrewDraftUse: RecordedCompletion {
     let name: String
     /// Something was entered on this visit.
     let isTaken: Bool
+    let used: CrewJobDraft.Used
+    /// The photos that came with it, by record name.
+    let photos: [String]
+    /// This completion noted them as too late. What was too late before it,
+    /// or since, stays said.
+    let notedMissed: Bool
 
-    func take(_ used: CrewJobDraft.Used) {
+    func take() {
         if isTaken { outbox.markDraft(name, used: used) }
+    }
+
+    /// What was entered counts as not done again. False: that couldn't be
+    /// written down.
+    func giveBack() -> Bool {
+        guard isTaken else { return true }
+        return outbox.markDraft(name, used: nil) && (!notedMissed || outbox.clearMissed(name))
     }
 
     var fieldsChanged: Bool { false }
     func isChanged(in context: ModelContext?) -> Bool { false }
+    /// On a full disk the photos stay with the job, which then still has all
+    /// that was entered.
     func undo(in context: ModelContext?) {
-        if isTaken { outbox.markDraft(name, used: nil) }
+        if giveBack() { outbox.withdraw(photos: photos) }
     }
 }
 
@@ -262,12 +324,21 @@ private struct CrewCompletion: RecordedCompletion {
         fieldsChanged || !outbox.photos(of: after.recordName).isSubset(of: photosAfter)
     }
 
+    /// With an earlier report to put back, all of it or nothing: that report
+    /// beside a job still marked as in it would lose what was entered with
+    /// nothing said. With none, a job marked so and in no report is still
+    /// known as not done (`CrewJobDraft.isEntered`).
     func undo(in context: ModelContext?) {
+        let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
+        guard draft.giveBack() || before == nil else {
+            return log.error("A helper's undone job couldn't be written, so its report stays")
+        }
         do {
             try outbox.withdraw(report: after.recordName, restoring: before)
-            draft.undo(in: context)
+            outbox.withdraw(photos: draft.photos)
         } catch {
-            Logger(subsystem: "Scoops.PlowR", category: "Crew").error("A helper's undone job couldn't be taken back")
+            draft.take()
+            log.error("A helper's undone job couldn't be taken back")
         }
     }
 }

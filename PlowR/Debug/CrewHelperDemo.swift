@@ -2,6 +2,7 @@
 import CloudKit
 import Foundation
 import SwiftData
+import UIKit
 
 /// A helper's screens from sample data, for checking and photographing them
 /// in a simulator with no iCloud: launched with `-PlowRDemoHelper <state>`
@@ -20,9 +21,9 @@ import SwiftData
 /// `leave` (the Leave Crew question), `cantleave` (Leave with no iCloud),
 /// `delete` (the helper's delete screen, with a business signed in), and
 /// `signin` (the sign-in screen's way back); a helper's run: `run`
-/// (mid-route), `runlast` (at the last stop), `record` (Record Job),
-/// `recapsent`, `recapwaiting`, `recapfull` (the business's iCloud is full),
-/// `received`, `sentwork`, `otherrun` (someone else is running it),
+/// (mid-route), `runlast` (at the last stop), `record` (Record Job, with
+/// photos), `recordfull` (with as many as a job may have), `recapsent`, `recapwaiting`, `recapfull` (the business's iCloud is full),
+/// `received`, `sentwork` (one photo iCloud won't take), `otherrun` (someone else is running it),
 /// `lapsedstart`, and `firstroute` (the sheet before the first route). An invite state with
 /// `-crewSyncDebugOn NO` shows the "Update PlowR" alert instead.
 @MainActor
@@ -31,7 +32,7 @@ final class CrewHelperDemo {
         case invite, invitebusiness, ownlink, othercrew, refused, nocloud, offline, notplowr
         case reading, unread, empty, on, stale, lapsed, update, signedout
         case ended, business, leave, cantleave, delete, signin
-        case run, runlast, record, recapsent, recapwaiting, recapfull, received, sentwork
+        case run, runlast, record, recordfull, recapsent, recapwaiting, recapfull, received, sentwork
         case otherrun, lapsedstart, firstroute
     }
 
@@ -92,7 +93,7 @@ final class CrewHelperDemo {
         let sync = CrewHelperSync.shared
         switch state {
         case .reading, .unread, .empty, .on, .lapsed, .update, .signedout, .business, .leave, .cantleave, .delete,
-             .signin, .run, .runlast, .record, .recapsent, .recapwaiting, .recapfull, .received, .sentwork,
+             .signin, .run, .runlast, .record, .recordfull, .recapsent, .recapwaiting, .recapfull, .received, .sentwork,
              .otherrun, .lapsedstart, .firstroute:
             var membership = CrewMembership(zone: Self.zone, joinedAt: Date())
             membership.companyName = Self.company
@@ -137,7 +138,7 @@ final class CrewHelperDemo {
 
     /// Whether the run screen should open Record Job: once a launch.
     func takeJob() -> Bool {
-        guard state == .record, !jobTaken else { return false }
+        guard [.record, .recordfull].contains(state), !jobTaken else { return false }
         jobTaken = true
         return true
     }
@@ -146,7 +147,7 @@ final class CrewHelperDemo {
     /// once the sample copy is read. Nil for a state about something else.
     /// `endRun`: End Route as the screens do it, which opens the recap.
     func sampleScreen(_ sync: CrewHelperSync, endRun: () -> CrewRecap?) async -> [CrewDestination]? {
-        let runs: [State] = [.run, .runlast, .record, .recapsent, .recapwaiting, .recapfull, .received, .sentwork]
+        let runs: [State] = [.run, .runlast, .record, .recordfull, .recapsent, .recapwaiting, .recapfull, .received, .sentwork]
         let starts: [State] = [.otherrun, .lapsedstart, .firstroute]
         guard runs.contains(state) || starts.contains(state), !screenTaken else { return nil }
         screenTaken = true
@@ -162,14 +163,52 @@ final class CrewHelperDemo {
             guard let stop = store.currentStop else { return }
             store.completeCurrentStop(expecting: stop.id, recordingServices: stop.expectedServiceIDs)
         }
+        if ![.run, .runlast, .record, .recordfull].contains(state) { addPhotos(3, store, sync) }
         complete()
-        if state == .run || state == .record { return [.run] }
+        if state == .run { return [.run] }
+        if [.record, .recordfull].contains(state) {
+            addPhotos(state == .record ? 3 : CrewJobPhoto.atMost, store, sync)
+            return [.run]
+        }
         if let stop = store.currentStop { store.skipCurrentStop(expecting: stop.id, reason: "Gate locked") }
         if state == .runlast { return [.run] }
         complete()
         guard let recap = endRun() else { return nil }
         _ = await sync.sendNow()
+        // A photo refused once is made smaller and tried again.
+        if state == .sentwork { _ = await sync.sendNow() }
         return state == .sentwork ? [.sentWork] : [.recap(recap)]
+    }
+
+    /// Saves Record Job at the current stop with `count` drawn pictures: the
+    /// first before, the rest after, and one with a label.
+    private func addPhotos(_ count: Int, _ store: ActiveRouteStore, _ sync: CrewHelperSync) {
+        guard let stop = store.currentStop,
+              let catalog = try? sync.container?.mainContext.fetch(FetchDescriptor<ServiceItem>()) else { return }
+        let job = CrewJobAtStop(at: stop, run: store.runID, catalog: catalog, outbox: sync.outbox)
+        for service in job.form.services where stop.expectedServiceIDs.contains(service.id) { job.form.toggle(service) }
+        for index in 0..<count {
+            var photo = CrewJobPhoto(isBefore: index == 0, takenAt: Date(), picture: Self.picture(index))
+            if index == 1 { photo.label = PhotoLabel.damage.rawValue }
+            job.form.expectPhotos(1)
+            job.form.arrived(photo)
+        }
+        _ = CrewJobSaving.save(job.form, in: job, store: store, outbox: sync.outbox)
+    }
+
+    /// A lawn under a sky, a little different each time.
+    private static func picture(_ index: Int) -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: 1600, height: 1200)
+        return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.8) { context in
+            UIColor(hue: 0.57, saturation: 0.35, brightness: 0.9, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            for stripe in 0..<8 {
+                UIColor(hue: 0.28 + Double(index) * 0.01, saturation: 0.6, brightness: stripe.isMultiple(of: 2) ? 0.6 : 0.5, alpha: 1).setFill()
+                context.fill(CGRect(x: stripe * 200, y: 500 + index * 40, width: 200, height: 700))
+            }
+        }
     }
 
     private var invite: CrewInvite {
@@ -327,7 +366,11 @@ private final class DemoCrewHelperEngine: CrewHelperEngine {
             }))
             return
         }
-        handler.handle(.sent(saved: records, failed: []))
+        // One photo iCloud won't take, however small.
+        let refused = state == .sentwork
+            ? records.last { CrewRecordType.photo.id(fromName: $0.recordID.recordName) != nil } : nil
+        handler.handle(.sent(saved: records.filter { $0 !== refused },
+                             failed: refused.map { [CrewHelperFailedSave(name: $0.recordID.recordName, problem: .tooLarge)] } ?? []))
         guard state == .received || state == .sentwork else { return }
         let reports = records.map(\.recordID.recordName).filter { CrewRecordType.stopReport.id(fromName: $0) != nil }
         let receipts = (state == .received ? reports : Array(reports.prefix(1))).map {

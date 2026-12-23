@@ -77,7 +77,8 @@ struct CrewRunView: View {
                              save: { cantService(stop, preset: $0, note: $1) })
         }
         .sheet(item: Binding(get: { sync.outbox.openJob }, set: { sync.outbox.openJob = $0 }), onDismiss: sayAfterSheet) { open in
-            CrewRecordJobView(form: Binding(get: { open.form }, set: { open.form = $0 }), company: company) { form in
+            CrewRecordJobView(form: Binding(get: { open.form }, set: { open.form = $0 }), company: company,
+                              outbox: sync.outbox) { form in
                 let outcome = CrewJobSaving.save(form, in: open, store: store, outbox: sync.outbox)
                 // With the run over, the routes' own alert says it.
                 if store.isActive, outcome == .stopChanged || outcome == .stopDone { messageAfterSheet = .after(outcome) }

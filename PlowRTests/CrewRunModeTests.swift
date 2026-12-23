@@ -158,6 +158,26 @@ struct CrewRunModeTests {
         #expect(!isChanged { $0.notes = " Ice \n"; $0.quantities["a"] = " 3 "; $0.quantities["b"] = "9"; $0.newItem = " " })
     }
 
+    /// Cancel asks before anything entered is lost, not for photos alone.
+    @Test func cancelAsksWhateverWasEntered() {
+        let bags = CrewJobForm.Service(id: "a", name: "Mulch", unitLabel: "bags")
+        let mowing = CrewJobForm.Service(id: "b", name: "Mowing", unitLabel: nil)
+        let opened = CrewJobForm(services: [bags, mowing], ticked: ["a"], quantities: [:], customItemNames: [], notes: "")
+        func asks(_ change: (inout CrewJobForm) -> Void) -> Bool {
+            var form = opened
+            change(&form)
+            return form.asksToDiscard(since: opened)
+        }
+        #expect(!asks { _ in })
+        #expect(asks { $0.toggle(mowing) })
+        #expect(asks { $0.quantities["a"] = "4" })
+        #expect(asks { $0.notes = "Ice" })
+        #expect(asks { $0.newItem = "Swept" })
+        #expect(asks { $0.newItem = "Swept"; $0.addNewItem() })
+        #expect(asks { $0.addPhotos(1) })
+        #expect(asks { $0.expectPhotos(1) })
+    }
+
     // MARK: What was sent
 
     /// Every mix: "All" only with every job confirmed.
@@ -227,7 +247,7 @@ struct CrewRunModeTests {
         #expect(rows()[0].photos == "1 photo · 0 sent" && rows()[1].photos == nil)
         try h.outbox.note(.ownersICloudFull, named: "report-r-b", as: h.writer)
         var counts = CrewJobCounts(recap.entries(in: h.outbox.entries()), outbox: h.outbox, membership: h.membership, isSignedOut: false)
-        #expect(counts == CrewJobCounts(total: 3, sent: 2, waiting: 1, problem: .ownersICloudFull))
+        #expect(counts == CrewJobCounts(total: 3, sent: 2, waiting: 1, photosWaiting: 1, problem: .ownersICloudFull))
         // Off the crew: what wasn't sent never will be from here.
         counts = CrewJobCounts(recap.entries(in: h.outbox.entries()), outbox: h.outbox, membership: nil, isSignedOut: false)
         #expect(counts == CrewJobCounts(total: 3, sent: 2, waiting: 0))
@@ -325,6 +345,10 @@ struct CrewRunModeTests {
             }
         }
         strings += CrewRunCopy.firstPoints(company: nil) + CantService.presets
+        strings += [CrewRunCopy.photosTitle, CrewRunCopy.takePhoto, CrewRunCopy.choosePhoto, CrewRunCopy.photoLimit,
+                    CrewRunCopy.addingPhotos, CrewRunCopy.photoStaysTitle, CrewRunCopy.photoStays(company: nil),
+                    CrewRunCopy.discardTitle, CrewRunCopy.discardText, CrewRunCopy.job(at: "Pat", photos: 2)]
+        strings += [CrewOutbox.PhotoStanding.onItsWay, .sent, .cantBeSent].map { CrewRunCopy.photo($0, company: nil) }
         strings += [CrewRunCopy.startRoute, CrewRunCopy.noStops, CrewRunCopy.sentWork, CrewRunCopy.sentWorkEmpty,
                     CrewRunCopy.sendNow, CrewRunCopy.sending, CrewRunCopy.stillWaiting, CrewRunCopy.waiting(2),
                     CrewRunCopy.running(stop: 1, of: 2), CrewRunCopy.runningAllDone, CrewRunCopy.stop(1, of: 2), CrewRunCopy.runWaits,
@@ -356,7 +380,7 @@ struct CrewRunModeTests {
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "PlowR")
         let folder = app.appending(path: "Views/CrewMode")
         var files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        files += ["CrewRunMode", "CrewJobForm", "CrewRecorder"].map { app.appending(path: "Services/Crew/\($0).swift") }
+        files += ["CrewRunMode", "CrewJobForm", "CrewJobPhoto", "CrewRecorder"].map { app.appending(path: "Services/Crew/\($0).swift") }
         #expect(files.count > 8)
         for file in files {
             #expect(try !String(contentsOf: file, encoding: .utf8).contains("pricePerUnit"), "\(file.lastPathComponent)")

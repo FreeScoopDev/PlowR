@@ -461,7 +461,10 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   (`CrewRecorderTests` pins the fields). Each file
   names its crew and its writer and may go out only as that one
   (`toSend(as:)`), and an ending keeps whatever iCloud hasn't confirmed.
-  `CrewHelperSync` sends it: every engine start queues all that waits
+  What Record Job was told waits for Done in `job-drafts.json`, its photos'
+  pictures in `job-photos/`; both go with the run, and **whatever is dropped
+  is named with its photos** (`CrewOutbox.said`, `whatIsLostIsAlwaysNamed`).
+  `CrewHelperSync` sends the outbox: every engine start queues all that waits
   again, a report held for Undo goes when the hold runs out (Done in the
   background sends only the run then; with PlowR asleep the report goes at
   the next stop, the end of the route, or the next opening), and "sent" is

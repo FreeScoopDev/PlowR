@@ -622,6 +622,49 @@ struct CrewHelperSendTests {
         #expect(phone.outbox.entry(named: "photo-p") == nil)
     }
 
+    /// PlowR is ended with a photo on its way: opened again, it may be in
+    /// iCloud, so it still can't be taken off, until iCloud says it isn't.
+    @Test(arguments: [true, false])
+    func aPhotoOnItsWayAtAKillCantBeTakenOff(_ isRefusedLater: Bool) async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        phone.engine.refuses = ["photo-p": [.answerLost, .answerLost, .answerLost, .answerLost, .answerLost]]
+        try phone.outbox.save(phone.report(), by: Self.me)
+        try phone.outbox.add(CrewPhoto(photoID: "p", reportID: "report-r-s", isBefore: true, takenAt: phone.harness.now),
+                             picture: Data([9]), by: Self.me)
+        _ = await phone.sync.sendNow()
+        #expect(phone.outbox.entry(named: "photo-p")?.isHandedOver == true)
+        // What the next launch finds on file, with nothing in memory.
+        let reopened = CrewOutbox(files: phone.outbox.files, now: { phone.harness.now })
+        #expect(reopened.standing(of: try #require(reopened.jobPhotos(of: "report-r-s").first)) == .onItsWay)
+        #expect(throws: CrewOutboxRefusal.alreadySent) { try reopened.removePhoto("p", by: Self.me) }
+        #expect(throws: CrewOutboxRefusal.alreadySent) { try reopened.setLabel("Ice", ofPhoto: "p", by: Self.me) }
+        phone.engine.refuses = isRefusedLater ? ["photo-p": [.other(code: 1)]] : [:]
+        _ = await phone.sync.sendNow()
+        #expect(phone.outbox.entry(named: "photo-p")?.isHandedOver == false)
+        #expect((phone.state("photo-p") == .sent) == !isRefusedLater)
+        if isRefusedLater { try phone.outbox.removePhoto("p", by: Self.me) }
+    }
+
+    /// No room to write down that it goes: it isn't sent, as nothing would
+    /// say so after a kill.
+    @Test func aPhotoThatCantBeMarkedIsNotSent() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        try phone.outbox.add(CrewPhoto(photoID: "p", reportID: "report-r-s", isBefore: true, takenAt: phone.harness.now),
+                             picture: Data([9]), by: Self.me)
+        phone.isFull = true
+        _ = await phone.sync.sendNow()
+        #expect(phone.engine.inICloud["photo-p"] == nil)
+        phone.isFull = false
+        #expect(await phone.sync.sendNow() == .allSent)
+        #expect(phone.engine.inICloud["photo-p"] != nil)
+    }
+
     // MARK: What iCloud answers
 
     /// A stop that couldn't be serviced, sent with its times, then done on
