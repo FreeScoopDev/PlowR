@@ -11,7 +11,7 @@ import UIKit
 struct CrewHelperSendTests {
     private typealias Sync = CrewHelperSyncTests
     private static let zone = CrewHelperSyncTests.zone
-    private static let me = CrewWriter(zone: zone, memberID: "_me", memberName: "Mike")
+    static let me = CrewWriter(zone: zone, memberID: "_me", memberName: "Mike")
 
     /// A phone on a crew, with "Monday" (three stops) read, its files and
     /// clock the test's.
@@ -121,7 +121,7 @@ struct CrewHelperSendTests {
     }
 
     /// Waits, at most some seconds, until something asked for elsewhere holds.
-    private static func until(_ what: String, _ holds: () -> Bool, _ location: SourceLocation = #_sourceLocation) async {
+    static func until(_ what: String, _ holds: () -> Bool, _ location: SourceLocation = #_sourceLocation) async {
         for _ in 0..<4_000 where !holds() { try? await Task.sleep(for: .milliseconds(2)) }
         #expect(holds(), "\(what)", sourceLocation: location)
     }
@@ -578,7 +578,7 @@ struct CrewHelperSendTests {
         phone.harness.extraTime = { {} }
         try phone.outbox.save(phone.report(), by: Self.me)
         await Self.until("sending") { first.isHolding }
-        #expect(await phone.sync.leave() == .left)
+        #expect(await phone.sync.leave(leavingJobs: true) == .left)
 
         let second = FakeCrewHelperEngine()
         second.identity = CrewHelperIdentity(memberID: "_me", memberName: "Mike")
@@ -1008,7 +1008,8 @@ struct CrewHelperSendTests {
                                 .events([Sync.fetched([Self.run("e", by: "_you")])] + Sync.fullRead())]
         await phone.sync.refresh()
         #expect(phone.sync.openRuns().others.map(\.runID) == ["e"] && phone.sync.openRuns().ownElsewhere.isEmpty)
-        #expect(await phone.sync.leave() == .left)
+        own.end()
+        #expect(await phone.sync.leave(leavingJobs: true) == .left)
         #expect(!FileManager.default.fileExists(atPath: phone.harness.files.runsFile.path))
     }
 
@@ -1242,11 +1243,11 @@ struct CrewHelperSendTests {
     }
 
     /// The crew ends while nobody knows who is signed in: the run is ended
-    /// all the same, as its own person's.
+    /// all the same, as its own person's. It is here for its unsent job.
     @Test func aRunIsEndedAsItsOwnPersonsAfterAnAccountChange() async throws {
         let phone = try await Phone()
         defer { phone.finish() }
-        try phone.startRoute()
+        try phone.startRoute().completeShownStop()
         phone.engine.look = .notThere
         phone.engine.handler?.handle(.switchedAccounts)
         await Self.until("ended") { phone.sync.membership == nil }

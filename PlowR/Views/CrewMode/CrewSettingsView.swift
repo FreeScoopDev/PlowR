@@ -12,6 +12,7 @@ struct CrewSettingsTab: View {
     @State private var leaving = false
     @State private var leaveResult: CrewLeaveResult?
     @State private var showingDelete = false
+    @State private var switchRefusal: String?
 
     private var company: String? { sync.membership?.companyName }
     private var phone: String { sync.membership?.phone ?? "" }
@@ -38,10 +39,11 @@ struct CrewSettingsTab: View {
                     }
                     let counts = CrewJobCounts(sync.outbox.entries(), outbox: sync.outbox, membership: sync.membership,
                                                isSignedOut: false)
-                    if let line = counts.waiting > 0 ? CrewRunCopy.waiting(counts.waiting) : counts.photosLine {
+                    if let line = counts.waiting > 0 ? CrewRunCopy.waiting(counts.waiting) : counts.photosLine(company: company) {
                         Text(line).font(.subheadline).foregroundStyle(PlowRColor.inkSecondary)
                         CrewSendNowRow(sync: sync)
                     }
+                    CrewUnsentRows(sync: sync)
                 }
                 .listRowBackground(PlowRColor.surface)
 
@@ -49,8 +51,11 @@ struct CrewSettingsTab: View {
                     // Crew mode with no business signed in goes to the sign-in
                     // screen, which has its way back while on a crew.
                     Button {
-                        if case .switched(let role) = CrewRoleSwitch.toBusiness() {
+                        let outcome = CrewRoleSwitch.toBusiness(crewRouteRunning: sync.openRouteStore?.isActive == true)
+                        if case .switched(let role) = outcome {
                             UserDefaults.standard.set(role, forKey: UserRole.key)
+                        } else {
+                            switchRefusal = CrewRoleSwitch.refusal(outcome)
                         }
                     } label: {
                         Label(authManager.isSignedIn ? CrewSettingsCopy.switchToBusiness : CrewSettingsCopy.useForOwnBusiness,
@@ -62,7 +67,9 @@ struct CrewSettingsTab: View {
                             Text(CrewSettingsCopy.leaving).foregroundStyle(PlowRColor.inkSecondary)
                         }
                     } else {
-                        Button(role: .destructive) { askingToLeave = true } label: {
+                        Button(role: .destructive) {
+                            if sync.openRouteStore?.isActive == true { leaveResult = .routeRunning } else { askingToLeave = true }
+                        } label: {
                             Label(CrewSettingsCopy.leaveCrew, systemImage: "rectangle.portrait.and.arrow.right")
                                 .foregroundStyle(PlowRColor.Status.overdue.text)
                         }
@@ -119,9 +126,18 @@ struct CrewSettingsTab: View {
             }
             .alert(leaveResult?.title(company: company) ?? "",
                    isPresented: Binding(get: { leaveResult != nil }, set: { if !$0 { leaveResult = nil } })) {
-                Button("OK", role: .cancel) {}
+                if case .jobsWaiting = leaveResult {
+                    Button(CrewUnsentCopy.trySending) { Task { await leave() } }
+                    Button(CrewUnsentCopy.leaveAnyway, role: .destructive) { Task { await leave(leavingJobs: true) } }
+                    Button("Cancel", role: .cancel) {}
+                } else {
+                    Button("OK", role: .cancel) {}
+                }
             } message: {
-                Text(leaveResult?.text(company: company) ?? "")
+                if let text = leaveResult?.text(company: company) { Text(text) }
+            }
+            .alert(switchRefusal ?? "", isPresented: Binding(get: { switchRefusal != nil }, set: { if !$0 { switchRefusal = nil } })) {
+                Button("OK", role: .cancel) {}
             }
             #if DEBUG
             .task { await showSampleState() }
@@ -132,9 +148,9 @@ struct CrewSettingsTab: View {
     /// iCloud first, then the copy (`CrewHelperSync.leave`). Left, or
     /// already ended: crew mode goes with the crew, and the app's root says
     /// so. Otherwise this screen says what happened.
-    private func leave() async {
+    private func leave(leavingJobs: Bool = false) async {
         leaving = true
-        let result = CrewLeaveResult.make(await sync.leave())
+        let result = CrewLeaveResult.make(await sync.leave(leavingJobs: leavingJobs))
         leaving = false
         if result != .endingSays { leaveResult = result }
     }
@@ -153,7 +169,7 @@ struct CrewSettingsTab: View {
         try? await Task.sleep(for: .milliseconds(600))
         switch demo.state {
         case .leave: askingToLeave = true
-        case .cantleave: await leave()
+        case .cantleave, .leaveunsent: await leave()
         case .delete: showingDelete = true
         default: break
         }
@@ -172,8 +188,9 @@ struct CrewDeleteDataView: View {
 
     private var company: String? { sync.membership?.companyName }
     private var lines: [String] {
-        CrewSettingsCopy.deleteLines(company: company, businessSignedIn: authManager.isSignedIn)
+        CrewSettingsCopy.deleteLines(company: company, businessSignedIn: authManager.isSignedIn, risk: risk)
     }
+    private var risk: CrewWorkAtRisk { sync.workAtRisk }
 
     var body: some View {
         List {
@@ -223,7 +240,7 @@ struct CrewDeleteDataView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            if authManager.isSignedIn { Text(CrewSettingsCopy.ownBusinessNotDeleted) }
+            Text((risk.deleteLines + (authManager.isSignedIn ? [CrewSettingsCopy.ownBusinessNotDeleted] : [])).joined(separator: " "))
         }
     }
 }

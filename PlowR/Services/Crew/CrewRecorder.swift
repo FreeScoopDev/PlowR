@@ -19,6 +19,16 @@ struct CrewRecorder: RouteRecorder {
 
     func complete(_ work: CompletedStop, in context: ModelContext?) -> RecordOutcome {
         let stop = work.stop
+        // Siri or Control Center, with Record Job open here: it is saved as
+        // its own Save would, so the report has what it says.
+        if let job = outbox.openJob, job.id == stop.id, job.run == work.runID, job.isChanged {
+            do {
+                try CrewJobSaving.keep(job, isDone: outbox.isDone(job), at: work.finishedAt, outbox: outbox)
+            } catch {
+                Self.log.error("An open job couldn't be stored")
+                return .refused
+            }
+        }
         var recorded = RecordedStop(awaitsDeparture: true)
         // What the button named, by the button's own rule.
         let visit = CrewVisitWork(at: stop, run: work.runID, startedAt: work.startedAt, outbox: outbox)
@@ -158,7 +168,8 @@ struct CrewRecorder: RouteRecorder {
         } catch CrewOutboxRefusal.received {
             do {
                 try outbox.noteMissed(report.recordName, stopID: stop.id.uuidString, clientName: stop.clientName,
-                                      at: report.finishedAt ?? report.startedAt ?? .distantPast, photos: photos.count)
+                                      at: report.finishedAt ?? report.startedAt ?? .distantPast, photos: photos.count,
+                                      wasDone: outbox.entry(named: report.recordName)?.report?.outcome == .done)
                 return .tooLate
             } catch {}
         } catch {}
@@ -210,7 +221,8 @@ struct CrewRecorder: RouteRecorder {
     // MARK: The run
 
     func runStarted(_ run: RunPosition) {
-        outbox.forgetDrafts()
+        // Any still here are of a run that nothing ended.
+        outbox.forgetLeftDrafts()
         save(run)
     }
 
@@ -229,8 +241,10 @@ struct CrewRecorder: RouteRecorder {
 
     func savedRunDropped(_ run: UUID, at time: Date) {
         // As whoever ran it: that may not be who is signed in now.
-        guard let entry = outbox.entry(named: CrewRecordType.run.name(run.uuidString)), var kept = entry.run,
-              kept.endedAt == nil else { return }
+        let entry = outbox.entry(named: CrewRecordType.run.name(run.uuidString))
+        let isAnothers = entry.map { its in writer().map { !its.isBy($0) } ?? true } ?? false
+        outbox.forgetDrafts(endingRun: run, as: isAnothers ? .otherAccount : .unshared)
+        guard let entry, var kept = entry.run, kept.endedAt == nil else { return }
         if writer().map(entry.isBy) == true || kept.updatedAt == .distantPast {
             kept.endedAt = time
             kept.updatedAt = time

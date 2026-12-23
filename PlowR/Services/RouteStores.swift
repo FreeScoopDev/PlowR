@@ -20,19 +20,24 @@ import Foundation
 /// business's is over (`mustWaitToRestore`).
 final class RouteStores {
     static let shared: RouteStores = RouteStores(
-        business: .shared, crew: { CrewFeature.isAvailable ? CrewHelperSync.shared.openRouteStore : nil })
+        business: .shared, crew: { CrewFeature.isAvailable ? CrewHelperSync.shared.openRouteStore : nil },
+        crewHasRunToBringBack: { CrewFeature.isAvailable && CrewHelperSync.shared.hasRunToBringBack })
 
     let business: ActiveRouteStore
     /// Crew mode's store, or nil while it has none open.
     private let crew: () -> ActiveRouteStore?
+    /// A crew run is saved whose store isn't open yet.
+    private let crewHasRunToBringBack: () -> Bool
     /// The stored role (`UserRole.key`).
     private let role: () -> String?
 
     init(business: ActiveRouteStore,
          crew: @escaping () -> ActiveRouteStore? = { nil },
+         crewHasRunToBringBack: @escaping () -> Bool = { false },
          role: @escaping () -> String? = { UserDefaults.standard.string(forKey: UserRole.key) }) {
         self.business = business
         self.crew = crew
+        self.crewHasRunToBringBack = crewHasRunToBringBack
         self.role = role
     }
 
@@ -43,21 +48,29 @@ final class RouteStores {
         return crew
     }
 
-    func isLive(_ store: ActiveRouteStore) -> Bool { live === store }
+    /// Neither is, in crew mode, while a crew run is saved and its store isn't
+    /// open yet: at launch the business's, idle, would take the helper's Live
+    /// Activity and watched areas away.
+    func isLive(_ store: ActiveRouteStore) -> Bool {
+        guard live === store else { return false }
+        return store !== business || role() != UserRole.crew || crew() != nil || !crewHasRunToBringBack()
+    }
 
     /// Whether a store other than `store` has a run: one at a time on a phone.
+    /// A crew run only saved counts for nothing in business mode, where it
+    /// can't come back, or be ended: it waits (`mustWaitToRestore`).
     func isAnotherRunning(than store: ActiveRouteStore) -> Bool {
-        [business, crew()].contains { other in
-            guard let other else { return false }
-            return other !== store && other.hasRun
-        }
+        if store !== business { return business.hasRun }
+        guard let crew = crew() else { return false }
+        return role() == UserRole.crew ? crew.hasRun : crew.isActive
     }
 
     /// Whether `store` must leave its saved run saved for now: crew mode's
-    /// does while the business has one. The business's never waits, so two
-    /// saved runs can't each wait for the other.
+    /// does while the business has one, and until the phone is in crew mode.
+    /// The business's never waits, so two saved runs can't each wait for the
+    /// other.
     func mustWaitToRestore(_ store: ActiveRouteStore) -> Bool {
-        store !== business && business.hasRun
+        store !== business && (business.hasRun || role() != UserRole.crew)
     }
 
     /// The store Siri and Control Center act on for `role`; nil when that

@@ -386,6 +386,11 @@ enum CrewDestination: Hashable {
     case recap(CrewRecap)
     case sentWork
 
+    /// Once the run began, came back, or is over: over, its screen closes.
+    static func path(_ path: [CrewDestination], withRun isActive: Bool) -> [CrewDestination] {
+        isActive ? path : path.filter { $0 != .run }
+    }
+
     var routeName: String {
         switch self {
         case .run, .sentWork: ""

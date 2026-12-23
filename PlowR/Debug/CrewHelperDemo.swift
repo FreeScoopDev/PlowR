@@ -24,7 +24,12 @@ import UIKit
 /// (mid-route), `runlast` (at the last stop), `record` (Record Job, with
 /// photos), `recordfull` (with as many as a job may have), `recapsent`, `recapwaiting`, `recapfull` (the business's iCloud is full),
 /// `received`, `sentwork` (one photo iCloud won't take), `otherrun` (someone else is running it),
-/// `lapsedstart`, and `firstroute` (the sheet before the first route). An invite state with
+/// `lapsedstart`, `firstroute` (the sheet before the first route), and
+/// `unshared` (Record Job open, and its route goes some seconds later);
+/// `rejoin` (the ended message, with work lost, and the invite tapped some
+/// seconds later); and
+/// jobs that didn't go: `unsent` (the crew ended first), `leaveunsent` (Leave
+/// Crew with jobs waiting), and `otheraccount` (another Apple Account's). An invite state with
 /// `-crewSyncDebugOn NO` shows the "Update PlowR" alert instead.
 @MainActor
 final class CrewHelperDemo {
@@ -33,7 +38,8 @@ final class CrewHelperDemo {
         case reading, unread, empty, on, stale, lapsed, update, signedout
         case ended, business, leave, cantleave, delete, signin
         case run, runlast, record, recordfull, recapsent, recapwaiting, recapfull, received, sentwork
-        case otherrun, lapsedstart, firstroute
+        case otherrun, lapsedstart, firstroute, unshared
+        case unsent, leaveunsent, otheraccount, rejoin
     }
 
     /// The launch's sample state, or nil for an ordinary launch.
@@ -68,7 +74,7 @@ final class CrewHelperDemo {
     var signsIn: Bool { [.invitebusiness, .business, .delete].contains(state) }
 
     /// Crew mode opens on Settings.
-    var startsInSettings: Bool { [.leave, .cantleave, .delete].contains(state) }
+    var startsInSettings: Bool { [.leave, .cantleave, .delete, .leaveunsent].contains(state) }
 
     private var settingsActionTaken = false
 
@@ -94,12 +100,17 @@ final class CrewHelperDemo {
         switch state {
         case .reading, .unread, .empty, .on, .lapsed, .update, .signedout, .business, .leave, .cantleave, .delete,
              .signin, .run, .runlast, .record, .recordfull, .recapsent, .recapwaiting, .recapfull, .received, .sentwork,
-             .otherrun, .lapsedstart, .firstroute:
+             .otherrun, .lapsedstart, .firstroute, .unshared, .leaveunsent, .otheraccount:
             var membership = CrewMembership(zone: Self.zone, joinedAt: Date())
             membership.companyName = Self.company
             membership.firstRouteSeen = state != .firstroute
             membership.startFullFetch()
             try? files.save(membership)
+            if state == .leaveunsent { recordJobs(by: Self.memberID) }
+            if state == .otheraccount { recordJobs(by: "_demo-other-helper") }
+        case .unsent:
+            recordJobs(by: Self.memberID)
+            try? files.save(CrewEnding(companyName: Self.company, reason: .ended))
         case .stale:
             prefillStale()
         case .othercrew:
@@ -109,18 +120,55 @@ final class CrewHelperDemo {
             try? files.save(membership)
         case .ended:
             try? files.save(CrewEnding(companyName: Self.company, reason: .ended))
+        case .rejoin:
+            try? files.save(CrewEnding(companyName: Self.company, reason: .ended,
+                                       lost: [.init(id: "stop1", name: "Casey Whitlock", photos: 2, why: .notDone)]))
+            Task {
+                try? await Task.sleep(for: .seconds(8))
+                inviteArrives()
+            }
         case .invite, .invitebusiness, .ownlink, .refused, .nocloud, .offline, .notplowr:
             break
         }
-        let business: [State] = [.ended, .business, .signin]
+        let business: [State] = [.ended, .business, .signin, .unsent, .rejoin]
         let role = (isInvite && state != .othercrew) || business.contains(state) ? UserRole.business : UserRole.crew
         UserDefaults.standard.set(role, forKey: UserRole.key)
         sync.start()
-        guard isInvite else { return }
+        if isInvite { inviteArrives() }
+    }
+
+    private func inviteArrives() {
         // With the crew switch off, the same invite shows the update alert.
         CrewInvites.arrived(isAvailable: CrewFeature.isAvailable,
                             askToUpdate: { CrewJoinWindow.shared.askToUpdate(in: nil) },
-                            take: { sync.received(invite) })
+                            take: { CrewHelperSync.shared.received(invite) })
+    }
+
+    static let memberID = "_demo-helper"
+
+    /// Three jobs iCloud doesn't have, one with a photo.
+    private func recordJobs(by member: String) {
+        let outbox = CrewOutbox(files: files)
+        let writer = CrewWriter(zone: Self.zone, memberID: member, memberName: "")
+        let start = Date(timeIntervalSinceNow: -9_000)
+        try? outbox.save(CrewRun(runID: "demo-run", routeID: Self.monday, routeName: "Monday Mornings", memberID: member,
+                                 memberName: "", startedAt: start, endedAt: Date(), currentStopID: "", completedCount: 3,
+                                 totalStops: 3, updatedAt: Date()), by: writer)
+        for (index, name) in ["Priya Nolan", "Casey Whitlock", "Lee Sandoval"].enumerated() {
+            let begun = start.addingTimeInterval(Double(index) * 1_800)
+            var report = CrewStopReport(runID: "demo-run", stopID: "stop\(index)", routeID: Self.monday, clientID: "", propertyID: "",
+                                        clientName: name, address: "", outcome: .done, startedAt: begun,
+                                        finishedAt: begun.addingTimeInterval(1_500), arrivedAt: nil, leftAt: nil, notes: "",
+                                        memberID: member, memberName: "", appVersion: Self.appVersion)
+            report.minutes = 25
+            report.completedServiceIDs = [Self.mowing]
+            report.quantities = [""]
+            try? outbox.save(report, by: writer)
+            guard index == 0 else { continue }
+            try? outbox.add(CrewJobPhoto(isBefore: false, takenAt: begun, picture: nil).record(for: report.recordName),
+                            picture: Self.picture(0), by: writer)
+        }
+        try? files.save([CrewWorkNames(zone: Self.zone, companyName: Self.company, services: [Self.mowing: .init(name: "Mowing")], memberID: Self.memberID)])
     }
 
     // MARK: A helper's run
@@ -138,7 +186,7 @@ final class CrewHelperDemo {
 
     /// Whether the run screen should open Record Job: once a launch.
     func takeJob() -> Bool {
-        guard [.record, .recordfull].contains(state), !jobTaken else { return false }
+        guard [.record, .recordfull, .unshared].contains(state), !jobTaken else { return false }
         jobTaken = true
         return true
     }
@@ -147,7 +195,7 @@ final class CrewHelperDemo {
     /// once the sample copy is read. Nil for a state about something else.
     /// `endRun`: End Route as the screens do it, which opens the recap.
     func sampleScreen(_ sync: CrewHelperSync, endRun: () -> CrewRecap?) async -> [CrewDestination]? {
-        let runs: [State] = [.run, .runlast, .record, .recordfull, .recapsent, .recapwaiting, .recapfull, .received, .sentwork]
+        let runs: [State] = [.run, .runlast, .record, .recordfull, .unshared, .recapsent, .recapwaiting, .recapfull, .received, .sentwork]
         let starts: [State] = [.otherrun, .lapsedstart, .firstroute]
         guard runs.contains(state) || starts.contains(state), !screenTaken else { return nil }
         screenTaken = true
@@ -163,11 +211,12 @@ final class CrewHelperDemo {
             guard let stop = store.currentStop else { return }
             store.completeCurrentStop(expecting: stop.id, recordingServices: stop.expectedServiceIDs)
         }
-        if ![.run, .runlast, .record, .recordfull].contains(state) { addPhotos(3, store, sync) }
+        if ![.run, .runlast, .record, .recordfull, .unshared].contains(state) { addPhotos(3, store, sync) }
         complete()
         if state == .run { return [.run] }
-        if [.record, .recordfull].contains(state) {
-            addPhotos(state == .record ? 3 : CrewJobPhoto.atMost, store, sync)
+        if [.record, .recordfull, .unshared].contains(state) {
+            addPhotos(state == .recordfull ? CrewJobPhoto.atMost : 3, store, sync)
+            if state == .unshared { unshareSoon(sync) }
             return [.run]
         }
         if let stop = store.currentStop { store.skipCurrentStop(expecting: stop.id, reason: "Gate locked") }
@@ -178,6 +227,23 @@ final class CrewHelperDemo {
         // A photo refused once is made smaller and tried again.
         if state == .sentwork { _ = await sync.sendNow() }
         return state == .sentwork ? [.sentWork] : [.recap(recap)]
+    }
+
+    /// The business took the route back: the next read says so.
+    private(set) var isUnshared = false
+
+    private func unshareSoon(_ sync: CrewHelperSync) {
+        Task {
+            try? await Task.sleep(for: .seconds(8))
+            sync.outbox.openJob?.form.newItem = "Raked"
+            isUnshared = true
+            await sync.refresh()
+        }
+    }
+
+    /// The names of the first route's records.
+    static var unsharedNames: [String] {
+        [CrewRecordType.route.name(monday)] + (0..<3).map { CrewRecordType.stop.name("6B0A3C1E-0000-4000-8000-00000000010\($0)") }
     }
 
     /// Saves Record Job at the current stop with `count` drawn pictures: the
@@ -329,6 +395,9 @@ private final class DemoCrewHelperEngine: CrewHelperEngine {
                 handler.handle(.fetched(records: records.map { CrewCloudRecord.ckRecord(from: $0, zoneID: zone.zoneID) },
                                         deletions: []))
             }
+            if CrewHelperDemo.current?.isUnshared == true {
+                handler.handle(.fetched(records: [], deletions: CrewHelperDemo.unsharedNames.map { CrewHelperDeletion(zone: zone, name: $0) }))
+            }
             handler.handle(.zoneFetchEnded(zone, problem: nil))
             handler.handle(.stateUpdate(Data([1])))
         }
@@ -381,7 +450,7 @@ private final class DemoCrewHelperEngine: CrewHelperEngine {
     }
 
     func whoAmI(_ zone: CrewZoneIdentity) async -> CrewHelperIdentity? {
-        CrewHelperIdentity(memberID: "_demo-helper", memberName: "Sam Keene")
+        CrewHelperIdentity(memberID: CrewHelperDemo.memberID, memberName: "Sam Keene")
     }
 
     func stop() { handler = nil }

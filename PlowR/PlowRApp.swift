@@ -61,7 +61,7 @@ struct PlowRApp: App {
         // only; nothing is asked of iCloud. Not before the first unlock,
         // when the membership can't be read (a later launch checks).
         if !Self.isRunningUnderTests && UIApplication.shared.isProtectedDataAvailable {
-            _ = try? CrewHelperFiles.app.removeOrphanStore()
+            CrewHelperSync.shared.removeOrphanStore()
         }
         // A phone on someone's crew reads their routes, whether or not the
         // business's own store opens. Off in a release build (CrewFeature).

@@ -463,7 +463,26 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   (`toSend(as:)`), and an ending keeps whatever iCloud hasn't confirmed.
   What Record Job was told waits for Done in `job-drafts.json`, its photos'
   pictures in `job-photos/`; both go with the run, and **whatever is dropped
-  is named with its photos** (`CrewOutbox.said`, `whatIsLostIsAlwaysNamed`).
+  is named with its photos** (`CrewOutbox.said`, `whatIsLostIsAlwaysNamed`,
+  and for every ending `CrewEndingTableTests`). A run that ends with no End
+  Route here leaves what went with it in `lost-jobs.json` (`CrewLostWork`)
+  until the app's root or the ending's message has said it; the entered jobs
+  it names are deleted only once it is on file (`CrewOutbox.keepOwedLost`
+  tries again), and joining moves an unread ending's list there. An Apple Account
+  change keeps the saved run's drafts with it, Record Job's open form
+  included: `openRoutes` gives them back to the same person, or names them.
+  Siri's or Control Center's Done saves an open Record Job first
+  (`CrewRecorder.complete`). Jobs that can't go from here (the crew ended, or
+  another Apple Account's) are `CrewUnsentWork`: asked about at each launch,
+  shared as text, or deleted by the person, and never said to be anyone's.
+  A change to a job the business has is a "job change", never a job
+  (`CrewOutboxEntry.isUnsentChange`), and a photo iCloud hasn't answered for
+  "may not have been sent". Their services' names go to `crew-names.json`
+  before the copy: until that is written (a full phone), the copy and the
+  membership stay, and an earlier Apple Account's copy is never opened
+  (`isCopyOld`). The root's alerts are `RootAlerts`: the join window takes a
+  crew message down unread, and it comes back if it still holds.
+  Leave Crew and every delete try to send first and say the count.
   `CrewHelperSync` sends the outbox: every engine start queues all that waits
   again, a report held for Undo goes when the hold runs out (Done in the
   background sends only the run then; with PlowR asleep the report goes at

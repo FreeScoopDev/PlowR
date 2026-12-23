@@ -302,7 +302,13 @@ struct SettingsView: View {
                     Button { switchToCrew() } label: {
                         Label(CrewSettingsCopy.crewRoutesRow(company: helperCrew), systemImage: "person.2")
                     }
+                    let waiting = helperSync.waiting
+                    if waiting != CrewLeftBehind() {
+                        Text(CrewUnsentCopy.waitingRow(jobs: waiting.jobs, changes: waiting.changes, photos: waiting.photoCount, company: helperCrew))
+                            .font(.subheadline).foregroundStyle(PlowRColor.inkSecondary)
+                    }
                 }
+                CrewUnsentRows(sync: helperSync)
                 if !authManager.operatorName.isEmpty {
                     LabeledContent("Name", value: authManager.operatorName)
                 }

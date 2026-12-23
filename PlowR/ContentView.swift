@@ -28,6 +28,9 @@ struct ContentView: View {
     @State private var signInAcknowledged = false
     /// The sign-in screen's way back to the crew was refused, and why.
     @State private var switchRefusal: CrewRoleSwitch.Outcome?
+    @State private var alertGap = AlertGap()
+    /// The root's alert on screen (`RootAlerts`).
+    @State private var alerts = RootAlerts()
     @Query private var profiles: [BusinessProfile]
     @Query private var clients: [Client]
     /// Setup finished on this device (FirstRun), re-read when it finishes.
@@ -50,7 +53,30 @@ struct ContentView: View {
                                    completed: setupFinished || UserDefaults.standard.bool(forKey: FirstRun.completedKey(id)))
     }
 
+    /// The root's alerts are on a view that stays: on the screens themselves,
+    /// one up at launch closed as they changed under it, and counted as read.
     var body: some View {
+        ZStack { screens }
+            .alert(alerts.shown?.title ?? "", isPresented: Binding(get: { alerts.shown != nil }, set: { _ in }), presenting: alerts.shown) { _ in
+                // Only this says that it was read.
+                Button("OK", role: .cancel) {
+                    if let read = alerts.read() { dismiss(read) }
+                    alertGap.begin()
+                }
+            } message: { shown in
+                if let message = shown.message { Text(message) }
+            }
+            .onChange(of: alertToShow, initial: true) { _, alert in
+                if let alert { alerts.show(alert) }
+            }
+            .onChange(of: crewToSay) { _, crew in
+                if alerts.hideStale(crew) { alertGap.begin() }
+            }
+            .modifier(CrewUnsentQuestion(sync: helperSync, gap: alertGap, isBusy: rootAlert != nil || alerts.shown != nil || joinWindow.isShowing
+                                         || accountErase.coversApp || removalPending))
+    }
+
+    private var screens: some View {
         Group {
             if accountErase.coversApp {
                 // In place of the tabs and any screen over them, so none
@@ -106,6 +132,9 @@ struct ContentView: View {
                         .background(PlowRColor.ground)
                 } else {
                     SignInView(backToCrew: wayBackToCrew, onBackToCrew: backToCrew)
+                        .safeAreaInset(edge: .top) {
+                            if !helperSync.unsent.isEmpty { CrewUnsentRows(sync: helperSync).padding(PlowRLayout.space4) }
+                        }
                         #if DEBUG
                         // A helper's phone may never sign in: the stand-in
                         // Join is here too, with the crew switch on.
@@ -175,12 +204,6 @@ struct ContentView: View {
         .onChange(of: leadWindow.isShowing) { showLeadWindow() }
         .onChange(of: destinationWindow.isShowing) { showLeadWindow() }
         .onChange(of: accountErase.coversApp) { showLeadWindow() }
-        .alert(rootAlert?.title ?? "", isPresented: Binding(get: { rootAlert != nil },
-                                                           set: { if !$0 { dismissRootAlert() } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            if let message = rootAlert?.message { Text(message) }
-        }
     }
 
     /// The sign-in screen's way back, while this phone is on a crew (or its
@@ -316,51 +339,29 @@ struct ContentView: View {
         }
     }
 
-    /// What the root has to say, first first: a refused switch (just
-    /// tapped), a crew that ended (kept in `ended.json` until seen; the join
-    /// window says it itself when it is up), what the helper's delete left,
-    /// then a request it can't open here.
-    private enum RootAlert {
-        case refusal(CrewRoleSwitch.Outcome)
-        case ending(CrewEnding)
-        case notice(CrewHelperSync.Notice)
-        case link(title: String, message: String)
+    /// The next one, with none up.
+    private var alertToShow: RootAlert? { alerts.shown == nil && !alertGap.isOn ? rootAlert : nil }
 
-        var title: String {
-            switch self {
-            case .refusal(let outcome): CrewRoleSwitch.refusal(outcome) ?? ""
-            case .ending(let ending): CrewEndingCopy.title(ending)
-            case .notice(let notice): CrewNoticeCopy.title(notice)
-            case .link(let title, _): title
-            }
-        }
-
-        var message: String? {
-            switch self {
-            case .refusal: nil
-            case .ending(let ending): CrewEndingCopy.text(ending)
-            case .notice(let notice): CrewNoticeCopy.text(notice)
-            case .link(_, let message): message
-            }
-        }
-    }
+    private var crewToSay: RootAlerts.Crew { .init(helperSync, isJoining: joinWindow.isShowing) }
 
     private var rootAlert: RootAlert? {
-        if let switchRefusal { return .refusal(switchRefusal) }
-        if !joinWindow.isShowing, let ending = helperSync.ending { return .ending(ending) }
-        if let notice = helperSync.notice { return .notice(notice) }
+        RootAlerts.next(refusal: switchRefusal, crew: crewToSay, link: linkAlert)
+    }
+
+    private var linkAlert: RootAlert? {
+        guard let link = incomingLinks.pending else { return nil }
         switch route {
         case .signIn where !signInAcknowledged:
-            return .link(title: "Sign In to Add This Request",
+            return .link(link, title: "Sign In to Add This Request",
                          message: "This request is for your business's PlowR. Sign in, and it opens.")
         case .notBusiness where UserRole.resolved(userRole) == UserRole.crew && authManager.isSignedIn:
             // Crew mode on a phone whose own business is signed in.
-            return .link(title: CrewSettingsCopy.requestTitle, message: CrewSettingsCopy.requestText)
+            return .link(link, title: CrewSettingsCopy.requestTitle, message: CrewSettingsCopy.requestText)
         case .notBusiness:
-            return .link(title: "A Request for a Business",
+            return .link(link, title: "A Request for a Business",
                          message: "This link adds a service request to the PlowR of the business it was sent to. It can't be added on this device.")
         case .unavailable:
-            return .link(title: "Can't Add Requests Right Now",
+            return .link(link, title: "Can't Add Requests Right Now",
                          message: "PlowR's data is being removed from this device. Open PlowR again to finish, then tap the link again.")
         default:
             return nil
@@ -370,12 +371,13 @@ struct ContentView: View {
     /// OK on the root's alert: a crew message is seen (and not said again);
     /// the link goes, except one waiting for a sign-in, which opens once
     /// signed in.
-    private func dismissRootAlert() {
-        switch rootAlert {
+    private func dismiss(_ alert: RootAlert) {
+        switch alert {
         case .refusal: switchRefusal = nil
-        case .ending: helperSync.dismissEnding()
-        case .notice: helperSync.dismissNotice()
-        case .link, nil:
+        case .ending, .notice, .lost: alert.wasRead(by: helperSync)
+        case .link(let link, _, _):
+            // Not one tapped since.
+            guard incomingLinks.pending == link else { return }
             switch route {
             case .signIn: signInAcknowledged = true
             case .notBusiness, .unavailable: incomingLinks.pending = nil

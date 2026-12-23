@@ -104,6 +104,8 @@ enum CrewRunMessage: Equatable {
     /// The stop was done while Record Job was open at it.
     case stopDone
     case notSaved
+    /// Can't Service was saved once the route wasn't at its stop any more.
+    case reasonLost(name: String, isDone: Bool)
 
     /// Nil when the route moved on, or the tap was a repeat, or the long-run
     /// question is up and says it.
@@ -127,7 +129,8 @@ enum CrewRunMessage: Equatable {
     var title: String {
         switch self {
         case .routeChanged: "This route changed"
-        case .stopDone: "Stop already done"
+        case .stopDone, .reasonLost(_, isDone: true): "Stop already done"
+        case .reasonLost: "This route changed"
         case .notSaved: StopNotSaved.title
         }
     }
@@ -135,15 +138,21 @@ enum CrewRunMessage: Equatable {
     /// `behind` and `removed`: the stops the route is past, and those that
     /// left it, with a job entered there. `tooLate`: those already done at a
     /// save (`CrewEnteredJobs`).
-    func text(company: String?, behind: [String] = [], removed: [String] = [], tooLate: [String] = []) -> String {
+    func text(company: String?, behind: [String] = [], removed: [String] = [], tooLate: [String] = [],
+              late: [String] = []) -> String {
         switch self {
         case .routeChanged:
             ["\(CrewCompany.capitalized(company)) changed this route. Check the stop you're at before you mark it done.",
-             CrewRunCopy.notDoneText(behind), CrewRunCopy.removedText(removed), CrewRunCopy.tooLateText(tooLate)]
+             CrewRunCopy.notDoneText(behind), CrewRunCopy.removedText(removed), CrewRunCopy.tooLateText(tooLate),
+             CrewRunCopy.lateText(late)]
                 .compactMap { $0 }.joined(separator: " ")
         case .stopDone:
-            ["This stop was marked done while Record Job was open.", CrewRunCopy.tooLateText(tooLate)]
+            ["This stop was marked done while Record Job was open.", CrewRunCopy.tooLateText(tooLate), CrewRunCopy.lateText(late)]
                 .compactMap { $0 }.joined(separator: " ")
+        case .reasonLost(let name, let isDone):
+            [isDone ? "This stop was marked done while Can't Service was open."
+                : "\(CrewCompany.capitalized(company)) changed this route. Check the stop you're at before you mark it done.",
+             CrewRunCopy.reasonText([name])].compactMap { $0 }.joined(separator: " ")
         case .notSaved: StopNotSaved.text
         }
     }
@@ -207,6 +216,7 @@ struct CrewJobCounts: Equatable {
     var waiting = 0
     /// Photos that wait, of any job.
     var photosWaiting = 0
+    /// Why the waiting jobs wait, or with none, the photos.
     var problem: CrewOutboxEntry.Problem?
     /// This phone isn't signed in to iCloud.
     var isSignedOut = false
@@ -215,8 +225,10 @@ struct CrewJobCounts: Equatable {
     @MainActor
     init(_ entries: [CrewOutboxEntry], outbox: CrewOutbox, membership: CrewMembership?, isSignedOut: Bool) {
         self.isSignedOut = isSignedOut
-        for entry in entries where entry.photo != nil {
-            if [.held, .waiting].contains(outbox.status(of: entry, on: membership)) { photosWaiting += 1 }
+        var photosProblem: CrewOutboxEntry.Problem?
+        for entry in entries where entry.photo != nil && [.held, .waiting].contains(outbox.status(of: entry, on: membership)) {
+            photosWaiting += 1
+            photosProblem = Self.first(photosProblem, entry.problem)
         }
         for entry in entries where entry.report != nil {
             total += 1
@@ -229,6 +241,7 @@ struct CrewJobCounts: Equatable {
             case .notSent: break
             }
         }
+        if waiting == 0 { problem = photosProblem }
     }
 
     init(total: Int = 0, sent: Int = 0, waiting: Int = 0, photosWaiting: Int = 0, problem: CrewOutboxEntry.Problem? = nil,
@@ -248,28 +261,37 @@ struct CrewJobCounts: Equatable {
         return order.first { $0 == one || $0 == other }
     }
 
-    /// Something other than the connection holds the waiting jobs up.
-    var hasProblem: Bool { waiting > 0 && (isSignedOut || problem != nil) }
+    /// Something other than the connection holds the waiting jobs, or
+    /// photos, up.
+    var hasProblem: Bool { isAnythingWaiting && (isSignedOut || problem != nil) }
 
     /// A job or a photo waits: another try may send it.
     var isAnythingWaiting: Bool { waiting > 0 || photosWaiting > 0 }
 
-    /// The photos still to go once every job has; nil: none, or jobs wait too,
-    /// and their line is said.
-    var photosLine: String? { waiting == 0 && photosWaiting > 0 ? "\(CrewRunCopy.photos(photosWaiting)) waiting to send." : nil }
+    /// The photos still to go once every job has, and why when something but
+    /// the connection is in the way; nil: none, or jobs wait too, and their
+    /// line is said.
+    func photosLine(company: String?) -> String? {
+        guard waiting == 0, photosWaiting > 0 else { return nil }
+        return line(CrewRunCopy.photos(photosWaiting), company: company,
+                    safe: photosWaiting == 1 ? "Your photo is safe on this phone." : "Your photos are safe on this phone.")
+    }
 
     /// The Routes screen's line about jobs waiting, or else photos; nil with
     /// neither.
     func line(company: String?) -> String? {
-        guard waiting > 0 else { return photosLine }
-        let jobs = CrewRunCopy.jobs(waiting)
-        let safe = waiting == 1 ? "Your job is safe on this phone." : "Your jobs are safe on this phone."
+        guard waiting > 0 else { return photosLine(company: company) }
+        return line(CrewRunCopy.jobs(waiting), company: company,
+                    safe: waiting == 1 ? "Your job is safe on this phone." : "Your jobs are safe on this phone.")
+    }
+
+    private func line(_ jobs: String, company: String?, safe: String) -> String {
         if isSignedOut { return "Sign in to iCloud in the Settings app to send \(jobs)." }
         switch problem {
         case .ownersICloudFull:
             return "\(CrewCompany.capitalized(company))'s iCloud storage is full, so \(jobs) can't be sent yet. Let them know. \(safe)"
         case .notPermitted:
-            return "This phone isn't allowed to send jobs to \(CrewCompany.name(company)). Ask them to remove you and invite you again. \(safe)"
+            return "This phone isn't allowed to send \(waiting > 0 ? "jobs" : "photos") to \(CrewCompany.name(company)). Ask them to remove you and invite you again. \(safe)"
         case .couldNotSend: return "Couldn't send \(jobs) yet. PlowR will keep trying."
         case nil: return "\(jobs) waiting to send."
         }
@@ -283,7 +305,7 @@ struct CrewJobCounts: Equatable {
             return total == 1 ? "1 job sent to \(CrewCompany.name(company))."
                 : "All \(total) jobs sent to \(CrewCompany.name(company))."
         }
-        if hasProblem { return line(company: company) }
+        if waiting > 0, hasProblem { return line(company: company) }
         let sentLine = "\(sent) of \(CrewRunCopy.jobs(total)) sent."
         if waiting == 0 { return sentLine }
         if sent == 0, waiting == total {
@@ -307,6 +329,8 @@ struct CrewJobRow: Identifiable, Equatable {
     var photosSent = 0
     /// Photos iCloud won't take, or whose picture is gone.
     var photosGivenUp = 0
+    /// The business has the job, and not its last change.
+    var isChange = false
 
     /// "Waiting to send" while Undo can still take it back, too.
     func state(company: String?) -> String? {
@@ -314,7 +338,7 @@ struct CrewJobRow: Identifiable, Equatable {
         case .held, .waiting: "Waiting to send"
         case .sent: "Sent"
         case .received: "Received by \(CrewCompany.name(company))"
-        case .notSent: "Not sent"
+        case .notSent: isChange ? "Last change not sent" : "Not sent"
         case nil: nil
         }
     }
@@ -339,7 +363,7 @@ struct CrewJobRow: Identifiable, Equatable {
                           work: report.completedServiceIDs.compactMap { names[$0] } + report.customItemNames,
                           status: outbox.status(of: entry, on: membership), photoCount: photos.count,
                           photosSent: photos.filter { $0 == .sent || $0 == .received }.count,
-                          photosGivenUp: its.filter(\.isGivenUp).count)
+                          photosGivenUp: its.filter(\.isGivenUp).count, isChange: entry.isUnsentChange)
     }
 }
 
@@ -360,11 +384,14 @@ struct CrewRecap: Hashable {
     let jobs: CrewEnteredJobs
     /// The stops of `jobs.tooLate`, in its order.
     let stopsTooLate: [String]
+    /// Those of `jobs.late`, likewise.
+    let stopsLate: [String]
 
     init(runID: String, routeName: String, stops: [Stop], stopsDone: Int, jobs: CrewEnteredJobs = CrewEnteredJobs(),
-         stopsTooLate: [String] = []) {
+         stopsTooLate: [String] = [], stopsLate: [String] = []) {
         self.jobs = jobs
         self.stopsTooLate = stopsTooLate
+        self.stopsLate = stopsLate
         self.runID = runID
         self.routeName = routeName
         self.stops = stops
@@ -378,7 +405,7 @@ struct CrewRecap: Hashable {
         self.init(runID: run.uuidString, routeName: progress.routeName,
                   stops: store.sortedStops.map { Stop(id: $0.id.uuidString, name: $0.clientName) },
                   stopsDone: progress.completedStops, jobs: store.jobsEntered(in: outbox, withOpen: true),
-                  stopsTooLate: store.stopsTooLate(in: outbox))
+                  stopsTooLate: store.stopsTooLate(in: outbox), stopsLate: store.stopsLate(in: outbox))
     }
 
     /// What was lost with the run; nil: nothing.
@@ -389,6 +416,7 @@ struct CrewRecap: Hashable {
     func lost(changedSince changed: Set<String>) -> String? {
         var jobs = jobs
         jobs.tooLate = zip(stopsTooLate, jobs.tooLate).filter { !changed.contains($0.0) }.map(\.1)
+        jobs.late = zip(stopsLate, jobs.late).filter { !changed.contains($0.0) }.map(\.1)
         return CrewRunCopy.lostText(jobs)
     }
 
@@ -513,10 +541,10 @@ enum CrewRunCopy {
     /// `entered`: the stops ahead with such a job, which ending the route
     /// drops. The others can't be finished (`CrewEnteredJobs`).
     static func endText(notDone names: [String], entered: [String], behind: [String] = [], removed: [String] = [],
-                        tooLate: [String] = []) -> String {
+                        tooLate: [String] = [], late: [String] = []) -> String {
         let list = OneTapServices.englishList(names)
         let notDone = names.count == 1 ? "1 stop isn't done: \(list)." : "\(names.count) stops aren't done: \(list)."
-        return [notDone, enteredText(entered), notDoneText(behind), removedText(removed), tooLateText(tooLate),
+        return [notDone, enteredText(entered), notDoneText(behind), removedText(removed), tooLateText(tooLate), lateText(late),
                 "The jobs at stops you finished are saved."].compactMap { $0 }.joined(separator: " ")
     }
 
@@ -527,12 +555,15 @@ enum CrewRunCopy {
             : "The jobs you entered at \(list) won't be sent unless you finish those stops first."
     }
 
+    /// `byYou`: certainly by whoever reads it.
+    private static func entered(_ byYou: Bool) -> String { byYou ? "you entered" : "entered" }
+
     /// Those entered at stops that weren't done, and can't be now.
-    static func notDoneText(_ names: [String]) -> String? {
+    static func notDoneText(_ names: [String], byYou: Bool = true) -> String? {
         guard !names.isEmpty else { return nil }
         let list = OneTapServices.englishList(names)
-        return names.count == 1 ? "The job you entered at \(list) wasn't done yet, so it won't be sent."
-            : "The jobs you entered at \(list) weren't done yet, so they won't be sent."
+        return names.count == 1 ? "The job \(entered(byYou)) at \(list) wasn't done yet, so it won't be sent."
+            : "The jobs \(entered(byYou)) at \(list) weren't done yet, so they won't be sent."
     }
 
     /// The jobs entered at stops the business took off the route.
@@ -544,24 +575,89 @@ enum CrewRunCopy {
     }
 
     /// What was entered at stops that were already done by Save.
-    static func tooLateText(_ names: [String]) -> String? {
+    static func tooLateText(_ names: [String], byYou: Bool = true) -> String? {
         guard !names.isEmpty else { return nil }
         let list = OneTapServices.englishList(names)
-        return names.count == 1 ? "The last changes you entered at \(list) won't be sent, because that stop was already marked done."
-            : "The last changes you entered at \(list) won't be sent, because those stops were already marked done."
+        return names.count == 1 ? "The last changes \(entered(byYou)) at \(list) won't be sent, because that stop was already marked done."
+            : "The last changes \(entered(byYou)) at \(list) won't be sent, because those stops were already marked done."
+    }
+
+    /// What was saved while the route wasn't at the stop.
+    static func lateText(_ names: [String], byYou: Bool = true) -> String? {
+        guard !names.isEmpty else { return nil }
+        return "The last changes \(entered(byYou)) at \(OneTapServices.englishList(names)) came too late, so they won't be sent."
+    }
+
+    /// Changes to jobs already recorded that this phone couldn't store.
+    static func notStoredText(_ names: [String], byYou: Bool = true) -> String? {
+        guard !names.isEmpty else { return nil }
+        return "The last changes \(entered(byYou)) at \(OneTapServices.englishList(names)) couldn't be saved, so they won't be sent. "
+            + "This phone may be out of space."
+    }
+
+    /// Typed in Can't Service, and not saved when its run ended.
+    static func reasonText(_ names: [String], byYou: Bool = true) -> String? {
+        guard !names.isEmpty else { return nil }
+        return "The reason \(entered(byYou)) at \(OneTapServices.englishList(names)) wasn't saved, so it won't be sent."
+    }
+
+    /// "2 photos at Pat and 1 photo at Lee", of jobs that were sent; nil: none.
+    static func photosAt(_ stops: [CrewLostWork.Stop]) -> (text: String, count: Int)? {
+        let stops = stops.filter { $0.why == .photos }
+        guard !stops.isEmpty else { return nil }
+        return (OneTapServices.englishList(stops.map { "\(photos($0.photos)) at \($0.name)" }), stops.map(\.photos).reduce(0, +))
+    }
+
+    /// A sentence for the photos that certainly weren't sent, then one for
+    /// those that may have been.
+    static func eachPhotosAt(_ stops: [CrewLostWork.Stop], _ say: (_ text: String, _ count: Int, _ mayBeSent: Bool) -> String) -> [String] {
+        [false, true].compactMap { mayBeSent in
+            photosAt(stops.filter { $0.mayBeSent == mayBeSent }).map { say($0.text, $0.count, mayBeSent) }
+        }
+    }
+
+    static func photosGoneText(_ stops: [CrewLostWork.Stop]) -> String? {
+        let lines = eachPhotosAt(stops) { text, count, mayBeSent in
+            let how = mayBeSent ? "may not have been sent" : count == 1 ? "wasn't sent" : "weren't sent"
+            return "\(text) \(how), and \(count == 1 ? "is" : "are") no longer on this phone."
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: " ")
+    }
+
+    /// Photos taken off, or relabeled, that iCloud had already.
+    static func photoStayedText(_ names: [String]) -> String? {
+        guard !names.isEmpty else { return nil }
+        let list = OneTapServices.englishList(names)
+        return names.count == 1 ? "A photo at \(list) couldn't be changed, because it was already on its way."
+            : "Photos at \(list) couldn't be changed, because they were already on their way."
+    }
+
+    static let lostTitle = "Some work won't be sent"
+
+    /// What went with a run that ended by itself; nil: nothing.
+    static func lostText(_ stops: [CrewLostWork.Stop]) -> String? {
+        let entered = [true, false].flatMap { byYou -> [String?] in
+            let some = stops.filter { $0.mayBeAnothers != byYou }
+            return [notDoneText(some.names(.notDone), byYou: byYou), tooLateText(some.names(.alreadyDone), byYou: byYou),
+                    lateText(some.names(.late), byYou: byYou), notStoredText(some.names(.notStored), byYou: byYou),
+                    reasonText(some.names(.reason), byYou: byYou)]
+        }
+        let lost = (entered + [photoStayedText(stops.names(.photoStayed)), photosGoneText(stops)]).compactMap { $0 }
+        return lost.isEmpty ? nil : lost.joined(separator: " ")
     }
 
     /// The same jobs once the run is over; nil: none.
     static func lostText(_ jobs: CrewEnteredJobs) -> String? {
-        let lost = [notDoneText(jobs.ahead + jobs.behind), removedText(jobs.removed), tooLateText(jobs.tooLate)].compactMap { $0 }
+        let lost = [notDoneText(jobs.ahead + jobs.behind), removedText(jobs.removed), tooLateText(jobs.tooLate),
+                    lateText(jobs.late)].compactMap { $0 }
         return lost.isEmpty ? nil : lost.joined(separator: " ")
     }
 
     /// The long-run question, which offers End Route too.
     static func longRunText(runStartedAt: Date, entered: [String], behind: [String] = [], removed: [String] = [],
-                            tooLate: [String] = []) -> String {
+                            tooLate: [String] = [], late: [String] = []) -> String {
         [LongRun.question(runStartedAt: runStartedAt), enteredText(entered), notDoneText(behind), removedText(removed),
-         tooLateText(tooLate)]
+         tooLateText(tooLate), lateText(late)]
             .compactMap { $0 }.joined(separator: " ")
     }
 
@@ -572,8 +668,14 @@ enum CrewRunCopy {
     static func unshared(route: String) -> String { "\(route) is no longer shared with you" }
     /// `entered`: the stops with a job that was never done, and is gone.
     static func unsharedText(entered names: [String], tooLate: [String] = []) -> String {
-        ["Your route has ended.", notDoneText(names), tooLateText(tooLate),
-         "The jobs at stops you finished are saved and will be sent."].compactMap { $0 }.joined(separator: " ")
+        unsharedText(saying: [notDoneText(names), tooLateText(tooLate)])
+    }
+
+    static func unsharedText(_ stops: [CrewLostWork.Stop]) -> String { unsharedText(saying: [lostText(stops)]) }
+
+    private static func unsharedText(saying lost: [String?]) -> String {
+        (["Your route has ended."] + lost + [
+         "The jobs at stops you finished are saved and will be sent."]).compactMap { $0 }.joined(separator: " ")
     }
 
     // Record Job
@@ -592,7 +694,8 @@ enum CrewRunCopy {
     static let takePhoto = "Take Photo"
     static let choosePhoto = "Choose Photo"
     static let photoLimit = "\(CrewJobPhoto.atMost) photos per job. Remove one to add another."
-    static let addingPhotos = "Adding photos…"
+    static let addingPhoto = "Adding photo…"
+    static let stopAdding = "Stop Adding This Photo"
     static func alreadySent(company: String?) -> String { "Already sent to \(CrewCompany.name(company))." }
     static func onItsWay(company: String?) -> String { "On its way to \(CrewCompany.name(company))." }
     static let cantBeSent = "This photo can't be sent."
@@ -607,6 +710,6 @@ enum CrewRunCopy {
     }
     static let photoStaysTitle = "Couldn't change a photo"
     static func photoStays(company: String?) -> String { "It was already on its way to \(CrewCompany.name(company))." }
-    static let discardTitle = "Discard what you recorded?"
-    static let discardText = "Photos, services and notes you haven't saved will be lost."
+    static let discardTitle = RecordedWorkCopy.discardTitle
+    static let discardText = RecordedWorkCopy.discardText
 }

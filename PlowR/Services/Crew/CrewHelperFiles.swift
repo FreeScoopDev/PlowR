@@ -215,6 +215,8 @@ nonisolated struct CrewHelperFiles {
     static let draftsName = "job-drafts.json"
     /// The pictures of those jobs' photos. They go with it.
     static let draftPicturesName = "job-photos"
+    /// Entered jobs that went with a run, until that is said (`CrewLostWork`).
+    static let lostName = "lost-jobs.json"
     /// What this phone recorded, until the business has it (`CrewOutbox`).
     static let outboxName = "outbox"
 
@@ -284,14 +286,19 @@ nonisolated struct CrewHelperFiles {
     /// The copy and its membership, in the order an ending takes: the store
     /// and its sidecar files, then what is said about the ending
     /// (`ending`, when there is one; a failure to write it doesn't stop the
-    /// wipe, and the message is still shown in this launch), then the
+    /// wipe, and the message is still shown in this launch, unless it names
+    /// what the wipe takes: that isn't removed before it is written), then the
     /// recorded work iCloud confirmed, then `membership.json`. Any other
     /// file in the folder stays, and above all work iCloud has not
     /// confirmed, with its photos: only its helper can say that it goes.
     /// The store must not be open.
     func wipeCopy(saying ending: CrewEnding? = nil) throws {
-        try removeStore()
-        if let ending { try? save(ending) }
+        // Its going makes room for the message, which may name the jobs entered.
+        try removeStore(keepingDrafts: true)
+        if let ending {
+            do { try save(ending) } catch { if !ending.lost.isEmpty { throw error } }
+        }
+        try removeDrafts()
         try removeConfirmedWork()
         try removeIfPresent(membershipFile)
     }
@@ -350,7 +357,7 @@ nonisolated struct CrewHelperFiles {
 
     func save(_ ending: CrewEnding) throws {
         try prepare()
-        try JSONEncoder().encode(ending).write(to: endedFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try writeWork(JSONEncoder().encode(ending), endedFile)
     }
 
     /// The ending not yet seen, if any. A file that can't be read now is
@@ -417,13 +424,16 @@ nonisolated struct CrewHelperFiles {
     /// missing, or was read and isn't one, can never be ended, so it is
     /// deleted. A membership that can't be read yet (a locked phone) keeps
     /// it. Returns whether it was deleted. Other files in the folder stay.
+    /// `beforeRemoving`: names what would be lost with it; false when that
+    /// couldn't be written, and then everything stays for another try.
     @discardableResult
-    func removeOrphanStore() throws -> Bool {
+    func removeOrphanStore(beforeRemoving: () -> Bool = { true }) throws -> Bool {
         guard hasStore else { return false }
         switch readMembership() {
         case .member, .cannotReadYet: return false
         case .none, .unreadable: break
         }
+        guard beforeRemoving() else { return false }
         try removeStore()
         try removeConfirmedWork()
         return true
@@ -443,9 +453,15 @@ nonisolated struct CrewHelperFiles {
 
     /// The copy alone, when the iCloud account changed: the store, the
     /// other helpers' runs, and jobs not completed, with their pictures. It
-    /// must not be open.
-    func removeStore() throws {
-        for file in storeFiles + [runsFile, draftsFile, draftPicturesFolder] { try removeIfPresent(file) }
+    /// must not be open. `keepingDrafts`: a run is saved, and comes back for
+    /// the person who started it with what they had entered.
+    func removeStore(keepingDrafts: Bool = false) throws {
+        for file in storeFiles + [runsFile] { try removeIfPresent(file) }
+        if !keepingDrafts { try removeDrafts() }
+    }
+
+    private func removeDrafts() throws {
+        for file in [draftsFile, draftPicturesFolder] { try removeIfPresent(file) }
     }
 
     func removeIfPresent(_ url: URL) throws {
@@ -493,6 +509,18 @@ nonisolated struct CrewEnding: Codable, Equatable {
 
     var companyName: String
     var reason: Reason
+    /// What was entered and went with a run the ending took, and the photos
+    /// of sent jobs that hadn't gone, or couldn't.
+    var lost: [CrewLostWork.Stop] = []
+}
+
+nonisolated extension CrewEnding {
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        companyName = try container.decode(String.self, forKey: .companyName)
+        reason = try container.decode(Reason.self, forKey: .reason)
+        lost = try container.decodeIfPresent([CrewLostWork.Stop].self, forKey: .lost) ?? []
+    }
 }
 
 /// Removes everything of a helper's copy from this device, and (Delete

@@ -469,7 +469,16 @@ struct RouteRecorderTests {
         } else {
             p.other.makeStore(configured: false).start(p.other.route)
             p.stores.business.configure(context: p.business.context)
+            p.role = UserRole.crew
             #expect(!p.stores.business.start(p.business.route))
+            // In business mode it can neither come back nor be ended: it
+            // waits, and stops nothing.
+            p.role = UserRole.business
+            p.otherStore.configure(context: p.other.context)
+            #expect(!p.otherStore.isActive && p.otherStore.hasRun)
+            #expect(p.stores.business.start(p.business.route))
+            p.stores.business.end()
+            p.role = UserRole.crew
             // Closed, its run can't come back for now: the business goes on.
             p.otherIsOpen = false
             #expect(p.stores.business.start(p.business.route))
@@ -488,6 +497,10 @@ struct RouteRecorderTests {
         p.otherStore.validate()
         #expect(!p.otherStore.isActive)
         p.stores.business.end()
+        // And until the phone is in crew mode, where its screens are.
+        p.otherStore.validate()
+        #expect(!p.otherStore.isActive && p.otherStore.hasRun)
+        p.role = UserRole.crew
         p.otherStore.validate()
         #expect(p.otherStore.isActive)
     }

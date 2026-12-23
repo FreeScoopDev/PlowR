@@ -82,13 +82,6 @@ private struct CrewRoutesStack: View {
     @Environment(\.modelContext) private var modelContext
     @State private var path: [CrewDestination]
     @State private var goneRoute: String?
-    /// The run in progress as last seen, to name it once its route has gone.
-    @State private var runningRoute: String?
-    /// A route that left while it was being run.
-    @State private var unsharedRoute: String?
-    /// The stops, by name, with a job entered there and never done.
-    @State private var unsharedEntered: [String] = []
-    @State private var unsharedTooLate: [String] = []
     /// Asks iOS's question about location, and stays while it is up.
     @State private var location: LocationManager?
 
@@ -100,7 +93,6 @@ private struct CrewRoutesStack: View {
         // PlowR opened again mid-run: at the run.
         let store = sync.openRouteStore
         _path = State(initialValue: store?.isActive == true ? [.run] : [])
-        _runningRoute = State(initialValue: store?.isActive == true ? store?.progress.routeName : nil)
     }
 
     /// Whether there is a list to go back to.
@@ -136,15 +128,10 @@ private struct CrewRoutesStack: View {
         .onChange(of: sync.copyRevision) { closeWhatLeft() }
         .onChange(of: path) { isInRecap = path.contains { if case .recap = $0 { true } else { false } } }
         .onChange(of: sync.openRouteStore?.runID) { runChanged() }
+        .onAppear { sync.routesShown() }
         #if DEBUG
         .task { await showSampleState() }
         #endif
-        .alert(unsharedRoute.map { CrewRunCopy.unshared(route: $0) } ?? "",
-               isPresented: Binding(get: { unsharedRoute != nil }, set: { if !$0 { unsharedRoute = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(CrewRunCopy.unsharedText(entered: unsharedEntered, tooLate: unsharedTooLate))
-        }
         .alert(goneRoute.map { CrewModeCopy.gone(route: $0) } ?? "",
                isPresented: Binding(get: { goneRoute != nil }, set: { if !$0 { goneRoute = nil } })) {
             Button("OK", role: .cancel) {}
@@ -157,27 +144,19 @@ private struct CrewRoutesStack: View {
     private func endRun() -> CrewRecap? {
         guard let store = sync.openRouteStore, let recap = CrewRecap(store, outbox: sync.outbox) else { return nil }
         isInRecap = true
-        runningRoute = nil
         path = [.recap(recap)]
         store.end()
+        // The recap says what went with it.
+        sync.outbox.lostWasSaid(run: recap.runID)
         return recap
     }
 
-    /// A run began, came back, or is over. Over with no End Route here, its
-    /// route has left: the crew itself is still there, and nothing is saved
-    /// to come back (as it is when only the copy closes).
+    /// The run is over with no End Route here: its screen closes, and the
+    /// app's root says why, and what went with it (`CrewOutbox.lost`), as it
+    /// does when no screen was up.
     private func runChanged() {
         guard let store = sync.openRouteStore else { return }
-        if store.isActive {
-            runningRoute = store.progress.routeName
-            return
-        }
-        guard let route = runningRoute, !store.hasRun, sync.membership != nil else { return }
-        runningRoute = nil
-        path.removeAll { $0 == .run }
-        unsharedEntered = sync.outbox.enteredAtEnd
-        unsharedTooLate = sync.outbox.tooLateAtEnd
-        unsharedRoute = route
+        path = CrewDestination.path(path, withRun: store.isActive)
     }
 
     private func askForLocation() {

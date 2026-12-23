@@ -328,12 +328,12 @@ struct StopServiceRecorderView: View {
                     if cameraIsBefore { beforeImages.append(photo) } else { afterImages.append(photo) }
                 }
             }
-            .confirmationDialog("Discard what you recorded?", isPresented: $showingDiscardConfirm,
+            .confirmationDialog(RecordedWorkCopy.discardTitle, isPresented: $showingDiscardConfirm,
                                 titleVisibility: .visible) {
                 Button("Discard", role: .destructive) { dismiss() }
                 Button("Keep Editing", role: .cancel) { }
             } message: {
-                Text("Photos, services and notes you haven't saved will be lost.")
+                Text(RecordedWorkCopy.discardText)
             }
             .interactiveDismissDisabled(hasUnsavedWork)
             .saveFailureAlert($saveFailure)

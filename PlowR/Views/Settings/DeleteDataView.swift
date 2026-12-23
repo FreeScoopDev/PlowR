@@ -36,6 +36,11 @@ struct DeleteDataView: View {
         CrewFeature.isAvailable ? CrewHelperSync.shared.membership?.companyName : nil
     }
 
+    /// What a helper recorded here that both choices delete with the rest.
+    private var crewWork: [String] { CrewFeature.isAvailable ? CrewHelperSync.shared.workAtRisk.deleteLines : [] }
+    /// One last try at sending it, before Remove from This Device.
+    @State private var isSending = false
+
     /// "iPhone" or "iPad", for the confirmations.
     private var device: String { UIDevice.current.model }
 
@@ -58,7 +63,14 @@ struct DeleteDataView: View {
                 Button { confirming = .removeFromThisDevice } label: {
                     choiceRow("Remove from This Device", systemImage: "iphone.slash", destructive: true,
                               lines: DeleteDataCopy.removeLines(syncOff: PlowRApp.isSyncTurnedOff,
-                                                                       helperCrew: helperCrew))
+                                                                       helperCrew: helperCrew, crewWork: crewWork))
+                }
+                .disabled(isSending)
+                if isSending {
+                    HStack(spacing: PlowRLayout.space2) {
+                        ProgressView()
+                        Text(CrewRunCopy.sending).foregroundStyle(PlowRColor.inkSecondary)
+                    }
                 }
             }
             .listRowBackground(PlowRColor.surface)
@@ -69,8 +81,9 @@ struct DeleteDataView: View {
                     Button { confirming = .deleteEverything } label: {
                         choiceRow("Delete Everything", systemImage: PlowRSymbol.delete.name, destructive: true,
                                   lines: DeleteDataCopy.deleteEverythingLines(crewZoneKnown: crewZoneKnown,
-                                                                                     helperCrew: helperCrew))
+                                                                                     helperCrew: helperCrew, crewWork: crewWork))
                     }
+                    .disabled(isSending)
                 }
                 .listRowBackground(PlowRColor.surface)
             }
@@ -110,8 +123,9 @@ struct DeleteDataView: View {
             Button("Cancel", role: .cancel) {}
         } message: { choice in
             Text(choice == .removeFromThisDevice
-                 ? DeleteDataCopy.removeConfirmation(syncOff: PlowRApp.isSyncTurnedOff, helperCrew: helperCrew)
-                 : DeleteDataCopy.deleteEverythingConfirmation(crewZoneKnown: crewZoneKnown, helperCrew: helperCrew))
+                 ? DeleteDataCopy.removeConfirmation(syncOff: PlowRApp.isSyncTurnedOff, helperCrew: helperCrew, crewWork: crewWork)
+                 : DeleteDataCopy.deleteEverythingConfirmation(crewZoneKnown: crewZoneKnown, helperCrew: helperCrew,
+                                                               crewWork: crewWork))
         }
     }
 
@@ -150,6 +164,16 @@ struct DeleteDataView: View {
     /// Remove from This Device: nothing in iCloud is touched (AccountEraser,
     /// DeviceSync). Finished at the next launch.
     private func removeFromThisDevice() {
+        guard CrewFeature.isAvailable, CrewHelperSync.shared.isWorkWaiting else { return removeNow() }
+        isSending = true
+        Task {
+            await CrewHelperSync.shared.trySendingFirst()
+            isSending = false
+            removeNow()
+        }
+    }
+
+    private func removeNow() {
         let eraser = AccountEraser(context: modelContext,
                                    archiveFolders: AccountEraser.archiveFolders(for: modelContext.container),
                                    routeStore: activeRoute)
@@ -189,7 +213,8 @@ enum DeleteDataCopy {
 
     /// On a crew (`helperCrew`, its name), it says the crew's routes come
     /// off too and the phone stays on the crew.
-    static func removeLines(syncOff: Bool, helperCrew: String? = nil) -> [String] {
+    /// `crewWork`: what a helper recorded that goes for good.
+    static func removeLines(syncOff: Bool, helperCrew: String? = nil, crewWork: [String] = []) -> [String] {
         let lines = syncOff ? [
             "iCloud sync is off on this device, so this is the only way to delete here: it permanently removes what's on this device, which isn't in iCloud.",
             "To delete your iCloud data, turn sync back on in Settings → Data & Backup, reopen PlowR, then choose Delete Everything, or do it from another device.",
@@ -198,17 +223,18 @@ enum DeleteDataCopy {
             "Takes PlowR's data off this device only and turns iCloud sync off here. Your iCloud and your other devices keep it.",
             "Anything this device hasn't sent to iCloud yet is lost, so be online and give it a minute first."
         ]
-        return lines + [helperCrew.map { CrewSettingsCopy.removeFromDeviceLine(company: $0) }].compactMap { $0 }
+        return lines + [helperCrew.map { CrewSettingsCopy.removeFromDeviceLine(company: $0) }].compactMap { $0 } + crewWork
     }
 
     /// With a crew zone known on this device, it also says what happens to
     /// helpers: deleting everything takes the routes off their phones too.
     /// On a crew (`helperCrew`, its name), it says the phone leaves it too.
-    static func deleteEverythingLines(crewZoneKnown: Bool, helperCrew: String? = nil) -> [String] {
+    static func deleteEverythingLines(crewZoneKnown: Bool, helperCrew: String? = nil, crewWork: [String] = []) -> [String] {
         [
             "Permanently removes all your PlowR data: clients, routes, jobs, documents, contracts, photos and settings, from this device and from your iCloud, so also from your other devices.",
             crewZoneKnown ? CrewCopy.deleteEverythingLine : nil,
             helperCrew.map { CrewSettingsCopy.deleteEverythingLine(company: $0) },
+            crewWork.isEmpty ? nil : crewWork.joined(separator: " "),
             "Stay online with PlowR open for a minute afterwards so iCloud gets the deletion.",
             backupFilesLine
         ].compactMap { $0 }
@@ -226,20 +252,21 @@ enum DeleteDataCopy {
         "Remove PlowR's data from this \(device)?"
     }
 
-    static func removeConfirmation(syncOff: Bool, helperCrew: String? = nil) -> String {
+    static func removeConfirmation(syncOff: Bool, helperCrew: String? = nil, crewWork: [String] = []) -> String {
         let base = syncOff ? "What's here isn't in iCloud, so it's gone for good."
                            : "Your iCloud and other devices keep it. Anything not yet sent to iCloud is lost."
-        return helperCrew.map { "\(base) \(CrewSettingsCopy.removeFromDeviceLine(company: $0))" } ?? base
+        return ([base] + [helperCrew.map { CrewSettingsCopy.removeFromDeviceLine(company: $0) }].compactMap { $0 } + crewWork)
+            .joined(separator: " ")
     }
 
     static func deleteEverythingTitle(device: String) -> String {
         "Delete everything from this \(device), iCloud and your other devices?"
     }
 
-    static func deleteEverythingConfirmation(crewZoneKnown: Bool, helperCrew: String? = nil) -> String {
+    static func deleteEverythingConfirmation(crewZoneKnown: Bool, helperCrew: String? = nil, crewWork: [String] = []) -> String {
         let base = "This can't be undone. A backup file is the only way to get your data back."
-        return [base, crewZoneKnown ? CrewCopy.deleteEverythingLine : nil,
-                helperCrew.map { CrewSettingsCopy.deleteEverythingLine(company: $0) }]
+        return ([base, crewZoneKnown ? CrewCopy.deleteEverythingLine : nil,
+                 helperCrew.map { CrewSettingsCopy.deleteEverythingLine(company: $0) }] + crewWork)
             .compactMap { $0 }.joined(separator: " ")
     }
 
