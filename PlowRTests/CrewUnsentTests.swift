@@ -774,7 +774,9 @@ struct CrewUnsentTests {
         let work = try #require(phone.sync.unsentToAsk)
         #expect(work.jobs == 0 && work.photoCount == 1)
         #expect(CrewUnsentCopy.title(work) == "1 photo added earlier is still on this phone")
-        #expect(CrewUnsentCopy.text(work).hasPrefix("1 photo at Lot 0 hasn't been sent, but the job was. To send it, sign in to iCloud with the account that joined "))
+        let company = CrewCompany.name(work.companyName)
+        #expect(CrewUnsentCopy.text(work) == "1 photo at Lot 0 hasn't been sent, but the job was. To send it, sign in to iCloud with the account that joined "
+            + "\(company)'s crew, then open \(company)'s invite link again, or ask for a new one. Or share a summary, or delete it.")
         #expect(CrewUnsentCopy.deleteTitle(work) == "Delete 1 photo?")
         let summary = phone.sync.summary(of: work)
         #expect(summary.text.contains("This job was sent, but not 1 photo") && summary.pictures.count == 1)
@@ -799,6 +801,8 @@ struct CrewUnsentTests {
         #expect(CrewUnsentCopy.title(work[1]) == "2 jobs recorded earlier are still on this phone")
         #expect(!CrewUnsentCopy.text(work[1]).contains("You"))
         // One's go, and the other's stay, with the names they are told by.
+        #expect(phone.sync.workAtRisk.deleteLines.contains("2 jobs recorded earlier on this phone haven't reached "
+            + "\(CrewCompany.name(work[1].companyName)). Deleting removes them for good."))
         phone.sync.delete(work[1])
         #expect(phone.sync.unsent == [work[0]] && phone.harness.files.readNames().count == 1)
         // The Apple Account changes with no crew here: who reads it isn't known.

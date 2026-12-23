@@ -298,7 +298,7 @@ enum CrewUnsentCopy {
         }
         let sent = ([changesText(work.changes)].compactMap { $0 } + photos).map { $0 + " " }.joined()
         if work.isOtherAccount {
-            return sent + "To send \(them), sign in to iCloud with the account that joined \(company)'s crew, then open \(company)'s invite link again. "
+            return sent + "To send \(them), sign in to iCloud with the account that joined \(company)'s crew, then open \(company)'s invite link again, or ask for a new one. "
                 + "Or share a summary, or delete \(them)."
         }
         return sent + "\(work.whose == .theirs ? "You" : "This phone") came off the crew before \(work.count == 1 ? "it" : "they") could be sent. "
