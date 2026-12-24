@@ -544,10 +544,14 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   (`isConfirmed`), once this device has the record (or the owner deleted it) and an
   upload of the app's own records that began after that was saved here
   (`savedHere`, `SyncHealth.lastExportStart`) has worked; a run a week after its end;
-  a receipt last, at 90 days. So **code that saves something of a helper's calls
+  a receipt last, at 90 days, if nothing here still needs it (`needsReceipt`). So **code that saves something of a helper's calls
   `noteSavedHere`**. iCloud is asked first whether it still has the same
   (`stillTrue`); the names go in `crewDeletes`, saved before the engine is told, never
-  in `pendingDeletes`; and `mayDelete` is the last check before one leaves. A job knows its report (`crewReportID`), so
+  in `pendingDeletes`; and `mayDelete` is the last check before one leaves: iCloud's
+  answer is good for two minutes, since the engine may send hours later. A run's start
+  and route name are kept (`runsGone`) for a report that comes after it has gone. On a
+  helper's phone, a report of theirs that is gone from the zone with no receipt for
+  that version is sent again, each version once a launch (`CrewOutbox.sendAgain`). A job knows its report (`crewReportID`), so
   it is made once. A report carries no price: its lines are priced from the
   business's catalog as they come in (`InvoiceLines.recordedPrice`), and one
   the catalog can't price has `needsPrice`. While such a line would be charged
@@ -600,7 +604,8 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   a `leave-owed.json` still owed (a list; a leave marked as another
   Apple Account's is never tried, after an account change). Debug: `-PlowRDemoHelper <state>`
   (`CrewHelperDemo` lists them); `-PlowRCrewAnyVersion YES` ignores the
-  business's minimum version; Settings' Developer rows run a crew route.
+  business's minimum version; `-PlowRCrewCleanupMinutes 5` shortens the week that
+  sent work stays in iCloud; Settings' Developer rows run a crew route.
 - **Calendar events are matched to visits by their `plowr://visit/<id>`
   link**, not by an ID saved on the visit (`externalCalendarID` is unused): an
   event's ID is only good on the device that made it, and visits sync.

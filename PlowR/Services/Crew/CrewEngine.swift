@@ -291,24 +291,36 @@ final class CloudCrewEngine: CrewEngine, CKSyncEngineDelegate {
             context.options.scope.contains($0) && Self.zone(of: $0) == zoneID
         }
         guard !changes.isEmpty else { return nil }
-        // Built here, on the main actor; a name no longer wanted is dropped
-        // from what's pending rather than sent.
-        var records: [CKRecord.ID: CKRecord] = [:]
+        let outgoing = Self.split(changes, by: handler)
+        if !outgoing.unwanted.isEmpty { syncEngine.state.remove(pendingRecordZoneChanges: outgoing.unwanted) }
+        guard !outgoing.sendable.isEmpty else { return nil }
+        let ready = CrewRecordsToSend(records: outgoing.records)
+        return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: outgoing.sendable) { ready.records[$0] }
+    }
+
+    struct Outgoing {
+        var sendable: [CKSyncEngine.PendingRecordZoneChange] = []
+        /// Dropped from what's pending rather than sent.
         var unwanted: [CKSyncEngine.PendingRecordZoneChange] = []
+        /// The records to save, built here, on the main actor.
+        var records: [CKRecord.ID: CKRecord] = [:]
+    }
+
+    /// The last check before anything leaves: a save goes only with the record
+    /// `handler` has for it, a delete only if it may (`mayDelete`), and with no
+    /// handler nothing does.
+    static func split(_ changes: [CKSyncEngine.PendingRecordZoneChange], by handler: (any CrewEngineHandler)?) -> Outgoing {
+        var outgoing = Outgoing()
         for change in changes {
-            if case .deleteRecord(let id) = change, handler?.mayDelete(named: id.recordName) != true { unwanted.append(change) }
-            guard case .saveRecord(let id) = change else { continue }
-            if let record = handler?.record(named: id.recordName) {
-                records[id] = record
-            } else {
-                unwanted.append(change)
+            var goes = true
+            if case .deleteRecord(let id) = change { goes = handler?.mayDelete(named: id.recordName) == true }
+            if case .saveRecord(let id) = change {
+                outgoing.records[id] = handler?.record(named: id.recordName)
+                goes = outgoing.records[id] != nil
             }
+            if goes { outgoing.sendable.append(change) } else { outgoing.unwanted.append(change) }
         }
-        if !unwanted.isEmpty { syncEngine.state.remove(pendingRecordZoneChanges: unwanted) }
-        let sendable = changes.filter { change in !unwanted.contains(change) }
-        guard !sendable.isEmpty else { return nil }
-        let ready = CrewRecordsToSend(records: records)
-        return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: sendable) { ready.records[$0] }
+        return outgoing
     }
 
     func nextFetchChangesOptions(_ context: CKSyncEngine.FetchChangesContext,

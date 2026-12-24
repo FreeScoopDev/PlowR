@@ -229,10 +229,11 @@ nonisolated extension CrewSyncState {
     }
 
     /// Someone deleted a receipt from the zone. One that isn't old goes back:
-    /// without it a deleted job would return on a new phone.
+    /// without it a deleted job would return on a new phone. So does one that
+    /// something here still needs.
     mutating func receiptWasDeleted(_ report: String, at now: Date) {
         guard let ours = receipts[report] else { return }
-        guard now.timeIntervalSince(ours.importedAt) < CrewKeptReceipt.keptFor else {
+        guard now.timeIntervalSince(ours.importedAt) < CrewKeptReceipt.keptFor || needsReceipt(of: report) else {
             forgetReceipt(of: report)
             return
         }

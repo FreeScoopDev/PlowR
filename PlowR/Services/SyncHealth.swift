@@ -192,6 +192,12 @@ final class SyncHealth {
         Uploads(ended: recentExports, inProgress: exportsInProgress.values.sorted())
     }
 
+    /// When the latest upload began, of the last that worked and those still
+    /// running.
+    var latestExportStart: Date? {
+        (exportsInProgress.values + [lastExportStart].compactMap { $0 }).max()
+    }
+
     /// An upload has started (SyncEvent.exportStart).
     func exportStarted(id: UUID, at: Date) {
         if let index = endedExportIDs.firstIndex(of: id) {

@@ -61,6 +61,18 @@ struct SyncHealthTests {
         #expect(relaunched.lastExportStart == nil && SyncHealth(defaults: h.defaults).lastExportStart == nil)
     }
 
+    /// The latest start of the last upload that worked and those still running.
+    @Test func theLatestUploadsStartCountsThoseRunning() throws {
+        let h = try Health()
+        #expect(h.health.latestExportStart == nil)
+        h.health.exportStarted(id: UUID(), at: Self.at(1))
+        #expect(h.health.latestExportStart == Self.at(1))
+        h.health.record(Self.export(3, ok: true))
+        #expect(h.health.latestExportStart == Self.at(3) - 5)
+        h.health.exportStarted(id: UUID(), at: Self.at(4))
+        #expect(h.health.latestExportStart == Self.at(4) && h.health.lastExportStart == Self.at(3) - 5)
+    }
+
     @Test func theFirstFailureSetsFailingSinceALaterOneKeepsItASuccessClearsIt() throws {
         let h = try Health()
         h.health.record(Self.export(0, ok: true))

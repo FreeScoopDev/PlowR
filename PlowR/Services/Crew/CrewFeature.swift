@@ -38,6 +38,21 @@ enum CrewFeature {
         #endif
     }
 
+    /// How long what crew sent stays in iCloud once the business has it
+    /// (`CrewCleanup`): seven days. `-PlowRCrewCleanupMinutes 5` in a Debug
+    /// launch makes it that long instead, for device checks, and never longer
+    /// than the seven days. Never read in a release build.
+    nonisolated static func keepsWork(arguments: [String]) -> TimeInterval {
+        let week: TimeInterval = 7 * 86_400
+        #if DEBUG
+        guard let index = arguments.firstIndex(of: "-PlowRCrewCleanupMinutes"), index + 1 < arguments.count,
+              let minutes = Int(arguments[index + 1]), minutes > 0 else { return week }
+        return min(Double(minutes) * 60, week)
+        #else
+        return week
+        #endif
+    }
+
     #if DEBUG
     /// `-PlowRStoreCrewSwitch YES` (or NO) stores the setting, for a test
     /// phone where nobody is signed in, so Settings can't be reached. Unlike

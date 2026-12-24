@@ -44,8 +44,11 @@ final class FakeCrewEngine: CrewEngine {
     /// What iCloud has of the records asked for by name; nil: it can't be asked.
     var answer: CrewRecordsAgain?
     var asked: [[String]] = []
+    /// Runs as it is asked.
+    var onFetch: (() -> Void)?
     func fetch(_ names: [String]) async throws -> CrewRecordsAgain {
         asked.append(names)
+        onFetch?()
         guard let answer else { throw CKError(.networkUnavailable) }
         return answer
     }
@@ -85,6 +88,8 @@ struct CrewSyncTests {
         var onZoneDelete: (() -> Void)?
         /// When the last upload of the app's own records that worked began.
         var uploadBegan: Date?
+        /// When one still running did.
+        var runningUploadBegan: Date?
         /// What time it is; nil: the real one.
         var now: Date?
         /// A scheduled pass's wait: never over by itself in a test, unless
@@ -126,6 +131,7 @@ struct CrewSyncTests {
                 build: { [weak self] in self?.build ?? "" },
                 ownImportSucceeded: { [weak self] in self?.ownImportSucceeded ?? false },
                 uploadBegan: { [weak self] in self?.uploadBegan },
+                latestUploadBegan: { [weak self] in [self?.uploadBegan, self?.runningUploadBegan].compactMap { $0 }.max() },
                 saveJob: { [weak self] in try self?.saveJob($0) },
                 now: { [weak self] in self?.now ?? .now },
                 wait: wait)

@@ -81,7 +81,7 @@ struct CrewCleanupTests {
         case anUpload, aLaterUpload, whenItWasSaved
         case itsImport, itsReading, itsDeletesSave
         case aWholeFetch, anAnswerFromICloud, itsReportInTheAnswer, theLatestVersion
-        case aSavedState, aReadableState, sync, crewSharing
+        case aSavedState, aReadableState
     }
 
     /// Everything but one of the conditions: the report stays.
@@ -152,8 +152,6 @@ struct CrewCleanupTests {
         case .theLatestVersion: iCloudHas = [fromHelper(later.record, at: crew.start)]
         case .aSavedState: try lock(folder, 0o500)
         case .aReadableState: break
-        case .sync: crew.harness.syncOff = true
-        case .crewSharing: crew.harness.defaults.set(false, forKey: CrewSync.switchKey)
         }
         if missing == .anAnswerFromICloud {
             await fetch(crew)
@@ -260,6 +258,26 @@ struct CrewCleanupTests {
         #expect(deleted(crew).isEmpty)
     }
 
+    /// The clock went back while an upload was running: it had begun without this
+    /// job, however late its start reads.
+    @Test func anUploadRunningAtTheSaveNeverCounts() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report(), there = [fromHelper(report.record, at: crew.start)]
+        crew.harness.uploadBegan = crew.start - 60
+        crew.harness.runningUploadBegan = crew.start + 3_600
+        crew.harness.now = crew.start
+        await crew.arrive([report])
+        iCloudSaves(crew)
+        (crew.harness.uploadBegan, crew.harness.runningUploadBegan) = (crew.start + 3_600, nil)
+        crew.harness.now = crew.start + 7 * Self.day
+        try await cleanUp(crew, iCloudHas: there)
+        #expect(deleted(crew).isEmpty)
+        crew.harness.uploadBegan = crew.start + 3_601
+        try await cleanUp(crew, iCloudHas: there)
+        #expect(deleted(crew) == [report.recordName])
+    }
+
     /// With no word of when it was saved, it is said to be seen, and no more.
     @Test func whatWasJustSeenDeletesNothing() async throws {
         let (crew, report) = try await received()
@@ -312,6 +330,113 @@ struct CrewCleanupTests {
         #expect(crew.sync.mayDelete(named: name) && crew.harness.engine?.allDeletes == [name])
         // The routes' own go as they always have.
         #expect(crew.sync.mayDelete(named: "route-x") && crew.sync.mayDelete(named: "stop-x") && !crew.sync.mayDelete(named: "photo-x"))
+    }
+
+    /// What iCloud said is good for two minutes: the engine may send much later,
+    /// and the helper may have changed the job by then.
+    @Test func anOldAnswerDeletesNothing() async throws {
+        let (crew, report) = try await received()
+        defer { crew.finish() }
+        let name = report.recordName, there = [fromHelper(report.record, at: crew.start)], week = crew.start + 7 * Self.day
+        try await cleanUp(crew, iCloudHas: there)
+        for (seconds, may) in [(120.0, true), (121, false), (600, false), (-1, false), (0, true)] {
+            crew.harness.now = week + seconds
+            #expect(crew.sync.mayDelete(named: name) == may, "\(seconds)")
+        }
+        // It took its time to answer: that counts too.
+        crew.harness.now = week + 600
+        crew.harness.engine?.onFetch = { crew.harness.now = week + 1_200 }
+        try await cleanUp(crew, iCloudHas: there)
+        #expect(!crew.sync.mayDelete(named: name) && crew.harness.engine?.asked.count == 2)
+        crew.harness.engine?.onFetch = nil
+        // A fetch, and it is asked again.
+        try await cleanUp(crew, iCloudHas: there)
+        #expect(crew.sync.mayDelete(named: name) && crew.harness.engine?.asked.count == 3)
+        #expect(deleted(crew) == [name, name, name])
+        // The helper changed it meanwhile.
+        var later = report
+        later.revision = 2
+        crew.harness.now = week + 3_600
+        try await cleanUp(crew, iCloudHas: [fromHelper(later.record, at: crew.start)])
+        #expect(!crew.sync.mayDelete(named: name) && deleted(crew).count == 3)
+    }
+
+    enum Off: CaseIterable { case sync, crewSharing }
+
+    /// Turned off here, with no pass since to stop the engine: what was asked
+    /// for doesn't leave, and nothing is asked for on iCloud's answer.
+    @Test(arguments: Off.allCases, [false, true])
+    func nothingGoesOnceItIsTurnedOff(_ what: Off, _ whileAsking: Bool) async throws {
+        let (crew, report) = try await received()
+        defer { crew.finish() }
+        let there = [fromHelper(report.record, at: crew.start)]
+        func turn(on: Bool) {
+            switch what {
+            case .sync: crew.harness.syncOff = !on
+            case .crewSharing: crew.harness.defaults.set(on, forKey: CrewSync.switchKey)
+            }
+        }
+        if whileAsking { crew.harness.engine?.onFetch = { turn(on: false) } }
+        try await cleanUp(crew, iCloudHas: there)
+        #expect(crew.harness.engine?.asked.count == 1 && deleted(crew).isEmpty == whileAsking)
+        if !whileAsking {
+            #expect(crew.sync.mayDelete(named: report.recordName))
+            turn(on: false)
+        }
+        #expect(!crew.sync.mayDelete(named: report.recordName))
+        turn(on: true)
+        #expect(crew.sync.mayDelete(named: report.recordName) == !whileAsking)
+    }
+
+    enum End: CaseIterable { case deleteEverything, signedOut, switchedAccounts, zoneDeleted, stopSharing }
+
+    /// The zone is gone, or another account's: no delete is owed there.
+    @Test(arguments: End.allCases)
+    func theQueueEndsWithTheZone(_ end: End) async throws {
+        let (crew, report) = try await received()
+        defer { crew.finish() }
+        try await cleanUp(crew, iCloudHas: [fromHelper(report.record, at: crew.start)])
+        try #require(crew.harness.saved().crewDeletes == [report.recordName])
+        switch end {
+        case .deleteEverything:
+            try await crew.sync.deleteZone()
+            try crew.sync.eraseLocalState()
+        case .signedOut: crew.sync.handle(.signedOut)
+        case .switchedAccounts: crew.sync.handle(.switchedAccounts)
+        case .zoneDeleted: crew.sync.handle(.zoneDeleted(zoneName: CrewSync.zoneName))
+        case .stopSharing: try await crew.sync.stopSharing()
+        }
+        #expect(!crew.sync.mayDelete(named: report.recordName) && crew.harness.saved().crewDeletes.isEmpty)
+        // Nor once there is a zone again, and what is kept in memory is written down.
+        crew.harness.look = .zone(business: nil)
+        crew.sync.setSwitch(true)
+        await crew.sync.startSharing()
+        await fetch(crew)
+        #expect(crew.sync.knowsZone && crew.harness.saved().zoneSaved)
+        #expect(crew.harness.saved().crewDeletes.isEmpty && !crew.sync.mayDelete(named: report.recordName))
+    }
+
+    /// The engine's own check, as it is about to send.
+    @Test func theEngineSendsOnlyTheDeletesThatMayGo() async throws {
+        let (crew, report) = try await received()
+        defer { crew.finish() }
+        try await cleanUp(crew, iCloudHas: [fromHelper(report.record, at: crew.start)])
+        func id(_ name: String) -> CKRecord.ID { CKRecord.ID(recordName: name, zoneID: CrewCloudRecordTests.zone) }
+        let route = id("route-gone"), allowed = id(report.recordName), refused = id("photo-x"), business = id(CrewBusiness.recordName)
+        let changes: [CKSyncEngine.PendingRecordZoneChange] = [
+            .deleteRecord(route), .deleteRecord(allowed), .deleteRecord(refused), .saveRecord(business), .saveRecord(id("stop-gone"))
+        ]
+        let now = CloudCrewEngine.split(changes, by: crew.sync)
+        #expect(now.sendable == [.deleteRecord(route), .deleteRecord(allowed), .saveRecord(business)])
+        #expect(now.unwanted == [.deleteRecord(refused), .saveRecord(id("stop-gone"))])
+        #expect(now.records.keys.map(\.recordName) == [CrewBusiness.recordName])
+        // PlowR was opened again: the engine still has them all.
+        await crew.relaunch()
+        let relaunched = CloudCrewEngine.split(changes, by: crew.sync)
+        #expect(relaunched.sendable == [.deleteRecord(route), .saveRecord(business)])
+        #expect(relaunched.unwanted.contains(.deleteRecord(allowed)))
+        let nobody = CloudCrewEngine.split(changes, by: nil)
+        #expect(nobody.sendable.isEmpty && nobody.records.isEmpty && nobody.unwanted == changes)
     }
 
     /// The helper changed the job as its delete was on its way: the delete is
@@ -522,7 +647,113 @@ struct CrewCleanupTests {
         #expect(crew.sync.received.isEmpty && crew.harness.saved().crewDeletes.isEmpty)
     }
 
+    /// A stop done after midnight, on a run that is no longer in iCloud: it counts
+    /// for the run's day, and has the route's name from then.
+    @Test(arguments: [false, true])
+    func aLateReportStillHasItsRunsDay(_ isCleanedUpElsewhere: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let midnight = Calendar.current.startOfDay(for: crew.start)
+        let visit = try crew.visit(at: midnight - 7_200)
+        var run = crew.theRun
+        (run.startedAt, run.endedAt, run.routeName) = (midnight - 3_600, crew.start, "Night route")
+        crew.harness.now = crew.start
+        let ck = fromHelper(run.record, at: crew.start)
+        await fetch(crew, bringing: [ck])
+        crew.harness.now = crew.start + 7 * Self.day
+        if isCleanedUpElsewhere {
+            crew.sync.handle(.fetched(records: [], deletions: [
+                CrewDeletedRecord(zoneName: CrewSync.zoneName, name: run.recordName, type: "CrewRun")
+            ]))
+        } else {
+            try await cleanUp(crew, iCloudHas: [ck])
+            iCloudDeletes([run.recordName], crew)
+        }
+        try #require(crew.sync.received.isEmpty)
+        await crew.relaunch()
+        await crew.arrive([crew.report { ($0.startedAt, $0.finishedAt) = (midnight + 3_600, midnight + 4_200) }], run: false)
+        let job = try crew.job()
+        #expect(job.visitID == visit.id.uuidString && job.routeName == "Night route")
+        #expect(try crew.visits().map(\.status) == [.completed])
+    }
+
     // MARK: Receipts
+
+    private func deletion(_ name: String) -> CrewDeletedRecord {
+        CrewDeletedRecord(zoneName: CrewSync.zoneName, name: name, type: name.hasPrefix("receipt-") ? "CrewReceipt" : "CrewStopReport")
+    }
+
+    /// The owner deleted the job, and its report has gone. As the old receipt goes
+    /// too, a fetch brings the report again, or a photo of it: the receipt stays,
+    /// and goes back to iCloud, or the job would be made again.
+    @Test(arguments: ["report", "newerReport", "photo"])
+    func aReceiptStillNeededGoesBack(_ comes: String) async throws {
+        let (crew, report) = try await received()
+        defer { crew.finish() }
+        let context = crew.fresh(), name = report.recordName, there = fromHelper(report.record, at: crew.start)
+        ServiceLog.deleteRecord(try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first), in: context)
+        try context.save()
+        await crew.sync.publishNow()
+        iCloudSaves(crew)
+        crew.harness.uploadBegan = crew.start + 8 * Self.day
+        crew.harness.now = crew.start + 14 * Self.day
+        try await cleanUp(crew, iCloudHas: [there])
+        iCloudDeletes([name], crew)
+        crew.harness.now = crew.start + 97 * Self.day
+        try await cleanUp(crew, iCloudHas: [])
+        try #require(deleted(crew) == ["receipt-" + name, name])
+
+        let file = crew.harness.files.root.appending(path: "incoming.jpg")
+        try TestPicture.data(width: 40, height: 20).write(to: file)
+        let newer = fromHelper(report.record, at: crew.start)
+        newer["format"] = 2
+        let brought = switch comes {
+        case "report": there
+        case "newerReport": newer
+        default: CrewCloudRecord.ckRecord(from: photo(of: report, crew).record, zoneID: CrewCloudRecordTests.zone, imageFile: file)
+        }
+        crew.sync.handle(.willFetch)
+        crew.sync.handle(.fetched(records: [brought], deletions: []))
+        iCloudDeletes(["receipt-" + name], crew)
+        #expect(kept(name, crew)?.isRemoved == true && kept(name, crew)?.isWaiting == true && kept(name, crew)?.systemFields == nil)
+        crew.sync.handle(.zoneFetchEnded(zoneName: CrewSync.zoneName, failed: false))
+        crew.sync.handle(.didFetch)
+        await crew.sync.publishNow()
+        #expect(try crew.jobs().isEmpty && kept(name, crew)?.isRemoved == true)
+        #expect(crew.sync.record(named: "receipt-" + name) != nil)
+    }
+
+    /// Another device cleaned both up. Here the report still waits for the job that
+    /// device made: it isn't made here without the owner's word.
+    @Test func aReceiptDeletedElsewhereStaysForAReportThatWaits() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report(), name = report.recordName
+        crew.harness.now = crew.start
+        crew.sync.handle(.fetched(records: [CrewReceiptTests.fromOwner(CrewReceipt(reportID: name, importedAt: crew.start, serviceRecordID: "x",
+                                                                                    revision: 1))], deletions: []))
+        await crew.arrive([report])
+        try #require(crew.holds == [.receivedElsewhere])
+        crew.harness.now = crew.start + 91 * Self.day
+        crew.sync.handle(.fetched(records: [], deletions: [deletion(name)]))
+        crew.sync.handle(.fetched(records: [], deletions: [deletion("receipt-" + name)]))
+        await fetch(crew)
+        #expect(try crew.jobs().isEmpty && crew.holds == [.receivedElsewhere])
+        #expect(kept(name, crew)?.isWaiting == true)
+    }
+
+    /// Its receipt is forgotten with the report, in whichever order iCloud says
+    /// so, and never while the report may still be there.
+    @Test(arguments: [false, true])
+    func anOldReceiptDeletedElsewhereIsForgottenWithItsReport(_ isReportGone: Bool) async throws {
+        let (crew, report) = try await received()
+        defer { crew.finish() }
+        let name = report.recordName
+        crew.harness.now = crew.start + 91 * Self.day
+        crew.sync.handle(.fetched(records: [], deletions: [deletion("receipt-" + name)] + (isReportGone ? [deletion(name)] : [])))
+        #expect((kept(name, crew) == nil) == isReportGone)
+        #expect(kept(name, crew)?.isWaiting == (isReportGone ? nil : true))
+    }
 
     /// Ninety days, and only once its report is gone and nothing waits for it.
     @Test(arguments: ["old", "young", "reportThere", "photoWaits", "photoThere", "rewritten"])
@@ -614,9 +845,20 @@ struct CrewCleanupTests {
         #expect(crew.sync.cleaningUp == nil && crew.harness.engine?.asked.isEmpty == true && deleted(crew).isEmpty)
     }
 
+    @Test func aDebugLaunchCanShortenTheWeek() {
+        func kept(_ arguments: String...) -> TimeInterval { CrewFeature.keepsWork(arguments: ["PlowR"] + arguments) }
+        #expect(kept("-PlowRCrewCleanupMinutes", "5") == 300)
+        #expect(kept() == 7 * Self.day && CrewCleanup.keepsWork == 7 * Self.day)
+        for value in ["0", "-5", "", "five", "1.5", "999999999"] {
+            #expect(kept("-PlowRCrewCleanupMinutes", value) == 7 * Self.day, "\(value)")
+        }
+        #expect(kept("-PlowRCrewCleanupMinutes") == 7 * Self.day)
+    }
+
     @Test func aStateFromBeforeCleanupLoads() throws {
         let state = try JSONDecoder().decode(CrewSyncState.self, from: Data(#"{"zoneSaved": true, "photosTaken": ["photo-1"]}"#.utf8))
-        #expect(state.zoneSaved && state.photosTaken == ["photo-1"] && state.savedHere.isEmpty && state.crewDeletes.isEmpty)
+        #expect(state.zoneSaved && state.photosTaken == ["photo-1"] && state.savedHere.isEmpty && state.crewDeletes.isEmpty
+            && state.runsGone.isEmpty)
     }
 
     /// The state's file can be read only once iCloud has deleted the zone:

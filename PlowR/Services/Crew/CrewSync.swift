@@ -113,6 +113,8 @@ final class CrewSync: CrewEngineHandler {
         var ownImportSucceeded: @MainActor () -> Bool = { CloudImportWatch.shared.importSucceeded }
         /// When the last upload of the app's own records that worked began.
         var uploadBegan: @MainActor () -> Date? = { SyncHealth.shared.lastExportStart }
+        /// When the latest began, whether it has ended or not.
+        var latestUploadBegan: @MainActor () -> Date? = { SyncHealth.shared.latestExportStart }
         /// Saves one report's job, or one photo.
         var saveJob: @MainActor (ModelContext) throws -> Void = { try $0.save() }
         var now: () -> Date = { .now }
@@ -212,8 +214,12 @@ final class CrewSync: CrewEngineHandler {
     /// The last time something was found, so a test can wait for it.
     @ObservationIgnored private(set) var cleaningUp: Task<Void, Never>?
     /// The crew's records this engine was asked to delete since the last fetch
-    /// began. A fetch may bring a change to one, so none goes until it is over.
-    @ObservationIgnored private var deletesAsked: Set<String> = []
+    /// began, each with when iCloud was asked if it still had the same. A fetch may
+    /// bring a change to one, so none goes until it is over.
+    @ObservationIgnored private var deletesAsked: [String: Date] = [:]
+    /// How long that answer is good for. The engine sends when it can, which may
+    /// be hours later, and a helper may have changed their report by then.
+    private static let answerIsGoodFor: TimeInterval = 120
     /// Those iCloud refused: not asked again in this launch.
     @ObservationIgnored private var deletesRefused: Set<String> = []
     /// When the app's own records last came from iCloud, in this launch.
@@ -704,7 +710,7 @@ final class CrewSync: CrewEngineHandler {
         engine = nil
         engineStarted = false
         receiptsQueued = []
-        deletesAsked = []
+        deletesAsked = [:]
         zoneSaveQueued = false
         isFetching = false
         self.status = status
@@ -900,7 +906,7 @@ final class CrewSync: CrewEngineHandler {
             return
         case .willFetch:
             isFetching = true
-            deletesAsked = []
+            deletesAsked = [:]
             return
         case .didFetch:
             isFetching = false
@@ -967,9 +973,11 @@ final class CrewSync: CrewEngineHandler {
                 receive(record, imageFile: image, origin: origin)
             }
         }
-        for deletion in deletions where deletion.zoneName == Self.zoneName {
+        let deletions = deletions.filter { $0.zoneName == Self.zoneName }
+        // All of them first: a receipt is kept unless its report is known to be gone.
+        for deletion in deletions { state.recordIsGone(deletion.name) }
+        for deletion in deletions {
             withdrawDelete(of: deletion.name)
-            state.recordIsGone(deletion.name)
             if let report = CrewRecordType.receipt.id(fromName: deletion.name) {
                 state.receiptWasDeleted(report, at: dependencies.now())
                 receiptsQueued.remove(report)
@@ -1126,7 +1134,9 @@ final class CrewSync: CrewEngineHandler {
     /// Whether `name` was here, read or not.
     private func forget(_ name: String) -> Bool {
         let isUnread = state.unread.removeValue(forKey: name) != nil
-        return state.inbox.removeValue(forKey: name) != nil || isUnread
+        guard let item = state.inbox.removeValue(forKey: name) else { return isUnread }
+        if let run = try? CrewRun(record: item.record) { state.keepWhatsLeft(of: run, at: dependencies.now()) }
+        return true
     }
 
     /// The one place the crew's records (runs, stop reports, photos) arrive.
@@ -1376,13 +1386,14 @@ final class CrewSync: CrewEngineHandler {
             for name in found.firstSeen { noteSavedHere(name) }
             saveState()
         }
-        let deletes = found.deletes.filter { !deletesRefused.contains($0.key) && !deletesAsked.contains($0.key) }
+        let deletes = found.deletes.filter { !deletesRefused.contains($0.key) && !isAnswerGood(for: $0.key) }
         guard !deletes.isEmpty else { return }
         cleaningUp = Task { [weak self] in await self?.delete(deletes, in: container, from: engine) }
     }
 
     private func delete(_ deletes: [String: String], in container: ModelContainer, from engine: any CrewEngine) async {
-        let business = operatorID
+        // From before it is asked: PlowR may be suspended while it answers.
+        let business = operatorID, askedAt = dependencies.now()
         guard let answer = try? await engine.fetch(CrewCleanup.names(toAskFor: deletes)) else {
             Self.log.info("Nothing was cleaned up: iCloud couldn't be asked")
             return
@@ -1392,36 +1403,44 @@ final class CrewSync: CrewEngineHandler {
         let names = rules.stillTrue(found.deletes.filter { deletes[$0.key] == $0.value }, by: answer)
         guard !names.isEmpty else { return }
         let before = state.crewDeletes
-        state.crewDeletes = names.union(deletesAsked)
+        state.crewDeletes = names.union(deletesAsked.keys)
         guard saveState() else {
             state.crewDeletes = before
             return
         }
-        deletesAsked.formUnion(names)
+        for name in names { deletesAsked[name] = askedAt }
         engine.queue(saves: [], deletes: names.sorted())
     }
 
     /// The last check: the engine keeps what it was asked across launches, and
-    /// for as long as there is no connection.
+    /// for as long as there is no connection. One refused here is dropped, and
+    /// iCloud is asked about it again after the next fetch.
     func mayDelete(named name: String) -> Bool {
         guard CrewCleanup.covers(name) else { return true }
-        guard mayCleanUp, deletesAsked.contains(name), state.crewDeletes.contains(name) else { return false }
+        guard mayCleanUp, isAnswerGood(for: name), state.crewDeletes.contains(name) else { return false }
         // A receipt that has more to say by now stays.
         return CrewRecordType.receipt.id(fromName: name).map { state.receipts[$0]?.isWaiting == false } ?? true
     }
 
+    /// Not one from later than now: this phone's clock has gone back, and there
+    /// is no telling how old it is.
+    private func isAnswerGood(for name: String) -> Bool {
+        guard let askedAt = deletesAsked[name] else { return false }
+        return (0...Self.answerIsGoodFor).contains(dependencies.now().timeIntervalSince(askedAt))
+    }
+
     private func withdrawDelete(of name: String) {
         state.crewDeletes.remove(name)
-        deletesAsked.remove(name)
+        deletesAsked[name] = nil
     }
 
     /// iCloud no longer has `name`. If it has changed here since that was asked,
-    /// what is here stays.
+    /// or a receipt is still needed, what is here stays.
     private func cleanedUp(_ name: String) {
         let isAsItWas = state.crewDeletes.contains(name)
         withdrawDelete(of: name)
         if let report = CrewRecordType.receipt.id(fromName: name) {
-            if isAsItWas, state.receipts[report]?.isWaiting == false {
+            if isAsItWas, state.receipts[report]?.isWaiting == false, !state.needsReceipt(of: report) {
                 state.forgetReceipt(of: report)
             } else {
                 state.receiptWasDeleted(report, at: dependencies.now())
@@ -1450,7 +1469,7 @@ final class CrewSync: CrewEngineHandler {
     }
 
     private func noteSavedHere(_ name: String) {
-        state.noteSavedHere(name, at: dependencies.now(), uploadBegan: dependencies.uploadBegan())
+        state.noteSavedHere(name, at: dependencies.now(), latestUploadBegan: dependencies.latestUploadBegan())
     }
 
     // MARK: Into the Service Log
@@ -1517,7 +1536,7 @@ final class CrewSync: CrewEngineHandler {
                                         receiptsAreHere: !state.isFetchPartial || askedFor.contains(name),
                                         save: dependencies.saveJob)
             let report = try? CrewStopReport(record: item.record)
-            var hold = importer.take(item, run: report.flatMap { runsByID[$0.runID] })
+            var hold = importer.take(item, run: report.flatMap { runsByID[$0.runID] ?? state.runsGone[$0.runID]?.run(id: $0.runID) })
             if hold == nil, let report {
                 refreshScreens(clientID: report.clientID)
                 if !noteTaken(report, by: importer) { hold = .notSaved }

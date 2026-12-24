@@ -33,7 +33,8 @@ struct CrewCleanup {
 
     /// How long a report, its photos, and a run that has ended stay: late
     /// photos and departures come, and the helper's phone keeps its copy as long.
-    nonisolated static let keepsWork: TimeInterval = 7 * 86_400
+    /// Seven days, but in a Debug launch that asks for less.
+    nonisolated static let keepsWork = CrewFeature.keepsWork(arguments: ProcessInfo.processInfo.arguments)
     /// How long a run that was never ended stays.
     nonisolated static let keepsOpenRun: TimeInterval = 30 * 86_400
 
@@ -63,22 +64,22 @@ struct CrewCleanup {
         }
 
         let reportOfPhoto = try reportsOfPhotos()
-        for name in state.photosTaken where state.receipts[name]?.isRemoved != true && !isWaiting(name) {
+        for name in state.photosTaken where state.receipts[name]?.isRemoved != true && !state.isWaiting(name) {
             guard let report = reportOfPhoto[name], try isDoneWith(report: report, &found), isUploaded(name, &found) else { continue }
             found.deletes[name] = receipt.name(report)
         }
         for (name, kept) in state.receipts where CrewRecordType.photo.id(fromName: name) != nil {
-            guard kept.isRemoved, kept.isReportGone != true, stands(kept, for: Self.keepsWork), !isWaiting(name),
+            guard kept.isRemoved, kept.isReportGone != true, stands(kept, for: Self.keepsWork), !state.isWaiting(name),
                   isUploaded(name, &found) else { continue }
             found.deletes[name] = receipt.name(name)
         }
 
-        let waiting = reportsWaiting()
+        let waiting = state.reportsWaiting
         for name in state.inbox.keys where isOver(run: name, reportsWaiting: waiting) { found.deletes[name] = "" }
 
         // A late photo of a deleted job is known by its report's receipt.
         let needed = waiting.union(state.photosTaken.compactMap { reportOfPhoto[$0] })
-        for (name, kept) in state.receipts where kept.isReportGone == true && !needed.contains(name) && !isWaiting(name) {
+        for (name, kept) in state.receipts where kept.isReportGone == true && !needed.contains(name) && !state.isWaiting(name) {
             if stands(kept, for: CrewKeptReceipt.keptFor) { found.deletes[receipt.name(name)] = receipt.name(name) }
         }
         return found
@@ -119,7 +120,7 @@ struct CrewCleanup {
     private func isDoneWith(report name: String, _ found: inout Found) throws -> Bool {
         if let known = found.isDoneWith[name] { return known }
         var isDone = false
-        if let kept = state.receipts[name], stands(kept, for: Self.keepsWork), !isWaiting(name),
+        if let kept = state.receipts[name], stands(kept, for: Self.keepsWork), !state.isWaiting(name),
            try kept.isRemoved || hasRecord(ofReport: name, revision: kept.revision) {
             isDone = isUploaded(name, &found)
         }
@@ -132,10 +133,6 @@ struct CrewCleanup {
     private func stands(_ kept: CrewKeptReceipt, for age: TimeInterval) -> Bool {
         kept.isConfirmed == true && !kept.isWaiting && kept.systemFields != nil && kept.importedAt > .distantPast
             && now.timeIntervalSince(kept.importedAt) >= age
-    }
-
-    private func isWaiting(_ name: String) -> Bool {
-        state.inbox[name] != nil || state.unread[name] != nil || state.removals[name] != nil
     }
 
     /// One that doesn't say which version it is of may be from an older backup.
@@ -164,13 +161,6 @@ struct CrewCleanup {
                           uniquingKeysWith: { first, _ in first })
     }
 
-    /// The reports that wait here, with those a photo here waits for.
-    private func reportsWaiting() -> Set<String> {
-        let waiting = state.inbox.flatMap { [$0.key, $0.value.record.text("reportID") ?? ""] }
-            + state.unread.flatMap { [$0.key, $0.value.report ?? ""] } + state.removals.keys
-        return Set(waiting.filter { CrewRecordType.stopReport.id(fromName: $0) != nil })
-    }
-
     /// By the helper's clock and iCloud's, whichever is later: a phone's may be
     /// years behind.
     private func isOver(run name: String, reportsWaiting: Set<String>) -> Bool {
@@ -186,10 +176,35 @@ struct CrewCleanup {
 
 nonisolated extension CrewSyncState {
     /// What was made of a report, or a photo, was saved here just now, or first
-    /// seen here. Never before the last upload began: this phone's clock may
-    /// have gone back since, and that upload would seem to have had it.
-    mutating func noteSavedHere(_ name: String, at now: Date, uploadBegan: Date?) {
-        savedHere[name] = max(now, uploadBegan.map { $0 + 0.001 } ?? now)
+    /// seen here. Never before the latest upload began, over or still running:
+    /// this phone's clock may have gone back since, and that upload would seem
+    /// to have had it.
+    mutating func noteSavedHere(_ name: String, at now: Date, latestUploadBegan: Date?) {
+        savedHere[name] = max(now, latestUploadBegan.map { $0 + 0.001 } ?? now)
+    }
+
+    /// Not in the records yet, not readable, or being deleted by the owner.
+    func isWaiting(_ name: String) -> Bool {
+        inbox[name] != nil || unread[name] != nil || removals[name] != nil
+    }
+
+    /// The reports that wait here, with those a photo here waits for.
+    var reportsWaiting: Set<String> {
+        let waiting = inbox.flatMap { [$0.key, $0.value.record.text("reportID") ?? ""] }
+            + unread.flatMap { [$0.key, $0.value.report ?? ""] } + removals.keys
+        return Set(waiting.filter { CrewRecordType.stopReport.id(fromName: $0) != nil })
+    }
+
+    /// Something here still goes by the receipt of `name`, a report or a photo,
+    /// or may yet: without it, a report would be made a job again.
+    func needsReceipt(of name: String) -> Bool {
+        receipts[name]?.isReportGone != true || isWaiting(name) || reportsWaiting.contains(name)
+    }
+
+    /// `run` leaves the inbox. A report of it may still come.
+    mutating func keepWhatsLeft(of run: CrewRun, at now: Date) {
+        runsGone = runsGone.filter { now.timeIntervalSince($0.value.goneAt) < CrewRunGone.keptFor }
+        runsGone[run.runID] = CrewRunGone(startedAt: run.startedAt, routeName: run.routeName, goneAt: now)
     }
 
     /// iCloud no longer has `name`, a report or a photo.
