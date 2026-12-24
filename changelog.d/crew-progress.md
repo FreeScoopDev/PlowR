@@ -6,7 +6,8 @@
   own next run is as it was.
 - Starting a route a helper is running asks first, from the route's page, Start From Here,
   and the Schedule, as both would do the same stops. The ask alone starts nothing. A
-  position over an hour old is asked about as it was, with its time.
+  position over an hour old is asked about as it was, with its time. It also asks when
+  this phone doesn't have the person on the crew, as its list can be out of date.
 - Helpers, in Settings > Crew, shows the route each person is on, or their last run. That
   is kept when the run itself is deleted from iCloud a week after it ends, so someone who
   was out this month doesn't read as "No runs yet". A job whose time can't be right (dated

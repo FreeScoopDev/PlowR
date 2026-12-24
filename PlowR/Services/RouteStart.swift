@@ -19,7 +19,7 @@ struct RouteStart {
     static func begin(_ route: PlowRoute, skipping: Set<UUID>, in store: ActiveRouteStore, crew: CrewSync? = nil,
                       started: @escaping () -> Void = {}) -> RouteStart? {
         let crew = crew ?? .shared
-        let running = CrewProgress.running(route.id, crew.helperRuns, at: crew.now)
+        let running = crew.runsToAskAbout(on: route.id)
         let start = RouteStart(title: CrewProgress.title(running), message: CrewProgress.startMessage(running, at: crew.now),
                                route: route, skipping: skipping, store: store, started: started)
         guard running.isEmpty else { return start }

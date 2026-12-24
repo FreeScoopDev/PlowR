@@ -198,15 +198,15 @@ nonisolated extension CrewSyncState {
         left.removeAll { person in here.contains { person.isSame(as: $0) } }
     }
 
-    /// Whether a run's person is still on the crew. With anyone on it whose ID
-    /// iCloud hasn't said, it may be them: a question too many costs a tap, and
-    /// one not asked lets two people do the same stops.
+    /// Whether a run's person is still on the crew, for what is shown of it. With
+    /// anyone on it whose ID iCloud hasn't said, it may be them.
     func isOnCrew(_ person: String) -> Bool {
         guard let joined, !person.isEmpty else { return true }
         return joined.contains { $0.userRecordID == nil || $0.userRecordID == person }
     }
 
-    /// The runs here of the zone there is now, by the helpers who made them.
+    /// The runs here of the zone there is now, but for the owner's own, which
+    /// iCloud says were made by the account signed in here.
     var helperRuns: [CrewHelperRun] {
         inbox.values.compactMap { item in
             guard item.stored.type == CrewRecordType.run.rawValue, !runsOver.contains(item.stored.name),

@@ -18,6 +18,8 @@ struct CrewProgressLines: View {
             ForEach(lines, id: \.self) { Text($0) }
         }
         .task {
+            // Back on screen, what it last said may be old.
+            checked = .now
             // Gone from the screen, the sleep throws, and that ends it.
             while (try? await Task.sleep(for: .seconds(60))) != nil { checked = .now }
         }

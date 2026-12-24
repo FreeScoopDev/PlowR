@@ -2013,8 +2013,16 @@ final class CrewSync: CrewEngineHandler {
     }
 
     /// The runs of those on the crew, for the business's screens. Read only.
+    /// Not for the question before a start (`runsToAskAbout`).
     var helperRuns: [CrewHelperRun] {
         hasCrew ? state.helperRuns.filter { state.isOnCrew($0.person) } : []
+    }
+
+    /// The runs to ask about before the owner starts `route`: everyone's but the
+    /// owner's own, on the crew or not. Who this phone has on the crew can be out
+    /// of date, and a run left out would start two people on the same stops.
+    func runsToAskAbout(on route: UUID) -> [CrewHelperRun] {
+        hasCrew ? CrewProgress.running(route, state.helperRuns, at: now) : []
     }
 
     /// Whether anyone is known to have joined.

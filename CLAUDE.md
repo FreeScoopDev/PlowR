@@ -465,7 +465,8 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   from iCloud (`CrewRecordOrigin`), never `memberID`. **Every start of a business's route
   goes through `RouteStart.begin`** and shows the question it may give back, never
   `ActiveRouteStore.start` (`CrewProgressTests` scans for it: any `.start(` given something
-  with no label is listed there). Who joined, who left,
+  with no label is listed there). The question counts every run but the owner's own
+  (`CrewSync.runsToAskAbout`), never only those of who seems to be on the crew. Who joined, who left,
   and each helper's last run are in `CrewSyncState` and go with the zone
   (`forgetCrew`); a new way for the owner to take someone off goes through
   `CrewSync.takingOff` (the system's sheet: `CrewSync.shareSheet`; a list asked for before it closed is
