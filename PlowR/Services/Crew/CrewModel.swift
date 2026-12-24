@@ -186,6 +186,7 @@ enum CrewCopy {
     static let couldNotInvite = "PlowR couldn't prepare the invitation. Check your connection, then try again."
     static let couldNotRemove = "PlowR couldn't reach iCloud, so nobody was removed. Check your connection, then try again."
     static let couldNotStop = "PlowR couldn't reach iCloud, so sharing was not stopped. Check your connection, then try again."
+    static let stillArriving = "Helpers' work is still arriving. Try again in a minute."
 
     /// The share's title, as the invitation shows it.
     nonisolated static func shareTitle(companyName: String) -> String {
@@ -557,6 +558,8 @@ final class CrewModel {
             if case .wouldLose(let names) = try await sync.stopSharing(losing: accepted) {
                 question = .stopSharingAnyway(losing: names)
             }
+        } catch CrewSync.CouldNotCheck.stillArriving {
+            problem = CrewCopy.stillArriving
         } catch {
             problem = CrewCopy.couldNotStop
         }

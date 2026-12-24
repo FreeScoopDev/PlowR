@@ -161,10 +161,12 @@ struct CrewStopSharingTests {
         crew.harness.saveJob = { [weak crew] in
             try $0.save()
             crew?.sync.handle(.willFetch)
+            // And its first of them is here before the fetch is over.
+            crew?.sync.handle(.fetched(records: [], deletions: []))
         }
         await confirmStop(model)
         #expect(engine.fetchesNow == 3 && engine.deleteZoneCalls == 0 && crew.sync.knowsZone)
-        #expect(model.problem == CrewCopy.couldNotStop && model.question == nil)
+        #expect(model.problem == CrewCopy.stillArriving && model.question == nil)
     }
 
     /// Two that can't be read, one that can't be made a job, one that won't save, a
