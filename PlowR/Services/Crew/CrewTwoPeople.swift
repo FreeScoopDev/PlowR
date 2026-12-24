@@ -28,6 +28,8 @@ enum CrewTwoPeople {
         let isInvoiced: Bool
         /// The owner has said whether to bill it beside the other.
         let isAnswered: Bool
+        /// Beside whose, if the answer says (`ServiceRecord.billedBeside`).
+        let billedBeside: Set<String>
         /// Waiting for them to.
         var isHeld: Bool { !isAnswered && records.contains { $0.crewReviews.contains(.twoPeople) } }
         /// Held, and not on an invoice, which leaves nothing to ask.
@@ -45,14 +47,19 @@ enum CrewTwoPeople {
             moment = Moment(place: Place.id(clientID: main.clientID, propertyID: main.propertyID), day: calendar.startOfDay(for: time))
             isInvoiced = records.contains { !$0.invoiceID.isEmpty }
             isAnswered = records.contains { $0.hasAnswered(.twoPeople) }
+            billedBeside = records.reduce(into: []) { $0.formUnion($1.billedBeside) }
         }
 
         /// Whether the two can be on one day in some time zone. The longest
         /// day, when the clocks go back, has 25 hours.
         func isNear(_ other: Job) -> Bool { abs(time.timeIntervalSince(other.time)) < 25 * 3_600 }
 
-        /// Whether the owner has to choose between this one, which is billed, and `other`.
-        func asks(beside other: Job) -> Bool { !isAnswered && who != other.who }
+        /// Whether the owner has to choose between this one, which is billed, and `other`,
+        /// which they haven't answered for. An answer is about the person it
+        /// names: someone else's job that comes later is still asked about.
+        func asks(beside other: Job) -> Bool {
+            who != other.who && !(isAnswered && (billedBeside.isEmpty || billedBeside.contains(ServiceRecord.beside(other.who))))
+        }
     }
 
     /// One place on one day.
@@ -176,10 +183,10 @@ enum CrewTwoPeople {
     /// aren't held yet: those with another person's before them that doesn't,
     /// unless the owner has answered for either of the two. One held already
     /// makes no other wait, so the other isn't held too when an invoice goes
-    /// or a job comes in.
+    /// or a job comes in. Nor does one answered for, which goes first.
     private static func waiting(in jobs: [Job], chargesNothing: (ServiceRecord) throws -> Bool) rethrows -> [Job] {
         var billed: [Job] = [], waiting: [Job] = []
-        for job in jobs where !job.isAsked {
+        for job in jobs.filter(\.isAnswered) + jobs.filter({ !$0.isAnswered && !$0.isAsked }) {
             if !job.isInvoiced, !job.isAnswered, billed.contains(where: { $0.asks(beside: job) }),
                try !job.records.allSatisfy(chargesNothing) {
                 waiting.append(job)
@@ -283,13 +290,18 @@ enum CrewTwoPeople {
             .first { $0.contains { $0.id == record.id } } ?? [record]
         guard copies.allSatisfy({ ServiceLog.invoice(of: $0, in: context) == nil }),
               answers(for: record, in: context, calendar: calendar).contains(answer) else { return false }
-        if answer == .billInstead {
-            for other in jobs(besides: record, in: context, calendar: calendar).flatMap(\.records) { other.answerAll(bill: false) }
-        }
+        let others = jobs(besides: record, in: context, calendar: calendar)
+        if answer == .billInstead { others.flatMap(\.records).forEach { $0.answerAll(bill: false) } }
         for copy in copies {
             if answer == .dontBill { copy.answerAll(bill: false) } else { copy.answerToBill(.twoPeople) }
+            copy.nameAnswer(beside: others.first?.who)
         }
         return true
+    }
+
+    /// Whose job the owner is asked about beside `record`'s: the one `text` names.
+    static func other(than record: ServiceRecord, in context: ModelContext) -> String? {
+        jobs(besides: record, in: context, calendar: .current).first?.who
     }
 
     /// "You and Mike both recorded Pat Smith on Dec 22. Mike's job won't be

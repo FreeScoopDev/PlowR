@@ -995,7 +995,9 @@ enum ServiceLog {
         // it is their answer to whatever held it, and to whatever may.
         if !isInvoiced {
             if isBillable != record.isBillable {
+                let other = record.hasCrewData ? CrewTwoPeople.other(than: record, in: context) : nil
                 record.answerAll(bill: isBillable)
+                record.nameAnswer(beside: other)
             } else if isTurnedOff {
                 // Put on hold meanwhile. A helper's job says itself that it
                 // isn't billed after that; the business's own has only the

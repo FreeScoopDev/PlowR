@@ -171,6 +171,36 @@ struct CrewTwoPeopleTests {
         #expect(try crew.jobs().filter(\.isOnHold).map(\.performedByName) == ["Dana"])
     }
 
+    /// Billed beside the business's own job, which is then deleted: a third
+    /// person's job is still asked about, whichever of the two came first, and
+    /// another of the business's own isn't. No charge asks nothing more.
+    @Test(arguments: ["button", "page", "no charge"], [false, true])
+    func anAnswerIsAboutThePersonItNames(_ how: String, _ laterIsOwn: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let own = try ownJob(crew)
+        await crew.arrive([crew.report { $0.memberName = "Mike, Jr." }])
+        let context = crew.harness.context, mikes = try helpers(crew, in: context)
+        try #require(mikes.isOnHold)
+        if how == "page" {
+            ServiceLog.update(mikes, lines: mikes.lines, notes: "", performedAt: mikes.performedAt, minutes: 10, isBillable: true,
+                              opened: ServiceRecord.Fields(of: mikes), in: context)
+        } else {
+            #expect(CrewTwoPeople.answer(how == "button" ? .billToo : .dontBill, for: mikes, in: context))
+        }
+        #expect(mikes.isBillable == (how != "no charge") && mikes.crewReviews.isEmpty && !mikes.isOnHold)
+        context.delete(own)
+        try context.save()
+        let later = try ownJob(crew) {
+            $0.createdAt = .distantPast
+            if !laterIsOwn { ($0.performedByID, $0.performedByName) = ("_dana", "Dana") }
+        }
+        CrewTwoPeople.keep(in: context)
+        #expect(later.isOnHold == (how != "no charge" && !laterIsOwn) && mikes.crewReviews.isEmpty)
+        #expect(mikes.isBillable == (how != "no charge"))
+        #expect(try !CrewTwoPeople.settle(in: context))
+    }
+
     /// The job it was held beside is deleted: billable again, if it was. Not
     /// while iCloud may still be bringing the other.
     @Test(arguments: ["the helper's", "their own", "no charge"])

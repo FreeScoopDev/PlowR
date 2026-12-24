@@ -100,6 +100,21 @@ extension ServiceRecord {
 
     func hasAnswered(_ reason: CrewReview) -> Bool { reviewValues.contains(reason.answered) }
 
+    /// Whose job the owner said to bill this one beside (`performer`). Empty
+    /// for an answer that doesn't say, or that this one is no charge: it is
+    /// about everyone's.
+    var billedBeside: Set<String> {
+        isBillable || hasOpenHold ? Set(reviewValues.filter { $0.hasPrefix("beside.") }) : []
+    }
+
+    func nameAnswer(beside performer: String?) {
+        guard let performer, hasAnswered(.twoPeople) else { return }
+        reviewValues += [Self.beside(performer)]
+    }
+
+    /// As kept in `crewReviewRaw`, where a name's comma would split it.
+    static func beside(_ performer: String) -> String { "beside." + Data(performer.utf8).base64EncodedString() }
+
     /// The reasons in `crewReviewRaw` that hold the job until they are answered.
     static func openHolds(_ raw: String) -> Set<CrewReview> {
         Set(raw.split(separator: ",").compactMap { CrewReview(rawValue: String($0)) }.filter(\.holdsBilling))
