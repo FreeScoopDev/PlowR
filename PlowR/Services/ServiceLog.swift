@@ -390,8 +390,9 @@ enum ServiceLog {
     /// keeps it isn't in doubt: `visitForStop` goes by the same day. None when there
     /// are two or more jobs, or when the visit has its own record already:
     /// completing fills that one. Nor is it one whose stop the helper passed,
-    /// unless it is billed: nobody did that visit yet. Leaving one out only
-    /// means Done records the work as Complete does.
+    /// billed or not: nobody did that visit then, and a visit done since is
+    /// work of its own. Leaving one out only means Done records the work as
+    /// Complete does.
     static func routeJob(for visit: ScheduledVisit, in context: ModelContext,
                          calendar: Calendar = .current) -> ServiceRecord? {
         guard record(forKey: visitKey(visit.id), in: context) == nil,
@@ -401,7 +402,7 @@ enum ServiceLog {
             guard !job.runID.isEmpty, job.visitID.isEmpty, job.propertyID == place,
                   case let runDay = runMatchDay(of: job, in: context),
                   calendar.isDate(runDay, inSameDayAs: visit.scheduledDate),
-                  !job.isPassedAndNotBilled else { return false }
+                  job.takenIn?.passedAs == nil else { return false }
             if job.runDay != nil { return true }
             let ownDay = job.startedAt ?? job.performedAt
             return calendar.isDate(ownDay, inSameDayAs: runDay)

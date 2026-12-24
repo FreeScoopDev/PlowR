@@ -514,6 +514,16 @@ struct CrewWorkTests {
         let job = try crew.job()
         #expect(job.isBillable && job.visitID.isEmpty && job.invoiceID.isEmpty && offered(crew) == [40])
         #expect(try crew.visits().map(\.status) == [.scheduled])
+        // Done in Past Due, later: the visit's work is a job of its own. (Done
+        // again, the helper's job is an ordinary one, and may be the visit's.)
+        guard how != "done again" else { return }
+        let later = crew.fresh(), visits = try later.fetch(FetchDescriptor<ScheduledVisit>())
+        let visit = try #require(visits.first)
+        ServiceLog.complete(visit, among: visits, in: later, now: crew.start, linking: ServiceLog.routeJob(for: visit, in: later))
+        try later.save()
+        let jobs = try crew.jobs()
+        #expect(jobs.count == 2 && jobs.contains { $0.crewReportID.isEmpty && $0.sourceKey == ServiceLog.visitKey(back.id) })
+        #expect(jobs.allSatisfy { $0.crewReportID.isEmpty || $0.visitID.isEmpty })
     }
 
     /// The visit left due is the one taken, though another was booked since.
