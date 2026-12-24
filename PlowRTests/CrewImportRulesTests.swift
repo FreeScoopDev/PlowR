@@ -39,6 +39,12 @@ struct CrewImportRulesTests {
             #expect(CrewImportRules.decide(report(outcome), jobRevision: 1) == .changeJob)
             #expect(CrewImportRules.decide(report(outcome), jobRevision: 2) == .alreadyIn)
             #expect(CrewImportRules.decide(report(outcome), jobRevision: 3) == .alreadyIn)
+            // Passed, and no job. One that doesn't say its version is 0.
+            let made: CrewImportRules.Decision = outcome == .done ? .makeJob : .makePass
+            for (stored, expected) in [(0, made), (1, made), (2, made), (3, .alreadyIn)] {
+                #expect(CrewImportRules.decide(report(outcome), jobRevision: nil, passRevision: stored) == expected)
+            }
+            #expect(CrewImportRules.decide(report(outcome), jobRevision: 1, passRevision: 3) == .changeJob)
         }
     }
 
@@ -55,8 +61,9 @@ struct CrewImportRulesTests {
         @MainActor init(_ crew: CrewImporterTests.Crew) throws {
             let context = crew.fresh()
             jobs = try crew.jobs().map { ServiceRecord.Fields(of: $0) }
-            checks = try context.fetch(FetchDescriptor<TriggerCheck>()).map { "\($0.id) \($0.note) \($0.checkedAt) \($0.day)" }.sorted()
-            missed = try context.fetch(FetchDescriptor<MissedStop>()).map { "\($0.id) \($0.reason) \($0.reportedAt) \($0.day)" }.sorted()
+            checks = try context.fetch(FetchDescriptor<TriggerCheck>()).map { "\($0.id) \($0.crewReportRevision) \($0.note) \($0.checkedAt) \($0.day)" }.sorted()
+            missed = try context.fetch(FetchDescriptor<MissedStop>())
+                .map { "\($0.id) \($0.crewReportRevision) \($0.reason) \($0.note) \($0.reportedAt) \($0.day)" }.sorted()
             invoiced = try context.fetch(FetchDescriptor<Proposal>()).map(\.total)
             visits = try context.fetch(FetchDescriptor<Client>()).reduce(0) { $0 + $1.totalVisits }
         }
@@ -116,7 +123,8 @@ struct CrewImportRulesTests {
         case .olderVersion:
             var older = base
             older.revision = 1
-            if state.isJob { older.notes = "Said before" }
+            // Not what is here, or it would change nothing whatever its version.
+            older.notes = "Said before"
             await crew.arrive([older])
         case .newerDone:
             var next = report(crew, stop, .done, revision: 3, after: 5)
@@ -175,12 +183,14 @@ struct CrewImportRulesTests {
             let copy = TriggerCheck(operatorID: "op", clientID: check.clientID, clientName: check.clientName, placeID: check.placeID, day: check.day)
             (copy.sourceRaw, copy.checkedAt, copy.createdAt) = ("stop", check.checkedAt, check.createdAt + 5)
             (copy.runID, copy.stopID, copy.performedByName) = (check.runID, check.stopID, "Mike")
+            copy.crewReportRevision = check.crewReportRevision
             context.insert(copy)
         }
         for missed in try context.fetch(FetchDescriptor<MissedStop>()) {
             let copy = MissedStop(operatorID: "op", clientID: missed.clientID, clientName: missed.clientName, placeID: missed.placeID, day: missed.day)
             (copy.reason, copy.reportedAt, copy.createdAt) = (missed.reason, missed.reportedAt, missed.createdAt + 5)
             (copy.runID, copy.stopID, copy.performedByName) = (missed.runID, missed.stopID, "Mike")
+            copy.crewReportRevision = missed.crewReportRevision
             context.insert(copy)
         }
         try context.save()

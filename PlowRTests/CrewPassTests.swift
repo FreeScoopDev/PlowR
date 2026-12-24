@@ -1,3 +1,4 @@
+import CoreData
 import Foundation
 import SwiftData
 import Testing
@@ -157,7 +158,7 @@ struct CrewPassTests {
         let checkID = try checks(crew).first?.id.uuidString ?? ""
         let taken = try photo(crew, check: checkID, report: checkID.isEmpty ? first.recordName : "")
         let others = try photo(crew, report: "another-report")
-        let done = crew.report(stop: stop, after: 30) { $0.revision = 2 }
+        let done = crew.report(stop: stop) { $0.revision = 2 }
 
         var saves = 0
         crew.harness.saveJob = { _ in
@@ -213,7 +214,55 @@ struct CrewPassTests {
         let copy = TriggerCheck(operatorID: "op", clientID: check.clientID, clientName: check.clientName, placeID: check.placeID, day: check.day)
         (copy.sourceRaw, copy.checkedAt, copy.createdAt) = ("stop", time, made)
         (copy.runID, copy.stopID, copy.performedByName) = (check.runID, check.stopID, "Mike")
+        copy.crewReportRevision = check.crewReportRevision
         return copy
+    }
+
+    /// What the records have of a passed stop, and which record it is.
+    private func passes(_ crew: Crew) throws -> [String] {
+        try checks(crew).map { "\($0.id) \($0.crewReportRevision) \($0.note) \($0.checkedAt)" }
+            + missed(crew).map { "\($0.id) \($0.crewReportRevision) \($0.reason) \($0.note) \($0.reportedAt)" }
+    }
+
+    /// Another device took a later version in, and it came through iCloud while
+    /// this one still had the earlier one waiting: that one changes nothing.
+    @Test(arguments: [CrewStopReport.Outcome.belowTrigger, .cantService], CrewStopReport.Outcome.allCases)
+    func anEarlierVersionNeverReplacesAPass(_ stored: CrewStopReport.Outcome, _ late: CrewStopReport.Outcome) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let stop = UUID()
+        await crew.arrive([pass(crew, stored, stop: stop, revision: 2, after: 30)])
+        let before = try passes(crew)
+        try #require(before.count == 1)
+        let earlier = late == .done ? crew.report(stop: stop) : pass(crew, late, stop: stop) { $0.notes = "Said before" }
+        await crew.arrive([earlier])
+        #expect(try passes(crew) == before && crew.jobs().isEmpty && crew.client().totalVisits == 0)
+        #expect(crew.reportsHere.isEmpty && crew.sync.heldReports.isEmpty)
+    }
+
+    /// A later version that says the same still counts as one taken in.
+    @Test func aPassKnowsALaterVersionThatSaysTheSame() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let stop = UUID()
+        await crew.arrive([pass(crew, .cantService, stop: stop)])
+        await crew.arrive([pass(crew, .cantService, stop: stop, revision: 3)])
+        #expect(try missed(crew).map(\.crewReportRevision) == [3])
+        await crew.arrive([crew.report(stop: stop) { $0.revision = 2 }])
+        #expect(try missed(crew).count == 1 && crew.jobs().isEmpty)
+    }
+
+    /// One put back from a backup that didn't keep the version: any is later.
+    @Test func aPassThatDoesntSayItsVersionIsReplaced() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let stop = UUID()
+        await crew.arrive([pass(crew, .cantService, stop: stop, revision: 2)])
+        let context = crew.fresh()
+        for stop in try context.fetch(FetchDescriptor<MissedStop>()) { stop.crewReportRevision = 0 }
+        try context.save()
+        await crew.arrive([crew.report(stop: stop)])
+        #expect(try missed(crew).isEmpty && crew.jobs().count == 1)
     }
 
     /// Each device made its own of one report, or of two versions of it: the
@@ -244,29 +293,107 @@ struct CrewPassTests {
         #expect(try !CrewPasses.settle(in: after))
     }
 
-    /// One device had the pass, the other the done job. A pass from after that
-    /// work stays until the job has heard of it.
-    @Test(arguments: ["before", "after", "after, heard"])
-    func aJobStandsOverAPassFromBeforeIt(_ what: String) async throws {
+    /// A later version is kept though the phone's clock was set back since.
+    @Test func ofTwoVersionsTheLaterIsKeptWhateverItsTime() async throws {
         let crew = try await Crew()
         defer { crew.finish() }
-        let stop = UUID(), done = crew.report(stop: stop, after: 30)
+        await crew.arrive([pass(crew, .belowTrigger)])
+        let context = crew.fresh()
+        let mine = try #require(try context.fetch(FetchDescriptor<TriggerCheck>()).first)
+        let theirs = copy(mine, at: mine.checkedAt - 3_600, made: mine.createdAt - 5)
+        theirs.crewReportRevision = 2
+        context.insert(theirs)
+        #expect(try CrewPasses.settle(in: context))
+        try context.save()
+        #expect(try checks(crew).map(\.id) == [theirs.id])
+    }
+
+    /// With two devices' checks here, a new version goes on the one every
+    /// device keeps, in whichever order they are read; and a missed stop is
+    /// never put on an older one of its kind that others delete.
+    @Test(arguments: [true, false], [CrewStopReport.Outcome.belowTrigger, .cantService])
+    func anImportKeepsTheSamePassAsSettling(_ latestIsFirst: Bool, _ next: CrewStopReport.Outcome) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let stop = UUID()
+        await crew.arrive([pass(crew, .belowTrigger, stop: stop)])
+        let context = crew.fresh()
+        let first = try #require(try context.fetch(FetchDescriptor<TriggerCheck>()).first)
+        let older = copy(first, at: first.checkedAt, made: first.createdAt), latest = copy(first, at: first.checkedAt + 300, made: first.createdAt)
+        let olderMissed = MissedStop(operatorID: "op", clientID: first.clientID, clientName: "Pat Doe", placeID: first.placeID, day: first.day)
+        (olderMissed.runID, olderMissed.stopID, olderMissed.reportedAt) = (first.runID, first.stopID, first.checkedAt)
+        olderMissed.crewReportRevision = 1
+        context.delete(first)
+        try context.save()
+        for check in latestIsFirst ? [latest, older] : [older, latest] {
+            context.insert(check)
+            try context.save()
+        }
+        context.insert(olderMissed)
+        try context.save()
+        let kept = CrewPasses.latest(of: try CrewPasses.of(run: crew.run, stop: stop, in: crew.fresh()))
+        #expect(kept?.id == latest.id)
+        let olderID = olderMissed.id, latestID = latest.id
+
+        await crew.arrive([pass(crew, next, stop: stop, revision: 2, after: 60) { $0.notes = "Half an inch" }])
+        if next == .belowTrigger {
+            #expect(try checks(crew).map(\.id) == [latestID] && checks(crew).map(\.note) == ["Half an inch"] && missed(crew).isEmpty)
+        } else {
+            #expect(try missed(crew).map(\.note) == ["Half an inch"] && missed(crew).map(\.id) != [olderID] && checks(crew).isEmpty)
+        }
+    }
+
+    /// iCloud bringing the other device's is enough.
+    @Test func aSyncKeepsOne() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        await crew.arrive([pass(crew, .belowTrigger)])
+        let context = crew.fresh()
+        let mine = try #require(try context.fetch(FetchDescriptor<TriggerCheck>()).first)
+        let theirs = copy(mine, at: mine.checkedAt + 300, made: mine.createdAt + 5)
+        context.insert(theirs)
+        try context.save()
+        #expect(try checks(crew).count == 2)
+        let center = NotificationCenter()
+        let observer = ClientStops.followRemoteChanges(of: crew.harness.container, center: center, after: .zero)
+        defer { center.removeObserver(observer) }
+        center.post(name: .NSPersistentStoreRemoteChange, object: nil)
+        for _ in 0..<200 where try checks(crew).count > 1 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(try checks(crew).map(\.id) == [theirs.id])
+    }
+
+    /// One device had the pass, the other the done job: the job stands. One
+    /// that hadn't heard of a later pass is held, as an import would hold it,
+    /// and an invoice stays as it is. Later is by version, else by time.
+    @Test(arguments: [(0, 0.0, false), (0, 7_200, true), (1, 7_200, false), (3, 0, true), (3, 7_200, true)], [false, true])
+    func aJobTakesInAPassFromAfterIt(_ pass: (revision: Int, after: Double, isLater: Bool), _ isBilled: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let stop = UUID(), done = crew.report(stop: stop) { $0.revision = 2 }
         await crew.arrive([done])
         let context = crew.fresh()
+        if isBilled {
+            let made = WorkBilling.invoiceAll(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context), operatorID: "op", in: context)
+            try #require(made.invoices.count == 1)
+        }
         let check = TriggerCheck(operatorID: "op", clientID: crew.pat.id.uuidString, clientName: "Pat Doe", placeID: "", day: crew.start)
         (check.sourceRaw, check.runID, check.stopID, check.performedByName) = ("stop", done.runID, done.stopID, "Mike")
-        check.checkedAt = crew.start + (what == "before" ? 0 : 7_200)
+        (check.checkedAt, check.crewReportRevision, check.note) = (crew.start + pass.after, pass.revision, "Under an inch")
         context.insert(check)
         try context.save()
         _ = try photo(crew, check: check.id.uuidString)
-        if what == "after, heard" { await crew.arrive([pass(crew, .belowTrigger, stop: stop, revision: 2, after: 110)]) }
 
         CrewPasses.keep(in: crew.fresh())
-        let stays = what == "after"
-        #expect(try checks(crew).count == (stays ? 1 : 0))
         let job = try crew.job()
-        #expect(try photos(crew).map(\.recordID) == [stays ? "" : job.id.uuidString])
-        #expect(job.isOnHold == (what == "after, heard"))
+        #expect(try checks(crew).isEmpty && photos(crew).map(\.recordID) == [job.id.uuidString])
+        #expect(job.crewReviews == (pass.isLater ? [.undone] : []))
+        #expect(job.isOnHold == (pass.isLater && !isBilled) && job.isBillable == !job.isOnHold)
+        #expect(job.takenIn?.passedAs == (pass.isLater ? "belowTrigger" : nil))
+        #expect(job.takenIn?.passNote == (pass.isLater ? "Under an inch" : nil))
+        #expect(job.takenIn?.revision == max(2, pass.revision) && job.lines.map(\.price) == [40])
+        // The report itself comes here too, and there is nothing more to say.
+        await crew.arrive([self.pass(crew, .belowTrigger, stop: stop, revision: 3, after: 110)])
+        #expect(try crew.job().crewReviews == [.undone] && crew.job().isOnHold == !isBilled && checks(crew).isEmpty)
     }
 
     // MARK: With their client

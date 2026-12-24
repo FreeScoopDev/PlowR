@@ -29,6 +29,9 @@ final class MissedStop {
     /// The helper, as on a job (`ServiceRecord.performedByID`).
     var performedByID: String = ""
     var performedByName: String = ""
+    /// The version of the report it says (`CrewStopReport.revision`), as a
+    /// job's `takenIn` has. 0: it isn't known.
+    var crewReportRevision: Int = 0
     var createdAt: Date = Date()
 
     init(operatorID: String, clientID: String, clientName: String, placeID: String, day: Date) {

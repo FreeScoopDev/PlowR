@@ -8,5 +8,12 @@
 - A stop passed and then done after all becomes a job in the same save that takes
   the check or missed stop away, so there is never both or neither, and its
   photos move to the job. Two devices that each took in a report agree on one.
+- A check and a missed stop keep the version of the report they came from, so an
+  earlier version still waiting on another device never replaces a later one or
+  makes a job of a stop since passed. A job on one device that hadn't heard of a
+  later pass on another goes on hold, as it does when the pass comes in itself.
+- New fields for CloudKit: `CD_TriggerCheck.CD_crewReportRevision` and
+  `CD_MissedStop.CD_crewReportRevision` (Int(64)), the second with the new record
+  type `CD_MissedStop`.
 - Backups, Delete Account & Data, deleting a client with their records, and Undo
   This Import cover missed stops.

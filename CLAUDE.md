@@ -545,8 +545,12 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   **A stop a helper passed** is a `TriggerCheck` or a `MissedStop`
   (`CrewPasses`), never a job or a visit, and one report is only ever one of
   the three: what it says now replaces what it said before in one save, except
-  a job, which stays, held (`CrewReview.undone`). `CrewPasses.settle` does the
-  same for two devices, by when the helper said so. Never delete a helper's
+  a job, which stays, held (`CrewReview.undone`). Each keeps the report's
+  version (`crewReportRevision`, 0 if it isn't known; a job's is in `takenIn`),
+  and a report of an earlier one changes nothing: it may have waited on one
+  device while another took the later in. `CrewPasses.settle` does the
+  same for two devices, by version and then by when the helper said so; it and
+  the importer choose the one to keep by `CrewPasses.latest`. Never delete a helper's
   check with `TriggerChecks.delete` to replace it: that deletes its photos.
   **Two people's jobs at one place on one day**: one
   is held (`CrewTwoPeople`), worked out from the log at import and wherever

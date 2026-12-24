@@ -36,7 +36,8 @@ nonisolated struct CrewHeldReport: Equatable {
 enum CrewImportRules {
     enum Decision: Equatable {
         case makeJob
-        /// The job has this version, or a newer one.
+        /// The job has this version, or a newer one, or what was made of the
+        /// stop when it was passed has a newer one.
         case alreadyIn
         /// The job is of an earlier version.
         case changeJob
@@ -46,9 +47,12 @@ enum CrewImportRules {
     }
 
     /// `jobRevision`: the version its job was made from, the earliest of its
-    /// copies'; nil with no job.
-    static func decide(_ report: CrewStopReport, jobRevision: Int?) -> Decision {
+    /// copies'; nil with no job. `passRevision`: the latest its check or missed
+    /// stop was made from; 0 with none, or one that doesn't say. This report
+    /// may have waited here while another device took a later version in.
+    static func decide(_ report: CrewStopReport, jobRevision: Int?, passRevision: Int = 0) -> Decision {
         if let jobRevision { return report.revision > jobRevision ? .changeJob : .alreadyIn }
+        if report.revision < passRevision { return .alreadyIn }
         guard report.outcome == .done else { return report.clientID.isEmpty ? .hold(.passed) : .makePass }
         return report.clientID.isEmpty && report.saysNothing ? .hold(.nothingEntered) : .makeJob
     }
@@ -185,7 +189,8 @@ struct CrewImporter {
             let unsaid = report.outcome == .done ? report.revision : report.revision - 1
             // Of two devices' copies, the one that is furthest behind.
             let revision = jobs.compactMap { $0.takenIn?.revision }.min() ?? (jobs.isEmpty ? nil : unsaid)
-            switch CrewImportRules.decide(report, jobRevision: revision) {
+            let passes = jobs.isEmpty ? try passes(of: report, in: context) : []
+            switch CrewImportRules.decide(report, jobRevision: revision, passRevision: passes.map(\.revision).max() ?? 0) {
             case .hold(let hold):
                 return hold
             case .alreadyIn:
@@ -216,6 +221,11 @@ struct CrewImporter {
         guard named.isEmpty, let run = UUID(uuidString: report.runID)?.uuidString,
               let stop = UUID(uuidString: report.stopID)?.uuidString else { return named }
         return try context.fetch(FetchDescriptor<ServiceRecord>(predicate: #Predicate { $0.runID == run && $0.stopID == stop }))
+    }
+
+    private func passes(of report: CrewStopReport, in context: ModelContext) throws -> [CrewPass] {
+        guard let run = UUID(uuidString: report.runID), let stop = UUID(uuidString: report.stopID) else { return [] }
+        return try CrewPasses.of(run: run, stop: stop, in: context)
     }
 
     private func makeJob(from report: CrewStopReport, origin: CrewRecordOrigin, run: CrewRun?,
@@ -263,7 +273,7 @@ struct CrewImporter {
             client.lastServiceDate = max(client.lastServiceDate ?? .distantPast, finishedAt)
         }
         // The stop was passed, and done after all.
-        try CrewPasses.replace(CrewPasses.of(run: runID, stop: stopID, in: context), of: report.recordName, with: .job(job), in: context)
+        try CrewPasses.replace(passes(of: report, in: context), of: report.recordName, with: .job(job), in: context)
         try CrewTwoPeople.settle(clientID: work.clientID, isAllHere: clientsAreHere, in: context, calendar: calendar)
         return nil
     }
@@ -272,12 +282,16 @@ struct CrewImporter {
     /// couldn't service, a missed stop. Neither is work: no visit is completed
     /// and none of the client's totals move. What an earlier version made is
     /// changed, or replaced if it was the other of the two.
+    /// Of two devices' passes it goes by the one `CrewPasses.settle` keeps.
     private func makePass(from report: CrewStopReport, origin: CrewRecordOrigin, run: CrewRun?,
                           in context: ModelContext) throws -> CrewReportHold? {
         guard let runID = UUID(uuidString: report.runID), let stopID = UUID(uuidString: report.stopID),
               let passedAt = report.finishedAt else { return .unusable }
-        let passes = try CrewPasses.of(run: runID, stop: stopID, in: context)
-        if passes.count == 1, passes[0].says(report) { return nil }
+        let passes = try passes(of: report, in: context), last = CrewPasses.latest(of: passes)
+        if passes.count == 1, let last, last.says(report) {
+            last.takeRevision(report.revision)
+            return nil
+        }
         guard let client = try client(of: report, in: context) else { return clientsAreHere ? .passed : .waitingForClient }
         if run == nil && !runsAreHere { return .waitingForRun }
 
@@ -287,7 +301,7 @@ struct CrewImporter {
         let performer = CrewImportRules.performer(of: report, origin: origin, names: names)
         let made: CrewPass
         if report.outcome == .belowTrigger {
-            let old = passes.lazy.compactMap { if case .check(let check) = $0 { check } else { nil } }.first
+            let old: TriggerCheck? = if case .check(let check) = last { check } else { nil }
             let check = old ?? TriggerCheck(operatorID: operatorID, clientID: client.id.uuidString, clientName: client.name,
                                             placeID: placeID, day: day)
             check.sourceRaw = "stop"
@@ -296,10 +310,11 @@ struct CrewImporter {
             check.note = report.notes
             (check.runID, check.stopID, check.routeName) = (runID.uuidString, stopID.uuidString, routeName)
             (check.performedByID, check.performedByName) = performer
+            check.crewReportRevision = report.revision
             if old == nil { context.insert(check) }
             made = .check(check)
         } else {
-            let old = passes.lazy.compactMap { if case .missed(let missed) = $0 { missed } else { nil } }.first
+            let old: MissedStop? = if case .missed(let missed) = last { missed } else { nil }
             let missed = old ?? MissedStop(operatorID: operatorID, clientID: client.id.uuidString, clientName: client.name,
                                            placeID: placeID, day: day)
             missed.address = report.address
@@ -309,6 +324,7 @@ struct CrewImporter {
             (missed.runID, missed.stopID) = (runID.uuidString, stopID.uuidString)
             (missed.routeID, missed.routeName) = (report.routeID, routeName)
             (missed.performedByID, missed.performedByName) = performer
+            missed.crewReportRevision = report.revision
             if old == nil { context.insert(missed) }
             made = .missed(missed)
         }
@@ -349,7 +365,7 @@ struct CrewImporter {
                 if let arrived = report.arrivedAt, !isBilled || job.arrivedAt == nil { job.arrivedAt = arrived }
                 if old.passedAs != nil { job.isDoneAgain(isBilled: isBilled) }
             } else {
-                job.takePass(report, over: old)
+                job.takePass(report.outcome, reason: report.cantServiceReason, note: report.notes, revision: report.revision, over: old)
             }
             let isNewTime = report.outcome == .done && !CrewJobChange.isSame(old.finishedAt, report.finishedAt)
             pointOut(origin, finishedAt: isNewTime ? report.finishedAt : nil, on: job)

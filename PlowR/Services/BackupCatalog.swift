@@ -146,7 +146,8 @@ nonisolated extension Backup {
             .init("checkedAt", \.checkedAt), .init("sourceRaw", \.sourceRaw), .init("runID", \.runID),
             .init("stopID", \.stopID), .init("routeName", \.routeName), .init("arrivedAt", \.arrivedAt),
             .init("note", \.note), .init("createdAt", \.createdAt),
-            .init("performedByID", \.performedByID), .init("performedByName", \.performedByName)
+            .init("performedByID", \.performedByID), .init("performedByName", \.performedByName),
+            .init("crewReportRevision", \.crewReportRevision)
         ], make: { TriggerCheck(operatorID: "", clientID: "", clientName: "", placeID: "", day: Date()) })
     }
 
@@ -157,7 +158,8 @@ nonisolated extension Backup {
             .init("day", \.day), .init("reportedAt", \.reportedAt), .init("arrivedAt", \.arrivedAt),
             .init("reason", \.reason), .init("note", \.note), .init("runID", \.runID), .init("stopID", \.stopID),
             .init("routeID", \.routeID), .init("routeName", \.routeName), .init("performedByID", \.performedByID),
-            .init("performedByName", \.performedByName), .init("createdAt", \.createdAt)
+            .init("performedByName", \.performedByName), .init("crewReportRevision", \.crewReportRevision),
+            .init("createdAt", \.createdAt)
         ], make: { MissedStop(operatorID: "", clientID: "", clientName: "", placeID: "", day: Date()) })
     }
 

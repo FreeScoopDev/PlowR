@@ -30,6 +30,24 @@ enum CrewPass {
         }
     }
 
+    /// The version of the report it says, as `CrewTakenIn.revision` is a job's.
+    /// 0: it isn't known, and any other is later.
+    var revision: Int {
+        switch self {
+        case .check(let check): check.crewReportRevision
+        case .missed(let missed): missed.crewReportRevision
+        }
+    }
+
+    /// The report has a later version that says the same.
+    func takeRevision(_ revision: Int) {
+        guard revision > self.revision else { return }
+        switch self {
+        case .check(let check): check.crewReportRevision = revision
+        case .missed(let missed): missed.crewReportRevision = revision
+        }
+    }
+
     /// Whether `report`, of the same stop, says nothing else than this has.
     func says(_ report: CrewStopReport) -> Bool {
         guard CrewJobChange.isSame(time, report.finishedAt) else { return false }
@@ -43,11 +61,12 @@ enum CrewPass {
         }
     }
 
-    /// The order of two of one report: which is the later version isn't kept,
-    /// so it goes by when the helper said so. It must come out the same on every
-    /// device, or each would delete the one the other keeps: iCloud rounds a
-    /// time, so two that close are the same one.
+    /// The order of two of one report: by version, then by when the helper said
+    /// so. It must come out the same on every device, or each would delete the
+    /// one the other keeps: iCloud rounds a time, so two that close are the
+    /// same one.
     fileprivate func isEarlier(than other: CrewPass) -> Bool {
+        if revision != other.revision { return revision < other.revision }
         if !CrewJobChange.isSame(time, other.time) { return time < other.time }
         if !CrewJobChange.isSame(createdAt, other.createdAt) { return createdAt < other.createdAt }
         return id.uuidString < other.id.uuidString
@@ -76,6 +95,13 @@ enum CrewPasses {
         let missed = try context.fetch(FetchDescriptor<MissedStop>(predicate: #Predicate { $0.runID == run && $0.stopID == stop }))
         return checks.map(CrewPass.check) + missed.map(CrewPass.missed)
     }
+
+    /// The one of a report's `passes` that is kept, by `settle` and by an
+    /// import alike: if each chose its own, two devices could each delete the
+    /// one the other kept. One gap is left: a device can write a later version
+    /// into this one while another, which has only seen what it said before,
+    /// deletes it for one that came after that.
+    static func latest(of passes: [CrewPass]) -> CrewPass? { passes.max { $0.isEarlier(than: $1) } }
 
     static func missedStops(ofClient clientID: String, in context: ModelContext) -> [MissedStop] {
         (try? context.fetch(FetchDescriptor<MissedStop>(predicate: #Predicate { $0.clientID == clientID }))) ?? []
@@ -117,10 +143,10 @@ enum CrewPasses {
     }
 
     /// Two devices can each take a report in before hearing of the other: of
-    /// two passes the later is kept, and none beside the report's job. A pass
-    /// the helper made after the work that job has stays until the job has
-    /// heard of it too (`CrewReview.undone`), or nothing would say so. True if
-    /// anything changed. Without a helper's pass it reads nothing more.
+    /// two passes the later is kept, and none beside the report's job. A job
+    /// that hasn't heard of a later pass takes it in first, as it does from an
+    /// import: off every bill until the owner has looked (`CrewReview.undone`).
+    /// True if anything changed. Without a helper's pass it reads nothing more.
     @discardableResult
     static func settle(in context: ModelContext) throws -> Bool {
         let checks = try context.fetch(FetchDescriptor<TriggerCheck>(predicate: #Predicate {
@@ -135,13 +161,13 @@ enum CrewPasses {
         })), by: \.crewReportID)
         var changed = false
         for (name, passes) in byReport {
-            let inOrder = passes.sorted { $0.isEarlier(than: $1) }
-            guard let last = inOrder.last else { continue }
-            if let copies = jobs[name], let job = ServiceLog.oldest(copies), copies.contains(where: { hasHeard($0, of: last) }) {
-                try replace(inOrder, of: name, with: .job(job), in: context)
+            guard let last = latest(of: passes) else { continue }
+            if let copies = jobs[name], let job = ServiceLog.oldest(copies) {
+                if !copies.contains(where: { hasHeard($0, of: last) }) { tell(copies, of: last) }
+                try replace(passes, of: name, with: .job(job), in: context)
                 changed = true
-            } else if inOrder.count > 1 {
-                try replace(inOrder.dropLast(), of: name, with: .pass(last), in: context)
+            } else if passes.count > 1 {
+                try replace(passes.filter { $0.id != last.id }, of: name, with: .pass(last), in: context)
                 changed = true
             }
         }
@@ -149,7 +175,25 @@ enum CrewPasses {
     }
 
     private static func hasHeard(_ job: ServiceRecord, of pass: CrewPass) -> Bool {
-        guard let taken = job.takenIn, taken.passedAs == nil, let finishedAt = taken.finishedAt else { return true }
+        guard let taken = job.takenIn else { return true }
+        if pass.revision > 0 { return taken.revision >= pass.revision }
+        guard taken.passedAs == nil, let finishedAt = taken.finishedAt else { return true }
         return pass.time <= finishedAt || CrewJobChange.isSame(pass.time, finishedAt)
+    }
+
+    /// Takes `pass` into every copy of its report's job, as an import does
+    /// (`CrewImporter`): held, or on the bill it is on.
+    private static func tell(_ jobs: [ServiceRecord], of pass: CrewPass) {
+        let isBilled = jobs.contains { !$0.invoiceID.isEmpty }
+        for job in jobs {
+            guard let old = job.takenIn else { continue }
+            switch pass {
+            case .check(let check):
+                job.takePass(.belowTrigger, reason: "", note: check.note, revision: pass.revision, over: old)
+            case .missed(let missed):
+                job.takePass(.cantService, reason: missed.reason, note: missed.note, revision: pass.revision, over: old)
+            }
+            if !isBilled { job.holdBillingIfNeeded() }
+        }
     }
 }
