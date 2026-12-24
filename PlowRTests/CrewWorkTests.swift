@@ -143,7 +143,7 @@ struct CrewWorkTests {
         await crew.arrive([pass(report)], changedBy: "_dana")
         #expect(try reasons(crew).map(\.kind) == [.becamePass, .otherHand])
         try tap(.isRight, .otherHand, crew)
-        #expect(try reasons(crew).map(\.kind) == [.becamePass] && offered(crew).isEmpty)
+        #expect(try reasons(crew).map(\.kind) == [.becamePass] && offered(crew).isEmpty && !crew.job().isBillable)
         try tap(.billIt, .becamePass, crew)
         #expect(looks(crew).isEmpty && offered(crew) == [40])
     }
@@ -272,8 +272,15 @@ struct CrewWorkTests {
     func chooseClient(fails: Bool) async throws {
         let crew = try await Crew()
         defer { crew.finish() }
+        // Priced by the area, which only the place knows.
+        let zone = PropertyZone(label: "Front")
+        zone.areaSquareFeet = 2_000
+        crew.harness.context.insert(zone)
+        zone.client = crew.pat
+        (crew.mowing.unitType, crew.mowing.pricePerUnit) = ("perSqFt", 0.02)
+        try crew.harness.context.save()
         await crew.arrive([strayReport(crew)])
-        #expect(offered(crew).isEmpty)
+        #expect(try offered(crew).isEmpty && crew.job().lines.map(\.needsPrice) == [true])
         let context = crew.fresh()
         let client = try #require(try context.fetch(FetchDescriptor<Client>()).first { $0.name == "Pat Doe" })
         let job = try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first), visits = client.totalVisits
