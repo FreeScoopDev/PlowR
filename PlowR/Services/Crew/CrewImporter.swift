@@ -128,7 +128,8 @@ struct CrewImporter {
     let operatorID: String
     /// The app's own iCloud import has succeeded: a client not here is gone.
     var clientsAreHere: Bool
-    /// A fetch has finished: a run not here isn't coming with its report.
+    /// The zone's last fetch brought all there was: a run not here isn't
+    /// coming with its report.
     var runsAreHere: Bool
     /// The share's names by iCloud ID (`CrewSyncState.names`).
     var names: [String: String] = [:]

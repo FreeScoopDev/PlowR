@@ -22,10 +22,10 @@ nonisolated struct StopRecording {
         var id = UUID()
         var name: String
         var price: String
-        /// The helper's line this shows, still without a price
-        /// (`ServiceRecord.Line.needsPrice`). It is kept as it was until a
-        /// price is typed.
-        var unpriced: ServiceRecord.Line?
+        /// The record's own line this shows, when that is a helper's still
+        /// without a price (`ServiceRecord.Line.needsPrice`) or one recorded
+        /// at $0. It is kept as it was until a price is typed.
+        var stored: ServiceRecord.Line?
     }
 
     /// The catalog's services, in its order.
@@ -109,9 +109,10 @@ nonisolated struct StopRecording {
         for line in lines {
             if line.needsPrice == true {
                 // An empty price field, never $0.00: nobody has priced it.
-                recording.customItems.append(CustomItem(name: line.name, price: "", unpriced: line))
+                recording.customItems.append(CustomItem(name: line.name, price: "", stored: line))
             } else if line.serviceID.isEmpty {
-                recording.customItems.append(CustomItem(name: line.name, price: money(line.price)))
+                recording.customItems.append(CustomItem(name: line.name, price: money(line.price),
+                                                       stored: line.price == 0 ? line : nil))
             } else if let service = shown[line.serviceID], service.name == line.name,
                       service.unitType == line.unitType {
                 recording.selectedIDs.insert(line.serviceID)
@@ -140,13 +141,14 @@ nonisolated struct StopRecording {
     static func money(_ amount: Double) -> String { String(format: "%.2f", InvoiceLines.roundedToCent(amount)) }
 
     /// The custom items kept: named, with a readable price above zero. A
-    /// helper's line with no price yet stays as it is with the field empty,
-    /// so saving a job's page never drops it, and takes any price typed.
+    /// line the record already has with no price yet, or at $0, stays as it is
+    /// with the field left alone, so saving a job's page never drops it, and
+    /// takes any price typed.
     private var customLines: [ServiceRecord.Line] {
         customItems.compactMap { item in
             let name = item.name.trimmingCharacters(in: .whitespaces)
             let price = InvoiceLines.price(typed: item.price, default: 0)
-            guard var line = item.unpriced else {
+            guard var line = item.stored else {
                 return name.isEmpty || price <= 0 ? nil
                     : ServiceRecord.Line(serviceID: "", name: name, unitType: "flat", price: price)
             }

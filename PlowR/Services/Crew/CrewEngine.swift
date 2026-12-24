@@ -125,9 +125,12 @@ enum CrewEngineEvent {
     case sent(saved: [CKRecord], failed: [CrewFailedSave], deleted: [String], failedDeletes: [String: CrewSendProblem])
     case willSend
     case didSend
-    /// A fetch began, and all it had was handed over.
+    /// A fetch began, and it is over, whether or not iCloud answered.
     case willFetch
     case didFetch
+    /// The fetch of one zone ended: all it had was handed over, unless it
+    /// `failed`.
+    case zoneFetchEnded(zoneName: String, failed: Bool)
 }
 
 /// The app's engine: `CKSyncEngine` on the crew container's private
@@ -250,6 +253,8 @@ final class CloudCrewEngine: CrewEngine, CKSyncEngineDelegate {
                                   type: $0.recordType)
             }
             handler.handle(.fetched(records: changes.modifications.map(\.record), deletions: deletions))
+        case .didFetchRecordZoneChanges(let ended):
+            handler.handle(.zoneFetchEnded(zoneName: ended.zoneID.zoneName, failed: ended.error != nil))
         case .sentDatabaseChanges(let sent):
             for zone in sent.savedZones { handler.handle(.zoneSaved(zoneName: zone.zoneID.zoneName)) }
             for failure in sent.failedZoneSaves {

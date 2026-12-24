@@ -49,13 +49,15 @@ struct CrewImporterTests {
         }
 
         /// What a fetch brings, and the pass after it.
-        func arrive(_ reports: [CrewStopReport], run: Bool = true, by maker: String = "_mike", changedBy: String? = nil) async {
+        func arrive(_ reports: [CrewStopReport], run: Bool = true, by maker: String = "_mike", changedBy: String? = nil,
+                    failed: Bool = false) async {
             var records: [CKRecord] = reports.map {
                 CrewCloudRecordTests.Saved.make($0.record, by: maker, changedBy: changedBy ?? maker, at: start + 700)
             }
             if run { records.append(CrewCloudRecordTests.Saved.make(theRun.record, by: maker, changedBy: maker, at: start)) }
             sync.handle(.willFetch)
             sync.handle(.fetched(records: records, deletions: []))
+            sync.handle(.zoneFetchEnded(zoneName: CrewSync.zoneName, failed: failed))
             sync.handle(.didFetch)
             await sync.publishNow()
         }
@@ -203,6 +205,14 @@ struct CrewImporterTests {
         #expect(priced.map(\.price) == [80, 0, 0] && priced.map(\.needsPrice) == [nil, nil, true])
         #expect(priced.map(\.name) == ["Mowing (2)", "Raked", "Hauled"] && priced[0].serviceID == crew.mowing.id.uuidString)
         #expect(page.invoiceLines.map(\.lineTotal) == [80])
+        // Opened and saved again, and again: the $0 one is still there.
+        var again = priced
+        for _ in 1...2 {
+            let reopened = StopRecording.loading(again, services: services, zones: [])
+            #expect(reopened.invoiceLines.map(\.lineTotal) == [80] && reopened.unreadableFields().isEmpty)
+            again = reopened.recordLines
+            #expect(again == priced)
+        }
         // Bill for This Work turned on: only once every line has its price.
         let context = crew.fresh()
         let job = try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first)
@@ -455,6 +465,56 @@ struct CrewImporterTests {
         await crew.arrive([], run: false)
         #expect(try crew.job().routeName == "Monday")
         #expect(try crew.job().runDay == nil)
+    }
+
+    /// A fetch that failed may have left the run behind, whether or not one
+    /// before it ended well: the report waits for the next.
+    @Test(arguments: [false, true])
+    func aFailedFetchIsNotTheEndOfTheWait(_ oneEndedWell: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        if oneEndedWell { await crew.arrive([], run: false) }
+        await crew.arrive([crew.report()], run: false, failed: true)
+        #expect(crew.holds == [.waitingForRun] && crew.reportsHere.count == 1)
+        #expect(try crew.jobs().isEmpty)
+        // Another zone's fetch says nothing of this one's.
+        crew.sync.handle(.zoneFetchEnded(zoneName: "Other", failed: false))
+        crew.sync.appBecameActive()
+        await crew.sync.publishNow()
+        #expect(crew.holds == [.waitingForRun])
+
+        await crew.arrive([])
+        #expect(try crew.job().routeName == "Monday early" && crew.reportsHere.isEmpty)
+        #expect(try crew.job().runDay == crew.start - 3_600)
+    }
+
+    /// A report an older PlowR couldn't read, fetched again by name after an
+    /// update: a job at once, with nothing else happening.
+    @Test func aReportReadAfterAnUpdateBecomesAJob() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report()
+        var newer = report.record
+        newer.fields[CrewFormat.field] = .whole(CrewFormat.current + 1)
+        crew.sync.handle(.fetched(records: [CrewCloudRecord.ckRecord(from: newer, zoneID: CrewCloudRecordTests.zone),
+                                            CrewCloudRecord.ckRecord(from: crew.theRun.record, zoneID: CrewCloudRecordTests.zone)],
+                                  deletions: []))
+        try #require(crew.sync.unread.map(\.name) == [report.recordName])
+
+        crew.harness.build = "2.3.0 2"
+        crew.harness.wait = {}
+        await crew.relaunch()
+        await crew.sync.readingAgain?.value
+        crew.harness.engine?.answer = CrewRecordsAgain(records: [
+            CrewCloudRecordTests.Saved.make(report.record, by: "_mike", changedBy: "_mike", at: crew.start + 700)
+        ])
+        crew.sync.appBecameActive()
+        await crew.sync.scheduledPass?.value
+        #expect(try crew.jobs().isEmpty)
+        await crew.sync.readingAgain?.value
+        #expect(crew.sync.unread.isEmpty)
+        await crew.sync.scheduledPass?.value
+        #expect(try crew.job().routeName == "Monday early" && crew.reportsHere.isEmpty)
     }
 
     /// Work already done comes in whatever the owner pays.

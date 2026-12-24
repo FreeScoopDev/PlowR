@@ -169,7 +169,8 @@ final class CrewSync: CrewEngineHandler {
     @ObservationIgnored private var importIsDue = true
     /// The engine is bringing changes: a report may be here before its run.
     @ObservationIgnored private var isFetching = false
-    /// It has finished once since this business signed in.
+    /// The crew zone's last fetch since this business signed in brought all
+    /// there was. After one that failed, a run may still be on its way.
     @ObservationIgnored private var hasFetched = false
     @ObservationIgnored private var holds: [String: CrewReportHold] = [:]
     /// Why the owner's last setup failed, said until they try again.
@@ -472,6 +473,10 @@ final class CrewSync: CrewEngineHandler {
         }
         for name in answer.gone { state.unread[name] = nil }
         saveState()
+        // No fetch follows to say there is something new to make a job of.
+        guard names.contains(where: { state.inbox[$0] != nil }) else { return }
+        importIsDue = true
+        scheduleSync()
     }
 
     /// What the projector reads, fetched once per pass.
@@ -719,10 +724,12 @@ final class CrewSync: CrewEngineHandler {
             return
         case .didFetch:
             isFetching = false
-            hasFetched = true
             guard !state.inbox.isEmpty else { return }
             importIsDue = true
             scheduleSync()
+            return
+        case .zoneFetchEnded(let zoneName, let failed):
+            if zoneName == Self.zoneName { hasFetched = !failed }
             return
         }
         // The zone is there (its save confirmed, or a record of it given
