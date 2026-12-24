@@ -806,8 +806,10 @@ struct CrewReceiptTests {
     }
 
     /// Nor could a new one be written, and the engine started on the blank one:
-    /// it starts again from what the file knows, and what came meanwhile with it.
-    @Test func anEngineStartedWithoutTheStateStartsAgain() async throws {
+    /// it starts again from what the file knows, with what came meanwhile and
+    /// what the owner deleted, whether or not a pass has settled that.
+    @Test(arguments: [false, true])
+    func anEngineStartedWithoutTheStateStartsAgain(_ isSettled: Bool) async throws {
         let crew = try await Crew()
         defer { crew.finish() }
         let files = crew.harness.files, file = files.stateFile(for: "op"), folder = files.folder(for: "op")
@@ -818,22 +820,142 @@ struct CrewReceiptTests {
         try lock(folder, 0o500)
         defer { try? lock(folder, 0o700) }
         crew.harness.look = .zone(business: nil)
+        crew.harness.ownImportSucceeded = false
         await crew.relaunch()
         let late = crew.report(after: 30), job = try crew.job()
         try #require(crew.harness.engine?.startedWith == [nil])
         ClientRemoval.delete(crew.pat, keepingRecords: false, in: crew.harness.context)
         fetch([CrewCloudRecordTests.Saved.make(late.record, by: "_mike", changedBy: "_mike", at: crew.start + 700)], crew)
         #expect(crew.reportsHere == [late.recordName])
+        if isSettled { await crew.sync.publishNow() }
         try lock(folder, 0o700)
         try lock(file, 0o600)
         crew.sync.handle(.stateUpdate(Data("after".utf8)))
-        // iCloud brings the new report again after "before".
-        #expect(crew.harness.engine?.stops == 1 && crew.reportsHere.isEmpty)
+        #expect(crew.harness.engine?.stops == 1 && crew.reportsHere == [late.recordName])
+        #expect(crew.harness.saved().inbox[late.recordName] != nil && crew.harness.saved().removals.isEmpty == isSettled)
         await crew.sync.publishNow()
         #expect(crew.harness.engine?.startedWith == [Data("before".utf8)] && crew.harness.saved().zoneSaved)
         #expect(kept(job.crewReportID, crew)?.isRemoved == true && crew.harness.saved().sent.keys.contains(CrewBusiness.recordName))
         #expect(before.receipts.count == crew.harness.saved().receipts.count)
+        #expect(queued(crew) == ["receipt-" + job.crewReportID] && kept(job.crewReportID, crew)?.isWaiting == true)
         #expect(try asides(crew).isEmpty)
+    }
+
+    /// What crew sent while the file couldn't be read is still here once it can
+    /// be, also when the first thing heard then is that the zone is gone. Not a
+    /// photo taken in before, and no second job of one another device has.
+    @Test(arguments: [false, true])
+    func whatCameWithoutTheStateIsKept(_ zoneGoes: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let files = crew.harness.files, file = files.stateFile(for: "op"), folder = files.folder(for: "op")
+        let waits = crew.report { $0.clientID = UUID().uuidString }, elsewhere = crew.report(after: 30), newer = crew.report(after: 60)
+        let old = photo(of: waits, crew), new = photo(of: waits, crew), oldSeen = photo(of: waits, crew), newSeen = photo(of: waits, crew)
+        let picture = files.root.appending(path: "incoming.jpg")
+        try TestPicture.data(width: 40, height: 20).write(to: picture)
+        try FileManager.default.createDirectory(at: files.photosFolder(for: "op"), withIntermediateDirectories: true)
+        var before = crew.harness.saved()
+        before.photosTaken = [old.recordName, oldSeen.recordName]
+        try files.save(before, for: "op")
+        try lock(file, 0o000)
+        try lock(folder, 0o500)
+        defer { try? lock(folder, 0o700) }
+        crew.harness.look = .zone(business: nil)
+        crew.harness.ownImportSucceeded = false
+        await crew.relaunch()
+        let later = CrewCloudRecordTests.Saved.make(newer.record, by: "_mike", changedBy: "_mike", at: crew.start + 700)
+        later["format"] = 2
+        fetch([Self.fromOwner(receipt(elsewhere.recordName)), later], crew)
+        await crew.arrive([waits, elsewhere])
+        #expect(Set(crew.reportsHere) == [waits.recordName, elsewhere.recordName] && crew.sync.unread.map(\.name) == [newer.recordName])
+        // Two whose picture didn't come, and two whose picture did.
+        fetch([old, new].map { CrewCloudRecord.ckRecord(from: $0.record, zoneID: CrewCloudRecordTests.zone) }, crew)
+        fetch([oldSeen, newSeen].map { CrewCloudRecord.ckRecord(from: $0.record, zoneID: CrewCloudRecordTests.zone, imageFile: picture) }, crew)
+        #expect(crew.sync.received.filter { $0.type == "CrewPhoto" }.count == 2)
+        #expect(Set(crew.sync.unread.map(\.name)) == [newer.recordName, old.recordName, new.recordName])
+
+        try lock(folder, 0o700)
+        try lock(file, 0o600)
+        crew.sync.handle(zoneGoes ? .zoneDeleted(zoneName: CrewSync.zoneName) : .stateUpdate(Data("after".utf8)))
+        let here = Set(crew.harness.saved().inbox.values.map(\.stored).filter { $0.type != "CrewRun" }.map(\.name))
+        #expect(here == [waits.recordName, elsewhere.recordName, newSeen.recordName])
+        #expect(Set(crew.harness.saved().unread.keys) == (zoneGoes ? [] : [newer.recordName, new.recordName]))
+        #expect(kept(elsewhere.recordName, crew)?.isRemoved == false)
+        #expect(crew.sync.status == (zoneGoes ? .problem(.zoneDeleted) : .idle))
+        await crew.sync.publishNow()
+        #expect(try crew.jobs().isEmpty)
+    }
+
+    /// iCloud's older delete, heard on the blank state, doesn't undo what the
+    /// file says the owner asked for since. A delete of a later version counts.
+    @Test func anOlderDeleteDoesntUndoALaterAnswer() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let files = crew.harness.files, file = files.stateFile(for: "op"), folder = files.folder(for: "op")
+        let asked = crew.report().recordName, again = crew.report(after: 30).recordName
+        var before = crew.harness.saved()
+        var answer = CrewKeptReceipt(receipt(asked, at: crew.start + 2_000), isWaiting: true)
+        answer.isAskedFor = true
+        before.receipts = [asked: answer, again: CrewKeptReceipt(receipt(again, 1, removed: true, at: crew.start))]
+        try files.save(before, for: "op")
+        try lock(file, 0o000)
+        try lock(folder, 0o500)
+        defer { try? lock(folder, 0o700) }
+        crew.harness.look = .zone(business: nil)
+        await crew.relaunch()
+        fetch([Self.fromOwner(receipt(asked, removed: true, at: crew.start + 1_000)),
+               Self.fromOwner(receipt(again, 2, removed: true, at: crew.start + 1_000))], crew)
+        try lock(folder, 0o700)
+        try lock(file, 0o600)
+        await crew.sync.publishNow()
+        #expect(kept(asked, crew) == answer)
+        #expect(kept(again, crew)?.isRemoved == true && kept(again, crew)?.revision == 2)
+    }
+
+    /// Stop Sharing with the file readable only by then: the zone it says is
+    /// there is the one just deleted, by this owner.
+    @Test func stopSharingReadsTheStateFirst() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let file = crew.harness.files.stateFile(for: "op")
+        await crew.arrive([crew.report()])
+        try lock(file, 0o000)
+        crew.sync = crew.harness.makeSync()
+        try lock(file, 0o600)
+        try await crew.sync.stopSharing()
+        #expect(crew.sync.status == .notSetUp && !crew.sync.knowsZone && !crew.harness.saved().zoneSaved)
+        await crew.sync.publishNow()
+        #expect(crew.sync.status == .notSetUp && crew.harness.engine?.startedWith.isEmpty == true)
+        #expect(crew.harness.engine?.deleteZoneCalls == 1)
+    }
+
+    /// The state was set aside, and can be read by the time the zone is found:
+    /// what the owner deleted by it stays deleted, settled or not.
+    @Test func aStateSetAsideStillSaysWhatWasDeleted() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let files = crew.harness.files, file = files.stateFile(for: "op")
+        let settled = crew.report(), pending = crew.report(after: 30)
+        await crew.arrive([settled])
+        try await deleteJob(crew)
+        await crew.arrive([pending])
+        let context = crew.fresh()
+        ServiceLog.deleteRecord(try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first), in: context)
+        try context.save()
+        try #require(crew.harness.saved().removals.keys.sorted() == [pending.recordName])
+        try lock(file, 0o000)
+        crew.harness.look = .couldNotAsk
+        crew.sync = crew.harness.makeSync()
+        await crew.sync.startSharing()
+        let aside = try #require(try asides(crew).first)
+        try lock(files.folder(for: "op").appending(path: aside), 0o600)
+        crew.harness.look = .zone(business: nil)
+        await crew.relaunch()
+        #expect(try asides(crew).isEmpty)
+        #expect(Set(queued(crew)) == ["receipt-" + settled.recordName, "receipt-" + pending.recordName])
+        await crew.arrive([settled, pending])
+        #expect(try crew.jobs().isEmpty && crew.reportsHere.isEmpty)
+        #expect(kept(settled.recordName, crew)?.isRemoved == true && kept(pending.recordName, crew)?.isRemoved == true)
     }
 
     private func lock(_ file: URL, _ permissions: Int) throws {

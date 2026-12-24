@@ -337,6 +337,8 @@ final class CrewSync: CrewEngineHandler {
     /// delete: nothing is forgotten then, and sharing carries on.
     func stopSharing() async throws {
         guard isAvailable, !dependencies.skipsCloudKit(), !operatorID.isEmpty, !stopping else { return }
+        // Or the file, read only after, would say the zone is still there.
+        readStateIfOwed()
         pending?.cancel()
         stopping = true
         defer { stopping = false }
@@ -587,9 +589,13 @@ final class CrewSync: CrewEngineHandler {
             }
             // The zone was here all along, and brings everything again (not to
             // a state read only now, which knows how far it had come).
+            // Except what the owner deleted, which only a file set aside may say.
             if saveState(), stateIsUnreadable, state.engineState == nil {
-                stateIsUnreadable = false
-                dependencies.files.removeStatesSetAside(for: operatorID)
+                for aside in dependencies.files.readStatesSetAside(for: operatorID) { keepDeletes(of: aside) }
+                if saveState() {
+                    stateIsUnreadable = false
+                    dependencies.files.removeStatesSetAside(for: operatorID)
+                }
             }
             return true
         }
@@ -712,7 +718,8 @@ final class CrewSync: CrewEngineHandler {
 
     /// The file couldn't be read at sign-in: tried again before anything is
     /// done with the blank state in its place. Read now, it is the state, with
-    /// only what the owner has deleted since added to it. The rest comes again:
+    /// what the owner has deleted since added to it, and what crew sent that it
+    /// doesn't have: the zone may be gone before that comes again. The rest does:
     /// an engine started on the blank one starts anew from what the file knows.
     /// True if it was read.
     @discardableResult
@@ -720,9 +727,16 @@ final class CrewSync: CrewEngineHandler {
         guard stateIsOwed, !operatorID.isEmpty else { return false }
         let read = dependencies.files.read(for: operatorID)
         guard read.found == .state else { return false }
-        let deleted = state.removals
+        let blank = state
         (state, stateIsUnreadable) = (read.state, read.isUnreadable)
-        state.removals.merge(deleted) { $1 }
+        keepDeletes(of: blank)
+        // Not a photo taken in before: the owner may have deleted it since.
+        state.inbox.merge(blank.inbox.filter { !read.state.photosTaken.contains($0.key) }) { mine, _ in mine }
+        state.unread.merge(blank.unread.filter { !read.state.photosTaken.contains($0.key) }) { mine, _ in mine }
+        // With what says that another device has a report's job.
+        state.receipts.merge(blank.receipts.filter { state.inbox[$0.key] != nil }) { mine, _ in mine }
+        if blank.isFetchPartial { state.isFetchPartial = true }
+        if state != read.state { saveState() }
         importIsDue = true
         readsAgain = true
         if engineStarted {
@@ -732,6 +746,23 @@ final class CrewSync: CrewEngineHandler {
         }
         scheduleSync()
         return true
+    }
+
+    /// Adds to the state what the owner deleted by `other`, kept apart from it:
+    /// the deletes not settled yet, and the receipts that say so. One iCloud has
+    /// already doesn't undo a later answer here.
+    private func keepDeletes(of other: CrewSyncState) {
+        state.removals.merge(other.removals) { $1 }
+        for (name, theirs) in other.receipts where theirs.isRemoved {
+            guard let mine = state.receipts[name] else {
+                state.receipts[name] = theirs
+                continue
+            }
+            guard !mine.isRemoved || theirs.revision > mine.revision,
+                  theirs.isWaiting || theirs.importedAt > mine.importedAt else { continue }
+            state.noteRemoved(CrewRemoval(name: name, operatorID: operatorID, revision: theirs.revision,
+                                          clientID: theirs.clientID ?? ""), at: theirs.importedAt)
+        }
     }
 
     /// False: it couldn't be written, and the file is as it was. One that

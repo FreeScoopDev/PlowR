@@ -284,6 +284,13 @@ nonisolated struct CrewSyncFiles {
         ((try? fileManager.contentsOfDirectory(atPath: folder(for: operatorID).path)) ?? []).filter { $0.hasPrefix(Self.asidePrefix) }
     }
 
+    /// Those that can be read by now.
+    func readStatesSetAside(for operatorID: String) -> [CrewSyncState] {
+        statesSetAside(for: operatorID).compactMap { name in
+            (try? Data(contentsOf: folder(for: operatorID).appending(path: name))).flatMap { try? JSONDecoder().decode(CrewSyncState.self, from: $0) }
+        }
+    }
+
     /// Everything it named has come again.
     func removeStatesSetAside(for operatorID: String) {
         for name in statesSetAside(for: operatorID) { try? fileManager.removeItem(at: folder(for: operatorID).appending(path: name)) }
