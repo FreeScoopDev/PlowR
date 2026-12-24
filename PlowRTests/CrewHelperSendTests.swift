@@ -963,6 +963,23 @@ struct CrewHelperSendTests {
         #expect(!text.contains("invoicing"))
     }
 
+    /// The owner deleted the job, and one of its photos: here it still reads as
+    /// received, and the photo as it did.
+    @Test func whatTheBusinessDeletedStillReadsAsReceived() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        try phone.outbox.add(CrewPhoto(photoID: "p", reportID: "report-r-s", isBefore: true, takenAt: phone.harness.now),
+                             picture: Data("p".utf8), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        let photo = try #require(phone.outbox.entry(named: "photo-p"))
+        phone.engine.handler?.handle(Sync.fetched(["report-r-s", "photo-p"].map {
+            CrewReceipt(reportID: $0, importedAt: phone.harness.now, serviceRecordID: "", problem: CrewReceipt.removed, revision: 1).record
+        }))
+        #expect(phone.status("report-r-s") == .received && phone.outbox.entry(named: "photo-p") == photo)
+    }
+
     /// The first read brings the receipts before iCloud has said who this is.
     @Test func aReceiptCountsBeforeThisPersonIsKnown() async throws {
         let phone = try await Phone(memberID: "")

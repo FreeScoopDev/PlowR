@@ -7,7 +7,8 @@ import SwiftData
 /// Crew sharing's sync, on the business's side: keeps the `PlowRCrew` zone
 /// in the crew container (`iCloud.com.Scoops.PlowR.crew`) in step with what
 /// `CrewProjector` says crew may see, and has what crew send back made into
-/// jobs (`CrewImporter`), with their photos (`CrewPhotoImporter`). The only type that talks to the crew container.
+/// jobs (`CrewImporter`), with their photos (`CrewPhotoImporter`), and says so
+/// to who sent it (`CrewKeptReceipt`). The only type that talks to the crew container.
 ///
 /// **Off in a release build** (`CrewFeature`): with crew sharing
 /// unavailable nothing is made: no engine, no container object, no request.
@@ -110,6 +111,7 @@ final class CrewSync: CrewEngineHandler {
         var ownImportSucceeded: @MainActor () -> Bool = { CloudImportWatch.shared.importSucceeded }
         /// Saves one report's job, or one photo.
         var saveJob: @MainActor (ModelContext) throws -> Void = { try $0.save() }
+        var now: () -> Date = { .now }
         /// How long a scheduled pass waits for things to settle.
         var wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(2)) }
     }
@@ -130,9 +132,12 @@ final class CrewSync: CrewEngineHandler {
     @ObservationIgnored private var context: ModelContext?
     @ObservationIgnored private var state = CrewSyncState()
     /// This business's file is there and couldn't be read, so `state` doesn't
-    /// know which pictures it names. Until a state that knows the zone, which
-    /// brings everything again, is written in its place.
-    @ObservationIgnored private var stateIsUnreadable = false
+    /// know which pictures it names. Until iCloud is found to have the zone,
+    /// which brings everything again: not one made here since.
+    @ObservationIgnored private var stateIsUnreadable = false {
+        didSet { isStateSetAside = false }
+    }
+    @ObservationIgnored private var isStateSetAside = false
     @ObservationIgnored private var engine: (any CrewEngine)?
     @ObservationIgnored private var engineStarted = false
     @ObservationIgnored private var zoneSaveQueued = false
@@ -183,6 +188,20 @@ final class CrewSync: CrewEngineHandler {
     @ObservationIgnored private var zoneFetchFailed = false
     @ObservationIgnored private var holds: [String: CrewReportHold] = [:]
     @ObservationIgnored private var photoHolds: [String: CrewPhotoHold] = [:]
+    /// Receipts handed to this engine and not answered yet, by report.
+    @ObservationIgnored private var receiptsQueued: Set<String> = []
+    /// Those this launch has written over a copy that wasn't the business's
+    /// own: once each, or two devices could go on answering each other.
+    @ObservationIgnored private var receiptsRewritten: Set<String> = []
+    /// Of `receiptsQueued`, those iCloud refused, until the next pass.
+    @ObservationIgnored private var receiptsRefused: Set<String> = []
+    /// The removals noted in this launch: their save may still be coming.
+    @ObservationIgnored private var removalsHere: Set<String> = []
+    /// Reports the owner said to add, whatever their receipt says.
+    @ObservationIgnored private var askedFor: Set<String> = []
+    /// When the app's own records last came from iCloud, in this launch.
+    @ObservationIgnored private var ownImportAt: Date?
+    @ObservationIgnored private var removalObserver: (any NSObjectProtocol)?
     /// Why the owner's last setup failed, said until they try again.
     @ObservationIgnored private var setupFailure: Problem?
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
@@ -260,6 +279,7 @@ final class CrewSync: CrewEngineHandler {
     /// The app's own records came from iCloud: a report may have been waiting
     /// for its client.
     func ownImportSucceeded() {
+        ownImportAt = dependencies.now()
         guard !state.inbox.isEmpty else { return }
         importIsDue = true
         scheduleSync()
@@ -344,6 +364,14 @@ final class CrewSync: CrewEngineHandler {
     /// switch on.
     func configure(context: ModelContext, observingSaves: Bool = true) {
         self.context = context
+        if removalObserver == nil {
+            // Only this store's. Posted on the main actor, by `CrewRemovals`.
+            removalObserver = NotificationCenter.default.addObserver(forName: CrewRemovals.notification, object: context.container,
+                                                                     queue: nil) { [weak self] note in
+                guard let removals = note.userInfo?[CrewRemovals.key] as? [CrewRemoval] else { return }
+                MainActorNotice.run { [weak self] in self?.ownerDeletes(removals) }
+            }
+        }
         guard observingSaves, observers.isEmpty else { return }
         // Never making the poster wait (MainActorNotice).
         for name in [ModelContext.didSave, Notification.Name.NSPersistentStoreRemoteChange] {
@@ -383,7 +411,9 @@ final class CrewSync: CrewEngineHandler {
         repeat {
             passAgain = false
             await pass()
+            settleRemovals()
             await importWork()
+            sendReceipts()
         } while passAgain
     }
 
@@ -550,7 +580,11 @@ final class CrewSync: CrewEngineHandler {
             if let business {
                 state.serverFields[CrewBusiness.recordName] = CrewCloudRecord.systemFields(of: business)
             }
-            saveState()
+            // The zone was here all along, and brings everything again.
+            if saveState(), stateIsUnreadable {
+                stateIsUnreadable = false
+                dependencies.files.removeStatesSetAside(for: operatorID)
+            }
             return true
         }
     }
@@ -587,6 +621,9 @@ final class CrewSync: CrewEngineHandler {
         state.pendingDeletes = []
         state.unread = [:]
         state.setupRequested = false
+        state.isFetchPartial = false
+        // Of what still waits here: it isn't to come back with the zone gone.
+        state.forgetReceipts { [inbox = state.inbox] report, _ in inbox[report] != nil }
         zoneSaveQueued = false
         zoneFetchFailed = false
         sendProblem = nil
@@ -634,6 +671,7 @@ final class CrewSync: CrewEngineHandler {
         engine?.stop()
         engine = nil
         engineStarted = false
+        receiptsQueued = []
         zoneSaveQueued = false
         isFetching = false
         self.status = status
@@ -656,17 +694,22 @@ final class CrewSync: CrewEngineHandler {
         zoneFetchFailed = false
         holds = [:]
         photoHolds = [:]
+        (receiptsRewritten, removalsHere, askedFor) = ([], [], [])
         (state, stateIsUnreadable) = operatorID.isEmpty ? (CrewSyncState(), false) : dependencies.files.read(for: operatorID)
         scheduleSync()
     }
 
-    /// False: it couldn't be written, and the file is as it was.
+    /// False: it couldn't be written, and the file is as it was. One that
+    /// can't be read is set aside, never written over.
     @discardableResult
     private func saveState() -> Bool {
         guard !operatorID.isEmpty else { return false }
         do {
+            if stateIsUnreadable, !isStateSetAside {
+                try dependencies.files.setStateAside(for: operatorID)
+                isStateSetAside = true
+            }
             try dependencies.files.save(state, for: operatorID)
-            if knowsZone { stateIsUnreadable = false }
             return true
         } catch {
             Self.log.error("Crew sync couldn't keep its state: \(error.localizedDescription, privacy: .public)")
@@ -677,12 +720,19 @@ final class CrewSync: CrewEngineHandler {
     // MARK: CrewEngineHandler
 
     func record(named name: String) -> CKRecord? {
+        if let report = CrewRecordType.receipt.id(fromName: name) {
+            guard let kept = state.receipts[report], kept.isWaiting else { return nil }
+            return CrewCloudRecord.ckRecord(from: kept.receipt.record, zoneID: zoneID,
+                                            base: kept.systemFields.flatMap { CrewCloudRecord.record(fromSystemFields: $0) })
+        }
         guard let wanted = state.sent[name] else { return nil }
         let base = state.serverFields[name].flatMap { CrewCloudRecord.record(fromSystemFields: $0) }
         return CrewCloudRecord.ckRecord(from: wanted.record, zoneID: zoneID, base: base)
     }
 
     func handle(_ event: CrewEngineEvent) {
+        // Whatever was on its way when it was erased isn't written down again.
+        guard !erased else { return }
         switch event {
         case .stateUpdate(let data):
             state.engineState = data
@@ -691,9 +741,17 @@ final class CrewSync: CrewEngineHandler {
             return
         case .signedOut, .switchedAccounts:
             // What was sent went to the other account's zone: start afresh.
-            // That zone still has its photos, so those taken are still known.
-            state = CrewSyncState(stoppedAfterZoneDelete: state.stoppedAfterZoneDelete, photosTaken: state.photosTaken)
-            stateIsUnreadable = false
+            // That zone still has its photos, so those taken are still known,
+            // as is what the owner deleted.
+            settleRemovals()
+            var kept = state
+            kept.forgetReceipts { $1.isRemoved }
+            state = CrewSyncState(stoppedAfterZoneDelete: state.stoppedAfterZoneDelete, photosTaken: state.photosTaken,
+                                  receipts: kept.receipts)
+            if stateIsUnreadable {
+                stateIsUnreadable = false
+                dependencies.files.removeStatesSetAside(for: operatorID)
+            }
             removeInboxPhotos()
             stopEngine(.problem(.notSignedIn))
             sendProblem = nil
@@ -731,6 +789,8 @@ final class CrewSync: CrewEngineHandler {
                 if !knowsZone { setupFailed() }
             }
         case .fetched(let records, let deletions):
+            // Alone, one that comes with no fetch around it is whole.
+            if isFetching { state.isFetchPartial = true }
             fetched(records, deletions: deletions)
         case .sent(let saved, let failed, let deleted, let failedDeletes):
             sent(saved: saved, failed: failed, deleted: deleted, failedDeletes: failedDeletes)
@@ -747,6 +807,10 @@ final class CrewSync: CrewEngineHandler {
         case .didFetch:
             isFetching = false
             hasFetched = !zoneFetchFailed
+            if hasFetched, state.isFetchPartial {
+                state.isFetchPartial = false
+                saveState()
+            }
             guard !state.inbox.isEmpty else { return }
             importIsDue = true
             scheduleSync()
@@ -790,7 +854,9 @@ final class CrewSync: CrewEngineHandler {
                 continue
             }
             guard let (record, image, origin) = CrewCloudRecord.crewRecord(from: ck) else { continue }
-            if CrewRecordType.projectedTypes.contains(record.type) {
+            if record.type == CrewRecordType.receipt.rawValue {
+                hearReceipt(record, ck, origin)
+            } else if CrewRecordType.projectedTypes.contains(record.type) {
                 // An owner record iCloud has: kept to re-save from. If it
                 // differs from what this device sent (crew wrote to it, or
                 // another owner device with older data did), it is put back.
@@ -802,6 +868,12 @@ final class CrewSync: CrewEngineHandler {
         }
         for deletion in deletions where deletion.zoneName == Self.zoneName {
             state.photosTaken.remove(deletion.name)
+            if let report = CrewRecordType.receipt.id(fromName: deletion.name) {
+                state.receiptWasDeleted(report, at: dependencies.now())
+                receiptsQueued.remove(report)
+                continue
+            }
+            if deletion.type == CrewRecordType.stopReport.rawValue { state.receipts[deletion.name]?.isReportGone = true }
             if deletion.type == CKRecord.SystemType.share {
                 // The share was deleted (the system sheet's own Stop
                 // Sharing): nobody is connected. Nothing more is deleted.
@@ -821,6 +893,7 @@ final class CrewSync: CrewEngineHandler {
             }
         }
         if !resend.isEmpty { engine?.queue(saves: resend, deletes: []) }
+        sendReceipts()
     }
 
     /// The zone is gone from iCloud (deleted on another device, or in
@@ -862,11 +935,19 @@ final class CrewSync: CrewEngineHandler {
             state.sent = [:]
             state.serverFields = [:]
             state.pendingDeletes = []
+            receiptsQueued = []
             zoneSaveQueued = false
             if !zoneSaveFailedThisSend { scheduleSync() }
             return
         }
         for ck in saved where isOwn(ck.recordID.zoneID) {
+            if let report = CrewRecordType.receipt.id(fromName: ck.recordID.recordName) {
+                receiptsQueued.remove(report)
+                if let receipt = Self.receipt(in: ck) {
+                    state.receiptWasSaved(receipt, systemFields: CrewCloudRecord.systemFields(of: ck))
+                }
+                continue
+            }
             state.serverFields[ck.recordID.recordName] = CrewCloudRecord.systemFields(of: ck)
         }
         for name in deleted {
@@ -888,6 +969,10 @@ final class CrewSync: CrewEngineHandler {
         }
         var resend: [String] = []
         for failure in failed {
+            if let report = CrewRecordType.receipt.id(fromName: failure.name) {
+                receiptWasRefused(report, failure)
+                continue
+            }
             switch failure.problem {
             case .serverRecordChanged:
                 // iCloud's copy wins as the base; the local fields go on it
@@ -913,6 +998,7 @@ final class CrewSync: CrewEngineHandler {
         }
         if failed.isEmpty && failedDeletes.isEmpty && !(saved.isEmpty && deleted.isEmpty) { sendProblem = nil }
         if !resend.isEmpty { engine?.queue(saves: resend, deletes: []) }
+        sendReceipts(evenRefused: false)
     }
 
     private func note(_ problem: CrewSendProblem) {
@@ -943,11 +1029,13 @@ final class CrewSync: CrewEngineHandler {
         do {
             switch CrewRecordType(rawValue: record.type) {
             case .run: _ = try CrewRun(record: record)
-            case .stopReport: _ = try CrewStopReport(record: record)
+            case .stopReport:
+                state.receipts[record.name]?.isReportGone = nil
+                _ = try CrewStopReport(record: record)
             case .photo:
                 _ = try CrewPhoto(record: record)
                 // In the records already, or deleted from them by the owner.
-                if state.photosTaken.contains(record.name) {
+                if state.photosTaken.contains(record.name) || state.receipts[record.name]?.isRemoved == true {
                     state.unread[record.name] = nil
                     return
                 }
@@ -967,6 +1055,152 @@ final class CrewSync: CrewEngineHandler {
         // Until this picture has been looked at (`setAside`).
         if state.unread[record.name]?.reason != .badPicture { state.unread[record.name] = nil }
         state.inbox[record.name] = CrewInboxRecord(record, origin: origin)
+    }
+
+    // MARK: Receipts
+
+    private static func receipt(in ck: CKRecord) -> CrewReceipt? {
+        CrewCloudRecord.crewRecord(from: ck).flatMap { try? CrewReceipt(record: $0.record) }
+    }
+
+    private func hearReceipt(_ record: CrewRecord, _ ck: CKRecord, _ origin: CrewRecordOrigin) {
+        guard let receipt = try? CrewReceipt(record: record), receipt.recordName == record.name else { return }
+        let isOwners = origin.changedBy == CKCurrentUserDefaultName, report = receipt.reportID
+        state.hear(receipt, systemFields: CrewCloudRecord.systemFields(of: ck), isOwners: isOwners,
+                   mayRewrite: !isOwners && state.receipts[report] != nil && receiptsRewritten.insert(report).inserted)
+        // One still waiting is read from here when it goes.
+        if state.receipts[report]?.isWaiting != true { receiptsQueued.remove(report) }
+        // A photo that couldn't be read, and that another device's owner deleted.
+        if CrewRecordType.photo.id(fromName: report) != nil, state.receipts[report]?.isRemoved == true { state.unread[report] = nil }
+    }
+
+    private func receiptWasRefused(_ report: String, _ failure: CrewFailedSave) {
+        switch failure.problem {
+        case .serverRecordChanged:
+            receiptsQueued.remove(report)
+            guard let server = failure.serverRecord, isOwn(server.recordID.zoneID), let theirs = Self.receipt(in: server) else { return }
+            state.hear(theirs, systemFields: CrewCloudRecord.systemFields(of: server),
+                       isOwners: CrewRecordOrigin(server).changedBy == CKCurrentUserDefaultName, mayRewrite: true)
+        case .unknownItem:
+            receiptsQueued.remove(report)
+            state.receipts[report]?.systemFields = nil
+        case .zoneNotFound, .willRetry:
+            break   // the zone is seen to above; the engine tries again itself
+        case .quotaExceeded, .notSignedIn, .other:
+            // Offered again at the next pass, not in answer to this.
+            receiptsRefused.insert(report)
+            note(failure.problem)
+        }
+    }
+
+    /// Hands the engine every receipt iCloud doesn't have as it is here.
+    /// `evenRefused`: also those it has just refused.
+    private func sendReceipts(evenRefused: Bool = true) {
+        guard knowsZone, engineStarted, let engine else { return }
+        if evenRefused {
+            receiptsQueued.subtract(receiptsRefused)
+            receiptsRefused = []
+        }
+        let reports = state.receipts.filter { $0.value.isWaiting && !receiptsQueued.contains($0.key) }.keys.sorted()
+        guard !reports.isEmpty else { return }
+        receiptsQueued.formUnion(reports)
+        engine.queue(saves: reports.map { CrewRecordType.receipt.name($0) }, deletes: [])
+    }
+
+    /// The owner is deleting these: written down first, and believed once the
+    /// records don't have them.
+    private func ownerDeletes(_ removals: [CrewRemoval]) {
+        guard mayUseICloud, !dependencies.syncOff(), !erased, !stopping,
+              knowsZone || look == .notYet || look == .couldNotAsk else { return }
+        // With its report gone from iCloud, a photo is too.
+        let mine = removals.filter { $0.operatorID == operatorID && state.receipts[$0.report ?? ""]?.isReportGone != true }
+        guard !mine.isEmpty else { return }
+        for removal in mine {
+            state.removals[removal.name] = removal
+            removalsHere.insert(removal.name)
+        }
+        saveState()
+        scheduleSync()
+    }
+
+    /// Writes the receipt of each thing the owner deleted. One still in the
+    /// records is waited for in this launch, whose save may be coming; one from
+    /// an earlier launch was never deleted.
+    private func settleRemovals() {
+        guard !state.removals.isEmpty, mayUseICloud, !erased, let container = context?.container else { return }
+        let records = ModelContext(container)
+        records.autosaveEnabled = false
+        var changed = false
+        for (name, removal) in state.removals {
+            guard let isGone = try? CrewRemovals.isGone(removal, in: records) else { continue }
+            guard isGone || !removalsHere.contains(name) else { continue }
+            if isGone {
+                state.noteRemoved(removal, at: dependencies.now())
+                receiptsQueued.remove(name)
+            }
+            state.removals[name] = nil
+            removalsHere.remove(name)
+            changed = true
+        }
+        if changed { saveState() }
+    }
+
+    /// The reports the business has, by their receipts, that made nothing found
+    /// here three days on, though its own records have come from iCloud since:
+    /// the device that took them in may have been lost. Not one whose report
+    /// iCloud no longer has either.
+    var missingReports: [String] {
+        guard let context, let ownImportAt else { return [] }
+        let now = dependencies.now()
+        return state.receipts.filter { name, kept in
+            !kept.isRemoved && kept.isReportGone != true && ownImportAt > kept.importedAt
+                && now.timeIntervalSince(kept.importedAt) >= CrewKeptReceipt.waitsAtMost
+                && (try? CrewPhotos.home(ofReport: name, in: context) == nil) == true
+        }.keys.sorted()
+    }
+
+    /// Add to Service Log, of a missing report or one changed after its job was
+    /// deleted. False: it isn't in the records, or not yet, and stays listed.
+    func addToLog(report name: String) async -> Bool {
+        guard mayUseICloud, state.receipts[name] != nil, await bring(name) else { return false }
+        askedFor.insert(name)
+        importIsDue = true
+        await publishNow()
+        return state.receipts[name]?.isRemoved != true && state.inbox[name] == nil
+    }
+
+    /// Don't Add: it is as if its job had been deleted, this version of it too.
+    func dontAdd(report name: String) {
+        guard let kept = state.receipts[name] else { return }
+        let report = state.inbox[name].flatMap { try? CrewStopReport(record: $0.record) }
+        state.noteRemoved(CrewRemoval(name: name, operatorID: operatorID, revision: report?.revision ?? kept.revision,
+                                      clientID: report?.clientID ?? ""), at: dependencies.now())
+        state.inbox[name] = nil
+        state.importFailures[name] = nil
+        askedFor.remove(name)
+        receiptsQueued.remove(name)
+        saveState()
+        sendReceipts()
+    }
+
+    /// Whether the report is in the inbox, fetched if it has to be.
+    private func bring(_ name: String) async -> Bool {
+        if state.inbox[name] != nil { return true }
+        let business = operatorID
+        guard let engine, let answer = try? await engine.fetch([name]),
+              engine === self.engine, business == operatorID, !stopping, !erased else { return false }
+        for ck in answer.records where isOwn(ck.recordID.zoneID) && ck.recordID.recordName == name {
+            guard let (record, image, origin) = CrewCloudRecord.crewRecord(from: ck) else { continue }
+            receive(record, imageFile: image, origin: origin)
+        }
+        if answer.gone.contains(name) { state.receipts[name]?.isReportGone = true }
+        saveState()
+        return state.inbox[name] != nil
+    }
+
+    /// Whether the helper reads that the business has `job`, or soon will.
+    func hasReceipt(for job: ServiceRecord) -> Bool {
+        !job.crewReportID.isEmpty && state.receipts[job.crewReportID] != nil
     }
 
     // MARK: Into the Service Log
@@ -1029,10 +1263,15 @@ final class CrewSync: CrewEngineHandler {
                                         clientsAreHere: dependencies.ownImportSucceeded(),
                                         // No zone: nothing more is coming.
                                         runsAreHere: hasFetched || !knowsZone,
-                                        names: state.names, save: dependencies.saveJob)
+                                        names: state.names, receipt: askedFor.contains(name) ? .none : state.receiptState(of: name),
+                                        receiptsAreHere: !state.isFetchPartial || askedFor.contains(name),
+                                        save: dependencies.saveJob)
             let report = try? CrewStopReport(record: item.record)
-            let hold = importer.take(item, run: report.flatMap { runsByID[$0.runID] })
-            if hold == nil, let report { refreshScreens(clientID: report.clientID) }
+            var hold = importer.take(item, run: report.flatMap { runsByID[$0.runID] })
+            if hold == nil, let report {
+                refreshScreens(clientID: report.clientID)
+                if !noteTaken(report, by: importer) { hold = .notSaved }
+            }
             holds[name] = hold
             let failures = hold == .notSaved ? state.importFailures[name, default: 0] + 1 : nil
             if hold == nil { state.inbox[name] = nil }
@@ -1046,25 +1285,55 @@ final class CrewSync: CrewEngineHandler {
         return true
     }
 
+    /// `report` is done with: its receipt says so, if the records do. Only
+    /// what was read back from them is ever said to be received. With the zone
+    /// gone there is nobody to tell.
+    private func noteTaken(_ report: CrewStopReport, by importer: CrewImporter) -> Bool {
+        let name = report.recordName
+        do {
+            let recordID = try importer.recordID(ofReport: name)
+            guard recordID != nil || importer.receipt != .none else { return false }
+            if knowsZone {
+                state.noteTaken(report, recordID: recordID ?? "", isAskedFor: askedFor.contains(name), at: dependencies.now())
+            } else if askedFor.contains(name) {
+                state.receipts[name] = nil
+            }
+            askedFor.remove(name)
+            return true
+        } catch {
+            Self.log.error("What was made of a report couldn't be read back: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
     /// Puts each photo kept here with what was made of its report, one save
     /// each. It and its picture leave only once that is saved; one that waits
     /// stays, and `heldPhotos` says why. False: it was cut short.
     private func importPhotos(of business: String, into container: ModelContainer) async -> Bool {
         photoHolds = photoHolds.filter { state.inbox[$0.key] != nil }
+        // Until it is known which of them the owner deleted.
+        guard !state.isFetchPartial else { return true }
         let photos = state.inbox.values.compactMap { try? CrewPhoto(record: $0.record) }
             .sorted { ($0.takenAt, $0.photoID) < ($1.takenAt, $1.photoID) }
-        let importer = CrewPhotoImporter(container: container, operatorID: business, save: dependencies.saveJob)
+        let importer = CrewPhotoImporter(container: container, operatorID: business,
+                                         clientOfDeleted: state.receipts.compactMapValues { $0.isRemoved ? $0.clientID : nil },
+                                         save: dependencies.saveJob)
         for photo in photos {
             guard mayImport, business == operatorID else { return false }
             let name = photo.recordName
             guard let item = state.inbox[name] else { continue }
+            // Deleted by the owner, on another device or before this one had it.
+            if state.receipts[name]?.isRemoved == true {
+                photoIsIn(name)
+                continue
+            }
             guard let id = UUID(uuidString: photo.photoID) else {
                 photoHolds[name] = .unusable
                 continue
             }
             do {
                 var place = try importer.place(of: photo, id: id)
-                if place == .found {
+                if place == .found || place == .gallery {
                     let file = dependencies.files.photosFolder(for: business).appending(path: name)
                     // Off the main thread: a day's photos would hold up the screen.
                     let read = await Task.detached(priority: .utility) { Self.read(file) }.value
@@ -1086,7 +1355,7 @@ final class CrewSync: CrewEngineHandler {
                     continue
                 }
                 photoIsIn(name)
-                if place == .found { refreshScreens(photo: id) }
+                if place != .alreadyIn { refreshScreens(photo: id) }
             } catch {
                 Self.log.error("A helper's photo couldn't be saved: \(error.localizedDescription, privacy: .public)")
                 photoHolds[name] = .notSaved

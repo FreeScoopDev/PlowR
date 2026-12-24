@@ -128,7 +128,9 @@ enum TriggerChecks {
 
     /// Deletes a check and its photos.
     static func delete(_ check: TriggerCheck, in context: ModelContext) {
-        for photo in photos(of: check, in: context) { context.delete(photo) }
+        let itsPhotos = photos(of: check, in: context)
+        CrewRemovals.note(check, photos: itsPhotos, in: context)
+        for photo in itsPhotos { context.delete(photo) }
         context.delete(check)
     }
 

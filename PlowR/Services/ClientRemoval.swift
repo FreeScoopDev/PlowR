@@ -109,10 +109,19 @@ enum ClientRemoval {
         }
         if !keepingRecords {
             for document in documents(of: id, in: context) { context.delete(document) }
-            for record in ServiceLog.records(ofClient: id, in: context) { context.delete(record) }
+            for record in ServiceLog.records(ofClient: id, in: context) {
+                CrewRemovals.note(record, in: context)
+                context.delete(record)
+            }
             // Days below the contract's trigger are records too.
-            for check in TriggerChecks.of(clientID: id, in: context) { context.delete(check) }
-            for missed in CrewPasses.missedStops(ofClient: id, in: context) { context.delete(missed) }
+            for check in TriggerChecks.of(clientID: id, in: context) {
+                CrewRemovals.note(check, in: context)
+                context.delete(check)
+            }
+            for missed in CrewPasses.missedStops(ofClient: id, in: context) {
+                CrewRemovals.note(missed, in: context)
+                context.delete(missed)
+            }
             // Their client credit is a record too (credit used on their
             // invoices went with those, by cascade).
             for credit in ClientCredits.rows(clientID: id, in: context) { context.delete(credit) }
@@ -123,7 +132,9 @@ enum ClientRemoval {
         for contract in client.contracts ?? [] where !keepingRecords || contract.signedAt == nil {
             context.delete(contract)
         }
-        for photo in photos(of: id, in: context) { context.delete(photo) }
+        let theirPhotos = photos(of: id, in: context)
+        CrewRemovals.note(theirPhotos, in: context)
+        for photo in theirPhotos { context.delete(photo) }
         // The texts sent them are a log of the client, not the business's
         // records: they go with the client, as photos do.
         for text in TextLog.texts(ofClient: id, in: context) { context.delete(text) }

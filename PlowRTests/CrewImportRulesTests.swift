@@ -5,12 +5,14 @@ import Testing
 @testable import PlowR
 
 /// What an arriving report does, for everything it can find here: each event
-/// against each state, twice, as anything from iCloud can come again. Jobs the
-/// owner deleted, or another device has, aren't told from new ones yet.
+/// against each state, twice, as anything from iCloud can come again. The
+/// app stopping between a save and its receipt is in `CrewReceiptTests`.
 @MainActor
 struct CrewImportRulesTests {
     enum State: String, CaseIterable, CustomTestStringConvertible {
         case nothing, check, missedStop, job, billed
+        /// The owner deleted the job; or a receipt says it's in, and it isn't here.
+        case removed, elsewhere
         var testDescription: String { rawValue }
         var isPass: Bool { self == .check || self == .missedStop }
         var isJob: Bool { self == .job || self == .billed }
@@ -46,6 +48,14 @@ struct CrewImportRulesTests {
                 #expect(CrewImportRules.decide(report(outcome), jobRevision: nil, passRevision: stored) == expected)
             }
             #expect(CrewImportRules.decide(report(outcome), jobRevision: 1, passRevision: 3) == .changeJob)
+            // With a receipt: the owner's delete goes before what is here.
+            #expect(CrewImportRules.decide(report(outcome), jobRevision: nil, receipt: .taken) == .hold(.receivedElsewhere))
+            #expect(CrewImportRules.decide(report(outcome), jobRevision: 1, receipt: .taken) == .changeJob)
+            #expect(CrewImportRules.decide(report(outcome), jobRevision: nil, hasPass: true, receipt: .taken) == made)
+            for job in [nil, 1] {
+                #expect(CrewImportRules.decide(report(outcome), jobRevision: job, receipt: .removed(2)) == .alreadyIn)
+                #expect(CrewImportRules.decide(report(outcome), jobRevision: job, receipt: .removed(1)) == .hold(.changedAfterDelete))
+            }
         }
     }
 
@@ -91,10 +101,21 @@ struct CrewImportRulesTests {
         let outcome: CrewStopReport.Outcome = switch state {
         case .check: .belowTrigger
         case .missedStop: .cantService
-        case .nothing, .job, .billed: .done
+        case .nothing, .job, .billed, .removed, .elsewhere: .done
         }
         let base = report(crew, stop, outcome, revision: 2)
-        if state != .nothing { await crew.arrive([base]) }
+        if state == .elsewhere {
+            crew.sync.handle(.fetched(records: [CrewReceiptTests.fromOwner(CrewReceipt(
+                reportID: base.recordName, importedAt: crew.start + 900, serviceRecordID: "x", revision: 2))], deletions: []))
+        } else if state != .nothing {
+            await crew.arrive([base])
+        }
+        if state == .removed {
+            let context = crew.fresh()
+            ServiceLog.deleteRecord(try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first), in: context)
+            try context.save()
+            await crew.sync.publishNow()
+        }
         if state == .billed {
             let context = crew.fresh()
             let made = WorkBilling.invoiceAll(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context), operatorID: "op", in: context)
@@ -106,15 +127,29 @@ struct CrewImportRulesTests {
         try await happen(event, state, base, crew)
         let after = try Records(crew)
         try expect(after, since: before, event, state, crew, of: base)
-        // Nothing is gone unsaid: in the records, or still here and listed.
-        #expect(after.jobs.count + after.passes + crew.sync.heldReports.count + crew.sync.heldPhotos.count >= 1)
+        // Nothing is gone unsaid: in the records, or still here and listed. But
+        // for what the owner deleted, and what hasn't come to this device.
+        let isKnown = state == .removed || state == .elsewhere && event == .deletedInICloud || state == .elsewhere && event == .otherDevice
+        #expect(isKnown || after.jobs.count + after.passes + crew.sync.heldReports.count + crew.sync.heldPhotos.count >= 1)
         #expect(crew.sync.heldReports.count == crew.reportsHere.count)
         // Never a second job to bill.
         #expect(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: crew.fresh()).flatMap(\.records).count <= (state == .billed ? 0 : 1))
         #expect(after.invoiced == before.invoiced)
+        try expectReceipts(crew, state, base)
 
         try await happen(event, state, base, crew, again: true)
         #expect(try Records(crew) == after)
+    }
+
+    /// A receipt for whatever is in the records, and none for what isn't.
+    private func expectReceipts(_ crew: CrewImporterTests.Crew, _ state: State, _ base: CrewStopReport) throws {
+        let context = crew.fresh(), receipts = crew.harness.saved().receipts
+        for (name, kept) in receipts where !kept.isRemoved && !(state == .elsewhere && name == base.recordName) {
+            #expect(try CrewPhotos.home(ofReport: name, in: context) != nil, "Said to be received, and isn't here")
+        }
+        let passes = try context.fetch(FetchDescriptor<TriggerCheck>()).map(CrewPass.check) + context.fetch(FetchDescriptor<MissedStop>()).map(CrewPass.missed)
+        for name in try crew.jobs().map(\.crewReportID) + passes.map(\.reportName) { #expect(receipts[name]?.isRemoved == false) }
+        #expect(receipts[base.recordName]?.isRemoved == (state == .removed ? true : receipts[base.recordName].map { _ in false }))
     }
 
     private func happen(_ event: Event, _ state: State, _ base: CrewStopReport, _ crew: CrewImporterTests.Crew,
@@ -215,6 +250,23 @@ struct CrewImportRulesTests {
         let jobs = try crew.jobs(), mine = jobs.first { $0.performedByName == "Mike" }
         if event != .photo { #expect(after.photos.isEmpty) }
         switch (event, state) {
+        case (.otherPerson, .removed), (.otherPerson, .elsewhere):
+            #expect(jobs.map(\.performedByName) == ["Dana"] && jobs[0].isBillable && crew.sync.heldReports.isEmpty)
+        case (.photo, .removed):
+            #expect(jobs.isEmpty && after.photos == ["\(Self.photoID)   \(report.recordName)"] && crew.sync.heldPhotos.isEmpty)
+        case (.newerDone, .removed), (.newerPass, .removed):
+            #expect(after == before && crew.holds == [.changedAfterDelete])
+        case (.clientDeleted, .removed):
+            #expect(jobs.isEmpty && after.passes == 0 && crew.sync.heldReports.isEmpty)
+        case (_, .removed):
+            #expect(after == before && crew.sync.heldReports.isEmpty)
+        case (.photo, .elsewhere):
+            #expect(after == before && crew.sync.heldPhotos.map(\.hold) == [.waitingForReport])
+        case (.deletedInICloud, .elsewhere), (.otherDevice, .elsewhere):
+            #expect(after == before && crew.sync.heldReports.isEmpty)
+        case (_, .elsewhere):
+            #expect(after == before && crew.holds == [.receivedElsewhere])
+
         case (.photo, .nothing):
             #expect(jobs.isEmpty && after.passes == 0 && after.photos.isEmpty && crew.sync.heldPhotos.map(\.hold) == [.waitingForReport])
         case (.photo, _):

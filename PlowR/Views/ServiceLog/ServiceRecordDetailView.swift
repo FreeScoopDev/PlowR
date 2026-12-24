@@ -190,7 +190,8 @@ struct ServiceRecordDetailView: View {
             }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("It's taken off the client's jobs. Its photos stay in the client's gallery.")
+            let line = CrewRemovals.deleteLine(for: record, hasReceipt: CrewSync.shared.hasReceipt(for: record))
+            Text("It's taken off the client's jobs. Its photos stay in the client's gallery.\(line.map { " " + $0 } ?? "")")
         }
         .onAppear(perform: load)
         // Put on hold, or answered elsewhere, while the page is open.
