@@ -319,6 +319,7 @@ final class CrewSync: CrewEngineHandler {
     /// for its client.
     func ownImportSucceeded() {
         ownImportAt = dependencies.now()
+        workRevision &+= 1   // what is missing here can be told now
         guard !state.inbox.isEmpty else { return }
         importIsDue = true
         scheduleSync()

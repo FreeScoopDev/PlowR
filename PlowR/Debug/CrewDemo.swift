@@ -2,6 +2,7 @@
 import CloudKit
 import Foundation
 import SwiftData
+import UIKit
 
 /// The Crew screen from sample data, for checking and photographing it in a
 /// simulator with no iCloud: launched with `-PlowRDemoCrew <state>` beside
@@ -54,7 +55,7 @@ final class CrewDemo {
             if state == .on {
                 for name in ["route-old-1", "stop-old-1", "stop-old-2"] { saved.serverFields[name] = Data() }
             }
-            if state == .work { Self.addWaitingWork(to: &saved, now: .now) }
+            if state == .work { Self.addWaitingWork(to: &saved, files: files, now: .now) }
         case .elsewhere:
             saved.stoppedAfterZoneDelete = true
         case .new, .other, .syncoff, .signedout:
@@ -102,13 +103,13 @@ extension CrewDemo {
     /// What is on this phone and not in the records: a job changed after it was
     /// deleted, one another device took in, photos with no job, and a record
     /// from a newer PlowR.
-    private static func addWaitingWork(to saved: inout CrewSyncState, now: Date) {
+    private static func addWaitingWork(to saved: inout CrewSyncState, files: CrewSyncFiles, now: Date) {
         saved.names = [sam.id: sam.name, dana.id: dana.name]
         let old = now - 9 * 86_400
         func report(_ stop: String, _ client: String, at: Date) -> CrewStopReport {
             CrewStopReport(runID: "demo-run", stopID: stop, routeID: "", clientID: "", clientName: client, address: "",
-                           outcome: .done, startedAt: at - 900, finishedAt: at, minutes: 15, completedServiceIDs: [], quantities: [],
-                           serviceNames: ["Salt walkway"], memberID: "", memberName: sam.name, appVersion: "", revision: 2)
+                           outcome: .done, startedAt: at - 900, finishedAt: at, minutes: 15, completedServiceIDs: ["demo-1"], quantities: [""],
+                           serviceNames: ["Salt walkway"], memberID: sam.id, memberName: sam.name, appVersion: "", revision: 2)
         }
         let origin = CrewRecordOrigin(createdBy: sam.id, changedBy: sam.id, savedAt: old)
         for (stop, client) in [("deleted", "Marcus Hale"), ("missing", "Tom Brewer")] {
@@ -119,9 +120,16 @@ extension CrewDemo {
                                                                revision: stop == "deleted" ? 1 : 2))
         }
         for index in 0..<2 {
-            let photo = CrewPhoto(photoID: UUID().uuidString, reportID: "report-demo-stray", isBefore: false,
+            let photo = CrewPhoto(photoID: UUID().uuidString, reportID: "report-demo-nowhere", isBefore: false,
                                   takenAt: old + Double(index), capturedAt: old, captureSource: "camera", caption: "")
             saved.inbox[photo.recordName] = CrewInboxRecord(photo.record, origin: origin)
+            let picture = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 300)).jpegData(withCompressionQuality: 0.8) {
+                UIColor.systemGreen.setFill()
+                $0.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+            }
+            let folder = files.photosFolder(for: DemoLaunch.operatorID)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? picture.write(to: folder.appending(path: photo.recordName))
         }
         saved.unread["report-demo-newer"] = CrewUnreadRecord(type: CrewRecordType.stopReport.rawValue, name: "report-demo-newer",
                                                              reason: .newerFormat, build: "")
@@ -151,7 +159,7 @@ extension CrewDemo {
             (job.clientID, job.clientName) = (client?.id.uuidString ?? "", client?.name ?? "")
             (job.propertyID, job.propertyAddress) = (job.clientID, client?.address ?? "18 Corner Lot Road")
             job.performedAt = now - hours * 3_600
-            (job.startedAt, job.runDay) = (job.performedAt - 720, job.performedAt)
+            (job.startedAt, job.runDay, job.minutes) = (job.performedAt - 720, job.performedAt, 12)
             job.lines = lines
             if let who {
                 (job.performedByID, job.performedByName, job.crewReportID) = (who.id, who.name, "report-demo-\(key)")
@@ -176,11 +184,11 @@ extension CrewDemo {
         var unpriced = ServiceRecord.Line(serviceID: "gone", name: "Rake beds", unitType: "flat", price: 0)
         unpriced.needsPrice = true
         job("price", clients[0], hours: 50, by: dana, lines: [plow, unpriced])
-        job("changed", clients[2], hours: 74, lines: [plow]) { job, taken in
+        job("changed", clients[2], hours: 122, lines: [plow]) { job, taken in
             (taken.notApplied, taken.notRemoved, taken.timesNotApplied) = ([salt], [plow], true)
             job.addReviews(["changed"])
         }
-        job("ticked", clients[3], hours: 75, by: dana, lines: [plow]) { job, taken in
+        job("ticked", clients[3], hours: 123, by: dana, lines: [plow]) { job, taken in
             (taken.keepsVisitsLines, taken.notApplied) = (true, [salt])
             job.addReviews(["changed"])
         }
