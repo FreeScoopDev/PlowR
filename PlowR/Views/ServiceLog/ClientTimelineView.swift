@@ -110,7 +110,7 @@ struct ClientTimelineView: View {
         case .payment: "Payment received"
         case .creditGiven: "Client credit"
         case .creditApplied: "Client credit used"
-        case .text: ""
+        case .text, .belowTrigger, .missedStop: ""
         case .photos: "Photos taken"
         }
         return [what, when, event.detail].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -119,6 +119,8 @@ struct ClientTimelineView: View {
     private func symbol(_ kind: ClientTimelineKind) -> String {
         switch kind {
         case .job: "checkmark.circle.fill"
+        case .belowTrigger: "arrow.down.circle"
+        case .missedStop: PlowRSymbol.cantService.name
         case .upcomingVisit: "calendar"
         case .missedVisit: "calendar.badge.exclamationmark"
         case .skippedVisit: "arrow.right.circle"
@@ -139,8 +141,8 @@ struct ClientTimelineView: View {
     private func status(_ kind: ClientTimelineKind) -> PlowRColor.Status? {
         switch kind {
         case .job, .invoicePaid, .payment: .done
-        case .upcomingVisit, .quote, .invoiceMade, .text, .photos, .creditGiven, .creditApplied: nil
-        case .missedVisit, .skippedVisit, .invoiceSent: .owed
+        case .belowTrigger, .upcomingVisit, .quote, .invoiceMade, .text, .photos, .creditGiven, .creditApplied: nil
+        case .missedStop, .missedVisit, .skippedVisit, .invoiceSent: .owed
         case .cancelledVisit: .void
         }
     }

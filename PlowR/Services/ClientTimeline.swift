@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 
 /// Everything that's happened with a client, and what's coming, in one list:
-/// jobs done (the Service Log), visits ahead or missed, quotes and invoices
+/// jobs done (the Service Log), stops a helper passed, visits ahead or missed, quotes and invoices
 /// (made, sent, paid), texts sent and photos, newest first. It was spread over the
 /// client's page, their Service History, Documents, the Schedule and the
 /// photo gallery.
@@ -30,6 +30,19 @@ enum ClientTimeline {
                                 title: names.isEmpty ? "Job" : OneTapServices.englishList(names),
                                 detail: record.routeName.isEmpty ? "" : "On \(record.routeName)",
                                 amount: ServiceLog.total(of: record)))
+        }
+
+        // Stops a helper passed. The business's own checks are on the contract's page.
+        let checks = (try? context.fetch(FetchDescriptor<TriggerCheck>(
+            predicate: #Predicate { $0.clientID == id && $0.performedByName != "" }))) ?? []
+        for check in checks {
+            events.append(Event(id: "check-\(check.id)", date: check.checkedAt, kind: .belowTrigger, title: "Below trigger",
+                                detail: check.performedByName))
+        }
+        for missed in CrewPasses.missedStops(ofClient: id, in: context) {
+            let who = missed.performedByName.isEmpty ? "You" : missed.performedByName
+            events.append(Event(id: "missed-\(missed.id)", date: missed.reportedAt, kind: .missedStop, title: "Couldn't service",
+                                detail: missed.reason.isEmpty ? who : "\(who): \(missed.reason)"))
         }
 
         let visits = (try? context.fetch(FetchDescriptor<ScheduledVisit>(
@@ -124,6 +137,8 @@ enum ClientTimeline {
 /// What a timeline event is.
 enum ClientTimelineKind: Equatable {
     case job(recordID: UUID)
+    /// Stops a helper passed: a check below trigger, and one not serviced.
+    case belowTrigger, missedStop
     case upcomingVisit, missedVisit, skippedVisit, cancelledVisit
     case quote(documentID: UUID)
     case invoiceMade(documentID: UUID), invoiceSent(documentID: UUID), invoicePaid(documentID: UUID)

@@ -10,7 +10,7 @@ import SwiftData
 nonisolated extension Backup {
     static var tables: [any BackupTableKind] {
         [clients, routes, documents, profiles, services, paymentMethods, visits, serviceRecords, texts,
-         triggerChecks, mileage, expenses, photos,
+         triggerChecks, missedStops, mileage, expenses, photos,
          stops, zones, properties, contracts, lineItems, payments, credits, sends]
     }
 
@@ -148,6 +148,17 @@ nonisolated extension Backup {
             .init("note", \.note), .init("createdAt", \.createdAt),
             .init("performedByID", \.performedByID), .init("performedByName", \.performedByName)
         ], make: { TriggerCheck(operatorID: "", clientID: "", clientName: "", placeID: "", day: Date()) })
+    }
+
+    private static var missedStops: BackupTable<MissedStop> {
+        BackupTable(title: "missed stops", id: \.id, operatorID: \.operatorID, properties: [
+            .init("id", \.id), .init("operatorID", \.operatorID), .init("clientID", \.clientID),
+            .init("clientName", \.clientName), .init("placeID", \.placeID), .init("address", \.address),
+            .init("day", \.day), .init("reportedAt", \.reportedAt), .init("arrivedAt", \.arrivedAt),
+            .init("reason", \.reason), .init("note", \.note), .init("runID", \.runID), .init("stopID", \.stopID),
+            .init("routeID", \.routeID), .init("routeName", \.routeName), .init("performedByID", \.performedByID),
+            .init("performedByName", \.performedByName), .init("createdAt", \.createdAt)
+        ], make: { MissedStop(operatorID: "", clientID: "", clientName: "", placeID: "", day: Date()) })
     }
 
     private static var mileage: BackupTable<MileageEntry> {

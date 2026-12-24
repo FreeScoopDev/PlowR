@@ -177,6 +177,7 @@ enum ClientStops {
                 ServiceLog.mergeDuplicates(in: container.mainContext)
                 // Two people's jobs at one place that two devices brought together.
                 CrewTwoPeople.keep(in: container.mainContext)
+                CrewPasses.keep(in: container.mainContext)
                 // A restored record that iCloud has now brought too.
                 BackupDuplicates.sweep(in: container.mainContext)
                 // A profile made on another device before this one's synced.

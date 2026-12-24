@@ -154,7 +154,7 @@ struct ClientImportSavingTests {
 
     // Anything done with an imported client since keeps them: each kind of
     // record that would go with them.
-    @Test(arguments: ["zone", "property", "text", "check", "visit", "contract", "document", "photo", "record",
+    @Test(arguments: ["zone", "property", "text", "check", "missed", "visit", "contract", "document", "photo", "record",
                       "visits"])
     func undoKeepsAClientWorkedWith(_ kind: String) throws {
         let result = try save(preview([["Sam Roe", "", "2 Elm St"]]))
@@ -173,6 +173,8 @@ struct ClientImportSavingTests {
             context.insert(SentText(clientID: id, kind: "onMyWay", body: "On my way", sentAt: now))
         case "check":
             context.insert(TriggerCheck(operatorID: "op", clientID: id, clientName: "Sam Roe", placeID: id, day: now))
+        case "missed":
+            context.insert(MissedStop(operatorID: "op", clientID: id, clientName: "Sam Roe", placeID: id, day: now))
         case "visit":
             context.insert(ScheduledVisit(operatorID: "op", clientID: id, clientName: "Sam Roe", clientAddress: "2 Elm St",
                                           scheduledDate: now.addingTimeInterval(-86_400)))

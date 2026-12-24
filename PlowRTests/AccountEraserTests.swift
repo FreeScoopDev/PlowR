@@ -138,6 +138,8 @@ struct AccountEraserTests {
                 SentText(clientID: client.id.uuidString, kind: "text", body: "Hi", sentAt: Date()),
                 TriggerCheck(operatorID: "op", clientID: client.id.uuidString, clientName: client.name,
                              placeID: client.id.uuidString, day: Date()),
+                MissedStop(operatorID: "op", clientID: client.id.uuidString, clientName: client.name,
+                           placeID: client.id.uuidString, day: Date()),
                 Self.expenseWithReceipt(),
                 MileageEntry(operatorID: "op", distance: 12, unit: .miles, purpose: "Supply run"),
             ]

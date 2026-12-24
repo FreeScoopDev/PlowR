@@ -60,7 +60,7 @@ nonisolated struct BackupPicture<M: PersistentModel> {
 }
 
 /// Everything the backup knows about one model. Type-erased as
-/// `BackupTableKind`, so the 21 can sit in one list.
+/// `BackupTableKind`, so they can all sit in one list.
 nonisolated struct BackupTable<M: PersistentModel> {
     let title: String
     let id: ReferenceWritableKeyPath<M, UUID>

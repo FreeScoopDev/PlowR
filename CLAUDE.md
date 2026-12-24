@@ -541,7 +541,14 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   helper changed and the owner hasn't (`CrewJobChange`), never a job on an
   invoice; the rest is kept in `takenIn` and flagged. A job's page saves
   through `ServiceLog.update` with the record as it `opened`, or it would put
-  the older version back. **Two people's jobs at one place on one day**: one
+  the older version back.
+  **A stop a helper passed** is a `TriggerCheck` or a `MissedStop`
+  (`CrewPasses`), never a job or a visit, and one report is only ever one of
+  the three: what it says now replaces what it said before in one save, except
+  a job, which stays, held (`CrewReview.undone`). `CrewPasses.settle` does the
+  same for two devices, by when the helper said so. Never delete a helper's
+  check with `TriggerChecks.delete` to replace it: that deletes its photos.
+  **Two people's jobs at one place on one day**: one
   is held (`CrewTwoPeople`), worked out from the log at import and wherever
   `mergeDuplicates` runs, and let go the same way once no other job asks for
   it. Which one must come out the same on every device, so it goes only by what
