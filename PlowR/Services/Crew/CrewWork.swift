@@ -148,12 +148,14 @@ enum CrewWork {
 
     /// Why `record`'s job needs a look, for its page. A business with no crew
     /// has none, and nothing is read for it.
-    static func reasons(for record: ServiceRecord, in context: ModelContext) -> [CrewLookReason] {
-        guard record.hasCrewData, CrewFeature.isAvailable else { return [] }
-        return reasons(for: copies(of: record, in: context), facts: Facts(in: context), in: context)
+    static func reasons(for record: ServiceRecord, isAvailable: Bool = CrewFeature.isAvailable, in context: ModelContext) -> [CrewLookReason] {
+        guard record.hasCrewData, isAvailable else { return [] }
+        return reasons(for: copies(of: record, in: context), facts: Facts(in: context), isPage: true, in: context)
     }
 
-    static func reasons(for copies: [ServiceRecord], facts: Facts, in context: ModelContext) -> [CrewLookReason] {
+    /// `isPage`: for the job's own page, where a client can be chosen for as
+    /// long as it has none, dismissed or not.
+    static func reasons(for copies: [ServiceRecord], facts: Facts, isPage: Bool = false, in context: ModelContext) -> [CrewLookReason] {
         guard let job = shown(copies) else { return [] }
         let isInvoiced = copies.contains { facts.invoiceIDs.contains($0.invoiceID) }
         // Asked by any copy: the other device's may not have been merged yet.
@@ -164,9 +166,12 @@ enum CrewWork {
         // It came with none, or theirs has been deleted, which nothing in the
         // records tells apart from one deleted before it came: work that could
         // still be billed is asked about, once.
-        if !hasClient, job.clientID.isEmpty || facts.clientsAreHere, !isInvoiced, job.isBillable || job.isOnHold, !job.crewReportID.isEmpty, !copies.contains(where: \.isKnownToHaveNoClient) {
-            all.append(.init(kind: .noClient, text: "This stop isn't linked to a client, so the job can't be billed.",
-                             actions: [.chooseClient, .dismiss]))
+        if !hasClient, job.clientID.isEmpty || facts.clientsAreHere, !isInvoiced, !job.crewReportID.isEmpty {
+            let isAsked = (job.isBillable || job.isOnHold) && !copies.contains(where: \.isKnownToHaveNoClient)
+            if isAsked || isPage {
+                all.append(.init(kind: .noClient, text: "This stop isn't linked to a client, so the job can't be billed.",
+                                 actions: isAsked ? [.chooseClient, .dismiss] : [.chooseClient]))
+            }
         }
         if let held = asking(.twoPeople), !isInvoiced {
             let answers = CrewTwoPeople.answers(for: held, in: context)
@@ -183,10 +188,12 @@ enum CrewWork {
                 : .init(kind: .otherHand, text: text, actions: [.isRight, .dontBillIt]))
         }
         if hasClient, !isInvoiced, job.isBillable, let main = ServiceLog.oldest(copies) {
-            // Priced on one copy is priced (`WorkBilling`).
+            // Priced on one copy is priced (`WorkBilling`). What a contract
+            // covers needs none.
             let unpriced = copies.map { copy in
-                ServiceLog.billingStatus(of: copy, invoiced: false, charge: ServiceLog.charge(of: copy, contracts: facts.contracts)) == .needsPrice
-                    ? copy.lines.count { $0.needsPrice == true } : 0
+                let charge = ServiceLog.charge(of: copy, contracts: facts.contracts)
+                return ServiceLog.billingStatus(of: copy, invoiced: false, charge: charge) == .needsPrice
+                    ? charge.count { $0.needsPrice == true } : 0
             }.min() ?? 0
             if unpriced > 0, main.source != .beforeLog {
                 all.append(.init(kind: .needsPrice, text: ServiceLog.needsPriceText(unpriced), actions: [.openJob]))
@@ -215,6 +222,12 @@ enum CrewWork {
         guard let job else { return nil }
         return .init(kind: .changed, text: "\(job.performedByName) changed this job after you edited it. Your version was kept.",
                      actions: [.seeChanges, .keepMine])
+    }
+
+    /// Under what the helper changed: where the owner can use it.
+    static func changesNote(isLocked: Bool) -> String {
+        "Your job is as you left it. " + (isLocked ? "It's on an invoice, so its services are fixed. To change them, edit the invoice."
+            : "To use any of this, change it on the job's page.")
     }
 
     private static func waitingLooks(_ waiting: CrewWaitingWork, facts: Facts, now: Date) -> [CrewLook] {
@@ -375,11 +388,20 @@ enum CrewWork {
         return SaveOrAlert.attempt(line: notSavedLine, save: { try save(context) }, undo: { context.rollback() })
     }
 
+    /// Where Choose Client puts a job of `client`'s with nothing more to ask;
+    /// nil when they have several places.
+    static func onlyPlace(of client: Client) -> Place? {
+        let places = Place.all(of: client)
+        return places.count == 1 ? places[0] : nil
+    }
+
     /// Choose Client: the job, on every copy, is `client`'s at `place`, with
     /// what couldn't be priced without knowing where priced as an import does
     /// it (`CrewImportRules.lines`), its photos theirs too, and counted in
-    /// their totals. It is billed like any other from then on: held if someone
-    /// else did the place that day, and no charge if they are comped.
+    /// their totals. It is the work of their visit there that day
+    /// (`ServiceLog.takeVisit`), and on the invoice already made for that. It
+    /// is billed like any other from then on: held if someone else did the
+    /// place that day, and no charge if they are comped.
     static func chooseClient(_ client: Client, at place: Place, for record: ServiceRecord, in context: ModelContext,
                              locale: Locale = .current,
                              save: (ModelContext) throws -> Void = { try $0.save() }) -> SaveOrAlert.Failure? {
@@ -395,7 +417,7 @@ enum CrewWork {
             return line
         }
         for copy in copies {
-            (copy.clientID, copy.clientName, copy.propertyID) = (clientID, client.name, place.storedID)
+            (copy.clientID, copy.clientName, copy.propertyID) = (clientID, client.name, place.id)
             if !place.address.isEmpty { copy.propertyAddress = place.address }
             let lines = copy.lines.map(priced)
             if lines != copy.lines { copy.lines = lines }
@@ -408,6 +430,7 @@ enum CrewWork {
             if client.isComped { copy.answerAll(bill: false) }
             for photo in ServiceLog.photos(of: copy, in: context) { photo.clientID = clientID }
         }
+        ServiceLog.takeVisit(for: copies, in: context)
         if !CrewImportRules.isCounted(finishedAt: record.performedAt, lastServiceDate: client.lastServiceDate) {
             client.totalVisits += 1
             client.totalServiceMinutes += record.minutes

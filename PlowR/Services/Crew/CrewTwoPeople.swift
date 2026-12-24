@@ -298,8 +298,14 @@ enum CrewTwoPeople {
 
     /// What the owner may answer for `record`'s job: not Bill This One Instead
     /// when another is on an invoice, which it would have to change.
+    /// Nor when copies held on two devices make it about two days: it is asked
+    /// about one of them (`jobs(besides:)`), and the other day's job would be
+    /// billed too, with nothing said.
     static func answers(for record: ServiceRecord, in context: ModelContext, calendar: Calendar = .current) -> [Answer] {
-        jobs(besides: record, in: context, calendar: calendar).contains(where: \.isInvoiced) ? [.billToo, .dontBill] : Answer.allCases
+        let copies = CrewWork.copies(of: record, in: context)
+        let isOfTwoDays = Job(copies, calendar: calendar).holdDays.count > 1
+        return isOfTwoDays || jobs(besides: record, in: context, calendar: calendar).contains(where: \.isInvoiced)
+            ? [.billToo, .dontBill] : Answer.allCases
     }
 
     /// The owner's answer, on every copy of the job; the caller saves. False,

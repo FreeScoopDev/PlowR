@@ -90,8 +90,9 @@ struct StopServiceRecorderView: View {
     /// Photos picked or taken that couldn't be added (a library photo that
     /// didn't load, one that couldn't be stored): said before it closes.
     @State private var photosNotAdded = 0
-    /// After a save with photos not added: what to say, then what to do on OK.
-    @State private var photoNotice: (message: String, then: () -> Void)?
+    /// After a save with something to say first (`closingNotice`): that, then
+    /// what to do on OK.
+    @State private var closing: (notice: Notice, then: () -> Void)?
     @State private var saveFailure: SaveOrAlert.Failure?
     /// The Invoice row: what Save does about an invoice. None every time the
     /// sheet opens, so an invoice is never made out of habit.
@@ -343,15 +344,15 @@ struct StopServiceRecorderView: View {
             }
             .interactiveDismissDisabled(hasUnsavedWork)
             .saveFailureAlert($saveFailure)
-            .alert(photoNotice?.message ?? "", isPresented: Binding(get: { photoNotice != nil },
-                                                                     set: { if !$0 { photoNotice = nil } })) {
+            .alert(closing?.notice.title ?? "", isPresented: Binding(get: { closing != nil },
+                                                                     set: { if !$0 { closing = nil } })) {
                 Button("OK") {
-                    let then = photoNotice?.then
-                    photoNotice = nil
+                    let then = closing?.then
+                    closing = nil
                     then?()
                 }
             } message: {
-                Text("The rest of what you recorded is saved.")
+                Text(closing?.notice.message ?? "")
             }
             .onAppear(perform: loadRecord)
             .onChange(of: beforePickerItems) { _, items in
@@ -599,7 +600,7 @@ struct StopServiceRecorderView: View {
         }
         Haptics.success()
         PlowRTips.done(RecordServicesTip(), RecordServicesTip.servicesRecorded)
-        closeTellingOfPhotos(outcome.photosNotAdded) { dismiss() }
+        close(telling: outcome.isHeld ? outcome.record.holdText : nil, photosNotStored: outcome.photosNotAdded) { dismiss() }
     }
 
     /// The sheet's photos, before then after.
@@ -608,12 +609,25 @@ struct StopServiceRecorderView: View {
             + afterImages.map { StopRecordingSave.Photo(captured: $0, isBefore: false) }
     }
 
-    /// Closes, first saying how many photos couldn't be added, if any
-    /// (these, and library photos that never loaded).
-    private func closeTellingOfPhotos(_ notStored: Int, close: @escaping () -> Void) {
-        let count = notStored + photosNotAdded
-        guard count > 0 else { close(); return }
-        photoNotice = (PhotoNotice.message(notAdded: count), close)
+    struct Notice: Equatable {
+        var title: String
+        var message: String
+    }
+
+    /// What is said once it is saved, if anything: why the invoice asked for
+    /// wasn't made (`hold`, the job's `holdText`), and how many photos
+    /// couldn't be added.
+    static func closingNotice(hold: String?, photosNotAdded count: Int) -> Notice? {
+        let photos = count > 0 ? PhotoNotice.message(notAdded: count) : nil
+        if let hold { return Notice(title: "Job Saved", message: hold + (photos.map { " \($0)." } ?? "")) }
+        return photos.map { Notice(title: $0, message: "The rest of what you recorded is saved.") }
+    }
+
+    /// Closes, first saying what there is to say (`closingNotice`). The photos
+    /// are these, and library photos that never loaded.
+    private func close(telling hold: String?, photosNotStored: Int, then: @escaping () -> Void) {
+        guard let notice = Self.closingNotice(hold: hold, photosNotAdded: photosNotStored + photosNotAdded) else { return then() }
+        closing = (notice, then)
     }
 
     /// A visit's save, shared and tested (`StopRecordingSave.saveVisit`):
@@ -637,7 +651,7 @@ struct StopServiceRecorderView: View {
         }
         Haptics.success()
         PlowRTips.done(RecordServicesTip(), RecordServicesTip.servicesRecorded)
-        closeTellingOfPhotos(saved.photosNotAdded) {
+        close(telling: saved.isHeld ? saved.record.holdText : nil, photosNotStored: saved.photosNotAdded) {
             onVisitSave?(outcome)
             dismiss()
         }

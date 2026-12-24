@@ -126,7 +126,7 @@ private struct CrewAnswers: ViewModifier {
                 asked = nil
                 $gate.unless(ask.gate(access)) { start(ask) }
             }
-            .sheet(item: $changesOf) { CrewChangesView(job: $0) }
+            .sheet(item: $changesOf) { CrewChangesView(job: $0, isLocked: ServiceLog.servicesLocked($0, in: modelContext)) }
             .sheet(isPresented: $choosingClient, onDismiss: clientChosen) {
                 ClientPickerForProposalView(newClientKind: .existingCustomer, emptyMessage: "Add the client this work was for.") { client = $0 }
             }
@@ -187,10 +187,10 @@ private struct CrewAnswers: ViewModifier {
                 if left > 0 { notice = PhotoNotice.message(notAdded: left) + "." }
                 done(ask)
             }
-        } else if Place.all(of: client).count > 1 {
-            choosingPlace = true
+        } else if let place = CrewWork.onlyPlace(of: client) {
+            save(client, at: place)
         } else {
-            save(client, at: Place.main(of: client))
+            choosingPlace = true
         }
     }
 
@@ -233,6 +233,8 @@ private struct CrewAnswers: ViewModifier {
 /// the job is changed on its own page.
 struct CrewChangesView: View {
     let job: ServiceRecord
+    /// Its services are on an invoice (`ServiceLog.servicesLocked`).
+    let isLocked: Bool
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -263,7 +265,7 @@ struct CrewChangesView: View {
                         Text("\(who) changed this job back to done. It's still no charge, as you chose.")
                     }
                 } footer: {
-                    SectionNote("Your job is as you left it. To use any of this, change it on the job's page.")
+                    SectionNote(verbatim: CrewWork.changesNote(isLocked: isLocked))
                 }
                 .listRowBackground(PlowRColor.surface)
             }

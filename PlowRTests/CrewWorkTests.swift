@@ -2,6 +2,7 @@ import CloudKit
 import Foundation
 import SwiftData
 import Testing
+import UIKit
 @testable import PlowR
 
 /// Crew Work: every reason a helper's work needs the owner, with its words,
@@ -70,7 +71,19 @@ struct CrewWorkTests {
         defer { crew.finish() }
         await crew.arrive([crew.report()])
         #expect(looks(crew).isEmpty && offered(crew) == [40])
-        #expect(try CrewWork.reasons(for: crew.job(), in: crew.fresh()).isEmpty)
+        #expect(try CrewWork.reasons(for: crew.job(), isAvailable: true, in: crew.fresh()).isEmpty)
+    }
+
+    /// A held job's page says why with crew sharing on, and nothing with it off.
+    @Test(arguments: [true, false])
+    func aJobsPageAsksOnlyWithTheSwitchOn(_ isOn: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report()
+        await crew.arrive([report])
+        await crew.arrive([pass(report)])
+        let context = crew.fresh(), job = try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first)
+        #expect(job.isOnHold && CrewWork.reasons(for: job, isAvailable: isOn, in: context).map(\.kind) == (isOn ? [.becamePass] : []))
     }
 
     @Test(arguments: [Action.billToo, .dontBillThis, .billInstead], [false, true])
@@ -148,6 +161,48 @@ struct CrewWorkTests {
         #expect(looks(crew).isEmpty && offered(crew) == [40])
     }
 
+    /// Held on two devices by two days: the question is about one of them, so
+    /// the answer that takes the other job off the bill isn't offered.
+    @Test func heldForTwoDaysOffersNoInstead() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        try ownJob(crew)
+        await crew.arrive([crew.report()])
+        #expect(try reasons(crew).first?.actions == [.billToo, .dontBillThis, .billInstead])
+        try edit(crew) { job in
+            let day = try #require(job.holdDays.first), before = CrewHoldDay(of: crew.start - 90_000, calendar: .current)
+            try #require(day != before)
+            job.addReviews([CrewReview.twoPeople.rawValue, before.stored])
+        }
+        #expect(try reasons(crew).first?.actions == [.billToo, .dontBillThis])
+        try tap(.billInstead, .twoPeople, crew)
+        #expect(offered(crew) == [60])
+        try tap(.billToo, .twoPeople, crew)
+        #expect(offered(crew) == [100])
+    }
+
+    /// Only what is charged needs a price: not what a contract covers.
+    @Test func aCoveredServiceNeedsNoPrice() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let contract = Contract(name: "Season", startDate: crew.start - 86_400, endDate: crew.start + 86_400, operatorID: "op")
+        (contract.clientID, contract.placeIDs) = (crew.pat.id.uuidString, [crew.pat.id.uuidString])
+        (contract.pricingRaw, contract.price, contract.signedAt) = ("season", 75, crew.start - 86_400)
+        contract.serviceIDs = [crew.mowing.id.uuidString]
+        crew.harness.context.insert(contract)
+        try crew.harness.context.save()
+        await crew.arrive([crew.report { $0.customItemNames = ["Raked"] }])
+        try edit(crew) { job in
+            job.lines = job.lines.map { line in
+                var line = line
+                (line.price, line.needsPrice) = (0, true)
+                return line
+            }
+        }
+        #expect(try crew.job().lines.count == 2)
+        #expect(try reasons(crew).map(\.text) == ["1 service needs a price before this job can be billed."])
+    }
+
     @Test func aServiceWithNoPrice() async throws {
         let crew = try await Crew()
         defer { crew.finish() }
@@ -195,6 +250,10 @@ struct CrewWorkTests {
         let end: Action = isInvoiced ? .dismiss : .keepMine, kind: CrewLookReason.Kind = isInvoiced ? .changedAfterInvoice : .changed
         let found = try #require(try reasons(crew).first { $0.kind == kind })
         #expect(found.text == text && found.actions == [.seeChanges, end])
+        let locked = try ServiceLog.servicesLocked(crew.job(), in: crew.fresh())
+        #expect(CrewWork.changesNote(isLocked: locked) == "Your job is as you left it. " + (isInvoiced
+            ? "It's on an invoice, so its services are fixed. To change them, edit the invoice."
+            : "To use any of this, change it on the job's page."))
         try tap(end, kind, crew)
         #expect(!looks(crew).contains { $0.reasons.contains { $0.kind == kind } })
         #expect(try crew.job().lines == before && crew.job().takenIn?.notApplied.isEmpty == true)
@@ -263,6 +322,23 @@ struct CrewWorkTests {
         #expect(try !CrewWork.reasons(for: [crew.job()], facts: facts(crew), in: crew.fresh()).contains { $0.kind == .noClient })
     }
 
+    /// Dismissed, it is asked about nowhere, and its own page still has Choose
+    /// Client, until it has one.
+    @Test func aDismissedStopCanStillBeGivenAClient() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        await crew.arrive([strayReport(crew)])
+        func onItsPage() throws -> [[Action]] {
+            let context = crew.fresh(), job = try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first)
+            return CrewWork.reasons(for: job, isAvailable: true, in: context).filter { $0.kind == .noClient }.map(\.actions)
+        }
+        #expect(try onItsPage() == [[.chooseClient, .dismiss]] && CrewWork.jobCount(looks(crew)) == 1)
+        try tap(.dismiss, .noClient, crew)
+        #expect(try looks(crew).isEmpty && onItsPage() == [[.chooseClient]])
+        #expect(try choose(crew) == nil)
+        #expect(try looks(crew).isEmpty && onItsPage().isEmpty && offered(crew) == [40])
+    }
+
     /// A deleted client's kept job that wasn't billed is asked about, and not
     /// while clients may still be on their way. One that was, or is no charge,
     /// has nothing to ask.
@@ -310,6 +386,122 @@ struct CrewWorkTests {
         #expect(offered(crew) == (fails ? [] : [40]))
         #expect(try crew.client().totalVisits == visits + (fails ? 0 : 1))
         #expect(!after.lines.contains { $0.needsPrice == true } || fails)
+    }
+
+    /// Choose Client, Pat, for the job that came with none.
+    @discardableResult
+    private func choose(_ crew: Crew, property: String = "") throws -> SaveOrAlert.Failure? {
+        let context = crew.fresh()
+        let client = try #require(try context.fetch(FetchDescriptor<Client>()).first { $0.name == "Pat Doe" })
+        let job = try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first { !$0.crewReportID.isEmpty })
+        return CrewWork.chooseClient(client, at: try #require(Place.of(client, propertyID: property)), for: job, in: context)
+    }
+
+    /// The day's visit is the job's, as for any helper's job: on the invoice
+    /// made ahead for it, and done.
+    @Test(arguments: [false, true])
+    func aChosenClientsVisitIsTaken(isInvoicedAhead: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let due = try crew.visit(), context = crew.harness.context
+        var number = ""
+        if isInvoicedAhead {
+            let invoice = ServiceLog.newDraftInvoice(for: crew.pat, items: [], operatorID: "op", now: crew.start, in: context)
+            ServiceLog.link(due, to: invoice, in: context)
+            try context.save()
+            number = invoice.id.uuidString
+        }
+        await crew.arrive([strayReport(crew)])
+        #expect(try crew.visits().map(\.status) == [.scheduled] && crew.job().visitID.isEmpty)
+        #expect(try choose(crew) == nil)
+        let job = try crew.job(), visit = try #require(try crew.visits().first)
+        #expect(job.invoiceID == number && offered(crew) == (isInvoicedAhead ? [] : [40]))
+        #expect(job.visitID == due.id.uuidString && job.sourceKey == ServiceLog.visitKey(due.id))
+        #expect(visit.status == .completed && visit.completedAt == job.performedAt && visit.serviceLogged)
+        // Complete on a screen still open, or Past Due's Done: no second job.
+        for isPastDue in [false, true] {
+            let context = crew.fresh(), visits = try context.fetch(FetchDescriptor<ScheduledVisit>())
+            let visit = try #require(visits.first)
+            ServiceLog.complete(visit, among: visits, in: context, linking: isPastDue ? ServiceLog.routeJob(for: visit, in: context) : nil)
+            try context.save()
+            #expect(try crew.jobs().count == 1 && offered(crew) == (isInvoicedAhead ? [] : [40]))
+        }
+    }
+
+    /// The next visit of a series is booked, as after any visit.
+    @Test func aChosenClientsSeriesGoesOn() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let due = try crew.visit()
+        due.isRecurring = true
+        try crew.harness.context.save()
+        await crew.arrive([strayReport(crew)])
+        #expect(try choose(crew) == nil)
+        #expect(try crew.visits().map(\.status) == [.completed, .scheduled])
+    }
+
+    /// A visit with a job of its own keeps it, and the helper's waits.
+    @Test func aVisitAlreadyDoneKeepsItsOwnJob() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let due = try crew.visit(services: [crew.mowing.id.uuidString]), context = crew.harness.context
+        ServiceLog.complete(due, among: [due], in: context, now: crew.start)
+        try context.save()
+        await crew.arrive([strayReport(crew)])
+        #expect(try choose(crew) == nil)
+        let jobs = try crew.jobs()
+        #expect(jobs.count == 2 && jobs.count { $0.visitID == due.id.uuidString } == 1)
+        #expect(jobs.filter(\.isOnHold).map(\.performedByName) == ["Mike"] && offered(crew) == [40])
+    }
+
+    /// Kept as every other job keeps it, so a visit there finds it.
+    @Test(arguments: [false, true])
+    func aChosenPlaceIsKeptByItsID(isSecondPlace: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let context = crew.harness.context
+        #expect(CrewWork.onlyPlace(of: crew.pat)?.id == crew.pat.id.uuidString)
+        let rental = Property(label: "Rental", address: "4 Lake Road", operatorID: "op")
+        context.insert(rental)
+        rental.client = crew.pat
+        try context.save()
+        // Several places: which one has to be asked.
+        #expect(CrewWork.onlyPlace(of: crew.pat) == nil)
+        await crew.arrive([strayReport(crew)])
+        #expect(try choose(crew, property: isSecondPlace ? rental.id.uuidString : "") == nil)
+        let job = try crew.job()
+        #expect(job.propertyID == (isSecondPlace ? rental.id.uuidString : crew.pat.id.uuidString))
+        #expect(job.propertyAddress == (isSecondPlace ? "4 Lake Road" : crew.pat.address) && !crew.pat.address.isEmpty)
+        // One that only reaches this device afterwards.
+        let late = try crew.visit(propertyID: isSecondPlace ? rental.id.uuidString : "")
+        #expect(ServiceLog.routeJob(for: late, in: context)?.id == job.id)
+    }
+
+    @Test func aChosenClientHasThePhotos() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        await crew.arrive([strayReport(crew)])
+        let context = crew.fresh(), id = try crew.job().id.uuidString
+        for record in [id, "another"] {
+            let image = try #require(UIImage(data: TestPicture.data(width: 40, height: 20, properties: [:])))
+            context.insert(try #require(StopPhoto.make(from: CapturedPhoto(image: image, capturedAt: crew.start, source: .camera),
+                                                       isBefore: false, operatorID: "op", clientID: "", routeID: "", recordID: record)))
+        }
+        try context.save()
+        #expect(try choose(crew) == nil)
+        let photos = try crew.fresh().fetch(FetchDescriptor<StopPhoto>())
+        #expect(photos.count == 2 && photos.allSatisfy { $0.clientID == ($0.recordID == id ? crew.pat.id.uuidString : "") })
+    }
+
+    @Test func aChosenClientWhoIsNoChargeIsntBilled() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        crew.pat.isComped = true
+        try crew.harness.context.save()
+        await crew.arrive([strayReport(crew)])
+        #expect(try crew.job().isBillable && choose(crew) == nil)
+        #expect(try !crew.job().isBillable && offered(crew).isEmpty && looks(crew).isEmpty)
+        #expect(try ServiceLog.billingStatus(of: crew.job(), in: crew.fresh()) == .noCharge)
     }
 
     /// Someone did the place that day already: it is held like any other.
@@ -520,13 +712,30 @@ struct CrewWorkTests {
         let context = crew.fresh(), jobs = try context.fetch(FetchDescriptor<ServiceRecord>())
         let shown = WorkLog.filter(jobs, operatorID: "op", service: nil, billing: .notBilled, invoiceIDs: [], contracts: [])
         #expect(shown.count == 1 && WorkLog.shownValue(of: jobs[0], service: nil) == nil)
-        let totals = WorkLog.Totals(shown, service: nil)
+        let totals = WorkLog.Totals(shown, service: nil, invoiceIDs: [])
         #expect(totals.unpriced == 1 && totals.unpricedNote == "1 service has no price yet, and isn't in the value.")
         let file = CSVExport.serviceHistory(jobs, operatorID: "op", in: context).components(separatedBy: "\r\n")
         #expect(file[0].hasSuffix(",Done By") && file[1].hasSuffix(",Mike") && !file[1].contains("40.00") && !file[1].contains(",0.00"))
         // A business with no helpers has the file it always had.
         jobs[0].performedByName = ""
         #expect(!CSVExport.serviceHistory(jobs, operatorID: "op", in: context).contains("Done By"))
+    }
+
+    /// A job on hold is listed as not billed, and not in the value, as Bill
+    /// Unbilled Work leaves it out. On an invoice, it is worth what it is.
+    @Test func aHeldJobIsListedAndNotAddedUp() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        try ownJob(crew)
+        await crew.arrive([crew.report()])
+        let jobs = try crew.jobs()
+        let shown = WorkLog.filter(jobs, operatorID: "op", service: nil, billing: .notBilled, invoiceIDs: [], contracts: [])
+        let totals = WorkLog.Totals(shown, service: nil, invoiceIDs: [])
+        #expect(totals.count == 2 && totals.value == 60 && [totals.value] == offered(crew))
+        let held = try #require(jobs.first { $0.isOnHold })
+        held.invoiceID = "made"
+        #expect(WorkLog.Totals(jobs, service: nil, invoiceIDs: ["made"]).value == 100)
+        #expect(WorkLog.Totals(jobs, service: nil, invoiceIDs: []).value == 60)   // that invoice is gone
     }
 
     /// Priced on one device and not yet on the other: billed, at the prices.
@@ -573,12 +782,67 @@ struct CrewWorkTests {
         #expect(job.lines.contains { $0.name == "Raked" } || job.takenIn?.notApplied.contains { $0.name == "Raked" } == true)
     }
 
+    /// Put on hold while Record Services was open: the work is saved, nothing is
+    /// invoiced, and why is said. One on hold when it opened was seen.
+    @Test(arguments: ["came since", "seen", "not there", "nothing"], [false, true])
+    func recordServicesInvoicesNothingPutOnHold(_ hold: String, isVisit: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let context = crew.harness.context, route = try #require(crew.route), stop = try #require(route.stops?.first { $0.clientID == crew.pat.id })
+        let due = try crew.visit(), run = UUID()
+        var page = StopRecording(services: ServiceLog.activeServices([crew.mowing], operatorID: "op"), zones: [])
+        page.selectedIDs = [crew.mowing.id.uuidString]
+        func save(_ invoice: StopRecordingSave.Invoice, _ opened: ServiceLog.Opened) -> (record: ServiceRecord, isHeld: Bool, failed: Bool) {
+            if isVisit {
+                let saved = StopRecordingSave.saveVisit(page, notes: "Gate open", photos: [], invoice: invoice, contract: nil, for: due,
+                                                        of: crew.pat, operatorID: "op", opened: opened, in: context)
+                #expect(!saved.nothingToBill)
+                return (saved.record, saved.isHeld, saved.failure != nil)
+            }
+            let saved = StopRecordingSave.save(page, notes: "Gate open", photos: [], invoice: invoice, contract: nil, for: stop, of: crew.pat,
+                                               run: run, operatorID: "op", startedAt: crew.start, runDay: crew.start, opened: opened, in: context)
+            return (saved.record, saved.isHeld, saved.failure != nil)
+        }
+        let record = save(.none, .notThere).record
+        func holdIt() {
+            record.addReviews([CrewReview.twoPeople.rawValue])
+            record.holdBillingIfNeeded()
+        }
+        if hold == "seen" { holdIt() }
+        let opened = hold == "not there" ? ServiceLog.Opened.notThere : ServiceLog.Opened(record)
+        if hold == "came since" || hold == "not there" { holdIt() }
+        page.customItems = [.init(name: "Edging", price: "12")]
+        let saved = save(.draft, opened), isHeld = hold == "came since" || hold == "not there"
+        #expect(saved.record.id == record.id && !saved.failed && saved.isHeld == isHeld)
+        #expect(record.invoiceID.isEmpty == isHeld && record.isOnHold == (hold != "nothing"))
+        #expect(record.lines.map(\.name).contains("Edging") && record.notes == "Gate open")
+        #expect(try crew.fresh().fetch(FetchDescriptor<Proposal>()).count == (isHeld ? 0 : 1))
+    }
+
+    @Test func whatIsSaidOnceItIsSaved() {
+        typealias Sheet = StopServiceRecorderView
+        #expect(Sheet.closingNotice(hold: nil, photosNotAdded: 0) == nil)
+        #expect(Sheet.closingNotice(hold: nil, photosNotAdded: 1)
+            == .init(title: PhotoNotice.message(notAdded: 1), message: "The rest of what you recorded is saved."))
+        #expect(Sheet.closingNotice(hold: "Why.", photosNotAdded: 0) == .init(title: "Job Saved", message: "Why."))
+        #expect(Sheet.closingNotice(hold: "Why.", photosNotAdded: 2)?.message == "Why. \(PhotoNotice.message(notAdded: 2)).")
+    }
+
     /// With crew sharing off, as in a release, there is nothing to show it from.
     @Test func everyWayInIsBehindTheSwitch() throws {
         let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "PlowR")
         func source(_ path: String) throws -> String { try String(contentsOf: root.appending(path: path), encoding: .utf8) }
         #expect(try source("Views/Settings/Crew/CrewAnswers.swift").contains("if CrewFeature.isAvailable {\n            content\n                .onAppear"))
-        #expect(try source("Services/Crew/CrewWork.swift").contains("guard record.hasCrewData, CrewFeature.isAvailable else { return [] }"))
+        #expect(try source("Services/Crew/CrewWork.swift").contains("isAvailable: Bool = CrewFeature.isAvailable, in context"))
+        // Home's row has a number only from there, and Settings' only entry is inside its check.
+        let home = try source("Views/DashboardView.swift"), settings = try source("Views/SettingsView.swift")
+        #expect(home.contains(".followsCrewWork {\n            crewJobs = CrewWork.jobCount("))
+        #expect(home.components(separatedBy: "crewJobs = ").count == 3 && home.contains("@State private var crewJobs = 0\n"))
+        let gated = settings.components(separatedBy: "\n                if crew.isAvailable {\n")
+        try #require(gated.count == 2)
+        let inside = gated[1].components(separatedBy: "\n                }\n")[0]
+        #expect(inside.contains("CrewView()") && settings.components(separatedBy: "CrewView()").count == 2)
+        #expect(try source("Services/Crew/CrewModel.swift").contains("var isAvailable: Bool { sync.mayUseICloud }"))
         #expect(try source("Services/Crew/CrewWaitingWork.swift").contains("guard isAvailable else { return CrewWaitingWork() }"))
     }
 }
