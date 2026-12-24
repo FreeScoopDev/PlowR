@@ -72,6 +72,26 @@ struct CrewProgressTests {
         #expect(CrewProgress.startMessage([one, run("Pat", done: 0, started: 30)], at: now) == "Mike started at \(time(530)) and is on stop 4 of 12. Pat started at \(time(30)) and is on stop 1 of 12. If two of you record the same stop, PlowR keeps both jobs and asks which to bill.")
     }
 
+    /// Over an hour old, a position is said as it was, as on the route's row.
+    @Test func theQuestionSaysWhenAnOldPositionIsFrom() {
+        let old = run(started: 530, heard: 180)
+        #expect(CrewProgress.startMessage([old], at: now) == "They started at \(time(530)) and were on stop 4 of 12 as of \(time(180)). If you both record the same stop, PlowR keeps both jobs and asks which to bill.")
+        #expect(CrewProgress.startMessage([old, run("Pat", done: 0, started: 30)], at: now) == "Mike started at \(time(530)) and was on stop 4 of 12 as of \(time(180)). Pat started at \(time(30)) and is on stop 1 of 12. If two of you record the same stop, PlowR keeps both jobs and asks which to bill.")
+        #expect(CrewProgress.startMessage([run(started: 530, heard: 60)], at: now).contains("are on stop 4 of 12. "))
+        #expect(CrewProgress.startMessage([run(done: 12, started: 530, heard: 180)], at: now).contains("and have finished all 12 stops. "))
+    }
+
+    /// Asked at 2 PM of runs from before midnight, whose times carry a date.
+    @Test func theQuestionAcrossMidnight() {
+        func dated(_ minutesAgo: Double) -> String { (now - minutesAgo * 60).formatted(date: .abbreviated, time: .shortened) }
+        let late = run(started: 860), old = run("Pat", started: 900, heard: 100)
+        #expect(CrewProgress.startMessage([late], at: now).hasPrefix("They started \(dated(860)) and are on stop 4 of 12. "))
+        #expect(CrewProgress.startMessage([old, late], at: now).hasPrefix("Pat started \(dated(900)) and was on stop 4 of 12 as of \(time(100)). Mike started \(dated(860)) and is on stop 4 of 12. "))
+        // Heard before midnight too.
+        let night = now - 13 * 3_600
+        #expect(CrewProgress.startMessage([run(started: 860, heard: 850)], at: night).hasPrefix("They started \(dated(860)) and were on stop 4 of 12 as of \(dated(850)). "))
+    }
+
     @Test func aHelpersLineSaysTheirRunOrTheirLast() {
         func line(_ runs: [CrewHelperRun], kept: CrewLastRun? = nil, job: CrewLastRun? = nil) -> String {
             CrewProgress.helperLine("_Mike", runs, kept: kept, job: job, at: now)
@@ -145,6 +165,25 @@ struct CrewProgressTests {
         #expect(crew.sync.helperRuns.isEmpty)
     }
 
+    /// Someone on the crew whose ID iCloud hasn't said may be whose run it is,
+    /// and no reason to say the run of anyone known to be another.
+    @Test func someoneWithNoIDIsNoReasonToSayARunOfAnother() throws {
+        var state = CrewSyncState()
+        state.names = ["_mike": "Mike", "_dana": "Dana"]
+        let noID = CrewParticipant(id: "p-sam", acceptance: .accepted, name: "Sam")
+        state.hearShare([owner, mike, dana, noID]) { _ in false }
+        state.hearShare([owner, dana, noID]) { _ in false }
+        #expect(state.left.map(\.name) == ["Mike"])
+        #expect(!state.isOnCrew("_mike"), "left")
+        state.left = []
+        #expect(!state.isOnCrew("_mike"), "has another name")
+        #expect(state.isOnCrew("_dana") && state.isOnCrew("_unknown") && state.isOnCrew(""))
+        state.names["_sam"] = "Sam"
+        #expect(state.isOnCrew("_sam"))
+        state.hearShare([owner, dana]) { _ in false }
+        #expect(!state.isOnCrew("_unknown"))
+    }
+
     // MARK: Starting the route
 
     private func makeStore(_ crew: Crew) -> ActiveRouteStore {
@@ -214,15 +253,18 @@ struct CrewProgressTests {
             for case let file as URL in files where file.pathExtension == "swift" && !file.path.contains("/Debug/") {
                 let code = try String(contentsOf: file, encoding: .utf8)
                 let name = file.lastPathComponent
-                // The store's `start` is the only one given a route.
-                let direct = code.matches(of: /\.start\(\s*[A-Za-z.]*[rR]oute\b|[rR]oute(?:Store)?(?:\.shared)?\.start\b/).count
+                // Every `start` given something with no label, as the store's is
+                // given its route, whatever either is called; and the store's
+                // handed on without a call.
+                let direct = code.matches(of: /\.start\(\s*(?![A-Za-z_]+\s*:|\))|[rR]oute(?:Store)?(?:\.shared)?\.start\b(?!\()/).count
                 if direct > 0 { starts[name] = direct }
                 let begins = code.matches(of: /RouteStart\.begin\(/).count, shows = code.matches(of: /\.asksBeforeRouteStart\(/).count
                 if begins > 0 { asked[name] = begins }
                 if shows > 0 { shown[name] = shows }
             }
         }
-        #expect(starts == ["RouteStart.swift": 1, "CrewStartModel.swift": 1])
+        // The last two start no route: the erase, and the Live Activity.
+        #expect(starts == ["RouteStart.swift": 1, "CrewStartModel.swift": 1, "DeleteDataView.swift": 1, "ActiveRouteStore.swift": 1])
         #expect(asked == ["RouteDetailView.swift": 1, "ScheduleView.swift": 1])
         #expect(shown == asked)
     }
@@ -259,7 +301,10 @@ struct CrewProgressTests {
         #expect(message(status.homeCard(hasHelpers: true, crewIsFull: false)) == "\(plain) \(sentence)")
         // Uploads fail for another reason: that is what Home says.
         upload(health, .permissionFailure)
-        #expect(status.homeCard(hasHelpers: true, crewIsFull: false) == status.homeCard)
+        let other = try #require(message(status.homeCard))
+        #expect(other != plain)
+        #expect(message(status.homeCard(hasHelpers: true, crewIsFull: false)) == other)
+        #expect(message(status.homeCard(hasHelpers: true, crewIsFull: true)) == other)
         upload(health, nil)
         #expect(status.homeCard(hasHelpers: true, crewIsFull: false) == nil)
 
@@ -337,10 +382,36 @@ struct CrewProgressTests {
             crew.harness.context.insert(job)
         }
         try crew.harness.context.save()
-        let found = CrewLastRun.fromJobs(of: ["_mike", "_dana", ""], operatorID: "op", in: crew.harness.context)
+        let found = CrewLastRun.fromJobs(of: ["_mike", "_dana", ""], operatorID: "op", at: now, in: crew.harness.context)
         #expect(found.keys.sorted() == ["_mike"])
         #expect(found["_mike"]?.routeName == "North End")
-        #expect(CrewLastRun.fromJobs(of: ["_mike"], operatorID: "another", in: crew.harness.context).isEmpty)
+        #expect(CrewLastRun.fromJobs(of: ["_mike"], operatorID: "another", at: now, in: crew.harness.context).isEmpty)
+    }
+
+    enum WrongTime: CaseIterable { case jobAhead, runAhead, clockAsked }
+
+    @Test(arguments: WrongTime.allCases) func aJobWhoseTimeCantBeRightIsNoLastRun(_ why: WrongTime) async throws {
+        let crew = try await crew()
+        defer { crew.finish() }
+        func add(_ name: String, days: Double) -> ServiceRecord {
+            let job = ServiceRecord(operatorID: "op", sourceKey: "stop:\(UUID().uuidString)", source: .route)
+            (job.performedByID, job.routeName, job.performedAt) = ("_mike", name, now - days * 86_400)
+            crew.harness.context.insert(job)
+            return job
+        }
+        _ = add("North End", days: 3)
+        // More than are read at once.
+        let wrong = (0..<60).map { _ in add("Wrong", days: why == .jobAhead ? -30 : 1) }
+        for job in wrong {
+            if why == .runAhead { job.runDay = now + 86_400 }
+            if why == .clockAsked { job.addReviews([CrewReview.clock.rawValue]) }
+        }
+        try crew.harness.context.save()
+        func found() -> String? { CrewLastRun.fromJobs(of: ["_mike"], operatorID: "op", at: now, in: crew.harness.context)["_mike"]?.routeName }
+        #expect(found() == "North End")
+        // The owner said the time is right.
+        wrong[0].dismiss(.clock)
+        #expect(found() == (why == .clockAsked ? "Wrong" : "North End"))
     }
 
     // MARK: Who left
@@ -407,11 +478,102 @@ struct CrewProgressTests {
 
         // In the system's own sheet.
         crew.sync.hearShare([owner, dana])
-        crew.sync.ownerIsEditingShare = true
+        crew.sync.shareSheet = .up
         store.participants = after
         await model.sharingSheetClosed()
         #expect(crew.sync.helpersWhoLeft.map(\.name) == ["Mike"])
-        #expect(!crew.sync.ownerIsEditingShare)
+        #expect(crew.sync.shareSheet == .away)
+    }
+
+    /// Dana was taken off in the system's sheet, and the read after it failed.
+    @Test func theOwnersRemovalIsTheirsUntilTheListIsRead() async throws {
+        let crew = try await crew()
+        defer { crew.finish() }
+        let store = FakeCrewShareStore()
+        store.participants = [owner, mike, dana]
+        let model = CrewModel(sync: crew.sync, makeStore: { store })
+        await model.refreshMembers()
+        crew.sync.shareSheet = .up
+        store.participants = [owner, mike]
+        store.fetchFails = true
+        await model.sharingSheetClosed()
+        store.fetchFails = false
+        await model.refreshMembers()
+        #expect(model.members.map(\.name) == ["Mike"] && crew.sync.helpersWhoLeft.isEmpty)
+        // That list was read: who goes next goes by themselves.
+        store.participants = [owner]
+        await model.refreshMembers()
+        #expect(crew.sync.helpersWhoLeft.map(\.name) == ["Mike"])
+    }
+
+    /// A list asked for with the sheet up, and answered once it closed, may be
+    /// from before the owner took someone off there.
+    @Test func aListFromBeforeTheSheetClosedSettlesNothing() async throws {
+        let crew = try await crew()
+        defer { crew.finish() }
+        let store = FakeCrewShareStore()
+        store.participants = [owner, mike, dana]
+        let model = CrewModel(sync: crew.sync, makeStore: { store })
+        await model.refreshMembers()
+        crew.sync.shareSheet = .up
+        store.beforeAnswer = { [weak sync = crew.sync] in sync?.shareSheet = .closed }
+        await model.refreshMembers()
+        store.beforeAnswer = nil
+        store.participants = [owner, mike]
+        await model.refreshMembers()
+        #expect(crew.sync.helpersWhoLeft.isEmpty && crew.sync.shareSheet == .away)
+    }
+
+    @Test(arguments: [false, true]) func aScreenGoneWithTheSheetUpHidesNobodyWhoLeavesLater(readFails: Bool) async throws {
+        let crew = try await crew()
+        defer { crew.finish() }
+        let store = FakeCrewShareStore()
+        store.participants = [owner, mike, dana]
+        let model = CrewModel(sync: crew.sync, makeStore: { store })
+        model.screenIsUp = true
+        await model.refreshMembers()
+        crew.sync.shareSheet = .up
+        store.participants = [owner, mike]
+        store.fetchFails = readFails
+        model.screenIsUp = false
+        await model.readOnScreenGone?.value
+        // Nobody opens the screen again: a fetch brings the list.
+        if readFails { crew.sync.hearShare([owner, mike]) }
+        #expect(crew.sync.helpersWhoLeft.isEmpty)
+        crew.sync.hearShare([owner])
+        #expect(crew.sync.helpersWhoLeft.map(\.name) == ["Mike"])
+    }
+
+    enum Meanwhile: CaseIterable { case erased, otherAccount }
+
+    /// The invite's answer comes once there is no crew here any more.
+    @Test(arguments: Meanwhile.allCases) func anInvitesLateAnswerBringsNobodyBack(_ what: Meanwhile) async throws {
+        let crew = try await crew()
+        defer { crew.finish() }
+        let business = try #require(crew.sync.record(named: "business"))
+        crew.sync.handle(.sent(saved: [business], failed: [], deleted: [], failedDeletes: [:]))
+        let store = FakeCrewShareStore()
+        store.participants = [owner, mike, dana]
+        let model = CrewModel(sync: crew.sync, makeStore: { store })
+        model.screenIsUp = true
+        store.beforeAnswer = { [weak sync = crew.sync] in
+            switch what {
+            case .erased: try? sync?.eraseLocalState()
+            case .otherAccount: sync?.handle(.switchedAccounts)
+            }
+        }
+        await model.continueInvite(companyName: "Summit Grounds", access: Access(plan: .pro, clientCount: 2))
+        #expect(store.fetches == 1 && store.invitations == 0)
+        #expect(model.members.isEmpty && !model.membersKnown && model.problem == nil)
+        if what == .erased {
+            #expect(!crew.harness.files.hasAny)
+            // Nor any other list that was on its way.
+            crew.sync.hearShare([owner, mike, dana])
+            #expect(!crew.harness.files.hasAny)
+        } else {
+            let saved = crew.harness.saved()
+            #expect(saved.joined == nil && saved.names.isEmpty)
+        }
     }
 
     // MARK: What is kept goes with the crew

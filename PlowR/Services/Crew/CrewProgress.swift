@@ -46,10 +46,12 @@ nonisolated struct CrewHelperRun: Equatable, Identifiable {
     /// "stop 4 of 12"
     var stop: String { total > 0 ? "stop \(min(done + 1, total)) of \(total)" : "stop \(done + 1)" }
 
+    func isCurrent(at now: Date) -> Bool { now.timeIntervalSince(updatedAt) <= Self.staysCurrent }
+
     /// "stop 4 of 12 · as of 2:14 PM", or "all 12 stops done".
     func position(at now: Date) -> String {
         if isAllDone { return total == 1 ? "1 stop done" : "all \(total) stops done" }
-        return now.timeIntervalSince(updatedAt) <= Self.staysCurrent ? stop : "\(stop) · as of \(CrewModeCopy.time(updatedAt, now: now))"
+        return isCurrent(at: now) ? stop : "\(stop) · as of \(CrewModeCopy.time(updatedAt, now: now))"
     }
 }
 
@@ -84,15 +86,23 @@ nonisolated enum CrewProgress {
     }
 
     /// Under the title, before the owner starts the same route.
-    static func startMessage(_ running: [CrewHelperRun], at now: Date) -> String {
-        func told(_ run: CrewHelperRun, _ who: String, _ have: String, _ are: String) -> String {
-            let place = run.isAllDone ? "\(have) finished \(run.total == 1 ? "the 1 stop" : "all \(run.total) stops")" : "\(are) on \(run.stop)"
-            return "\(who) started at \(CrewModeCopy.time(run.startedAt, now: now)) and \(place)."
+    static func startMessage(_ running: [CrewHelperRun], at now: Date, calendar: Calendar = .current) -> String {
+        func told(_ run: CrewHelperRun, _ who: String, _ have: String, _ are: String, _ were: String) -> String {
+            let place = if run.isAllDone {
+                "\(have) finished \(run.total == 1 ? "the 1 stop" : "all \(run.total) stops")"
+            } else if run.isCurrent(at: now) {
+                "\(are) on \(run.stop)"
+            } else {
+                "\(were) on \(run.stop) as of \(CrewModeCopy.time(run.updatedAt, now: now, calendar: calendar))"
+            }
+            // Before today the time begins with its date.
+            let began = calendar.isDate(run.startedAt, inSameDayAs: now) ? "started at" : "started"
+            return "\(who) \(began) \(CrewModeCopy.time(run.startedAt, now: now, calendar: calendar)) and \(place)."
         }
         if running.count == 1, let run = running.first {
-            return told(run, "They", "have", "are") + " If you both record the same stop, PlowR keeps both jobs and asks which to bill."
+            return told(run, "They", "have", "are", "were") + " If you both record the same stop, PlowR keeps both jobs and asks which to bill."
         }
-        return running.map { told($0, $0.name, "has", "is") }.joined(separator: " ")
+        return running.map { told($0, $0.name, "has", "is", "was") }.joined(separator: " ")
             + " If two of you record the same stop, PlowR keeps both jobs and asks which to bill."
     }
 
@@ -121,17 +131,22 @@ nonisolated struct CrewLastRun: Codable, Equatable {
     init(routeName: String, startedAt: Date) { (self.routeName, self.startedAt) = (routeName, startedAt) }
     init(_ run: CrewHelperRun) { self.init(routeName: run.routeName, startedAt: run.startedAt) }
 
-    /// The run of the latest job of each of `people` in the Service Log.
+    /// The run of the latest job of each of `people` in the Service Log. Not one
+    /// whose time can't be right: a phone's clock set ahead would beat every real run.
     @MainActor
-    static func fromJobs(of people: [String], operatorID: String, in context: ModelContext) -> [String: CrewLastRun] {
+    static func fromJobs(of people: [String], operatorID: String, at now: Date, in context: ModelContext) -> [String: CrewLastRun] {
         var found: [String: CrewLastRun] = [:]
         for person in Set(people) where !person.isEmpty {
             var fetch = FetchDescriptor<ServiceRecord>(
-                predicate: #Predicate { $0.performedByID == person && $0.operatorID == operatorID },
+                predicate: #Predicate { $0.performedByID == person && $0.operatorID == operatorID && $0.performedAt <= now },
                 sortBy: [SortDescriptor(\.performedAt, order: .reverse)])
-            fetch.fetchLimit = 1
-            guard let job = try? context.fetch(fetch).first else { continue }
-            found[person] = CrewLastRun(routeName: job.routeName, startedAt: job.runDay ?? job.performedAt)
+            fetch.fetchLimit = 50
+            while found[person] == nil, let jobs = try? context.fetch(fetch), !jobs.isEmpty {
+                found[person] = jobs.lazy.filter { !$0.crewReviews.contains(.clock) }
+                    .map { CrewLastRun(routeName: $0.routeName, startedAt: $0.runDay ?? $0.performedAt) }
+                    .first { $0.startedAt <= now }
+                fetch.fetchOffset = (fetch.fetchOffset ?? 0) + jobs.count
+            }
         }
         return found
     }
@@ -181,10 +196,15 @@ nonisolated extension CrewSyncState {
         left.removeAll { person in here.contains { person.isSame(as: $0) } }
     }
 
-    /// Whether a run's person is still on the crew. Not known counts as yes.
+    /// Whether a run's person is still on the crew. Not known counts as yes: they
+    /// may be someone who joined and whose ID iCloud hasn't said, unless they are
+    /// known to be another, who left or has another name.
     func isOnCrew(_ person: String) -> Bool {
         guard let joined, !person.isEmpty else { return true }
-        return joined.contains { $0.userRecordID == nil || $0.userRecordID == person }
+        if joined.contains(where: { $0.userRecordID == person }) { return true }
+        if left.contains(where: { $0.userRecordID == person }) { return false }
+        let name = names[person] ?? ""
+        return joined.contains { $0.userRecordID == nil && (name.isEmpty || $0.name.isEmpty || $0.name == name) }
     }
 
     /// The runs here of the zone there is now, by the helpers who made them.

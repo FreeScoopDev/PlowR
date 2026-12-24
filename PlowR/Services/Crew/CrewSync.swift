@@ -165,8 +165,10 @@ final class CrewSync: CrewEngineHandler {
     @ObservationIgnored private var fullAt: Date?
     /// The helpers the owner is taking off here, by their ID on the share.
     @ObservationIgnored private var takingOff: Set<String> = []
-    /// The system's sharing sheet is up: who goes meanwhile went by the owner's hand.
-    @ObservationIgnored var ownerIsEditingShare = false
+    /// The system's sharing sheet. Who goes while it is up went by the owner's
+    /// hand, and so did who is missing from the first list heard after it closed.
+    enum ShareSheet { case away, up, closed }
+    @ObservationIgnored var shareSheet = ShareSheet.away
     @ObservationIgnored private var pending: Task<Void, Never>?
     /// The last pass `scheduleSync` started, so a caller can wait for it.
     @ObservationIgnored private(set) var scheduledPass: Task<Void, Never>?
@@ -1961,7 +1963,11 @@ final class CrewSync: CrewEngineHandler {
 
     /// Everyone on the share now. Keeps the name each has, for the jobs they
     /// do (one who is gone from it keeps the last), and who had joined and left.
-    func hearShare(_ people: [CrewParticipant]) {
+    /// `isFromBeforeSheetClosed`: asked for with the sharing sheet still up, so
+    /// it may not have all that was done there.
+    func hearShare(_ people: [CrewParticipant], isFromBeforeSheetClosed: Bool = false) {
+        // An answer that was on its way when everything was erased.
+        guard !erased else { return }
         let before = state
         var names = state.names
         for person in people where !person.isOwner {
@@ -1969,7 +1975,8 @@ final class CrewSync: CrewEngineHandler {
             if let id = person.userRecordID, !name.isEmpty { names[id] = name }
         }
         state.names = names
-        state.hearShare(people) { ownerIsEditingShare || takingOff.contains($0.id) }
+        state.hearShare(people) { shareSheet != .away || takingOff.contains($0.id) }
+        if shareSheet == .closed, !isFromBeforeSheetClosed { shareSheet = .away }
         if state != before { saveState() }
     }
 

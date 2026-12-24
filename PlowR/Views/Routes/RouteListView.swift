@@ -155,6 +155,8 @@ struct RouteRowView: View {
     let lastRun: Date?
     @Environment(ActiveRouteStore.self) private var activeRoute
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// When where helpers are was last looked at.
+    @State private var checked = Date.now
 
     private var run: RouteRunSummary {
         RouteRunSummary(route: route, store: activeRoute)
@@ -184,6 +186,7 @@ struct RouteRowView: View {
     }
 
     var body: some View {
+        let crewLines = CrewProgressLines.lines(for: route.id, checked: checked)
         IconRow(spacing: 12) {
             IconBadge(systemImage: run.isRunning ? "map.fill" : "map", status: status)
         } content: {
@@ -195,17 +198,20 @@ struct RouteRowView: View {
                     .font(.caption)
                     .foregroundStyle(PlowRColor.inkSecondary)
                 // Its first run may be the one a helper is on: not "Not run yet".
-                if run.isRunning || lastRun != nil || !CrewProgressLines.hasAny(for: route.id) {
+                if run.isRunning || lastRun != nil || crewLines.isEmpty {
                     Text(statusText)
                         .font(.caption)
                         .foregroundStyle(run.isRunning ? PlowRColor.brand : PlowRColor.inkSecondary)
                 }
-                CrewProgressLines(routeID: route.id)
-                    .font(.caption)
-                    .foregroundStyle(PlowRColor.brand)
+                if !crewLines.isEmpty {
+                    CrewProgressLines(lines: crewLines)
+                        .font(.caption)
+                        .foregroundStyle(PlowRColor.brand)
+                }
             }
         }
         .padding(.vertical, 4)
+        .onReceive(CrewProgressLines.minute) { checked = $0 }
     }
 }
 

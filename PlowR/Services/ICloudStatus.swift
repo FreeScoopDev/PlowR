@@ -185,7 +185,9 @@ final class ICloudStatus {
         if let blocked, health.blockage(now: now()) == .full {
             return .blocked(Warning(title: blocked.title, message: "\(blocked.message) \(CrewCopy.iCloudFull)"))
         }
-        return crewIsFull ? .blocked(Warning(title: "iCloud is full", message: CrewCopy.iCloudFullAlone)) : homeCard
+        // Uploads blocked for another reason: that is what Home says.
+        if let homeCard { return homeCard }
+        return crewIsFull ? .blocked(Warning(title: "iCloud is full", message: CrewCopy.iCloudFullAlone)) : nil
     }
 
     func dismissBanner() {

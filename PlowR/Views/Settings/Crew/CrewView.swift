@@ -182,7 +182,8 @@ struct CrewView: View {
     // MARK: Sharing
 
     private func loadLastJobs() {
-        lastJobs = CrewLastRun.fromJobs(of: model.members.compactMap(\.userRecordID), operatorID: authManager.userID, in: modelContext)
+        lastJobs = CrewLastRun.fromJobs(of: model.members.compactMap(\.userRecordID), operatorID: authManager.userID,
+                                        at: model.sync.now, in: modelContext)
     }
 
     /// Whoever left by themselves, each until it is dismissed.

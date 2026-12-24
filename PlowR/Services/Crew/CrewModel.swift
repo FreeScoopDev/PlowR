@@ -241,8 +241,16 @@ final class CrewModel {
     /// The Crew screen is up. An invitation that gets ready after the owner
     /// left the screen is dropped, not shown at their next visit.
     @ObservationIgnored var screenIsUp = false {
-        didSet { if !screenIsUp { invitation = nil } }
+        didSet {
+            guard !screenIsUp else { return }
+            invitation = nil
+            // Its sheet went with it, and may not say that it closed.
+            if sync.shareSheet == .up { readOnScreenGone = Task { await sharingSheetClosed() } }
+        }
     }
+    /// The read started when the screen went with the sharing sheet up, kept
+    /// so a test can wait for it.
+    @ObservationIgnored private(set) var readOnScreenGone: Task<Void, Never>?
     /// Remove, Stop Sharing, or old items is waiting for iCloud.
     private(set) var isWorking = false
     /// Something failed: said once, in an alert.
@@ -252,7 +260,7 @@ final class CrewModel {
     var question: CrewConfirmation?
     /// The share is ready for the system's sharing sheet.
     var invitation: CrewInvitation? {
-        didSet { if invitation != nil { sync.ownerIsEditingShare = true } }
+        didSet { if invitation != nil { sync.shareSheet = .up } }
     }
 
     @ObservationIgnored private let makeStore: @MainActor () -> any CrewShareStore
@@ -328,6 +336,7 @@ final class CrewModel {
         defer { isReadingMembers = false }
         refresh()
         guard knowsZone else { return }
+        let isAskedWithSheetUp = sync.shareSheet == .up
         guard let list = try? await shares.members() else {
             membersKnown = false
             membersReadFailed = true
@@ -337,16 +346,17 @@ final class CrewModel {
         // Stop Sharing, or a zone deleted elsewhere, while iCloud answered.
         refresh()
         guard knowsZone else { return }
-        sync.hearShare(shares.people)
+        sync.hearShare(shares.people, isFromBeforeSheetClosed: isAskedWithSheetUp)
         members = list
         membersKnown = true
     }
 
     /// The system's sheet closed. It can take people off as well as add them,
-    /// and what it did is only known from the list.
+    /// and what it did is only known from the list: from the next one, if this
+    /// read fails (`CrewSync.ShareSheet`).
     func sharingSheetClosed() async {
+        if invitation == nil, sync.shareSheet == .up { sync.shareSheet = .closed }
         await refreshMembers()
-        if invitation == nil { sync.ownerIsEditingShare = false }
     }
 
     /// The Crew screen appeared: a device that doesn't know the zone asks
@@ -428,6 +438,9 @@ final class CrewModel {
         guard knowsZone else { return }
         do {
             let copy = try await shares.shareForInvite(title: CrewCopy.shareTitle(companyName: companyName))
+            // Erased, or another Apple Account, while iCloud answered.
+            refresh()
+            guard knowsZone else { return }
             members = CrewMembers.list(from: copy.participants)
             membersKnown = true
             sync.hearShare(copy.participants)

@@ -96,16 +96,7 @@ struct RouteDetailView: View {
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 0, leading: PlowRLayout.space4, bottom: 0, trailing: PlowRLayout.space4))
             }
-            if CrewProgressLines.hasAny(for: route.id) {
-                Section {
-                    Label {
-                        CrewProgressLines(routeID: route.id).foregroundStyle(PlowRColor.ink)
-                    } icon: {
-                        Image(systemName: "person.2").foregroundStyle(PlowRColor.brand)
-                    }
-                }
-                .listRowBackground(PlowRColor.surface)
-            }
+            CrewProgressSection(routeID: route.id)
             if !geocodedStops.isEmpty {
                 mapSection
             }
