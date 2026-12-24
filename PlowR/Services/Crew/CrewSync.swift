@@ -129,6 +129,10 @@ final class CrewSync: CrewEngineHandler {
     @ObservationIgnored private let dependencies: Dependencies
     @ObservationIgnored private var context: ModelContext?
     @ObservationIgnored private var state = CrewSyncState()
+    /// This business's file is there and couldn't be read, so `state` doesn't
+    /// know which pictures it names. Until a state that knows the zone, which
+    /// brings everything again, is written in its place.
+    @ObservationIgnored private var stateIsUnreadable = false
     @ObservationIgnored private var engine: (any CrewEngine)?
     @ObservationIgnored private var engineStarted = false
     @ObservationIgnored private var zoneSaveQueued = false
@@ -652,7 +656,7 @@ final class CrewSync: CrewEngineHandler {
         zoneFetchFailed = false
         holds = [:]
         photoHolds = [:]
-        state = operatorID.isEmpty ? CrewSyncState() : dependencies.files.load(for: operatorID)
+        (state, stateIsUnreadable) = operatorID.isEmpty ? (CrewSyncState(), false) : dependencies.files.read(for: operatorID)
         scheduleSync()
     }
 
@@ -662,6 +666,7 @@ final class CrewSync: CrewEngineHandler {
         guard !operatorID.isEmpty else { return false }
         do {
             try dependencies.files.save(state, for: operatorID)
+            if knowsZone { stateIsUnreadable = false }
             return true
         } catch {
             Self.log.error("Crew sync couldn't keep its state: \(error.localizedDescription, privacy: .public)")
@@ -688,6 +693,7 @@ final class CrewSync: CrewEngineHandler {
             // What was sent went to the other account's zone: start afresh.
             // That zone still has its photos, so those taken are still known.
             state = CrewSyncState(stoppedAfterZoneDelete: state.stoppedAfterZoneDelete, photosTaken: state.photosTaken)
+            stateIsUnreadable = false
             removeInboxPhotos()
             stopEngine(.problem(.notSignedIn))
             sendProblem = nil
@@ -995,8 +1001,10 @@ final class CrewSync: CrewEngineHandler {
 
     /// Deletes the pictures here that no record kept here names: the app
     /// stopped, or the delete failed, once their photo had left. As there, only
-    /// once the file doesn't list them either.
+    /// once the file doesn't list them either. None while that file can't be
+    /// read: it may name them, and they may be the only copy.
     private func removeStrayPictures() {
+        guard !stateIsUnreadable else { return }
         let strays = dependencies.files.photoNames(for: operatorID).filter { state.inbox[$0] == nil && state.unread[$0] == nil }
         guard !strays.isEmpty, saveState() else { return }
         for name in strays { dependencies.files.removePhoto(named: name, for: operatorID) }
@@ -1277,6 +1285,7 @@ extension CrewSync: CrewErasing {
         erased = true
         turnOff()
         state = CrewSyncState()
+        stateIsUnreadable = false
         holds = [:]
         photoHolds = [:]
         zoneFetchFailed = false

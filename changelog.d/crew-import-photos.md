@@ -21,4 +21,5 @@
   better the job's page says "1 photo couldn't be read.", and iCloud's copy stays.
   It doesn't say so of a photo another device could read. A picture cut short
   counts as one that can't be read.
-- A picture left behind when the app stopped partway is deleted at the next import.
+- A picture left behind when the app stopped partway is deleted at the next import,
+  but none is while the file that lists them can't be read.

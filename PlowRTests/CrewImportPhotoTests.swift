@@ -495,6 +495,47 @@ struct CrewImportPhotoTests {
         #expect(try stored(crew).map(\.id.uuidString) == [waits.photoID])
     }
 
+    /// The file that names the pictures can't be read, and there is no zone
+    /// to bring them again: both stay. Another business's are its own matter.
+    @Test func aPictureStaysWhileTheStateCantBeRead() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let harness = crew.harness, name = photo(of: crew.report()).recordName
+        let garbage = Data("{\"inbox\": 1".utf8), picture = try Self.picture()
+        for business in ["op", "op2"] {
+            let folder = harness.files.photosFolder(for: business)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try picture.write(to: folder.appending(path: name))
+        }
+        try garbage.write(to: harness.files.stateFile(for: "op"))
+        func expectUnchanged() throws {
+            #expect(try Data(contentsOf: harness.files.stateFile(for: "op")) == garbage)
+            #expect(try Data(contentsOf: harness.files.photosFolder(for: "op").appending(path: name)) == picture)
+        }
+        await crew.relaunch()
+        try expectUnchanged()
+        crew.sync.operatorID = "op2"
+        await crew.sync.publishNow()
+        #expect(harness.files.photoNames(for: "op2").isEmpty)
+        crew.sync.operatorID = "op"
+        await crew.sync.publishNow()
+        try expectUnchanged()
+    }
+
+    /// The zone is there and brings everything again: a new state takes the
+    /// unreadable one's place, and pictures are tidied up as before.
+    @Test func aPictureNothingNamesIsDeletedOnceTheZoneIsFound() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let folder = crew.harness.files.photosFolder(for: "op")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Self.picture().write(to: folder.appending(path: photo(of: crew.report()).recordName))
+        try Data("bad".utf8).write(to: crew.harness.files.stateFile(for: "op"))
+        crew.harness.look = .zone(business: nil)
+        await crew.relaunch()
+        #expect(crew.harness.saved().zoneSaved && files(crew).isEmpty)
+    }
+
     /// iCloud couldn't be asked: nothing is said yet. A picture that never
     /// copied is said of its job once it has failed again.
     @Test func aPictureNotFetchedAgainYetIsntSaidToBeUnreadable() async throws {

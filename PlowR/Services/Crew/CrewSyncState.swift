@@ -231,10 +231,19 @@ nonisolated struct CrewSyncFiles {
 
     /// The business's state, or a fresh one when there is none or it can't
     /// be read (the engine then fetches everything again, which is safe).
-    func load(for operatorID: String) -> CrewSyncState {
-        guard let data = try? Data(contentsOf: stateFile(for: operatorID)),
-              let state = try? JSONDecoder().decode(CrewSyncState.self, from: data) else { return CrewSyncState() }
-        return state
+    func load(for operatorID: String) -> CrewSyncState { read(for: operatorID).state }
+
+    /// As `load`, and whether the state is fresh because the file is there
+    /// and can't be read: damaged, or written by a newer PlowR.
+    func read(for operatorID: String) -> (state: CrewSyncState, isUnreadable: Bool) {
+        do {
+            let data = try Data(contentsOf: stateFile(for: operatorID))
+            return (try JSONDecoder().decode(CrewSyncState.self, from: data), false)
+        } catch CocoaError.fileReadNoSuchFile {
+            return (CrewSyncState(), false)
+        } catch {
+            return (CrewSyncState(), true)
+        }
     }
 
     func save(_ state: CrewSyncState, for operatorID: String) throws {
