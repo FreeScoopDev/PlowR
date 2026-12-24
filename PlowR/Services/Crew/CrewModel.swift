@@ -65,7 +65,7 @@ nonisolated enum CrewConfirmation: Equatable, Identifiable {
         switch self {
         case .removeMember(let member):
             member.hasJoined
-                ? "Your routes come off \(member.name)'s phone the next time it connects to the internet. Work \(member.name) already sent stays in your records. Work still on their phone that had not been sent is lost."
+                ? "Your routes come off \(member.name)'s phone the next time it connects to the internet. Work \(member.name) already sent stays in your records. Work that hasn't been sent stays on their phone and won't reach you."
                 : "Their link stops working."
         case .stopSharing(let helperCount):
             "\(Self.stopSharingOpening(helperCount)) Your own routes, clients, and records are not affected. To share again you invite each helper again."

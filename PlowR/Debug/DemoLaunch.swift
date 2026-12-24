@@ -146,6 +146,7 @@ enum DemoLaunch {
             seed(in: context, now: .now)
             if addsQARecords { seedQARecords(in: context, now: .now) }
         }
+        CrewDemo.sampleWork(in: context)
         // `-PlowRDemoRoute YES`: the sample route running, for the route
         // screen, Live Activity and widget.
         if UserDefaults.standard.bool(forKey: "PlowRDemoRoute"), !ActiveRouteStore.shared.isActive,

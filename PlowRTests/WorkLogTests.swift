@@ -258,9 +258,9 @@ struct WorkLogTests {
         let a = job(h, at: h.clock, [("plow", "Plow", 40), ("salt", "Salt", 10)], minutes: 30)
         let b = job(h, at: h.clock, [("plow", "Plow", 45.5)], minutes: 15.5)
         let c = job(h, at: h.clock, [], minutes: 0)
-        #expect(WorkLog.Totals([a, b, c], service: nil) == WorkLog.Totals(count: 3, minutes: 45.5, value: 95.5))
+        #expect(WorkLog.Totals([a, b, c], service: nil, billing: .all, invoiceIDs: []) == WorkLog.Totals(count: 3, minutes: 45.5, value: 95.5))
         let plow = try #require(WorkLog.services(in: [a, b]).first { $0.name == "Plow" }).key
-        #expect(WorkLog.Totals([a, b], service: plow) == WorkLog.Totals(count: 2, minutes: 45.5, value: 85.5))
-        #expect(WorkLog.Totals([], service: nil) == WorkLog.Totals(count: 0, minutes: 0, value: 0))
+        #expect(WorkLog.Totals([a, b], service: plow, billing: .all, invoiceIDs: []) == WorkLog.Totals(count: 2, minutes: 45.5, value: 85.5))
+        #expect(WorkLog.Totals([], service: nil, billing: .all, invoiceIDs: []) == WorkLog.Totals(count: 0, minutes: 0, value: 0))
     }
 }

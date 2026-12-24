@@ -39,6 +39,40 @@ struct CrewTwoDevicesTests {
 
     // MARK: Copies of one report
 
+    /// A passed stop's client is chosen on the phone, which leaves the visit
+    /// due, and Bill It tapped on the tablet, where the job has no client yet.
+    /// Once they are one job it has the visit, done once.
+    @Test func aVisitLeftDueIsTakenOnceTheCopiesAreOne() async throws {
+        let (phone, tablet) = try await devices()
+        defer { phone.finish(); tablet.finish() }
+        let due = try phone.visit()
+        due.isRecurring = true
+        try phone.harness.context.save()
+        let report = phone.report { ($0.clientID, $0.clientName) = ("", "Corner Lot") }
+        var pass = report
+        (pass.revision, pass.outcome) = (2, .belowTrigger)
+        for device in [phone, tablet] {
+            await device.arrive([report])
+            await device.arrive([pass])
+        }
+        let here = phone.fresh(), there = tablet.fresh()
+        let client = try #require(try here.fetch(FetchDescriptor<Client>()).first { $0.name == "Pat Doe" })
+        #expect(CrewWork.chooseClient(client, at: Place.main(of: client), for: try #require(try jobs(here).first), in: here) == nil)
+        #expect(CrewWork.answer(.billIt, to: .becamePass, on: try #require(try jobs(there).first), in: there) == nil)
+        try #require(try phone.job().visitID.isEmpty && tablet.job().isBillable)
+
+        let context = try join(phone, tablet)
+        CrewTwoPeople.keep(in: context)
+        #expect(try phone.visits().map(\.status) == [.scheduled])
+        #expect(ServiceLog.mergeDuplicates(in: context, now: .now + 90_000) == 1)
+        for _ in 0..<2 { CrewTwoPeople.keep(in: context) }
+        let job = try phone.job()
+        #expect(job.clientID == phone.pat.id.uuidString && job.isBillable && job.visitID == due.id.uuidString)
+        #expect(job.sourceKey == ServiceLog.visitKey(due.id) && job.visitLeftDue == nil)
+        #expect(try phone.visits().map(\.status) == [.completed, .scheduled])
+        #expect(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context).map(\.total) == [40])
+    }
+
     /// One device had the day's visit and the other didn't, so their keys
     /// differ: one job at once, billed once, and one record a day later.
     @Test(arguments: [false, true])

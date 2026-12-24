@@ -124,6 +124,8 @@ extension ServiceRecord {
         taken.keepsVisitsLines = keepsVisitsLines
         // The job's own first: the owner may have just said.
         taken.billsOnceAnswered = takenIn?.billsOnceAnswered ?? next.billsOnceAnswered ?? old.billsOnceAnswered
+        // No report says it, and an older version may name one since taken.
+        taken.visitLeftDue = takenIn?.visitLeftDue
         takenIn = taken
         if !result.refused.isEmpty || !result.kept.isEmpty || refusedTimes { addReviews([CrewReview.changed.rawValue]) }
     }
@@ -161,8 +163,12 @@ extension ServiceRecord {
     /// see when the page opened: not a hold that came since.
     func isBillable(chosen: Bool, opened: Fields) -> Bool {
         if crewReportID.isEmpty && crewReviewRaw.isEmpty { return chosen }
-        let hasUnseenHold = !Self.openHolds(crewReviewRaw).isSubset(of: Self.openHolds(opened.crewReviewRaw))
-        if chosen == opened.isBillable || chosen && hasUnseenHold { return isBillable }
+        if chosen == opened.isBillable || chosen && hasUnseenHold(since: opened) { return isBillable }
         return chosen
+    }
+
+    /// Whether something holds it now that didn't when a screen `opened` it.
+    func hasUnseenHold(since opened: Fields) -> Bool {
+        !Self.openHolds(crewReviewRaw).isSubset(of: Self.openHolds(opened.crewReviewRaw))
     }
 }

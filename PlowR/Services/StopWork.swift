@@ -80,4 +80,13 @@ extension StopWork {
                   routeName: stop.route?.name ?? "", runDay: runDay, startedAt: startedAt,
                   finishedAt: finishedAt ?? startedAt, minutes: minutes)
     }
+    /// The work of a job already recorded from a run, as the job has it now.
+    /// nil if it doesn't say which run and stop it was.
+    init?(finished job: ServiceRecord) {
+        guard let run = UUID(uuidString: job.runID), let stop = UUID(uuidString: job.stopID) else { return nil }
+        self.init(run: run, stop: stop, clientID: job.clientID, clientName: job.clientName, propertyID: job.propertyID,
+                  address: job.propertyAddress, isBillable: job.isBillable, routeID: job.routeID, routeName: job.routeName,
+                  runDay: job.runDay, startedAt: job.startedAt ?? job.performedAt, finishedAt: job.performedAt,
+                  minutes: job.minutes, isHelpers: !job.crewReportID.isEmpty)
+    }
 }

@@ -32,8 +32,10 @@ struct ServiceRecordDetailView: View {
     /// Looked up once, on opening, not on every keystroke.
     @State private var invoice: Proposal?
     @State private var locked = false
-    /// Why the job is on hold: it reads the client's other jobs.
-    @State private var holdText = ""
+    /// What of a helper's job needs a look, with the answers to it: it reads
+    /// the client's other jobs.
+    @State private var reasons: [CrewLookReason] = []
+    @State private var asked: CrewAsk?
     /// The contract covering the job: what it covers needs no price.
     @State private var contract: Contract?
     @State private var photos: [StopPhoto] = []
@@ -92,6 +94,7 @@ struct ServiceRecordDetailView: View {
 
     private var form: some View {
         Form {
+            reasonsSection
             // Read only (PlowR Pro ended with more than 10 clients): the job
             // shows but can't change; Delete This Job stays.
             Group {
@@ -118,7 +121,8 @@ struct ServiceRecordDetailView: View {
                     } else if record.source == .beforeLog {
                         SectionNote("Completed before PlowR kept jobs, or on an older version of PlowR, so whether it was billed wasn't tracked. It's never counted as owed.")
                     } else if !isBillable {
-                        SectionNote(verbatim: record.isOnHold ? holdText : "No charge: this work won't be billed.")
+                        SectionNote(verbatim: record.isOnHold ? "On hold until you choose whether to bill it."
+                            : "No charge: this work won't be billed.")
                     } else if case let unpriced = recording.unpricedCount(under: contract), unpriced > 0 {
                         SectionNote(verbatim: ServiceLog.needsPriceText(unpriced))
                     }
@@ -149,7 +153,11 @@ struct ServiceRecordDetailView: View {
             siteSection
 
             Section(title: "Details") {
+                if let doneBy = record.doneByText { Text(doneBy) }
                 LabeledContent("Recorded From", value: sourceText)
+                if !record.crewReportID.isEmpty, !record.routeName.isEmpty {
+                    LabeledContent("Route", value: record.routeName)
+                }
                 if !record.propertyAddress.isEmpty {
                     LabeledContent("Address", value: record.propertyAddress)
                 }
@@ -190,15 +198,41 @@ struct ServiceRecordDetailView: View {
             }
             Button("Cancel", role: .cancel) { }
         } message: {
-            let line = CrewRemovals.deleteLine(for: record, hasReceipt: CrewSync.shared.hasReceipt(for: record))
-            Text("It's taken off the client's jobs. Its photos stay in the client's gallery.\(line.map { " " + $0 } ?? "")")
+            Text(Self.deleteMessage(for: record))
         }
         .onAppear(perform: load)
         // Put on hold, or answered elsewhere, while the page is open.
-        .onChange(of: record.crewReviewRaw) { loadHoldText() }
-        .onChange(of: record.isOnHold) { loadHoldText() }
+        .onChange(of: record.crewReviewRaw) { loadReasons() }
+        .onChange(of: record.isOnHold) { loadReasons() }
+        .crewAnswers($asked) { _ in answered() }
         // A photo deleted (held back for its Undo) leaves; undone, it's back.
         .onChange(of: undoCenter.pendingDeletions) { loadPhotos() }
+    }
+
+    /// What Delete This Job, here and in Crew Work, takes with it.
+    static func deleteMessage(for record: ServiceRecord) -> String {
+        let line = CrewRemovals.deleteLine(for: record, hasReceipt: CrewSync.shared.hasReceipt(for: record))
+        return "It's taken off the client's jobs. Its photos stay in the client's gallery." + (line.map { " " + $0 } ?? "")
+    }
+
+    /// As in Crew Work, without what this page is itself the answer to. An
+    /// answer changes the record under the form, so edits are saved first.
+    @ViewBuilder private var reasonsSection: some View {
+        if !reasons.isEmpty {
+            Section {
+                let look = CrewLook(id: "page", subject: .job(record), title: record.clientName, detail: "",
+                                    performer: record.performedByName, reasons: reasons)
+                ForEach(reasons) { reason in
+                    CrewReasonView(reason: reason, look: look) { asked = $0 }
+                }
+                .disabled(hasChanges)
+            } header: {
+                SectionTitle("Needs a Look")
+            } footer: {
+                if hasChanges { SectionNote("Save or undo your changes first.") }
+            }
+            .listRowBackground(PlowRColor.surface)
+        }
     }
 
     @ViewBuilder
@@ -251,7 +285,8 @@ struct ServiceRecordDetailView: View {
     }
 
     private var sourceText: String {
-        switch record.source {
+        if !record.crewReportID.isEmpty, !record.performedByName.isEmpty { return "\(record.performedByName)'s phone, on a route" }
+        return switch record.source {
         case .route: record.routeName.isEmpty ? "A route" : "Route: \(record.routeName)"
         case .visit: "A scheduled visit"
         case .manual: "Logged by hand"
@@ -265,7 +300,20 @@ struct ServiceRecordDetailView: View {
         unreadablePhotos = record.crewReportID.isEmpty ? 0 : CrewSync.shared.unreadablePhotoCount(ofReport: record.crewReportID)
     }
 
-    private func loadHoldText() { holdText = record.isOnHold ? record.holdText : "" }
+    private func loadReasons() {
+        reasons = CrewWork.reasons(for: record, in: modelContext).filter { $0.kind != .needsPrice }.map { reason in
+            CrewLookReason(kind: reason.kind, text: reason.text, actions: reason.actions.filter { $0 != .openJob })
+        }
+    }
+
+    /// An answer changed the record: the form shows it as it is now. One that
+    /// is gone, or is another client's by now, isn't this page's any more.
+    private func answered() {
+        guard !record.isDeleted, record.modelContext != nil, record.clientID == opened?.clientID else { return dismiss() }
+        (performedAt, isBillable, notes) = (record.performedAt, record.isBillable, record.notes)
+        loaded = nil
+        load()
+    }
 
     /// The services as the record has them (StopRecording.loading), once.
     private func load() {
@@ -273,7 +321,7 @@ struct ServiceRecordDetailView: View {
         invoice = ServiceLog.invoice(of: record, in: modelContext)
         locked = ServiceLog.servicesLocked(record, in: modelContext)
         contract = Contracts.contract(covering: record, among: Contracts.all(in: modelContext))
-        loadHoldText()
+        loadReasons()
         loadPhotos()
         let form = StopRecording.loading(record.lines, services: services, zones: zones)
         selectedIDs = form.selectedIDs

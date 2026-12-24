@@ -447,10 +447,18 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   what can't be saved (`workNotSaved`) is counted and asked about
   (`stopSharingAnyway`, good only for the records it names). Who is invited comes from the zone's share
   (`CrewShares` over `CrewShareStore`; tests and the sample launch use
-  fakes). Debug: `-PlowRDemoCrew on` (or `new`, `nohelpers`, `unsaved`, `full`, `six`,
+  fakes). Debug: `-PlowRDemoCrew on` (or `new`, `nohelpers`, `unsaved`, `work`
+  (helpers' work with every reason it can need a look), `workempty`, `full`, `six`,
   `elsewhere`, `other`, `syncoff`, `signedout`) beside `-PlowRDemo YES
   -PlowRDemoOffline YES -crewSyncDebugOn YES` shows the Crew screen from
   sample data with no iCloud (`CrewDemo`).
+  **Helpers' work is looked at in Crew Work** (`CrewWork`; Settings > Crew, and
+  Home's row, which counts jobs, never reasons): one item per job, each reason
+  with its sentence and buttons. A new reason goes there, never in a view, and
+  an answer goes through `CrewWork.answer`, on every copy of the job, saved or
+  undone whole. What isn't in the records comes from `CrewSync.waitingWork`. A
+  line with no price has no total (`ServiceLog.knownTotal` is nil): never show
+  or add up its $0.
   **A helper's side** (step 4): `CrewHelperSync` joins from a tapped
   invite and reads the owner's zone through `CrewHelperEngine` (the only
   way to iCloud; it takes names to save and can't delete), into its own store under
@@ -538,7 +546,7 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   business's own account wrote it last. A receipt with nothing here to show for
   it means another device has the job, or the owner deleted it (`problem` is
   `removed`): neither is made again unless the owner asks
-  (`CrewSync.missingReports`, `addToLog`, `dontAdd`; no screen has them yet), nor is
+  (`CrewSync.missingReports`, `addToLog`, `dontAdd`: Needs a Look), nor is
   anything made while a fetch is cut short, whose receipts come last. So **new code
   in which the owner deletes a job, check, missed stop, or photo calls
   `CrewRemovals.note`** (many at once: `tell`, once), or a helper's comes back; a merge must not. A deleted
@@ -581,7 +589,10 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   **A stop a helper passed** is a `TriggerCheck` or a `MissedStop`
   (`CrewPasses`), never a job or a visit, and one report is only ever one of
   the three: what it says now replaces what it said before in one save, except
-  a job, which stays, held (`CrewReview.undone`). Each keeps the report's
+  a job, which stays, held (`CrewReview.undone`). A client chosen for that job
+  leaves their visit due: which one is in `takenIn` (`visitLeftDue`), and the job
+  takes that one alone, once it is billed after all
+  (`ServiceLog.takeVisitAfterPass`). Each keeps the report's
   version (`crewReportRevision`, 0 if it isn't known; a job's is in `takenIn`),
   and a report of an earlier one changes nothing: it may have waited on one
   device while another took the later in. `CrewPasses.settle` does the
@@ -603,9 +614,10 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   is held (`CrewTwoPeople`), worked out from the log at import and wherever
   `mergeDuplicates` runs, and let go the same way once no other job asks for
   it. Which one must come out the same on every device, so it goes only by what
-  syncs. A device places a hold by its own calendar day and keeps its offset
-  from GMT with it (`utcOffset.<seconds>` in `crewReviewRaw`); every device then
-  goes by the day at that offset, for letting it go and for whose job it is
+  syncs. A device places a hold by its own calendar day and keeps when that day
+  began and ended with it (`day.<from>.<to>` in `crewReviewRaw`;
+  `utcOffset.<seconds>` is only read, in older holds); every device then
+  goes by that day, for letting it go and for whose job it is
   about, or two in different time zones would undo each other. A helper's job
   with any `invoiceID` counts as billed there, its invoice here or not. An
   answered hold is kept as `answered.<reason>` in `crewReviewRaw`, never just

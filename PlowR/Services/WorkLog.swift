@@ -62,7 +62,8 @@ enum WorkLog {
     }
 
     /// Which jobs by where they stand with billing (`ServiceLog.billingStatus`).
-    /// Covered, no charge and not tracked show only under All.
+    /// Not Billed has what waits to be billed, also what the owner first has to
+    /// price or decide. Covered, no charge and not tracked show only under All.
     enum BillingFilter: String, CaseIterable, Identifiable {
         case all, notBilled, invoiced
 
@@ -79,7 +80,7 @@ enum WorkLog {
         func includes(_ status: ServiceLog.BillingStatus) -> Bool {
             switch self {
             case .all: true
-            case .notBilled: status == .notBilled
+            case .notBilled: [.notBilled, .needsPrice, .onHold].contains(status)
             case .invoiced: status == .invoiced
             }
         }
@@ -132,6 +133,11 @@ enum WorkLog {
             record.lines.filter { ServiceKey($0) == service }.reduce(0) { $0 + $1.price })
     }
 
+    /// `value` for the job's own row: nil while one of those lines has no price.
+    static func shownValue(of record: ServiceRecord, service: ServiceKey?) -> Double? {
+        ServiceLog.knownTotal(of: record.lines.filter { service == nil || ServiceKey($0) == service })
+    }
+
     /// Where a job stands with billing, from invoices and contracts looked
     /// up once for the list, as Service History works it out.
     static func status(of record: ServiceRecord, invoiceIDs: Set<String>,
@@ -145,7 +151,11 @@ enum WorkLog {
         let count: Int
         /// `record.minutes` added up, as the Season Report adds them.
         let minutes: Double
+        /// Under Not Billed, jobs on hold are left out. Elsewhere all of the
+        /// work, as no-charge jobs count too.
         let value: Double
+        /// Services among them with no price, which `value` leaves out.
+        var unpriced = 0
 
         init(count: Int, minutes: Double, value: Double) {
             self.count = count
@@ -153,11 +163,41 @@ enum WorkLog {
             self.value = value
         }
 
-        init(_ records: [ServiceRecord], service: ServiceKey?) {
+        /// `records`: those `billing` lists. `invoiceIDs`: as `status` takes
+        /// them. A job on an invoice isn't on hold.
+        init(_ records: [ServiceRecord], service: ServiceKey?, billing: BillingFilter, invoiceIDs: Set<String>) {
             count = records.count
             minutes = records.reduce(0) { $0 + $1.minutes }
-            value = InvoiceLines.roundedToCent(records.reduce(0) { $0 + WorkLog.value(of: $1, service: service) })
+            value = InvoiceLines.roundedToCent(records.reduce(0) { sum, record in
+                billing == .notBilled && record.isOnHold && !invoiceIDs.contains(record.invoiceID)
+                    ? sum : sum + WorkLog.value(of: record, service: service)
+            })
+            unpriced = records.reduce(0) { sum, record in
+                record.crewReportID.isEmpty ? sum
+                    : sum + record.lines.count { $0.needsPrice == true && (service == nil || ServiceKey($0) == service) }
+            }
         }
+
+        /// Said under the total: "1 service has no price yet, and isn't in the value."
+        var unpricedNote: String? {
+            switch unpriced {
+            case ...0: nil
+            case 1: "1 service has no price yet, and isn't in the value."
+            default: "\(unpriced) services have no price yet, and aren't in the value."
+            }
+        }
+    }
+
+    /// "Today", "Yesterday", else "Monday, Nov 23", with the year when it
+    /// isn't this year.
+    static func dayTitle(_ day: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        if calendar.isDate(day, inSameDayAs: now) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(day, inSameDayAs: yesterday) { return "Yesterday" }
+        if calendar.isDate(day, equalTo: now, toGranularity: .year) {
+            return day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
+        }
+        return day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day().year())
     }
 
     /// Records by day (`startOfDay(performedAt)`), days newest first and

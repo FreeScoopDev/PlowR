@@ -33,6 +33,10 @@ nonisolated struct CrewTakenIn: Codable, Equatable {
     /// Whether the job goes on a bill once nothing holds it: it was billable
     /// when it was put on hold, or what the owner has said since.
     var billsOnceAnswered: Bool?
+    /// The visit (`ScheduledVisit.id`) the job would have taken when its client
+    /// was chosen, left due because the stop was passed: the only one it takes
+    /// if it is billed after all (`ServiceLog.takeVisitAfterPass`).
+    var visitLeftDue: String?
 
     /// For a job that lost what it had of its report: every version is later,
     /// and its services are never replaced.
@@ -65,6 +69,53 @@ nonisolated enum CrewReview: String, CaseIterable {
     var answered: String { "answered." + rawValue }
 }
 
+/// The day two people's jobs were both on, as the device that put one on hold
+/// had it. A device in another time zone has other days, and goes by this one.
+/// Kept in `ServiceRecord.crewReviewRaw`.
+nonisolated enum CrewHoldDay: Hashable, Comparable {
+    /// As older holds have it: seconds from GMT. A day is then always 24
+    /// hours, so where the clocks change it takes in an hour of the next one,
+    /// or lacks one of its own.
+    case offset(Int)
+    /// From one instant up to another, in seconds since 1970.
+    case span(from: Int, to: Int)
+
+    init(of time: Date, calendar: Calendar) {
+        let day = calendar.dateInterval(of: .day, for: time) ?? DateInterval(start: calendar.startOfDay(for: time), duration: 86_400)
+        self = .span(from: Int(day.start.timeIntervalSince1970.rounded()), to: Int(day.end.timeIntervalSince1970.rounded()))
+    }
+
+    init?(stored: String) {
+        let parts = stored.split(separator: ".").map { String($0) }
+        if parts.count == 2, parts[0] == "utcOffset", let offset = Int(parts[1]) {
+            self = .offset(offset)
+        } else if parts.count == 3, parts[0] == "day", let from = Int(parts[1]), let to = Int(parts[2]) {
+            self = .span(from: from, to: to)
+        } else {
+            return nil
+        }
+    }
+
+    var stored: String {
+        switch self {
+        case .offset(let offset): "utcOffset.\(offset)"
+        case .span(let from, let to): "day.\(from).\(to)"
+        }
+    }
+
+    /// Whether both times are on it. For an offset, on any one day by it.
+    func has(_ time: Date, and other: Date) -> Bool {
+        let times = [time.timeIntervalSince1970, other.timeIntervalSince1970]
+        switch self {
+        case .offset(let offset):
+            let days = times.map { (($0 + Double(offset)) / 86_400).rounded(.down) }
+            return days[0] == days[1]
+        case .span(let from, let to):
+            return times.allSatisfy { $0 >= Double(from) && $0 < Double(to) }
+        }
+    }
+}
+
 extension ServiceRecord {
     var takenIn: CrewTakenIn? {
         get { Self.takenIn(crewReportData) }
@@ -72,6 +123,15 @@ extension ServiceRecord {
     }
 
     static func takenIn(_ data: Data) -> CrewTakenIn? { try? JSONDecoder().decode(CrewTakenIn.self, from: data) }
+
+    /// `CrewTakenIn.visitLeftDue`. A job with no report has none.
+    var visitLeftDue: String? { crewReportData.isEmpty ? nil : takenIn?.visitLeftDue }
+
+    func setVisitLeftDue(_ id: String?) {
+        guard var taken = takenIn, taken.visitLeftDue != id else { return }
+        taken.visitLeftDue = id
+        takenIn = taken
+    }
 
     // MARK: Who did it
 
@@ -86,6 +146,10 @@ extension ServiceRecord {
     var performerNameInside: String {
         performedByName == CrewImportRules.unnamedHelper ? performedByName.lowercased() : performedByName
     }
+
+    /// "Done by Mike", on the business's own screens and never on anything a
+    /// client is given. nil for the business's own work.
+    var doneByText: String? { performedByName.isEmpty ? nil : "Done by \(performerNameInside)" }
 
     // MARK: What the owner has to look at
 
@@ -119,17 +183,9 @@ extension ServiceRecord {
     /// As kept in `crewReviewRaw`, where a name's comma would split it.
     static func beside(_ performer: String) -> String { "beside." + Data(performer.utf8).base64EncodedString() }
 
-    /// Where a hold for `twoPeople` was placed: the device's time zone, in
-    /// seconds from GMT, by which the two jobs are on one day
+    /// The day a hold for `twoPeople` was placed by, on which the two jobs are
     /// (`CrewTwoPeople`). Two if two devices each held a copy.
-    var holdOffsets: Set<Int> {
-        Set(reviewValues.compactMap { $0.hasPrefix(Self.holdOffsetPrefix) ? Int($0.dropFirst(Self.holdOffsetPrefix.count)) : nil })
-    }
-
-    private static let holdOffsetPrefix = "utcOffset."
-
-    /// As kept in `crewReviewRaw`.
-    static func holdOffset(_ seconds: Int) -> String { holdOffsetPrefix + String(seconds) }
+    var holdDays: Set<CrewHoldDay> { Set(reviewValues.compactMap { CrewHoldDay(stored: $0) }) }
 
     /// The reasons in `crewReviewRaw` that hold the job until they are answered.
     static func openHolds(_ raw: String) -> Set<CrewReview> {
@@ -149,18 +205,28 @@ extension ServiceRecord {
     /// Why it is on hold, for the owner.
     var holdText: String {
         let reasons = crewReviews
-        var said: [String] = []
-        if reasons.contains(.twoPeople) { said.append(CrewTwoPeople.text(for: self)) }
-        if reasons.contains(.otherHand) {
-            said.append("This job was recorded by \(performer.isEmpty ? "you" : performerNameInside) and changed from "
-                + "someone else's phone. Check it before you bill it.")
+        return [CrewReview.twoPeople, .otherHand, .undone].filter { reasons.contains($0) }.map(holdText).joined(separator: " ")
+    }
+
+    /// Why `reason` holds it.
+    func holdText(for reason: CrewReview) -> String {
+        switch reason {
+        case .twoPeople:
+            return CrewTwoPeople.text(for: self)
+        case .otherHand:
+            return "This job was recorded by \(performer.isEmpty ? "you" : performerNameInside) and changed from "
+                + "someone else's phone. Check it before you bill it."
+        case .undone:
+            return "\(performer.isEmpty ? "You" : performedByName) changed this job to \(passText). "
+                + "It won't be billed until you choose."
+        case .changed, .clock:
+            return ""
         }
-        if reasons.contains(.undone) {
-            let pass = takenIn?.passedAs == CrewStopReport.Outcome.cantService.rawValue ? "couldn't service" : "below trigger"
-            said.append("\(performer.isEmpty ? "You" : performedByName) changed this job to \(pass). "
-                + "It won't be billed until you choose.")
-        }
-        return said.joined(separator: " ")
+    }
+
+    /// What the report now says of a stop that was done.
+    var passText: String {
+        takenIn?.passedAs == CrewStopReport.Outcome.cantService.rawValue ? "couldn't service" : "below trigger"
     }
 
     /// Adds `reasons` to what the owner has to look at: asked again, if one
@@ -188,7 +254,7 @@ extension ServiceRecord {
     func dropHold(_ reason: CrewReview) {
         guard crewReviews.contains(reason) else { return }
         reviewValues = reviewValues.filter {
-            $0 != reason.rawValue && !(reason == .twoPeople && $0.hasPrefix(Self.holdOffsetPrefix))
+            $0 != reason.rawValue && !(reason == .twoPeople && CrewHoldDay(stored: $0) != nil)
         }
         if !isBillable, !hasOpenHold, wasBillable { isBillable = true }
     }
@@ -205,6 +271,30 @@ extension ServiceRecord {
         reviewValues = reviewValues.map { $0 == reason.rawValue ? reason.answered : $0 }
         if !hasOpenHold { isBillable = true } else { setBillsOnceAnswered(true) }
     }
+
+    /// The owner looked at what `reason` points out, and it is right: the job
+    /// is as billable as it was, once nothing else holds it.
+    func confirm(_ reason: CrewReview) {
+        guard crewReviews.contains(reason) else { return }
+        reviewValues = reviewValues.map { $0 == reason.rawValue ? reason.answered : $0 }
+        if !isBillable, !hasOpenHold, wasBillable { isBillable = true }
+    }
+
+    /// The owner has seen what the helper's phone may have wrong, or what the
+    /// report has and the job doesn't, and the job stays as it is.
+    func dismiss(_ reason: CrewReview) {
+        reviewValues = reviewValues.filter { $0 != reason.rawValue }
+        guard reason == .changed, var taken = takenIn else { return }
+        (taken.notApplied, taken.notRemoved, taken.timesNotApplied) = ([], nil, nil)
+        if taken != takenIn { takenIn = taken }
+    }
+
+    private static let needsNoClientValue = "answered.noClient"
+
+    /// The owner knows that the job has no client on file.
+    func needsNoClient() { reviewValues += [Self.needsNoClientValue] }
+
+    var isKnownToHaveNoClient: Bool { reviewValues.contains(Self.needsNoClientValue) }
 
     /// The owner said whether to bill the job, whatever held it.
     func answerAll(bill: Bool) {
@@ -232,6 +322,10 @@ extension ServiceRecord {
 
     /// Whether the job is billed now, or once nothing holds it.
     private var isToBeBilled: Bool { isBillable || hasOpenHold && wasBillable }
+
+    /// The helper's last word is that nobody did it, and the owner hasn't said
+    /// to bill it anyway: it is no visit's work (`ServiceLog.takeVisit`).
+    var isPassedAndNotBilled: Bool { takenIn?.passedAs != nil && !(hasAnswered(.undone) && isToBeBilled) }
 
     /// A copy's reasons, with this one's. Where one copy still asks what the
     /// other has the owner's answer to, the answer stands, unless the question
@@ -293,6 +387,7 @@ extension ServiceRecord {
             return
         }
         let had = takenIn, wasToBeBilled = isToBeBilled
+        let leftDue = visitID.isEmpty ? had?.visitLeftDue ?? copy.visitLeftDue : nil
         let isOfAReport = !crewReportID.isEmpty, hasCopysLines = lines != before
         let takesReport = !copy.crewReportID.isEmpty
             && (!isOfAReport || (copy.takenIn?.revision ?? 0) > (had?.revision ?? 0))
@@ -306,6 +401,7 @@ extension ServiceRecord {
                 crewReportData = copy.crewReportData
             }
         }
+        setVisitLeftDue(leftDue)
         takeReviews(from: copy, mineIs: had?.revision ?? 0, wasToBeBilled: wasToBeBilled, isBilled: isBilled)
         if !isBilled { takePrices(from: before + copy.lines) }
         pointOutMissingWork(lackedAlready: takesReport && (!isOfAReport || hasCopysLines) ? copy.lines : before)

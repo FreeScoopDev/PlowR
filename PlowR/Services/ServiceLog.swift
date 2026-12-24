@@ -113,17 +113,7 @@ enum ServiceLog {
     @discardableResult
     static func recordStop(_ work: StopWork, operatorID: String, in context: ModelContext,
                            calendar: Calendar = .current) -> ServiceRecord {
-        let (record, visit) = recordForStop(work, operatorID: operatorID, in: context, calendar: calendar)
-        if let visit, visit.status == .scheduled {
-            if client(work.clientID, in: context) != nil {
-                markCompleted(visit, at: work.finishedAt, in: context)
-            } else {
-                // Kept when its client was deleted: it was done, and nothing
-                // more is booked for a client who is gone.
-                visit.status = .completed
-                visit.completedAt = work.finishedAt
-            }
-        }
+        let record = recordForStop(work, operatorID: operatorID, isFinished: true, in: context, calendar: calendar).record
         record.startedAt = work.startedAt
         record.performedAt = work.finishedAt
         record.minutes = max(0, work.minutes)
@@ -158,8 +148,9 @@ enum ServiceLog {
                       operatorID: operatorID, in: context, calendar: calendar)
     }
 
-    /// The same for `work`, however it was come by.
-    static func recordForStop(_ work: StopWork, operatorID: String, in context: ModelContext,
+    /// The same for `work`, however it was come by. `isFinished` completes the
+    /// visit too.
+    static func recordForStop(_ work: StopWork, operatorID: String, isFinished: Bool = false, in context: ModelContext,
                               calendar: Calendar = .current) -> (record: ServiceRecord, visit: ScheduledVisit?) {
         let (key, visit) = lookup(work, in: context, calendar: calendar)
         let existing = Self.record(forKey: key, in: context)
@@ -168,12 +159,7 @@ enum ServiceLog {
         // A record completed from the Schedule keeps its date until the
         // stop's times arrive.
         if existing == nil { record.performedAt = work.startedAt }
-        if let visit {
-            record.visitID = visit.id.uuidString
-            record.source = .route
-            visit.serviceLogged = true
-            billFromVisit(record, visit, in: context)
-        }
+        if let visit { take(visit, for: [record], of: work, isFinished: isFinished, in: context) }
         record.clientName = work.clientName
         record.propertyID = work.propertyID
         record.propertyAddress = work.address
@@ -184,6 +170,72 @@ enum ServiceLog {
         record.runID = work.run.uuidString
         record.stopID = work.stop.uuidString
         return (record, visit)
+    }
+
+    /// `visit` is the one whose work `records`, copies of one job, are: billed
+    /// on the invoice already made for it, and, once the work `isFinished`,
+    /// completed, with its series continued. Their key is the caller's to give.
+    private static func take(_ visit: ScheduledVisit, for records: [ServiceRecord], of work: StopWork, isFinished: Bool,
+                             in context: ModelContext) {
+        for record in records {
+            record.visitID = visit.id.uuidString
+            record.source = .route
+            billFromVisit(record, visit, in: context)
+        }
+        visit.serviceLogged = true
+        guard isFinished, visit.status == .scheduled else { return }
+        if client(work.clientID, in: context) != nil {
+            markCompleted(visit, at: work.finishedAt, in: context)
+        } else {
+            // Kept when its client was deleted: it was done, and nothing
+            // more is booked for a client who is gone.
+            visit.status = .completed
+            visit.completedAt = work.finishedAt
+        }
+    }
+
+    /// A finished job whose client has only now been said takes the day's
+    /// visit, as it would have when it was recorded. `records`: every copy of
+    /// it, with its client and place. A visit with a job of its own keeps
+    /// that one, and the two are two jobs at one place (`CrewTwoPeople`). A
+    /// stop the helper has since passed leaves the visit due, and its job
+    /// keeps which one it was (`takeVisitAfterPass`).
+    static func takeVisit(for records: [ServiceRecord], in context: ModelContext, calendar: Calendar = .current) {
+        // Of a client chosen before, if any.
+        for record in records { record.setVisitLeftDue(nil) }
+        guard let work = oldest(records).flatMap({ StopWork(finished: $0) }),
+              let visit = visitForStop(work, in: context, calendar: calendar),
+              record(forKey: visitKey(visit.id), in: context) == nil else { return }
+        guard !records.contains(where: \.isPassedAndNotBilled) else {
+            if visit.status == .scheduled { records.forEach { $0.setVisitLeftDue(visit.id.uuidString) } }
+            return
+        }
+        for record in records { record.sourceKey = visitKey(visit.id) }
+        take(visit, for: records, of: work, isFinished: true, in: context)
+    }
+
+    /// A job whose stop was passed counts as done after all, by the owner's
+    /// answer or the helper's: it takes the visit it was kept from when its
+    /// client was chosen (`CrewTakenIn.visitLeftDue`), or that work could be
+    /// billed twice. Only that one, still due there that day: any other is
+    /// work still to be done. `records`: every copy of the job. `answered`: the
+    /// one whose page the owner has just said it on, if the others still wait
+    /// for that answer.
+    static func takeVisitAfterPass(for records: [ServiceRecord], answered: ServiceRecord? = nil, in context: ModelContext,
+                                   calendar: Calendar = .current) {
+        // One that isn't here may be on its way from iCloud, and is waited for.
+        guard let id = records.lazy.compactMap(\.visitLeftDue).first,
+              !(answered.map { [$0] } ?? records).contains(where: \.isPassedAndNotBilled),
+              records.allSatisfy({ $0.visitID.isEmpty && $0.invoiceID.isEmpty }),
+              let work = oldest(records).flatMap({ StopWork(finished: $0) }),
+              let visit = scheduledVisit(id, in: context) else { return }
+        for record in records { record.setVisitLeftDue(nil) }
+        guard visit.status == .scheduled, visit.clientID == work.clientID,
+              Place.id(clientID: visit.clientID, propertyID: visit.propertyID) == work.propertyID,
+              calendar.isDate(visit.scheduledDate, inSameDayAs: work.matchDay),
+              record(forKey: visitKey(visit.id), in: context) == nil else { return }
+        for record in records { record.sourceKey = visitKey(visit.id) }
+        take(visit, for: records, of: work, isFinished: true, in: context)
     }
 
     /// The record `recordForStop` would use, if it exists yet; nothing is made.
@@ -337,8 +389,10 @@ enum ServiceLog {
     /// was it? (A visit that day with its own record has its work.) One that
     /// keeps it isn't in doubt: `visitForStop` goes by the same day. None when there
     /// are two or more jobs, or when the visit has its own record already:
-    /// completing fills that one. Leaving one out only means Done records the
-    /// work as Complete does.
+    /// completing fills that one. Nor is it one whose stop the helper passed,
+    /// billed or not: nobody did that visit then, and a visit done since is
+    /// work of its own. Leaving one out only means Done records the work as
+    /// Complete does.
     static func routeJob(for visit: ScheduledVisit, in context: ModelContext,
                          calendar: Calendar = .current) -> ServiceRecord? {
         guard record(forKey: visitKey(visit.id), in: context) == nil,
@@ -347,7 +401,8 @@ enum ServiceLog {
         let jobs = records(ofClient: visit.clientID, in: context).filter { job in
             guard !job.runID.isEmpty, job.visitID.isEmpty, job.propertyID == place,
                   case let runDay = runMatchDay(of: job, in: context),
-                  calendar.isDate(runDay, inSameDayAs: visit.scheduledDate) else { return false }
+                  calendar.isDate(runDay, inSameDayAs: visit.scheduledDate),
+                  job.takenIn?.passedAs == nil else { return false }
             if job.runDay != nil { return true }
             let ownDay = job.startedAt ?? job.performedAt
             return calendar.isDate(ownDay, inSameDayAs: runDay)
@@ -458,6 +513,13 @@ enum ServiceLog {
                                                           saved: client.defaultDiscountPercent,
                                                           savedComped: client.isComped)
         return DocumentDraft.clientDiscount(subtotal: discountable, percent: percent)
+    }
+
+    /// What `lines` come to, for a row or a file. nil while a helper's service
+    /// among them has no price: the $0 it is kept at isn't one, and the rest
+    /// alone isn't the job's.
+    static func knownTotal(of lines: [ServiceRecord.Line]) -> Double? {
+        lines.contains { $0.needsPrice == true } ? nil : InvoiceLines.roundedToCent(lines.reduce(0) { $0 + $1.price })
     }
 
     /// A job with services, none of them charged by the visit: a season or
@@ -638,6 +700,40 @@ enum ServiceLog {
         let lines = recording.recordLines
         if record.lines != lines { record.lines = lines }
         return true
+    }
+
+    /// The record behind an open Record Services, as the sheet opened.
+    enum Opened {
+        case notThere
+        case was(ServiceRecord.Fields)
+
+        init(_ record: ServiceRecord?) { self = record.map { .was(ServiceRecord.Fields(of: $0)) } ?? .notThere }
+    }
+
+    /// Whether `record` has been put on hold since Record Services opened: the
+    /// owner hasn't seen why, so nothing is invoiced for it yet.
+    static func hasUnseenHold(_ record: ServiceRecord, since opened: Opened) -> Bool {
+        switch opened {
+        case .was(let fields): record.hasUnseenHold(since: fields)
+        case .notThere: !ServiceRecord.openHolds(record.crewReviewRaw).isEmpty
+        }
+    }
+
+    /// What came in of a helper's report since Record Services opened is taken
+    /// in over what the sheet saved, as `update` does for the job's page, so
+    /// neither is lost unsaid. After the sheet's invoice is made: the services
+    /// of a job on one stay, and what the helper has besides is pointed out.
+    static func takeInReport(on record: ServiceRecord, since opened: Opened) {
+        let versions: (old: CrewTakenIn, new: CrewTakenIn)?
+        switch opened {
+        case .was(let fields): versions = record.reportTakenIn(since: fields)
+        case .notThere:
+            versions = record.crewReportID.isEmpty ? nil : record.takenIn.map {
+                (CrewTakenIn(revision: -1, startedAt: $0.startedAt, finishedAt: $0.finishedAt, minutes: $0.minutes), $0)
+            }
+        }
+        guard let versions else { return }
+        record.takeWork(versions.new, over: versions.old, isBilled: !record.invoiceID.isEmpty)
     }
 
     /// Record Services' invoice for `record`: `recording`'s lines under
@@ -986,6 +1082,7 @@ enum ServiceLog {
         let arrived = opened.flatMap { record.reportTakenIn(since: $0) }
         let isTurnedOff = opened.map { $0.isBillable && !isBillable } ?? false
         let isBillable = opened.map { record.isBillable(chosen: isBillable, opened: $0) } ?? isBillable
+        var isBilledAfterPass = false
         record.notes = notes
         record.performedAt = min(performedAt, now)
         record.minutes = max(0, minutes)
@@ -998,6 +1095,7 @@ enum ServiceLog {
                 let other = record.hasCrewData ? CrewTwoPeople.other(than: record, in: context) : nil
                 record.answerAll(bill: isBillable)
                 record.nameAnswer(beside: other)
+                isBilledAfterPass = isBillable && record.takenIn?.passedAs != nil
             } else if isTurnedOff {
                 // Put on hold meanwhile. A helper's job says itself that it
                 // isn't billed after that; the business's own has only the
@@ -1006,6 +1104,7 @@ enum ServiceLog {
             }
         }
         if let arrived { record.takeWork(arrived.new, over: arrived.old, isBilled: !record.invoiceID.isEmpty) }
+        if isBilledAfterPass { takeVisitAfterPass(for: CrewWork.copies(of: record, in: context), answered: record, in: context) }
     }
 
     /// Deletes `record`, unless it's on an invoice: delete the invoice first,
@@ -1322,6 +1421,7 @@ enum ServiceLog {
         if let job {
             job.sourceKey = visitKey(visit.id)
             job.visitID = visit.id.uuidString
+            job.setVisitLeftDue(nil)
             visit.serviceLogged = true
             billFromVisit(job, visit, in: context)
             return job

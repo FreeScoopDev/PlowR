@@ -24,6 +24,8 @@ struct BillWorkView: View {
     @State private var needsServices: [ServiceRecord] = []
     /// Jobs with a helper's service that has no price yet: listed apart too.
     @State private var needsPrice: [ServiceRecord] = []
+    /// Jobs that wait for the owner's answer: listed apart too.
+    @State private var onHold: [ServiceRecord] = []
     @Query private var allProfiles: [BusinessProfile]
     @Query private var allClients: [Client]
 
@@ -34,6 +36,8 @@ struct BillWorkView: View {
                                                         clientID: onlyClient?.id.uuidString, in: modelContext)
         needsPrice = WorkBilling.jobsAwaitingAPrice(in: period.range(now: .now), operatorID: authManager.userID,
                                                     clientID: onlyClient?.id.uuidString, in: modelContext)
+        onHold = WorkBilling.jobsOnHold(in: period.range(now: .now), operatorID: authManager.userID,
+                                        clientID: onlyClient?.id.uuidString, in: modelContext)
     }
 
     /// Any of the chosen clients' invoices will charge tax.
@@ -69,6 +73,22 @@ struct BillWorkView: View {
                     .foregroundStyle(PlowRColor.Status.owed.text)
             } footer: {
                 SectionNote("Open each to set its price. They aren't in the total.")
+            }
+            .listRowBackground(PlowRColor.surface)
+        }
+    }
+
+    /// Jobs on hold: each opens the job, whose page says why and has the choice.
+    @ViewBuilder private var onHoldSection: some View {
+        if !onHold.isEmpty {
+            Section {
+                ForEach(onHold) { jobRow($0) }
+            } header: {
+                Text(onHold.count == 1 ? "1 Job On Hold" : "\(onHold.count) Jobs On Hold")
+                    .foregroundStyle(PlowRColor.Status.owed.text)
+            } footer: {
+                SectionNote(verbatim: onHold.count == 1 ? "Open it to choose whether to bill it."
+                    : "Open each to choose whether to bill it.")
             }
             .listRowBackground(PlowRColor.surface)
         }
@@ -120,6 +140,7 @@ struct BillWorkView: View {
                     }
                     .listRowBackground(Color.clear)   // the empty state sits on the page
                     needsPriceSection
+                    onHoldSection
                     needsServicesSection
                 } else {
                     Section {
@@ -131,6 +152,7 @@ struct BillWorkView: View {
                     }
                     .listRowBackground(PlowRColor.surface)
                     needsPriceSection
+                    onHoldSection
                     needsServicesSection
                 }
             }

@@ -111,7 +111,7 @@ struct SettingsView: View {
                 // ended must still reach Remove and Stop Sharing), the
                 // Crew screen; otherwise why it needs Pro.
                 if crew.isAvailable {
-                    if crew.opensCrewScreen(access: access) {
+                    if crew.opensCrewScreen(access: access) || CrewWork.hasAny(operatorID: authManager.userID, in: modelContext) {
                         NavigationLink(destination: CrewView()) {
                             Label("Crew", systemImage: "person.2")
                                 .labelStyle(.settingsLink)

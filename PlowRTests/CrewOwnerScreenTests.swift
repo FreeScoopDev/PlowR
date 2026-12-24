@@ -833,7 +833,7 @@ struct CrewOwnerScreenTests {
         let remove = CrewConfirmation.removeMember(joined)
         #expect(remove.title == "Remove Sam Rivera?")
         #expect(remove.message.contains("come off Sam Rivera's phone"))
-        #expect(remove.message.contains("had not been sent is lost"))
+        #expect(remove.message.contains("stays on their phone and won't reach you."))
         #expect(remove.button == "Remove Sam Rivera")
         #expect(remove.keepButton == "Cancel")
 

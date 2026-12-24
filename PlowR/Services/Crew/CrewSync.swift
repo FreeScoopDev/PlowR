@@ -136,6 +136,10 @@ final class CrewSync: CrewEngineHandler {
     /// Stop Sharing is taking in what crew sent, before anything is stopped.
     private(set) var isSavingWork = false
 
+    /// Counts the changes to what a screen is shown of the crew's work that
+    /// isn't in the records (`CrewWaitingWork`): `state` itself isn't observed.
+    private(set) var workRevision = 0
+
     /// The signed-in business. Nothing is published while it's empty.
     @ObservationIgnored var operatorID = "" {
         didSet { if operatorID != oldValue { switchBusiness() } }
@@ -315,6 +319,7 @@ final class CrewSync: CrewEngineHandler {
     /// for its client.
     func ownImportSucceeded() {
         ownImportAt = dependencies.now()
+        workRevision &+= 1   // what is missing here can be told now
         guard !state.inbox.isEmpty else { return }
         importIsDue = true
         scheduleSync()
@@ -955,6 +960,7 @@ final class CrewSync: CrewEngineHandler {
                 stateIsOwed = false
             }
             try dependencies.files.save(state, for: operatorID)
+            workRevision &+= 1
             return true
         } catch {
             Self.log.error("Crew sync couldn't keep its state: \(error.localizedDescription, privacy: .public)")
@@ -1489,6 +1495,49 @@ final class CrewSync: CrewEngineHandler {
         sendReceipts()
     }
 
+    /// Save to Client's Photos, of photos with no job (`CrewHeldPhoto.hasNoJob`):
+    /// each goes to `client`'s gallery, or with its job if that has come since.
+    /// One is gone from here only once it is saved. How many couldn't be.
+    func savePhotos(_ names: [String], toClient client: String) async -> Int {
+        guard let container = context?.container else { return names.count }
+        let business = operatorID
+        var done = 0
+        for name in names {
+            guard business == operatorID, !erased else { break }
+            guard let item = state.inbox[name], let photo = try? CrewPhoto(record: item.record) else {
+                done += 1   // with its job by now
+                continue
+            }
+            let importer = CrewPhotoImporter(container: container, operatorID: business,
+                                             clientOfDeleted: [photo.reportID: client], save: dependencies.saveJob)
+            let file = dependencies.files.photosFolder(for: business).appending(path: name)
+            let read = await Task.detached(priority: .utility) { Self.read(file) }.value
+            // One with no ID of its own gets one: it is known here by its name.
+            let id = UUID(uuidString: photo.photoID) ?? UUID()
+            guard business == operatorID, !erased, state.inbox[name] == item, case .picture(let picture) = read,
+                  let place = try? importer.attach(photo, id: id, picture: picture, arrivedAt: item.origin.savedAt ?? dependencies.now()),
+                  place != .noReport else { continue }
+            photoIsIn(name)
+            refreshScreens(photo: id)
+            done += 1
+        }
+        return names.count - done
+    }
+
+    /// Delete, of the same: as if the owner had deleted each from the records,
+    /// so it doesn't come back on another of their devices.
+    func deletePhotos(_ names: [String]) {
+        for name in names {
+            guard let item = state.inbox[name], let photo = try? CrewPhoto(record: item.record) else { continue }
+            if knowsZone {
+                state.noteRemoved(CrewRemoval(name: name, operatorID: operatorID, report: photo.reportID), at: dependencies.now())
+                receiptsQueued.remove(name)
+            }
+            photoIsIn(name)
+        }
+        sendReceipts()
+    }
+
     /// Whether the report is in the inbox, fetched if it has to be.
     private func bring(_ name: String) async -> Bool {
         if state.inbox[name] != nil { return true }
@@ -1646,6 +1695,8 @@ final class CrewSync: CrewEngineHandler {
     private func importWork() async {
         guard importIsDue, mayImport, let container = context?.container else { return }
         importIsDue = false
+        // Why something is held isn't in the file.
+        defer { workRevision &+= 1 }
         removeStrayPictures()
         let business = operatorID
         guard await importReports(of: business, into: container), await importPhotos(of: business, into: container) else {
@@ -1914,6 +1965,19 @@ final class CrewSync: CrewEngineHandler {
     /// What iCloud says of a kept record: who made it, who changed it last,
     /// and when.
     func origin(of name: String) -> CrewRecordOrigin? { state.inbox[name]?.origin }
+
+    /// Who did a kept record, as a job of it would say (`CrewImportRules`).
+    func performerName(ofReport report: CrewStopReport) -> String {
+        CrewImportRules.performer(of: report, origin: origin(of: report.recordName) ?? CrewRecordOrigin(), names: state.names).name
+    }
+
+    /// Who a kept photo is from, if iCloud says and they were on the share.
+    func name(ofMaker name: String) -> String? { origin(of: name)?.createdBy.flatMap { state.names[$0] } }
+
+    var now: Date { dependencies.now() }
+
+    /// Whose stop a report was, by its receipt, when the report isn't here.
+    func clientID(ofReceipt report: String) -> String? { state.receipts[report]?.clientID }
 
     /// The crew's records in iCloud that this PlowR couldn't read, by name.
     var unread: [CrewUnreadRecord] { state.unread.values.sorted { $0.name < $1.name } }
