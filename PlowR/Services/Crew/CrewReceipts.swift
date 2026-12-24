@@ -68,8 +68,8 @@ nonisolated struct CrewRemoval: Codable, Equatable {
 /// the records don't have it.
 @MainActor
 enum CrewRemovals {
-    static let notification = Notification.Name("CrewRemovals.ownerDeleted")
-    static let key = "removals"
+    nonisolated static let notification = Notification.Name("CrewRemovals.ownerDeleted")
+    nonisolated static let key = "removals"
 
     static func note(_ job: ServiceRecord, in context: ModelContext) {
         guard !job.crewReportID.isEmpty else { return }
