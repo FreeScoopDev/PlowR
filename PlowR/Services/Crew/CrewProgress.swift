@@ -93,8 +93,8 @@ nonisolated enum CrewProgress {
         return "\(names.formatted(.list(type: .and))) \(running.count == 1 ? "is" : "are") running this route"
     }
 
-    /// A time today, or a day and time before, with no year: a run is never
-    /// said once it is twelve hours old.
+    /// A time today, or a day and time before, with no year: a run not heard
+    /// from for twelve hours is never said.
     static func time(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
         let time = date.formatted(date: .omitted, time: .shortened)
         return calendar.isDate(date, inSameDayAs: now) ? time : "\(date.formatted(.dateTime.month(.abbreviated).day())) at \(time)"

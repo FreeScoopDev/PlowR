@@ -460,7 +460,7 @@ final class CrewSync: CrewEngineHandler {
         let business = operatorID
         var hasZone: Bool { business == operatorID && knowsZone && !erased }
         // The last fetch brought all there was, to the engine that is here still.
-        var isAllHere = false, isReplaced = false
+        var isAllHere = false
         readsAgain = true
         // Again when a picture was fetched again, more came meanwhile, or another
         // engine took the place of the one that fetched: what one was brought says
@@ -471,7 +471,7 @@ final class CrewSync: CrewEngineHandler {
             let asked = engineStarted ? engine : nil
             var end = FetchEnd.failed
             if hasZone, let asked { end = await fetchAll(from: asked) }
-            isReplaced = asked != nil && asked !== engine
+            let isReplaced = asked != nil && asked !== engine
             if end == .zoneGone, hasZone, !isReplaced {
                 Self.log.info("Crew sync stopped: its zone wasn't there to fetch")
                 zoneWasDeleted()
@@ -489,9 +489,9 @@ final class CrewSync: CrewEngineHandler {
             if isAllHere, !importIsDue, !isFetching { break }
         }
         guard hasZone else { return false }
-        // Replaced each time, nothing is known to be arriving.
-        guard engineStarted, !isReplaced, !zoneFetchFailed, !state.isFetchPartial else { throw CouldNotCheck.notReached }
-        guard isAllHere, !isFetching else { throw CouldNotCheck.stillArriving }
+        // Part of a fetch still open is work arriving, not iCloud unreached.
+        guard isAllHere, engineStarted, !zoneFetchFailed, isFetching || !state.isFetchPartial else { throw CouldNotCheck.notReached }
+        guard !isFetching else { throw CouldNotCheck.stillArriving }
         return true
     }
 

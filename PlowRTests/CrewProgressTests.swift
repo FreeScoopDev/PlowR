@@ -87,7 +87,7 @@ struct CrewProgressTests {
 
     /// Asked at 2 PM of runs from before midnight, whose times carry a date.
     @Test func theQuestionAcrossMidnight() {
-        // The day with no year: nothing twelve hours old is said.
+        // The day with no year: nothing unheard from for twelve hours is said.
         func dated(_ minutesAgo: Double) -> String {
             let date = now - minutesAgo * 60
             return "\(date.formatted(.dateTime.month(.abbreviated).day())) at \(date.formatted(date: .omitted, time: .shortened))"
@@ -99,6 +99,7 @@ struct CrewProgressTests {
         // Heard before midnight too.
         let night = now - 13 * 3_600
         #expect(CrewProgress.startMessage([run(started: 860, heard: 850)], at: night).hasPrefix("They started \(dated(860)) and were on stop 4 of 12 as of \(dated(850)). "))
+        #expect(CrewProgress.lines(for: route, [run(started: 860, heard: 850)], at: night) == ["Mike · stop 4 of 12 · as of \(dated(850))"])
     }
 
     /// Those with no name known are counted, not each called a helper.
