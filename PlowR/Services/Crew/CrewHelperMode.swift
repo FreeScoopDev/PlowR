@@ -372,7 +372,7 @@ enum CrewModeCopy {
 
     /// A time today, or a day and time before: a copy from yesterday mustn't
     /// read as this morning's.
-    static func time(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+    nonisolated static func time(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         calendar.isDate(date, inSameDayAs: now)
             ? date.formatted(date: .omitted, time: .shortened)
             : date.formatted(date: .abbreviated, time: .shortened)

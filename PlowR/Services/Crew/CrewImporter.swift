@@ -81,7 +81,7 @@ enum CrewImportRules {
     }
 
     /// The performer's name when nobody's is known.
-    static let unnamedHelper = "A helper"
+    nonisolated static let unnamedHelper = "A helper"
 
     /// Who did it. The ID is iCloud's word for who made the record, and the
     /// report's `memberID` is never read. The name: as the share last had it
