@@ -41,6 +41,7 @@ struct PlowRApp: App {
         SentText.self,
         Contract.self,
         TriggerCheck.self,
+        MissedStop.self,
         Expense.self,
         MileageEntry.self,
     ]
@@ -102,6 +103,7 @@ struct PlowRApp: App {
             ServiceLog.mergeDuplicates(in: container.mainContext)
             // Two people's jobs at one place that two devices brought together.
             CrewTwoPeople.keep(in: container.mainContext)
+            CrewPasses.keep(in: container.mainContext)
             // A restored record iCloud brought too (only after a restore).
             BackupDuplicates.sweep(in: container.mainContext)
             // Other devices' restore markers as iCloud brings them (BackupMarkers).

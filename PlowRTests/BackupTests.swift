@@ -157,7 +157,7 @@ struct BackupRoundTripTests {
     let client: Client, route: PlowRoute, stop: RouteStop, service: ServiceItem, zone: PropertyZone
     let profile: BusinessProfile, invoice: Proposal, payment: Payment, credit: ClientCredit, send: DocumentSend
     let line: ProposalLineItem, method: PaymentMethod, photo: StopPhoto, visit: ScheduledVisit
-    let record: ServiceRecord, property: Property, text: SentText, contract: Contract, check: TriggerCheck
+    let record: ServiceRecord, property: Property, text: SentText, contract: Contract, check: TriggerCheck, missed: MissedStop
     let expense: Expense, trip: MileageEntry
 
     /// 2.5 MB: over two of the reader's 1 MiB chunks, and not a whole number of them.
@@ -297,8 +297,15 @@ struct BackupRoundTripTests {
         check = TriggerCheck(operatorID: "op", clientID: "client-x", clientName: "Dana", placeID: "main", day: day(40))
         check.checkedAt = day(41); check.sourceRaw = "stop"; check.runID = "run-1"; check.stopID = "stop-1"
         check.routeName = "North"; check.arrivedAt = day(42); check.note = "1 inch"; check.createdAt = day(43)
-        check.performedByID = "_helper"; check.performedByName = "Mike"
+        check.performedByID = "_helper"; check.performedByName = "Mike"; check.crewReportRevision = 4
         ctx.insert(check)
+
+        missed = MissedStop(operatorID: "op", clientID: "client-x", clientName: "Dana", placeID: "main", day: day(40))
+        missed.address = "9 Side St"; missed.reportedAt = day(41); missed.arrivedAt = day(42); missed.reason = "Gate locked"
+        missed.note = "Called"; missed.runID = "run-1"; missed.stopID = "stop-2"; missed.routeID = "route-x"
+        missed.routeName = "North"; missed.performedByID = "_helper"; missed.performedByName = "Mike"
+        missed.createdAt = day(43); missed.crewReportRevision = 5
+        ctx.insert(missed)
 
         expense = Expense(operatorID: "op", date: day(44), amount: 87.65, category: .fuel)
         expense.item = "Diesel"; expense.quantity = 23.4; expense.unit = "gal"; expense.note = "Fill up"
@@ -458,7 +465,16 @@ struct BackupRoundTripTests {
         .init("checkedAt", \.checkedAt), .init("sourceRaw", \.sourceRaw), .init("runID", \.runID),
         .init("stopID", \.stopID), .init("routeName", \.routeName), .init("arrivedAt", \.arrivedAt),
         .init("note", \.note), .init("createdAt", \.createdAt), .init("performedByID", \.performedByID),
-        .init("performedByName", \.performedByName)
+        .init("performedByName", \.performedByName), .init("crewReportRevision", \.crewReportRevision)
+    ]
+    private static let missedFields: [Field<MissedStop>] = [
+        .init("id", \.id), .init("operatorID", \.operatorID), .init("clientID", \.clientID),
+        .init("clientName", \.clientName), .init("placeID", \.placeID), .init("address", \.address), .init("day", \.day),
+        .init("reportedAt", \.reportedAt), .init("arrivedAt", \.arrivedAt), .init("reason", \.reason),
+        .init("note", \.note), .init("runID", \.runID), .init("stopID", \.stopID), .init("routeID", \.routeID),
+        .init("routeName", \.routeName), .init("performedByID", \.performedByID),
+        .init("performedByName", \.performedByName), .init("crewReportRevision", \.crewReportRevision),
+        .init("createdAt", \.createdAt)
     ]
     private static let expenseFields: [Field<Expense>] = [
         .init("id", \.id), .init("operatorID", \.operatorID), .init("date", \.date), .init("amount", \.amount),
@@ -484,13 +500,14 @@ struct BackupRoundTripTests {
                 "PaymentMethod": names(methodFields), "StopPhoto": names(photoFields),
                 "ScheduledVisit": names(visitFields), "ServiceRecord": names(recordFields),
                 "Property": names(propertyFields), "SentText": names(textFields), "Contract": names(contractFields),
-                "TriggerCheck": names(checkFields), "Expense": names(expenseFields), "MileageEntry": names(tripFields)]
+                "TriggerCheck": names(checkFields), "MissedStop": names(missedFields),
+                "Expense": names(expenseFields), "MileageEntry": names(tripFields)]
     }
 
-    /// The test's lists cover every attribute the schema has, for all 21.
+    /// The test's lists cover every attribute the schema has, for all 22.
     @Test func theTestsListsCoverTheSchema() {
         let schema = Schema(PlowRApp.models)
-        #expect(schema.entities.count == 21)
+        #expect(schema.entities.count == 22)
         for entity in schema.entities {
             let listed = Set(Self.attributeNames[entity.name] ?? [])
             #expect(listed == Set(entity.attributes.map(\.name)), "\(entity.name)")
@@ -518,7 +535,7 @@ struct BackupRoundTripTests {
         #expect(Self.photoBytes.count > 2 * BackupArchiveReader.chunk)
         let made = try source.backUp()
         let outcome = try target.restore(made.url)
-        #expect(outcome.restoredTotal == 21)
+        #expect(outcome.restoredTotal == 22)
         #expect(outcome.skippedTotal == 0)
         compare(client, Self.clientFields, in: try target.all(Client.self), id: \.id)
         compare(route, Self.routeFields, in: try target.all(PlowRoute.self), id: \.id)
@@ -539,6 +556,7 @@ struct BackupRoundTripTests {
         compare(text, Self.textFields, in: try target.all(SentText.self), id: \.id)
         compare(contract, Self.contractFields, in: try target.all(Contract.self), id: \.id)
         compare(check, Self.checkFields, in: try target.all(TriggerCheck.self), id: \.id)
+        compare(missed, Self.missedFields, in: try target.all(MissedStop.self), id: \.id)
         compare(expense, Self.expenseFields, in: try target.all(Expense.self), id: \.id)
         compare(trip, Self.tripFields, in: try target.all(MileageEntry.self), id: \.id)
     }
@@ -718,6 +736,18 @@ struct BackupVersionTests {
         #expect(restored.map(\.id) == [id])
         #expect(restored.first?.runID == "run-1")
         #expect(restored.first?.runDay == nil)
+    }
+
+    /// A stop a helper passed, from a backup made before its report's version
+    /// was kept: restored, and it doesn't say which it was.
+    @Test func anOlderBackupsPassedStopsHaveNoVersion() throws {
+        let check: Backup.Record = ["id": UUID().backupValue, "operatorID": .text("op"), "note": .text("An inch")]
+        let missed: Backup.Record = ["id": UUID().backupValue, "operatorID": .text("op"), "reason": .text("Gate locked")]
+        let url = try h.archive([Backup.recordsEntry: try records(["TriggerCheck": [check], "MissedStop": [missed]])])
+        try h.restore(url)
+        let checks = try h.all(TriggerCheck.self), stops = try h.all(MissedStop.self)
+        #expect(checks.map(\.note) == ["An inch"] && checks.map(\.crewReportRevision) == [0])
+        #expect(stops.map(\.reason) == ["Gate locked"] && stops.map(\.crewReportRevision) == [0])
     }
 
     @Test func aTamperedEntryFailsItsChecksumAndRestoresNothing() throws {

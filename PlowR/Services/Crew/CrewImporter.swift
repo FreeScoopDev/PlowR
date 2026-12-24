@@ -3,7 +3,7 @@ import Foundation
 import OSLog
 import SwiftData
 
-/// Why a helper's report isn't a job in the Service Log yet. It stays on this
+/// Why a helper's report isn't in the business's records yet. It stays on this
 /// phone, listed (`CrewSync.heldReports`), and is looked at again at the next
 /// import: none is ever dropped for one of these.
 nonisolated enum CrewReportHold: Equatable {
@@ -16,9 +16,10 @@ nonisolated enum CrewReportHold: Equatable {
     case unusable
     /// A stop with no client, and nothing entered: done, and nothing to log.
     case nothingEntered
-    /// Below trigger, or couldn't be serviced: not a job.
+    /// Below trigger, or couldn't be serviced, at a stop with no client (any
+    /// more): there is nobody to keep that with.
     case passed
-    /// The job couldn't be saved.
+    /// What it makes couldn't be saved.
     case notSaved
 }
 
@@ -35,18 +36,24 @@ nonisolated struct CrewHeldReport: Equatable {
 enum CrewImportRules {
     enum Decision: Equatable {
         case makeJob
-        /// The job has this version, or a newer one.
+        /// The job has this version, or a newer one, or what was made of the
+        /// stop when it was passed has a newer one.
         case alreadyIn
         /// The job is of an earlier version.
         case changeJob
+        /// The stop was passed: its check or missed stop is made, or replaced.
+        case makePass
         case hold(CrewReportHold)
     }
 
     /// `jobRevision`: the version its job was made from, the earliest of its
-    /// copies'; nil with no job.
-    static func decide(_ report: CrewStopReport, jobRevision: Int?) -> Decision {
+    /// copies'; nil with no job. `passRevision`: the latest its check or missed
+    /// stop was made from; 0 with none, or one that doesn't say. This report
+    /// may have waited here while another device took a later version in.
+    static func decide(_ report: CrewStopReport, jobRevision: Int?, passRevision: Int = 0) -> Decision {
         if let jobRevision { return report.revision > jobRevision ? .changeJob : .alreadyIn }
-        guard report.outcome == .done else { return .hold(.passed) }
+        if report.revision < passRevision { return .alreadyIn }
+        guard report.outcome == .done else { return report.clientID.isEmpty ? .hold(.passed) : .makePass }
         return report.clientID.isEmpty && report.saysNothing ? .hold(.nothingEntered) : .makeJob
     }
 
@@ -144,7 +151,9 @@ nonisolated extension CrewStopReport {
 
 /// Makes the Service Log job of a helper's done report, by the same rules as
 /// the business's own Done (`StopWork`), and at most one per report however
-/// often it arrives. A later version changes that job (`CrewJobChange`).
+/// often it arrives. A later version changes that job (`CrewJobChange`). A stop
+/// they passed is a `TriggerCheck` or a `MissedStop` instead (`CrewPasses`),
+/// until a later version says otherwise.
 ///
 /// Each report has a context of its own, so a save that fails is thrown away
 /// whole and never touches a form the owner has open. **Its services are priced
@@ -168,7 +177,7 @@ struct CrewImporter {
 
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
 
-    /// nil: its job is in the log, saved, and the report isn't needed here any more.
+    /// nil: what it makes is in the records, saved, and the report isn't needed here any more.
     func take(_ item: CrewInboxRecord, run: CrewRun?) -> CrewReportHold? {
         guard let report = try? CrewStopReport(record: item.record) else { return .unusable }
         let context = ModelContext(container)
@@ -180,7 +189,8 @@ struct CrewImporter {
             let unsaid = report.outcome == .done ? report.revision : report.revision - 1
             // Of two devices' copies, the one that is furthest behind.
             let revision = jobs.compactMap { $0.takenIn?.revision }.min() ?? (jobs.isEmpty ? nil : unsaid)
-            switch CrewImportRules.decide(report, jobRevision: revision) {
+            let passes = jobs.isEmpty ? try passes(of: report, in: context) : []
+            switch CrewImportRules.decide(report, jobRevision: revision, passRevision: passes.map(\.revision).max() ?? 0) {
             case .hold(let hold):
                 return hold
             case .alreadyIn:
@@ -192,11 +202,13 @@ struct CrewImporter {
                 if let hold = try change(jobs, to: report, origin: item.origin, in: context) { return hold }
             case .makeJob:
                 if let hold = try makeJob(from: report, origin: item.origin, run: run, in: context) { return hold }
+            case .makePass:
+                if let hold = try makePass(from: report, origin: item.origin, run: run, in: context) { return hold }
             }
             try save(context)
             return nil
         } catch {
-            Self.log.error("A helper's job couldn't be saved: \(error.localizedDescription, privacy: .public)")
+            Self.log.error("A helper's report couldn't be saved: \(error.localizedDescription, privacy: .public)")
             return .notSaved
         }
     }
@@ -211,6 +223,11 @@ struct CrewImporter {
         return try context.fetch(FetchDescriptor<ServiceRecord>(predicate: #Predicate { $0.runID == run && $0.stopID == stop }))
     }
 
+    private func passes(of report: CrewStopReport, in context: ModelContext) throws -> [CrewPass] {
+        guard let run = UUID(uuidString: report.runID), let stop = UUID(uuidString: report.stopID) else { return [] }
+        return try CrewPasses.of(run: run, stop: stop, in: context)
+    }
+
     private func makeJob(from report: CrewStopReport, origin: CrewRecordOrigin, run: CrewRun?,
                          in context: ModelContext) throws -> CrewReportHold? {
         guard let runID = UUID(uuidString: report.runID), let stopID = UUID(uuidString: report.stopID),
@@ -220,15 +237,9 @@ struct CrewImporter {
         if run == nil && !runsAreHere { return .waitingForRun }
 
         let minutes = Double(max(0, report.minutes))
-        var routeName = run?.routeName ?? ""
-        if routeName.isEmpty {
-            routeName = try context.fetch(FetchDescriptor<PlowRoute>()).first { $0.id.uuidString == report.routeID }?.name ?? ""
-        }
         let work = StopWork(run: runID, stop: stopID, clientID: report.clientID, clientName: client?.name ?? report.clientName,
                             propertyID: report.propertyID, address: report.address, isBillable: client?.isComped != true,
-                            routeID: report.routeID, routeName: routeName,
-                            // A run that doesn't say when it began reads as long ago.
-                            runDay: run.flatMap { $0.startedAt > .distantPast ? $0.startedAt : nil },
+                            routeID: report.routeID, routeName: try routeName(of: report, run: run, in: context), runDay: runDay(run),
                             startedAt: startedAt, finishedAt: finishedAt, minutes: minutes, isHelpers: true)
         let job = ServiceLog.recordStop(work, operatorID: operatorID, in: context, calendar: calendar)
         job.arrivedAt = report.arrivedAt
@@ -261,8 +272,75 @@ struct CrewImporter {
             client.totalServiceMinutes += minutes
             client.lastServiceDate = max(client.lastServiceDate ?? .distantPast, finishedAt)
         }
+        // The stop was passed, and done after all.
+        try CrewPasses.replace(passes(of: report, in: context), of: report.recordName, with: .job(job), in: context)
         try CrewTwoPeople.settle(clientID: work.clientID, isAllHere: clientsAreHere, in: context, calendar: calendar)
         return nil
+    }
+
+    /// Below trigger makes a check, as the business's own Below Trigger does;
+    /// couldn't service, a missed stop. Neither is work: no visit is completed
+    /// and none of the client's totals move. What an earlier version made is
+    /// changed, or replaced if it was the other of the two.
+    /// Of two devices' passes it goes by the one `CrewPasses.settle` keeps.
+    private func makePass(from report: CrewStopReport, origin: CrewRecordOrigin, run: CrewRun?,
+                          in context: ModelContext) throws -> CrewReportHold? {
+        guard let runID = UUID(uuidString: report.runID), let stopID = UUID(uuidString: report.stopID),
+              let passedAt = report.finishedAt else { return .unusable }
+        let passes = try passes(of: report, in: context), last = CrewPasses.latest(of: passes)
+        if passes.count == 1, let last, last.says(report) {
+            last.takeRevision(report.revision)
+            return nil
+        }
+        guard let client = try client(of: report, in: context) else { return clientsAreHere ? .passed : .waitingForClient }
+        if run == nil && !runsAreHere { return .waitingForRun }
+
+        let placeID = Place.id(of: client, propertyID: report.propertyID)
+        let day = calendar.startOfDay(for: ServiceLog.matchDay(report.startedAt ?? passedAt, runDay(run)))
+        let routeName = try routeName(of: report, run: run, in: context)
+        let performer = CrewImportRules.performer(of: report, origin: origin, names: names)
+        let made: CrewPass
+        if report.outcome == .belowTrigger {
+            let old: TriggerCheck? = if case .check(let check) = last { check } else { nil }
+            let check = old ?? TriggerCheck(operatorID: operatorID, clientID: client.id.uuidString, clientName: client.name,
+                                            placeID: placeID, day: day)
+            check.sourceRaw = "stop"
+            check.checkedAt = passedAt
+            check.arrivedAt = report.arrivedAt
+            check.note = report.notes
+            (check.runID, check.stopID, check.routeName) = (runID.uuidString, stopID.uuidString, routeName)
+            (check.performedByID, check.performedByName) = performer
+            check.crewReportRevision = report.revision
+            if old == nil { context.insert(check) }
+            made = .check(check)
+        } else {
+            let old: MissedStop? = if case .missed(let missed) = last { missed } else { nil }
+            let missed = old ?? MissedStop(operatorID: operatorID, clientID: client.id.uuidString, clientName: client.name,
+                                           placeID: placeID, day: day)
+            missed.address = report.address
+            missed.reportedAt = passedAt
+            missed.arrivedAt = report.arrivedAt
+            (missed.reason, missed.note) = (report.cantServiceReason, report.notes)
+            (missed.runID, missed.stopID) = (runID.uuidString, stopID.uuidString)
+            (missed.routeID, missed.routeName) = (report.routeID, routeName)
+            (missed.performedByID, missed.performedByName) = performer
+            missed.crewReportRevision = report.revision
+            if old == nil { context.insert(missed) }
+            made = .missed(missed)
+        }
+        try CrewPasses.replace(passes.filter { $0.id != made.id }, of: report.recordName, with: .pass(made), in: context)
+        return nil
+    }
+
+    /// As the run had it, or as the route is called now.
+    private func routeName(of report: CrewStopReport, run: CrewRun?, in context: ModelContext) throws -> String {
+        if let name = run?.routeName, !name.isEmpty { return name }
+        return try context.fetch(FetchDescriptor<PlowRoute>()).first { $0.id.uuidString == report.routeID }?.name ?? ""
+    }
+
+    /// A run that doesn't say when it began reads as long ago.
+    private func runDay(_ run: CrewRun?) -> Date? {
+        run.flatMap { $0.startedAt > .distantPast ? $0.startedAt : nil }
     }
 
     /// Takes a later version of `report` into its job, and into every copy of
@@ -287,7 +365,7 @@ struct CrewImporter {
                 if let arrived = report.arrivedAt, !isBilled || job.arrivedAt == nil { job.arrivedAt = arrived }
                 if old.passedAs != nil { job.isDoneAgain(isBilled: isBilled) }
             } else {
-                job.takePass(report, over: old)
+                job.takePass(report.outcome, reason: report.cantServiceReason, note: report.notes, revision: report.revision, over: old)
             }
             let isNewTime = report.outcome == .done && !CrewJobChange.isSame(old.finishedAt, report.finishedAt)
             pointOut(origin, finishedAt: isNewTime ? report.finishedAt : nil, on: job)

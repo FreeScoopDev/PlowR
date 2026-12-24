@@ -130,11 +130,11 @@ extension ServiceRecord {
 
     /// The report now says the stop was passed. The job is kept as it is, off
     /// every bill until the owner has answered, or on the bill it is on.
-    func takePass(_ report: CrewStopReport, over old: CrewTakenIn) {
+    func takePass(_ outcome: CrewStopReport.Outcome, reason: String, note: String, revision: Int, over old: CrewTakenIn) {
         var taken = old
-        taken.revision = report.revision
-        taken.passedAs = report.outcome.rawValue
-        let said = [report.cantServiceReason, report.notes].filter { !$0.isEmpty }.joined(separator: "\n")
+        taken.revision = max(old.revision, revision)
+        taken.passedAs = outcome.rawValue
+        let said = [reason, note].filter { !$0.isEmpty }.joined(separator: "\n")
         taken.passNote = said.isEmpty ? nil : said
         takenIn = taken
         // Asked once for each time it stops being done.

@@ -114,6 +114,10 @@ extension CheckPlowRTests {
                                      placeID: client.id.uuidString, day: Date())
             check.note = p("CheckNote")
             check.routeName = p("CheckRoute")
+            let missed = MissedStop(operatorID: op, clientID: client.id.uuidString, clientName: p("MissedClient"),
+                                    placeID: client.id.uuidString, day: Date())
+            (missed.address, missed.routeName) = (p("MissedAddress"), p("MissedRoute"))
+            (missed.reason, missed.note, missed.performedByName) = (p("MissedReason"), p("MissedNote"), p("MissedHelper"))
             let expense = Expense(operatorID: op, amount: 98_765.43, category: .fuel)
             expense.item = p("ExpenseItem")
             expense.note = p("ExpenseNote")
@@ -131,7 +135,7 @@ extension CheckPlowRTests {
                 service,
                 profile,
                 PaymentMethod(operatorID: op, label: p("MethodLabel"), value: p("MethodValue"), methodType: "venmo"),
-                photo, visit, record, text, check, expense, mileage,
+                photo, visit, record, text, check, missed, expense, mileage,
             ]
             others.forEach { context.insert($0) }
             let property = Property(label: p("PropertyLabel"), address: p("PropertyAddress"), operatorID: op)

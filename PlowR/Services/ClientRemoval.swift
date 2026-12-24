@@ -112,6 +112,7 @@ enum ClientRemoval {
             for record in ServiceLog.records(ofClient: id, in: context) { context.delete(record) }
             // Days below the contract's trigger are records too.
             for check in TriggerChecks.of(clientID: id, in: context) { context.delete(check) }
+            for missed in CrewPasses.missedStops(ofClient: id, in: context) { context.delete(missed) }
             // Their client credit is a record too (credit used on their
             // invoices went with those, by cascade).
             for credit in ClientCredits.rows(clientID: id, in: context) { context.delete(credit) }

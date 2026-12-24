@@ -961,9 +961,9 @@ final class CrewSync: CrewEngineHandler {
             && context?.hasChanges == false
     }
 
-    /// Makes a job of each done report kept here, the earliest finished
-    /// first. A report leaves the inbox only once its job is saved. One that
-    /// can't be a job yet stays, and `heldReports` says why.
+    /// Makes a job, or a passed stop's check or missed stop, of each report
+    /// kept here, the earliest finished first. A report leaves the inbox only
+    /// once that is saved. One that can't be either yet stays, and `heldReports` says why.
     private func importWork() async {
         guard importIsDue, mayImport, let container = context?.container else { return }
         importIsDue = false
@@ -1011,9 +1011,11 @@ final class CrewSync: CrewEngineHandler {
         _ = try? context.fetch(FetchDescriptor<Client>(predicate: #Predicate { $0.id == id }))
         _ = try? context.fetch(FetchDescriptor<ScheduledVisit>(predicate: #Predicate { $0.clientID == clientID }))
         _ = try? context.fetch(FetchDescriptor<ServiceRecord>(predicate: #Predicate { $0.clientID == clientID }))
+        _ = try? context.fetch(FetchDescriptor<TriggerCheck>(predicate: #Predicate { $0.clientID == clientID }))
+        _ = try? context.fetch(FetchDescriptor<MissedStop>(predicate: #Predicate { $0.clientID == clientID }))
     }
 
-    /// The reports here that aren't jobs, and why, by name.
+    /// The reports here that aren't in the records, and why, by name.
     var heldReports: [CrewHeldReport] {
         holds.filter { state.inbox[$0.key] != nil }
             .map { CrewHeldReport(name: $0.key, hold: $0.value, failures: state.importFailures[$0.key] ?? 0) }

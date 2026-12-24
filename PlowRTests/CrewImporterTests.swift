@@ -632,15 +632,6 @@ struct CrewImporterTests {
         #expect(WorkBilling.jobsNeedingServices(in: nil, operatorID: "op", in: crew.fresh()).isEmpty)
     }
 
-    /// A pass is kept for later, and is no job.
-    @Test func aPassIsKept() async throws {
-        let crew = try await Crew()
-        defer { crew.finish() }
-        await crew.arrive([crew.report { $0.outcome = .belowTrigger }])
-        #expect(try crew.jobs().isEmpty)
-        #expect(crew.holds == [.passed] && crew.reportsHere.count == 1)
-    }
-
     /// Taken out of iCloud before it was in the log: this is the only copy.
     @Test func aReportDeletedInICloudStillComesIn() async throws {
         let crew = try await Crew()

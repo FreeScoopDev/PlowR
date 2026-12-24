@@ -240,7 +240,7 @@ extension ClientImport {
 
     /// Nothing in PlowR but what the import made: no route stop, visit,
     /// invoice or proposal, contract, photo, Service Log record, day below
-    /// the trigger, text, measured area, or property added later.
+    /// the trigger, stop a helper missed, text, measured area, or property added later.
     static func isUntouched(_ client: Client, since date: Date, in context: ModelContext) -> Bool {
         let id = client.id.uuidString
         let footprint = ClientRemoval.footprint(of: client, in: context)
@@ -250,18 +250,20 @@ extension ClientImport {
             && (client.properties ?? []).allSatisfy { isAt($0.createdAt, date) && isUntouched($0, in: context) }
             && ServiceLog.records(ofClient: id, in: context).isEmpty
             && TriggerChecks.of(clientID: id, in: context).isEmpty
+            && CrewPasses.missedStops(ofClient: id, in: context).isEmpty
             && TextLog.texts(ofClient: id, in: context).isEmpty
     }
 
     /// Nothing at the property: no route stop, visit (of any day), Service
-    /// Log record, day below the trigger, or contract covering it.
+    /// Log record, day below the trigger, stop a helper missed, or contract covering it.
     static func isUntouched(_ property: Property, in context: ModelContext) -> Bool {
         let id = property.id.uuidString
         let visits = (try? context.fetchCount(FetchDescriptor<ScheduledVisit>(predicate: #Predicate { $0.propertyID == id }))) ?? 0
         let records = (try? context.fetchCount(FetchDescriptor<ServiceRecord>(predicate: #Predicate { $0.propertyID == id }))) ?? 0
         let checks = (try? context.fetchCount(FetchDescriptor<TriggerCheck>(predicate: #Predicate { $0.placeID == id }))) ?? 0
+        let missed = (try? context.fetchCount(FetchDescriptor<MissedStop>(predicate: #Predicate { $0.placeID == id }))) ?? 0
         let contracts = (property.client?.contracts ?? []).contains { $0.placeIDs.contains(id) }
         return PropertyRemoval.stops(of: property, in: context).isEmpty && visits == 0 && records == 0 && checks == 0
-            && !contracts
+            && missed == 0 && !contracts
     }
 }

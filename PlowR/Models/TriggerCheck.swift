@@ -31,6 +31,9 @@ final class TriggerCheck {
     /// Both empty: the business.
     var performedByID: String = ""
     var performedByName: String = ""
+    /// The version of the helper's report it says (`CrewStopReport.revision`),
+    /// as a job's `takenIn` has. 0: not from a report, or it isn't known.
+    var crewReportRevision: Int = 0
     var createdAt: Date = Date()
 
     init(operatorID: String, clientID: String, clientName: String, placeID: String, day: Date) {
