@@ -249,7 +249,7 @@ struct CrewWorkTests {
         crew.report { ($0.clientID, $0.clientName) = ("", "Corner Lot") }
     }
 
-    private func facts(_ crew: Crew) -> CrewWork.Facts { CrewWork.Facts(in: crew.fresh(), clientsAreHere: true) }
+    private func facts(_ crew: Crew) -> CrewWork.Facts { CrewWork.Facts(in: crew.fresh()) }
 
     @Test func aStopWithNoClientIsAskedAboutOnce() async throws {
         let crew = try await Crew()
@@ -259,11 +259,27 @@ struct CrewWorkTests {
         let reason = try #require(CrewWork.reasons(for: [job], facts: facts(crew), in: crew.fresh()).first)
         #expect(reason == .init(kind: .noClient, text: "This stop isn't linked to a client, so the job can't be billed.",
                                 actions: [.chooseClient, .dismiss]))
-        // Clients still on their way from iCloud aren't clients that are gone.
-        #expect(!CrewWork.reasons(for: [job], facts: CrewWork.Facts(in: crew.fresh(), clientsAreHere: false), in: crew.fresh())
-            .contains { $0.kind == .noClient })
         try edit(crew) { $0.needsNoClient() }
         #expect(try !CrewWork.reasons(for: [crew.job()], facts: facts(crew), in: crew.fresh()).contains { $0.kind == .noClient })
+    }
+
+    /// A deleted client's kept job that wasn't billed is asked about, and not
+    /// while clients may still be on their way. One that was, or is no charge,
+    /// has nothing to ask.
+    @Test(arguments: ["unbilled", "billed", "no charge"])
+    func aDeletedClientsKeptJob(_ what: String) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        await crew.arrive([crew.report()])
+        if what == "billed" { try bill(crew) }
+        if what == "no charge" { try edit(crew) { $0.isBillable = false } }
+        let context = crew.fresh()
+        let client = try #require(try context.fetch(FetchDescriptor<Client>()).first { $0.name == "Pat Doe" })
+        ClientRemoval.delete(client, keepingRecords: true, in: context)
+        let kinds = looks(crew).flatMap(\.reasons).map(\.kind)
+        #expect(try crew.jobs().count == 1 && kinds == (what == "unbilled" ? [.noClient] : []))
+        let early = CrewWork.Facts(in: crew.fresh(), clientsAreHere: false)
+        #expect(try CrewWork.reasons(for: [crew.job()], facts: early, in: crew.fresh()).isEmpty)
     }
 
     /// Choose Client: priced from the catalog, on the client's page, in their

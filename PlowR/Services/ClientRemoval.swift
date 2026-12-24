@@ -107,10 +107,6 @@ enum ClientRemoval {
                 visit.isRecurring = false
             }
         }
-        // A helper's jobs kept without their client: nobody asks whose they are.
-        if keepingRecords {
-            for job in ServiceLog.records(ofClient: id, in: context) where !job.crewReportID.isEmpty { job.needsNoClient() }
-        }
         // Read before the deletes, and told of once.
         var removals: [CrewRemoval] = []
         if !keepingRecords {

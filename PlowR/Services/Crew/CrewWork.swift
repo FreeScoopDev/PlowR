@@ -161,7 +161,10 @@ enum CrewWork {
         let hasClient = facts.clients[job.clientID] != nil
         var all: [CrewLookReason] = []
 
-        if !hasClient, facts.clientsAreHere, !job.crewReportID.isEmpty, !copies.contains(where: \.isKnownToHaveNoClient) {
+        // It came with none, or theirs has been deleted, which nothing in the
+        // records tells apart from one deleted before it came: work that could
+        // still be billed is asked about, once.
+        if !hasClient, job.clientID.isEmpty || facts.clientsAreHere, !isInvoiced, job.isBillable || job.isOnHold, !job.crewReportID.isEmpty, !copies.contains(where: \.isKnownToHaveNoClient) {
             all.append(.init(kind: .noClient, text: "This stop isn't linked to a client, so the job can't be billed.",
                              actions: [.chooseClient, .dismiss]))
         }
