@@ -94,11 +94,28 @@ enum ServiceLog {
     /// (`recordForStop`), with its times, and the day's visit it shares
     /// completed. The one path for every finished stop. The services and
     /// notes are the caller's to add.
+    ///
+    /// **Called again for the same work, it writes the times, minutes, name,
+    /// and place again**, over anything the owner corrected on the job's page.
+    /// That is right for a stop completed again on its own route. A helper's
+    /// report arrives any number of times, so `CrewImporter` first looks for a
+    /// job from that report, then for one from its run and stop, and calls
+    /// this only when there is neither. `targetForStop` says, before, whether
+    /// a record is there already.
     @discardableResult
     static func recordStop(_ work: StopWork, operatorID: String, in context: ModelContext,
                            calendar: Calendar = .current) -> ServiceRecord {
         let (record, visit) = recordForStop(work, operatorID: operatorID, in: context, calendar: calendar)
-        if let visit, visit.status == .scheduled { markCompleted(visit, at: work.finishedAt, in: context) }
+        if let visit, visit.status == .scheduled {
+            if client(work.clientID, in: context) != nil {
+                markCompleted(visit, at: work.finishedAt, in: context)
+            } else {
+                // Kept when its client was deleted: it was done, and nothing
+                // more is booked for a client who is gone.
+                visit.status = .completed
+                visit.completedAt = work.finishedAt
+            }
+        }
         record.startedAt = work.startedAt
         record.performedAt = work.finishedAt
         record.minutes = max(0, work.minutes)
@@ -196,8 +213,15 @@ enum ServiceLog {
     static func targetForStop(_ stop: RouteStop, of client: Client, run: UUID, startedAt: Date,
                               runDay: Date? = nil, in context: ModelContext,
                               calendar: Calendar = .current) -> (record: ServiceRecord?, visit: ScheduledVisit?) {
-        let found = lookup(StopWork(stop, of: client, run: run, startedAt: startedAt, runDay: runDay),
-                           in: context, calendar: calendar)
+        targetForStop(StopWork(stop, of: client, run: run, startedAt: startedAt, runDay: runDay),
+                      in: context, calendar: calendar)
+    }
+
+    /// The same for `work`, however it was come by: no record here means
+    /// `recordStop` would make one.
+    static func targetForStop(_ work: StopWork, in context: ModelContext,
+                              calendar: Calendar = .current) -> (record: ServiceRecord?, visit: ScheduledVisit?) {
+        let found = lookup(work, in: context, calendar: calendar)
         return (record(forKey: found.key, in: context), found.visit)
     }
 
@@ -259,7 +283,9 @@ enum ServiceLog {
     /// already another stop's: done by another run (a second pass is its own
     /// work), or another stop for the client on this run. A visit another
     /// run recorded but never completed is taken over by this one, so the
-    /// visit gets completed. Work with no client on file is no one's visit.
+    /// visit gets completed. But one person's work is never taken over by
+    /// another's: not a helper's job, nor by one. Work of a stop with no
+    /// client is no one's visit.
     static func visitForStop(_ work: StopWork, in context: ModelContext,
                              calendar: Calendar = .current) -> ScheduledVisit? {
         guard !work.clientID.isEmpty else { return nil }
@@ -270,7 +296,7 @@ enum ServiceLog {
         // Done from the Schedule (no run yet).
         if claimed.runID.isEmpty { return visit }
         if claimed.runID == work.run.uuidString { return claimed.stopID == work.stop.uuidString ? visit : nil }
-        return visit.status == .scheduled ? visit : nil
+        return visit.status == .scheduled && !work.isHelpers && claimed.crewReportID.isEmpty ? visit : nil
     }
 
     /// The client's visits on `day` (midnight to midnight) at `place`
@@ -931,7 +957,8 @@ enum ServiceLog {
         record.performedAt = min(performedAt, now)
         record.minutes = max(0, minutes)
         if !servicesLocked(record, in: context) { record.lines = lines }
-        if invoice(of: record, in: context) == nil { record.isBillable = isBillable }
+        // Not while a helper's line has no price: it would be billed at $0.
+        if invoice(of: record, in: context) == nil { record.isBillable = isBillable && !record.hasUnpricedLines }
     }
 
     /// Deletes `record`, unless it's on an invoice: delete the invoice first,
@@ -1114,15 +1141,17 @@ enum ServiceLog {
     /// A copy is merged only once it's `mergeAfter` old, and never when both
     /// are on different invoices: that double bill is real and stays in
     /// sight. (Work logged by hand has a key of its own each time, so it
-    /// never merges.) Saves only if anything merged; returns how many went.
+    /// never merges.) Two people's jobs under one visit's key, which two
+    /// devices can make, aren't copies and are never merged (`isSameWork`).
+    /// Saves only if anything merged; returns how many went.
     @discardableResult
     static func mergeDuplicates(in context: ModelContext, now: Date = .now) -> Int {
         guard let all = try? context.fetch(FetchDescriptor<ServiceRecord>()) else { return 0 }
-        var survivors: [String: ServiceRecord] = [:]
+        var survivors: [String: [ServiceRecord]] = [:]
         var merged = 0
         for record in all.sorted(by: { isOlder($0, than: $1) }) where !record.sourceKey.isEmpty {
-            guard let survivor = survivors[record.sourceKey] else {
-                survivors[record.sourceKey] = record
+            guard let survivor = survivors[record.sourceKey]?.first(where: { isSameWork($0, record) }) else {
+                survivors[record.sourceKey, default: []].append(record)
                 continue
             }
             guard now.timeIntervalSince(record.createdAt) >= mergeAfter else { continue }
@@ -1160,12 +1189,23 @@ enum ServiceLog {
                 survivor.routeID = record.routeID
                 survivor.routeName = record.routeName
             }
+            survivor.takeCrewWork(from: record)
             for photo in photos(of: record, in: context) { photo.recordID = survivor.id.uuidString }
             context.delete(record)
             merged += 1
         }
         if merged > 0 { try? context.save() }
         return merged
+    }
+
+    /// Whether two records under one key can be copies of one job. Jobs from
+    /// two reports never are, nor is a helper's job and one another run did.
+    /// A helper's job and a visit ticked off with no run are: the helper did
+    /// that visit.
+    private static func isSameWork(_ a: ServiceRecord, _ b: ServiceRecord) -> Bool {
+        if a.crewReportID == b.crewReportID { return true }
+        if !a.crewReportID.isEmpty && !b.crewReportID.isEmpty { return false }
+        return a.runID.isEmpty || b.runID.isEmpty || a.runID == b.runID
     }
 
     // MARK: - A scheduled visit

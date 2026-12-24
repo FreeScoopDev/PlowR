@@ -188,7 +188,7 @@ struct CrewInboxTests {
         try harness.files.save(old, for: "op")
         let file = harness.files.stateFile(for: "op")
         var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        json["unread"] = nil
+        for key in ["unread", "names", "importFailures"] { json[key] = nil }
         json["inbox"] = [Self.report.name: try JSONSerialization.jsonObject(with: JSONEncoder().encode(CrewStoredRecord(Self.report)))]
         try JSONSerialization.data(withJSONObject: json).write(to: file)
 

@@ -67,6 +67,20 @@ final class ServiceRecord {
     var invoiceID: String = ""
     var createdAt: Date = Date()
 
+    /// Who did the work, when a helper did: their iCloud ID in the crew
+    /// container, as iCloud gives it, and the name shown. Both empty: the
+    /// business's own work. An empty ID with a name: a helper iCloud didn't name.
+    var performedByID: String = ""
+    var performedByName: String = ""
+    /// The record name of the helper's report this job was made from
+    /// (`CrewStopReport`), so one report is one job however often it arrives.
+    /// Empty: not a crew job.
+    var crewReportID: String = ""
+    /// JSON-encoded `CrewTakenIn`: what of the report was taken in.
+    var crewReportData: Data = Data()
+    /// What the owner has to look at (`CrewReview`), comma separated.
+    var crewReviewRaw: String = ""
+
     init(operatorID: String, sourceKey: String, source: ServiceRecordSource) {
         self.operatorID = operatorID
         self.sourceKey = sourceKey
@@ -79,6 +93,12 @@ final class ServiceRecord {
         var name: String
         var unitType: String
         var price: Double
+        /// True for a service a helper recorded that has no price yet: a
+        /// report never carries one. Its `price` is 0 and means nothing. nil
+        /// on every other line, and on every line from before crew jobs.
+        var needsPrice: Bool?
+        /// How many a helper entered, as typed ("3", "a few"). Also in `name`.
+        var quantity: String?
     }
 
     var source: ServiceRecordSource {
@@ -121,6 +141,8 @@ extension ServiceRecord {
         var isBillable: Bool
         var invoiceID: String
         var createdAt: Date
+        var performedByID, performedByName, crewReportID, crewReviewRaw: String
+        var crewReportData: Data
 
         init(of record: ServiceRecord) {
             operatorID = record.operatorID
@@ -146,6 +168,11 @@ extension ServiceRecord {
             isBillable = record.isBillable
             invoiceID = record.invoiceID
             createdAt = record.createdAt
+            performedByID = record.performedByID
+            performedByName = record.performedByName
+            crewReportID = record.crewReportID
+            crewReviewRaw = record.crewReviewRaw
+            crewReportData = record.crewReportData
         }
 
         /// Puts these values back on `record`, writing only the ones that
@@ -177,6 +204,11 @@ extension ServiceRecord {
             put(\.isBillable, isBillable)
             put(\.invoiceID, invoiceID)
             put(\.createdAt, createdAt)
+            put(\.performedByID, performedByID)
+            put(\.performedByName, performedByName)
+            put(\.crewReportID, crewReportID)
+            put(\.crewReviewRaw, crewReviewRaw)
+            put(\.crewReportData, crewReportData)
         }
     }
 }

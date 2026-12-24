@@ -1,0 +1,248 @@
+import CloudKit
+import Foundation
+import OSLog
+import SwiftData
+
+/// Why a helper's report isn't a job in the Service Log yet. It stays on this
+/// phone, listed (`CrewSync.heldReports`), and is looked at again at the next
+/// import: none is ever dropped for one of these.
+nonisolated enum CrewReportHold: Equatable {
+    /// Its client isn't here, and iCloud may still bring them.
+    case waitingForClient
+    /// Its run isn't here, and this fetch may still bring it.
+    case waitingForRun
+    /// It doesn't say which run and stop it is of, or when: no job can be
+    /// made from it without guessing.
+    case unusable
+    /// A stop with no client, and nothing entered: done, and nothing to log.
+    case nothingEntered
+    /// Below trigger, or couldn't be serviced: not a job.
+    case passed
+    /// A later version of a report whose job is in the log.
+    case changed
+    /// The job couldn't be saved.
+    case notSaved
+}
+
+nonisolated struct CrewHeldReport: Equatable {
+    /// The report's record name.
+    var name: String
+    var hold: CrewReportHold
+    /// Saves that failed in a row.
+    var failures = 0
+}
+
+/// What an arriving report is to the log. It reads and writes no database, so
+/// every case is tested.
+enum CrewImportRules {
+    enum Decision: Equatable {
+        case makeJob
+        /// The job has this version, or a newer one.
+        case alreadyIn
+        case hold(CrewReportHold)
+    }
+
+    /// `jobRevision`: the version its job was made from; nil with no job.
+    static func decide(_ report: CrewStopReport, jobRevision: Int?) -> Decision {
+        if let jobRevision { return report.revision > jobRevision ? .hold(.changed) : .alreadyIn }
+        guard report.outcome == .done else { return .hold(.passed) }
+        return report.clientID.isEmpty && report.saysNothing ? .hold(.nothingEntered) : .makeJob
+    }
+
+    /// Who did it. The ID is iCloud's word for who made the record, and the
+    /// report's `memberID` is never read. The name: as the share last had it
+    /// for that ID, else what their phone wrote. Both empty for a record made
+    /// with the business's own account.
+    static func performer(of report: CrewStopReport, origin: CrewRecordOrigin,
+                          names: [String: String]) -> (id: String, name: String) {
+        let id = origin.createdBy ?? ""
+        if id == CKCurrentUserDefaultName { return ("", "") }
+        let known = (id.isEmpty ? nil : names[id]) ?? report.memberName
+        let name = known.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (id, name.isEmpty ? "A helper" : name)
+    }
+
+    /// Someone else changed it after it was made. Every helper can write to
+    /// the zone, and this is the only sign of it.
+    static func isByAnotherHand(_ origin: CrewRecordOrigin) -> Bool {
+        guard let maker = origin.createdBy, let changer = origin.changedBy else { return false }
+        return maker != changer
+    }
+
+    /// What was done, as lines with no price: a report never carries one, and
+    /// nothing a helper sends can set one. An amount is part of the name, as
+    /// typed, so it is seen wherever the line is.
+    static func lines(of report: CrewStopReport, catalog: [ServiceItem]) -> [ServiceRecord.Line] {
+        let items = Dictionary(catalog.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
+        func text(_ list: [String], _ index: Int) -> String {
+            list.indices.contains(index) ? list[index].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        }
+        let services = report.completedServiceIDs.enumerated().map { index, id in
+            let item = items[id], amount = text(report.quantities, index)
+            let name = [item?.name ?? "", text(report.serviceNames, index)].first { !$0.isEmpty }
+                ?? "A service no longer on your list"
+            return ServiceRecord.Line(serviceID: id, name: amount.isEmpty ? name : "\(name) (\(counted(amount, of: item)))",
+                                      unitType: item?.unitType ?? "flat", price: 0, needsPrice: true,
+                                      quantity: amount.isEmpty ? nil : amount)
+        }
+        let typed = report.customItemNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return services + typed.map {
+            ServiceRecord.Line(serviceID: "", name: $0, unitType: "flat", price: 0, needsPrice: true)
+        }
+    }
+
+    /// "3 bags"; "a few", which isn't a number, as typed.
+    private static func counted(_ amount: String, of item: ServiceItem?) -> String {
+        guard let item, item.unitType == "perUnit", DecimalText.number(amount) != nil else { return amount }
+        let unit = item.unitLabel.trimmingCharacters(in: .whitespaces)
+        return "\(amount) \(unit.isEmpty ? "units" : unit)"
+    }
+
+    /// Those of `lines` that `job` doesn't show: a service it doesn't have, or
+    /// an amount, which a visit's usual services never have.
+    static func missing(_ lines: [ServiceRecord.Line], from job: [ServiceRecord.Line]) -> [ServiceRecord.Line] {
+        lines.filter { line in
+            !job.contains { line.serviceID.isEmpty ? $0.name == line.name : $0.serviceID == line.serviceID && line.quantity == nil }
+        }
+    }
+}
+
+nonisolated extension CrewStopReport {
+    /// Done, with no service, nothing typed, and no note.
+    var saysNothing: Bool {
+        completedServiceIDs.isEmpty
+            && (customItemNames + [notes]).allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+}
+
+/// Makes the Service Log job of a helper's done report, by the same rules as
+/// the business's own Done (`StopWork`), and at most one per report however
+/// often it arrives.
+///
+/// Each report has a context of its own, so a save that fails is thrown away
+/// whole and never touches a form the owner has open. **Its services have no
+/// price yet, so a job with any isn't billable** (`holdBillingIfNeeded`).
+@MainActor
+struct CrewImporter {
+    let container: ModelContainer
+    let operatorID: String
+    /// The app's own iCloud import has succeeded: a client not here is gone.
+    var clientsAreHere: Bool
+    /// A fetch has ended, and the zone's last result wasn't a failure (or
+    /// there is no zone): a run not here isn't coming with its report.
+    var runsAreHere: Bool
+    /// The share's names by iCloud ID (`CrewSyncState.names`).
+    var names: [String: String] = [:]
+    var calendar: Calendar = .current
+    var save: @MainActor (ModelContext) throws -> Void = { try $0.save() }
+
+    private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
+
+    /// nil: its job is in the log, saved, and the report isn't needed here any more.
+    func take(_ item: CrewInboxRecord, run: CrewRun?) -> CrewReportHold? {
+        guard let report = try? CrewStopReport(record: item.record) else { return .unusable }
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        do {
+            let jobs = try jobs(of: report, in: context)
+            // A job that doesn't say has this version, unless this one isn't
+            // of a job at all.
+            let unsaid = report.outcome == .done ? report.revision : report.revision - 1
+            let revision = jobs.compactMap { $0.takenIn?.revision }.max() ?? (jobs.isEmpty ? nil : unsaid)
+            switch CrewImportRules.decide(report, jobRevision: revision) {
+            case .hold(let hold):
+                return hold
+            case .alreadyIn:
+                // One that lost whose it is (put back from an older backup).
+                guard let job = ServiceLog.oldest(jobs), !jobs.contains(where: { !$0.crewReportID.isEmpty }) else { return nil }
+                sign(job, with: report, from: item.origin)
+                job.takenIn = CrewTakenIn(report, lines: job.lines)
+            case .makeJob:
+                if let hold = try makeJob(from: report, origin: item.origin, run: run, in: context) { return hold }
+            }
+            try save(context)
+            return nil
+        } catch {
+            Self.log.error("A helper's job couldn't be saved: \(error.localizedDescription, privacy: .public)")
+            return .notSaved
+        }
+    }
+
+    /// The jobs made from `report`: by its name, or by its run and stop.
+    /// Throws rather than say "none" of a database that can't be read.
+    private func jobs(of report: CrewStopReport, in context: ModelContext) throws -> [ServiceRecord] {
+        let name = report.recordName
+        let named = try context.fetch(FetchDescriptor<ServiceRecord>(predicate: #Predicate { $0.crewReportID == name }))
+        guard named.isEmpty, let run = UUID(uuidString: report.runID)?.uuidString,
+              let stop = UUID(uuidString: report.stopID)?.uuidString else { return named }
+        return try context.fetch(FetchDescriptor<ServiceRecord>(predicate: #Predicate { $0.runID == run && $0.stopID == stop }))
+    }
+
+    private func makeJob(from report: CrewStopReport, origin: CrewRecordOrigin, run: CrewRun?,
+                         in context: ModelContext) throws -> CrewReportHold? {
+        guard let runID = UUID(uuidString: report.runID), let stopID = UUID(uuidString: report.stopID),
+              let startedAt = report.startedAt, let finishedAt = report.finishedAt else { return .unusable }
+        let client = try context.fetch(FetchDescriptor<Client>())
+            .first { $0.id.uuidString == report.clientID && $0.operatorID == operatorID }
+        if client == nil && !report.clientID.isEmpty && !clientsAreHere { return .waitingForClient }
+        if run == nil && !runsAreHere { return .waitingForRun }
+        let catalog = try context.fetch(FetchDescriptor<ServiceItem>()).filter { $0.operatorID == operatorID }
+
+        let minutes = Double(max(0, report.minutes))
+        var routeName = run?.routeName ?? ""
+        if routeName.isEmpty {
+            routeName = try context.fetch(FetchDescriptor<PlowRoute>()).first { $0.id.uuidString == report.routeID }?.name ?? ""
+        }
+        let work = StopWork(run: runID, stop: stopID, clientID: report.clientID, clientName: client?.name ?? report.clientName,
+                            propertyID: report.propertyID, address: report.address, isBillable: client?.isComped != true,
+                            routeID: report.routeID, routeName: routeName,
+                            // A run that doesn't say when it began reads as long ago.
+                            runDay: run.flatMap { $0.startedAt > .distantPast ? $0.startedAt : nil },
+                            startedAt: startedAt, finishedAt: finishedAt, minutes: minutes, isHelpers: true)
+        let job = ServiceLog.recordStop(work, operatorID: operatorID, in: context, calendar: calendar)
+        job.arrivedAt = report.arrivedAt
+        job.leftAt = report.leftAt
+        if job.notes.isEmpty {
+            job.notes = report.notes
+        } else if !report.notes.isEmpty {
+            job.notes += "\n" + report.notes
+        }
+
+        let lines = CrewImportRules.lines(of: report, catalog: catalog)
+        var taken = CrewTakenIn(report, lines: lines)
+        if job.lines.isEmpty {
+            if !lines.isEmpty { job.lines = lines }
+        } else {
+            // Ticked off before the report came: its services and prices stay.
+            taken.notApplied = CrewImportRules.missing(lines, from: job.lines)
+        }
+        job.takenIn = taken
+        sign(job, with: report, from: origin)
+        if !taken.notApplied.isEmpty { job.addReviews([CrewReview.changed.rawValue]) }
+        if CrewImportRules.isByAnotherHand(origin) { job.addReviews([CrewReview.otherHand.rawValue]) }
+        job.holdBillingIfNeeded()
+
+        // As the business's own Done (`BusinessRecorder`), but work can arrive
+        // late: the last service is never moved back.
+        if let client {
+            client.totalVisits += 1
+            client.totalServiceMinutes += minutes
+            client.lastServiceDate = max(client.lastServiceDate ?? .distantPast, finishedAt)
+        }
+        return nil
+    }
+
+    private func sign(_ job: ServiceRecord, with report: CrewStopReport, from origin: CrewRecordOrigin) {
+        let performer = CrewImportRules.performer(of: report, origin: origin, names: names)
+        job.performedByID = performer.id
+        job.performedByName = performer.name
+        job.crewReportID = report.recordName
+    }
+}
+
+nonisolated extension CrewTakenIn {
+    init(_ report: CrewStopReport, lines: [ServiceRecord.Line]) {
+        self.init(revision: report.revision, lines: lines, notes: report.notes, startedAt: report.startedAt,
+                  finishedAt: report.finishedAt, minutes: Double(max(0, report.minutes)))
+    }
+}

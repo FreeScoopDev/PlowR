@@ -75,6 +75,10 @@ struct CrewSyncTests {
         var passes = 0
         /// What iCloud answers every engine's look with.
         var look = CrewZoneLook.noZone
+        /// The app's own records have come from iCloud.
+        var ownImportSucceeded = true
+        /// Saves one report's job; a test makes it fail.
+        var saveJob: @MainActor (ModelContext) throws -> Void = { try $0.save() }
         /// A scheduled pass's wait: never over by itself in a test, unless
         /// a test opens a gate.
         var wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(600)) }
@@ -111,6 +115,8 @@ struct CrewSyncTests {
                     return engine
                 },
                 build: { [weak self] in self?.build ?? "" },
+                ownImportSucceeded: { [weak self] in self?.ownImportSucceeded ?? false },
+                saveJob: { [weak self] in try self?.saveJob($0) },
                 wait: wait)
             let sync = CrewSync(dependencies: dependencies)
             sync.configure(context: context, observingSaves: false)

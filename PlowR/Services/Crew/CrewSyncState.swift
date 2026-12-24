@@ -18,9 +18,9 @@ nonisolated struct CrewSyncState: Codable, Equatable {
     /// The system fields of iCloud's last copy of each owner record, by
     /// name, to re-save it from (`CrewCloudRecord.ckRecord(from:base:)`).
     var serverFields: [String: Data] = [:]
-    /// The crew's own records (runs, stop reports, photos) fetched and not
-    /// imported yet, by name. Nothing reads them into the business's data
-    /// in this version.
+    /// The crew's own records (runs, stop reports, photos) fetched, by name.
+    /// A report leaves once its job is saved (`CrewImporter`); one that can't
+    /// be a job yet stays, and `CrewSync.heldReports` says why.
     var inbox: [String: CrewInboxRecord] = [:]
     /// The crew's records this PlowR couldn't read, by name: listed, and
     /// fetched again (`CrewSync.readAgain`), since iCloud's change token has
@@ -37,6 +37,11 @@ nonisolated struct CrewSyncState: Codable, Equatable {
     /// on What Helpers See) and the zone's save isn't confirmed yet. Only
     /// while it is set may this device make the zone.
     var setupRequested = false
+    /// The name last seen on the share for each iCloud ID, so a helper who is
+    /// gone keeps theirs.
+    var names: [String: String] = [:]
+    /// How many times in a row a report's job couldn't be saved, by name.
+    var importFailures: [String: Int] = [:]
 
     /// The records last sent, as crew records.
     var sentRecords: [CrewRecord] { sent.values.map(\.record) }
@@ -57,6 +62,8 @@ extension CrewSyncState {
         stoppedAfterZoneDelete = try container.decodeIfPresent(Bool.self, forKey: .stoppedAfterZoneDelete) ?? false
         pendingDeletes = try container.decodeIfPresent(Set<String>.self, forKey: .pendingDeletes) ?? []
         setupRequested = try container.decodeIfPresent(Bool.self, forKey: .setupRequested) ?? false
+        names = try container.decodeIfPresent([String: String].self, forKey: .names) ?? [:]
+        importFailures = try container.decodeIfPresent([String: Int].self, forKey: .importFailures) ?? [:]
     }
 }
 

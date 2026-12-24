@@ -6,8 +6,8 @@ import SwiftData
 
 /// Crew sharing's sync, on the business's side: keeps the `PlowRCrew` zone
 /// in the crew container (`iCloud.com.Scoops.PlowR.crew`) in step with what
-/// `CrewProjector` says crew may see, and keeps what crew send back for the
-/// import that comes later. The only type that talks to the crew container.
+/// `CrewProjector` says crew may see, and has what crew send back made into
+/// jobs (`CrewImporter`). The only type that talks to the crew container.
 ///
 /// **Off in a release build** (`CrewFeature`): with crew sharing
 /// unavailable nothing is made: no engine, no container object, no request.
@@ -106,6 +106,10 @@ final class CrewSync: CrewEngineHandler {
             let info = Bundle.main.infoDictionary ?? [:]
             return ["CFBundleShortVersionString", "CFBundleVersion"].map { info[$0] as? String ?? "" }.joined(separator: " ")
         }
+        /// Whether the app's own records have come from iCloud since launch.
+        var ownImportSucceeded: @MainActor () -> Bool = { CloudImportWatch.shared.importSucceeded }
+        /// Saves one report's job.
+        var saveJob: @MainActor (ModelContext) throws -> Void = { try $0.save() }
         /// How long a scheduled pass waits for things to settle.
         var wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(2)) }
     }
@@ -159,6 +163,21 @@ final class CrewSync: CrewEngineHandler {
     @ObservationIgnored private var readsAgain = true
     /// The last time it did, so a test can wait for it.
     @ObservationIgnored private(set) var readingAgain: Task<Void, Never>?
+    /// The next pass makes jobs of what crew sent: at launch, when the app
+    /// comes to the front, and after a fetch or the app's own import, not at
+    /// every store save.
+    @ObservationIgnored private var importIsDue = true
+    /// The engine is bringing changes: a report may be here before its run.
+    @ObservationIgnored private var isFetching = false
+    /// A fetch has ended since this business signed in, and the crew zone's
+    /// last result wasn't a failure: all there was is here. A fetch that finds
+    /// nothing new in the zone may end without a result for it.
+    @ObservationIgnored private var hasFetched = false
+    /// The crew zone's last result was a failure: a run may still be on its
+    /// way. Kept until the zone's next result, not just to the next fetch,
+    /// which may end without reaching the zone.
+    @ObservationIgnored private var zoneFetchFailed = false
+    @ObservationIgnored private var holds: [String: CrewReportHold] = [:]
     /// Why the owner's last setup failed, said until they try again.
     @ObservationIgnored private var setupFailure: Problem?
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
@@ -228,7 +247,16 @@ final class CrewSync: CrewEngineHandler {
     /// before is tried again, as is what couldn't be read.
     func appBecameActive() {
         readsAgain = true
+        importIsDue = true
         if look == .couldNotAsk { look = .notYet }
+        scheduleSync()
+    }
+
+    /// The app's own records came from iCloud: a report may have been waiting
+    /// for its client.
+    func ownImportSucceeded() {
+        guard !state.inbox.isEmpty else { return }
+        importIsDue = true
         scheduleSync()
     }
 
@@ -349,6 +377,7 @@ final class CrewSync: CrewEngineHandler {
         repeat {
             passAgain = false
             await pass()
+            await importWork()
         } while passAgain
     }
 
@@ -449,6 +478,10 @@ final class CrewSync: CrewEngineHandler {
         }
         for name in answer.gone { state.unread[name] = nil }
         saveState()
+        // No fetch follows to say there is something new to make a job of.
+        guard names.contains(where: { state.inbox[$0] != nil }) else { return }
+        importIsDue = true
+        scheduleSync()
     }
 
     /// What the projector reads, fetched once per pass.
@@ -549,6 +582,7 @@ final class CrewSync: CrewEngineHandler {
         state.unread = [:]
         state.setupRequested = false
         zoneSaveQueued = false
+        zoneFetchFailed = false
         sendProblem = nil
     }
 
@@ -595,6 +629,7 @@ final class CrewSync: CrewEngineHandler {
         engine = nil
         engineStarted = false
         zoneSaveQueued = false
+        isFetching = false
         self.status = status
     }
 
@@ -610,6 +645,10 @@ final class CrewSync: CrewEngineHandler {
         setupFailure = nil
         look = .notYet
         readsAgain = true
+        importIsDue = true
+        hasFetched = false
+        zoneFetchFailed = false
+        holds = [:]
         state = operatorID.isEmpty ? CrewSyncState() : dependencies.files.load(for: operatorID)
         scheduleSync()
     }
@@ -644,6 +683,7 @@ final class CrewSync: CrewEngineHandler {
             removeInboxPhotos()
             stopEngine(.problem(.notSignedIn))
             sendProblem = nil
+            zoneFetchFailed = false
             look = .notYet
             if case .switchedAccounts = event { scheduleSync() }
         case .zoneDeleted(let zoneName):
@@ -687,6 +727,21 @@ final class CrewSync: CrewEngineHandler {
         case .didSend:
             if status == .sending { status = sendProblem.map { .problem($0) } ?? .idle }
             return
+        case .willFetch:
+            isFetching = true
+            return
+        case .didFetch:
+            isFetching = false
+            hasFetched = !zoneFetchFailed
+            guard !state.inbox.isEmpty else { return }
+            importIsDue = true
+            scheduleSync()
+            return
+        case .zoneFetchEnded(let zoneName, let failed):
+            guard zoneName == Self.zoneName else { return }
+            zoneFetchFailed = failed
+            if failed { hasFetched = false }
+            return
         }
         // The zone is there (its save confirmed, or a record of it given
         // back): the setup is over, so nothing asks for the zone again.
@@ -714,8 +769,9 @@ final class CrewSync: CrewEngineHandler {
         for ck in records where isOwn(ck.recordID.zoneID) {
             // The zone's share (who is invited): for the Crew screen's list,
             // read from iCloud by `CrewShares`. Never an owner record or a
-            // helper's, and nothing of it is kept or put back.
+            // helper's, and only the people's names are kept of it.
             if ck.recordType == CKRecord.SystemType.share {
+                if let share = ck as? CKShare { keepNames(of: CloudCrewShareStore.participants(of: share)) }
                 shareRevision += 1
                 continue
             }
@@ -739,6 +795,9 @@ final class CrewSync: CrewEngineHandler {
                 // An owner record deleted by someone else: put back, as new.
                 state.serverFields[deletion.name] = nil
                 resend.append(deletion.name)
+            } else if deletion.type == CrewRecordType.stopReport.rawValue, state.inbox[deletion.name] != nil {
+                // Work that isn't in the log yet, and this is the only copy.
+                continue
             } else if forget(deletion.name) {
                 dependencies.files.removePhoto(named: deletion.name, for: operatorID)
             } else {
@@ -860,9 +919,8 @@ final class CrewSync: CrewEngineHandler {
     }
 
     /// The one place the crew's records (runs, stop reports, photos) arrive.
-    /// For now it only keeps them, with a photo's picture, for the import
-    /// that turns them into Service Log records later: nothing is written to
-    /// the business's data. A record this build can't read (a later format,
+    /// It only keeps them, with a photo's picture; `importWork` makes jobs of
+    /// them once the fetch is over. A record this build can't read (a later format,
     /// a missing ID), or whose picture couldn't be copied, is listed in
     /// `unread`; a version of it kept before stays.
     private func receive(_ record: CrewRecord, imageFile: URL?, origin: CrewRecordOrigin) {
@@ -885,6 +943,94 @@ final class CrewSync: CrewEngineHandler {
         }
         state.unread[record.name] = nil
         state.inbox[record.name] = CrewInboxRecord(record, origin: origin)
+    }
+
+    // MARK: Into the Service Log
+
+    /// Whether what is in the inbox may go in this business's log now. The
+    /// plan isn't asked: work already done comes in whatever the owner pays.
+    private var mayImport: Bool {
+        isAvailable && !dependencies.skipsCloudKit() && !dependencies.syncOff() && !erased && !stopping
+            && !operatorID.isEmpty && !isFetching
+            // The zone is this business's, or it was and is gone. Not another
+            // business's, nor one nobody has looked at yet.
+            && (knowsZone || look == .noZone)
+            // Something on screen is changed and not saved: its save writes the
+            // whole client or visit, and would undo what a job had moved on it.
+            // That save starts the next pass.
+            && context?.hasChanges == false
+    }
+
+    /// Makes a job of each done report kept here, the earliest finished
+    /// first. A report leaves the inbox only once its job is saved. One that
+    /// can't be a job yet stays, and `heldReports` says why.
+    private func importWork() async {
+        guard importIsDue, mayImport, let container = context?.container else { return }
+        importIsDue = false
+        let business = operatorID
+        let runs = state.inbox.values.compactMap { try? CrewRun(record: $0.record) }
+        let runsByID = Dictionary(runs.map { ($0.runID, $0) }, uniquingKeysWith: { first, _ in first })
+        let names = state.inbox.values.filter { $0.stored.type == CrewRecordType.stopReport.rawValue }
+            .map { (name: $0.stored.name, finishedAt: $0.record.date("finishedAt") ?? .distantPast) }
+            .sorted { ($0.finishedAt, $0.name) < ($1.finishedAt, $1.name) }
+            .map(\.name)
+        holds = holds.filter { state.inbox[$0.key] != nil }
+        for name in names {
+            // Signed out, erased, fetching again, or a form in use since the
+            // one before.
+            guard mayImport, business == operatorID else {
+                importIsDue = true
+                return
+            }
+            guard let item = state.inbox[name] else { continue }
+            let importer = CrewImporter(container: container, operatorID: business,
+                                        clientsAreHere: dependencies.ownImportSucceeded(),
+                                        // No zone: nothing more is coming.
+                                        runsAreHere: hasFetched || !knowsZone,
+                                        names: state.names, save: dependencies.saveJob)
+            let report = try? CrewStopReport(record: item.record)
+            let hold = importer.take(item, run: report.flatMap { runsByID[$0.runID] })
+            if hold == nil, let report { refreshScreens(clientID: report.clientID) }
+            holds[name] = hold
+            let failures = hold == .notSaved ? state.importFailures[name, default: 0] + 1 : nil
+            if hold == nil { state.inbox[name] = nil }
+            if hold == nil || failures != state.importFailures[name] {
+                state.importFailures[name] = failures
+                saveState()
+            }
+            // A storm's worth of stops doesn't hold up the screen.
+            await Task.yield()
+        }
+    }
+
+    /// The screens' own context keeps what it read before a job was saved
+    /// beside it until it fetches again: an edit made on that would put the
+    /// client's old totals, or the visit's old status, back.
+    private func refreshScreens(clientID: String) {
+        guard let context, let id = UUID(uuidString: clientID) else { return }
+        _ = try? context.fetch(FetchDescriptor<Client>(predicate: #Predicate { $0.id == id }))
+        _ = try? context.fetch(FetchDescriptor<ScheduledVisit>(predicate: #Predicate { $0.clientID == clientID }))
+        _ = try? context.fetch(FetchDescriptor<ServiceRecord>(predicate: #Predicate { $0.clientID == clientID }))
+    }
+
+    /// The reports here that aren't jobs, and why, by name.
+    var heldReports: [CrewHeldReport] {
+        holds.filter { state.inbox[$0.key] != nil }
+            .map { CrewHeldReport(name: $0.key, hold: $0.value, failures: state.importFailures[$0.key] ?? 0) }
+            .sorted { $0.name < $1.name }
+    }
+
+    /// Keeps the name each person on the share has, for the jobs they do. One
+    /// who is gone from it keeps the last.
+    func keepNames(of people: [CrewParticipant]) {
+        var names = state.names
+        for person in people where !person.isOwner {
+            let name = person.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let id = person.userRecordID, !name.isEmpty { names[id] = name }
+        }
+        guard names != state.names else { return }
+        state.names = names
+        saveState()
     }
 
     /// The owner records whose iCloud copy is kept to re-save from.
@@ -959,6 +1105,8 @@ extension CrewSync: CrewErasing {
         erased = true
         turnOff()
         state = CrewSyncState()
+        holds = [:]
+        zoneFetchFailed = false
         sendProblem = nil
         look = .notYet
         try dependencies.files.eraseAll()

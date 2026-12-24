@@ -23,6 +23,9 @@ final class CloudImportWatch {
     /// about whether the business is empty.
     private(set) var importSucceeded = false
     let launchedAt = Date()
+    /// Called after each import that succeeded (the crew's work may have been
+    /// waiting for the clients it brought).
+    @ObservationIgnored var onImportSucceeded: (() -> Void)?
     @ObservationIgnored private var observer: NSObjectProtocol?
     @ObservationIgnored private let health: SyncHealth
 
@@ -80,6 +83,7 @@ final class CloudImportWatch {
             if event.succeeded { importSucceeded = true }
         }
         health.record(event)
+        if event.kind == .importing && event.succeeded { onImportSucceeded?() }
     }
 }
 

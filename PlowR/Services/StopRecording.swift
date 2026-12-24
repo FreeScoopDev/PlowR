@@ -22,6 +22,10 @@ nonisolated struct StopRecording {
         var id = UUID()
         var name: String
         var price: String
+        /// The record's own line this shows, when that is a helper's still
+        /// without a price (`ServiceRecord.Line.needsPrice`) or one recorded
+        /// at $0. It is kept as it was until a price is typed.
+        var stored: ServiceRecord.Line?
     }
 
     /// The catalog's services, in its order.
@@ -60,7 +64,7 @@ nonisolated struct StopRecording {
             lines.append(InvoiceLines.Line(serviceName: kept.name, zoneLabel: "", quantity: 1,
                                            unitType: "flat", unitPrice: kept.price, lineTotal: kept.price))
         }
-        for custom in pricedCustomItems {
+        for custom in customLines where custom.price > 0 && (custom.serviceID.isEmpty || !covered.contains(custom.serviceID)) {
             lines.append(InvoiceLines.Line(serviceName: custom.name, zoneLabel: "", quantity: 1,
                                            unitType: "flat", unitPrice: custom.price, lineTotal: custom.price))
         }
@@ -75,6 +79,7 @@ nonisolated struct StopRecording {
         let covered = Set(contract.serviceIDs)
         let anyCovered = services.contains { selectedIDs.contains($0.id) && covered.contains($0.id) }
             || keptLines.contains { covered.contains($0.serviceID) }
+            || customLines.contains { covered.contains($0.serviceID) }
         return anyCovered ? contract.price : 0
     }
 
@@ -90,11 +95,7 @@ nonisolated struct StopRecording {
             lines.append(ServiceRecord.Line(serviceID: service.id, name: service.name,
                                             unitType: service.unitType, price: total))
         }
-        lines += keptLines
-        for custom in pricedCustomItems {
-            lines.append(ServiceRecord.Line(serviceID: "", name: custom.name, unitType: "flat", price: custom.price))
-        }
-        return lines
+        return lines + keptLines + customLines
     }
 
     /// The sheet for a record's `lines`: each catalog service on it selected
@@ -106,8 +107,12 @@ nonisolated struct StopRecording {
         let shown = Dictionary(services.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var recording = StopRecording(services: services, zones: zones)
         for line in lines {
-            if line.serviceID.isEmpty {
-                recording.customItems.append(CustomItem(name: line.name, price: money(line.price)))
+            if line.needsPrice == true {
+                // An empty price field, never $0.00: nobody has priced it.
+                recording.customItems.append(CustomItem(name: line.name, price: "", stored: line))
+            } else if line.serviceID.isEmpty {
+                recording.customItems.append(CustomItem(name: line.name, price: money(line.price),
+                                                       stored: line.price == 0 ? line : nil))
             } else if let service = shown[line.serviceID], service.name == line.name,
                       service.unitType == line.unitType {
                 recording.selectedIDs.insert(line.serviceID)
@@ -135,12 +140,23 @@ nonisolated struct StopRecording {
     /// An amount as a price field shows it.
     static func money(_ amount: Double) -> String { String(format: "%.2f", InvoiceLines.roundedToCent(amount)) }
 
-    /// Custom items that go on the bill: named, with a readable price above zero.
-    private var pricedCustomItems: [(name: String, price: Double)] {
+    /// The custom items kept: named, with a readable price above zero. A
+    /// line the record already has with no price yet, or at $0, stays as it is
+    /// with the field left alone, so saving a job's page never drops it, and
+    /// takes any price typed.
+    private var customLines: [ServiceRecord.Line] {
         customItems.compactMap { item in
             let name = item.name.trimmingCharacters(in: .whitespaces)
             let price = InvoiceLines.price(typed: item.price, default: 0)
-            return name.isEmpty || price <= 0 ? nil : (name, price)
+            guard var line = item.stored else {
+                return name.isEmpty || price <= 0 ? nil
+                    : ServiceRecord.Line(serviceID: "", name: name, unitType: "flat", price: price)
+            }
+            if !name.isEmpty { line.name = name }
+            guard !item.price.trimmingCharacters(in: .whitespaces).isEmpty else { return line }
+            line.price = price
+            line.needsPrice = nil
+            return line
         }
     }
 }

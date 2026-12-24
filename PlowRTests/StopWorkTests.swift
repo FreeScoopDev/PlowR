@@ -176,4 +176,75 @@ struct StopWorkTests {
         #expect(record.clientName == "Client 0" && record.propertyAddress == "0 Main St")
         #expect(!record.isBillable)
     }
+
+    // MARK: The place, the client, and what was there before
+
+    /// A stop and a report have no property for a client's main place; the log
+    /// keeps the client's own ID for it. Left empty, the visit would stay due,
+    /// and ticking it off would make a second job for the same work.
+    @Test func mainPlaceWorkCompletesTheMainPlacesVisit() throws {
+        let h = try Harness(stopCount: 1)
+        let due = visit(h)
+        try h.context.save()
+        let main = work(h, propertyID: "")
+        #expect(main.propertyID == h.client.id.uuidString)
+
+        let target = ServiceLog.targetForStop(main, in: h.context)
+        #expect(target.record == nil && target.visit?.id == due.id)
+        let record = ServiceLog.recordStop(main, operatorID: "op", in: h.context)
+        #expect(due.status == .completed && record.visitID == due.id.uuidString)
+        #expect(record.propertyID == h.client.id.uuidString)
+        // The same work again would make nothing.
+        #expect(ServiceLog.targetForStop(main, in: h.context).record?.id == record.id)
+
+        ServiceLog.complete(due, among: [due], in: h.context, now: h.clock + 900)
+        #expect(try records(h).map(\.id) == [record.id])
+    }
+
+    /// A client deleted with their records kept: the work has their old ID,
+    /// like those records, and completes the visit kept for that day. Nothing
+    /// more is booked for them, and there is nobody to bill.
+    @Test func aDeletedClientsWorkKeepsTheirID() throws {
+        let h = try Harness(stopCount: 1)
+        let gone = h.client.id.uuidString
+        let due = visit(h)
+        due.isRecurring = true
+        due.recurrenceType = .weekly
+        h.context.delete(h.route)
+        h.context.delete(h.client)
+        try h.context.save()
+
+        let record = ServiceLog.recordStop(work(h, clientID: gone, propertyID: ""), operatorID: "op", in: h.context)
+        #expect(record.clientID == gone && record.propertyID == gone && record.clientName == "Client 0")
+        #expect(due.status == .completed && due.completedAt == h.clock + 600 && record.visitID == due.id.uuidString)
+        #expect(try h.context.fetch(FetchDescriptor<ScheduledVisit>()).map(\.id) == [due.id])
+        record.lines = [ServiceRecord.Line(serviceID: "a", name: "Mowing", unitType: "flat", price: 40)]
+        #expect(record.isBillable && WorkBilling.unbilledWork(in: nil, operatorID: "op", in: h.context).isEmpty)
+    }
+
+    /// The business's own run has saved services at the visit's stop and isn't
+    /// done there: a helper's work is a job of its own, and the visit waits
+    /// for the run that has it.
+    @Test func aHelpersWorkNeverTakesAnotherRunsRecord() throws {
+        let h = try Harness(stopCount: 1)
+        let stop = h.route.sortedStops[0]
+        let due = visit(h)
+        try h.context.save()
+        let run = UUID()
+        let open = ServiceLog.recordForStop(stop, of: h.client, run: run, operatorID: "op", startedAt: h.clock,
+                                            in: h.context).record
+        var helpers = work(h)
+        helpers.isHelpers = true
+        let theirs = ServiceLog.recordStop(helpers, operatorID: "op", in: h.context)
+        #expect(theirs.id != open.id && open.runID == run.uuidString)
+        #expect(theirs.sourceKey == ServiceLog.stopKey(run: helpers.run, stop: helpers.stop))
+        #expect(due.status == .scheduled)
+
+        // And the other way round: a helper's job whose visit was reopened.
+        open.runID = helpers.run.uuidString
+        open.crewReportID = "report-1"
+        #expect(ServiceLog.visitForStop(work(h), in: h.context) == nil)
+        open.crewReportID = ""
+        #expect(ServiceLog.visitForStop(work(h), in: h.context)?.id == due.id)
+    }
 }

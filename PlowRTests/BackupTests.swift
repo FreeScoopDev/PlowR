@@ -248,7 +248,7 @@ struct BackupRoundTripTests {
         photo = StopPhoto(operatorID: "op", clientID: "client-x", routeID: "route-x", isBefore: false,
                           imageData: Self.photoBytes)
         photo.recordID = "rec-1"; photo.checkID = "chk-1"; photo.caption = "After"; photo.takenAt = day(22)
-        photo.capturedAt = day(23); photo.captureSourceRaw = "camera"
+        photo.capturedAt = day(23); photo.captureSourceRaw = "camera"; photo.crewReportID = "report-1"
         ctx.insert(photo)
 
         visit = ScheduledVisit(operatorID: "op", clientID: "client-x", clientName: "Dana", clientAddress: "1 Main",
@@ -271,6 +271,8 @@ struct BackupRoundTripTests {
         record.runDay = day(31.5)
         record.stopID = "stop-1"; record.visitID = "v-1"; record.isBillable = false; record.invoiceID = "inv-1"
         record.createdAt = day(31)
+        record.performedByID = "_helper"; record.performedByName = "Mike"; record.crewReportID = "report-1"
+        record.crewReportData = Data("{}".utf8); record.crewReviewRaw = "changed"
         ctx.insert(record)
 
         property = Property(label: "Shop", address: "5 Mill Rd", operatorID: "op")
@@ -295,6 +297,7 @@ struct BackupRoundTripTests {
         check = TriggerCheck(operatorID: "op", clientID: "client-x", clientName: "Dana", placeID: "main", day: day(40))
         check.checkedAt = day(41); check.sourceRaw = "stop"; check.runID = "run-1"; check.stopID = "stop-1"
         check.routeName = "North"; check.arrivedAt = day(42); check.note = "1 inch"; check.createdAt = day(43)
+        check.performedByID = "_helper"; check.performedByName = "Mike"
         ctx.insert(check)
 
         expense = Expense(operatorID: "op", date: day(44), amount: 87.65, category: .fuel)
@@ -398,7 +401,8 @@ struct BackupRoundTripTests {
         .init("id", \.id), .init("operatorID", \.operatorID), .init("clientID", \.clientID), .init("routeID", \.routeID),
         .init("recordID", \.recordID), .init("checkID", \.checkID), .init("isBefore", \.isBefore),
         .init("caption", \.caption), .init("takenAt", \.takenAt), .init("capturedAt", \.capturedAt),
-        .init("captureSourceRaw", \.captureSourceRaw), .init("imageData", \.imageData)
+        .init("captureSourceRaw", \.captureSourceRaw), .init("imageData", \.imageData),
+        .init("crewReportID", \.crewReportID)
     ]
     private static let visitFields: [Field<ScheduledVisit>] = [
         .init("id", \.id), .init("operatorID", \.operatorID), .init("clientID", \.clientID),
@@ -422,7 +426,9 @@ struct BackupRoundTripTests {
         .init("routeID", \.routeID), .init("routeName", \.routeName), .init("runID", \.runID), .init("stopID", \.stopID),
         .init("runDay", \.runDay),
         .init("visitID", \.visitID), .init("isBillable", \.isBillable), .init("invoiceID", \.invoiceID),
-        .init("createdAt", \.createdAt)
+        .init("createdAt", \.createdAt), .init("performedByID", \.performedByID),
+        .init("performedByName", \.performedByName), .init("crewReportID", \.crewReportID),
+        .init("crewReportData", \.crewReportData), .init("crewReviewRaw", \.crewReviewRaw)
     ]
     private static let propertyFields: [Field<Property>] = [
         .init("id", \.id), .init("operatorID", \.operatorID), .init("label", \.label), .init("address", \.address),
@@ -451,7 +457,8 @@ struct BackupRoundTripTests {
         .init("clientName", \.clientName), .init("placeID", \.placeID), .init("day", \.day),
         .init("checkedAt", \.checkedAt), .init("sourceRaw", \.sourceRaw), .init("runID", \.runID),
         .init("stopID", \.stopID), .init("routeName", \.routeName), .init("arrivedAt", \.arrivedAt),
-        .init("note", \.note), .init("createdAt", \.createdAt)
+        .init("note", \.note), .init("createdAt", \.createdAt), .init("performedByID", \.performedByID),
+        .init("performedByName", \.performedByName)
     ]
     private static let expenseFields: [Field<Expense>] = [
         .init("id", \.id), .init("operatorID", \.operatorID), .init("date", \.date), .init("amount", \.amount),

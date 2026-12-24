@@ -125,7 +125,10 @@ nonisolated extension Backup {
             .init("notes", \.notes), .init("routeID", \.routeID), .init("routeName", \.routeName),
             .init("runID", \.runID), .init("runDay", \.runDay), .init("stopID", \.stopID),
             .init("visitID", \.visitID),
-            .init("isBillable", \.isBillable), .init("invoiceID", \.invoiceID), .init("createdAt", \.createdAt)
+            .init("isBillable", \.isBillable), .init("invoiceID", \.invoiceID), .init("createdAt", \.createdAt),
+            .init("performedByID", \.performedByID), .init("performedByName", \.performedByName),
+            .init("crewReportID", \.crewReportID), .init("crewReportData", \.crewReportData),
+            .init("crewReviewRaw", \.crewReviewRaw)
         ], make: { ServiceRecord(operatorID: "", sourceKey: "", source: .manual) })
     }
 
@@ -142,7 +145,8 @@ nonisolated extension Backup {
             .init("clientName", \.clientName), .init("placeID", \.placeID), .init("day", \.day),
             .init("checkedAt", \.checkedAt), .init("sourceRaw", \.sourceRaw), .init("runID", \.runID),
             .init("stopID", \.stopID), .init("routeName", \.routeName), .init("arrivedAt", \.arrivedAt),
-            .init("note", \.note), .init("createdAt", \.createdAt)
+            .init("note", \.note), .init("createdAt", \.createdAt),
+            .init("performedByID", \.performedByID), .init("performedByName", \.performedByName)
         ], make: { TriggerCheck(operatorID: "", clientID: "", clientName: "", placeID: "", day: Date()) })
     }
 
@@ -178,7 +182,8 @@ nonisolated extension Backup {
             .init("id", \.id), .init("operatorID", \.operatorID), .init("clientID", \.clientID),
             .init("routeID", \.routeID), .init("recordID", \.recordID), .init("checkID", \.checkID),
             .init("isBefore", \.isBefore), .init("caption", \.caption), .init("takenAt", \.takenAt),
-            .init("capturedAt", \.capturedAt), .init("captureSourceRaw", \.captureSourceRaw)
+            .init("capturedAt", \.capturedAt), .init("captureSourceRaw", \.captureSourceRaw),
+            .init("crewReportID", \.crewReportID)
         ], picture: BackupPicture(
             name: "imageData", folder: Backup.photosFolder, expected: { _ in true },
             read: { $0.imageData }, write: { $0.imageData = $1 },
