@@ -37,6 +37,7 @@ struct CrewImportPricingTests {
         #expect(lines(item("Mowing", "flat", 45.5), zones: zones) == ["Mowing|45.5"])
         #expect(lines(item("Feeding", "perSqFt", 0.031), zones: zones) == ["Feeding|48.21"])   // 48.205
         #expect(lines(item("Feeding", "perSqFt", 0.031)) == ["Feeding|?"])
+        #expect(lines(item("Feeding", "perSqFt", 0)) == ["Feeding|?"])
         let salt = item("Salt", "perUnit", 12.35, unit: "bags")
         #expect(lines(salt, "3") == ["Salt (3 bags)|37.05"])
         #expect(lines(salt, " 0.5 ") == ["Salt (0.5 bags)|6.18"])   // 6.175
