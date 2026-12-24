@@ -389,8 +389,13 @@ final class CrewSync: CrewEngineHandler {
         case nothingToStop
     }
 
-    /// iCloud couldn't be asked what crew sent, or not all of it came.
-    struct CouldNotCheck: Error {}
+    /// Why Stop Sharing couldn't tell what crew sent.
+    enum CouldNotCheck: Error {
+        /// iCloud couldn't be asked, or not all of it came.
+        case notReached
+        /// iCloud answered, and more was on its way each time.
+        case stillArriving
+    }
 
     /// Stop Sharing, after the owner confirmed it (`CrewModel.confirm`): first
     /// takes in what iCloud has of the crew's work, and stops nothing if that
@@ -455,7 +460,7 @@ final class CrewSync: CrewEngineHandler {
         let business = operatorID
         var hasZone: Bool { business == operatorID && knowsZone && !erased }
         // The last fetch brought all there was, to the engine that is here still.
-        var isAllHere = false
+        var isAllHere = false, isReplaced = false
         readsAgain = true
         // Again when a picture was fetched again, more came meanwhile, or another
         // engine took the place of the one that fetched: what one was brought says
@@ -466,7 +471,7 @@ final class CrewSync: CrewEngineHandler {
             let asked = engineStarted ? engine : nil
             var end = FetchEnd.failed
             if hasZone, let asked { end = await fetchAll(from: asked) }
-            let isReplaced = asked != nil && asked !== engine
+            isReplaced = asked != nil && asked !== engine
             if end == .zoneGone, hasZone, !isReplaced {
                 Self.log.info("Crew sync stopped: its zone wasn't there to fetch")
                 zoneWasDeleted()
@@ -478,13 +483,15 @@ final class CrewSync: CrewEngineHandler {
             importIsDue = true
             await passToItsEnd()
             guard hasZone else { return false }
-            guard end == .all || isReplaced else { throw CouldNotCheck() }
+            guard end == .all || isReplaced else { throw CouldNotCheck.notReached }
             if let readingAgain { await answer { await readingAgain.value } }
             isAllHere = end == .all && asked === engine
             if isAllHere, !importIsDue, !isFetching { break }
         }
         guard hasZone else { return false }
-        guard isAllHere, engineStarted, !isFetching, !zoneFetchFailed, !state.isFetchPartial else { throw CouldNotCheck() }
+        // Replaced each time, nothing is known to be arriving.
+        guard engineStarted, !isReplaced, !zoneFetchFailed, !state.isFetchPartial else { throw CouldNotCheck.notReached }
+        guard isAllHere, !isFetching else { throw CouldNotCheck.stillArriving }
         return true
     }
 

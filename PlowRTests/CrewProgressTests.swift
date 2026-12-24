@@ -87,13 +87,28 @@ struct CrewProgressTests {
 
     /// Asked at 2 PM of runs from before midnight, whose times carry a date.
     @Test func theQuestionAcrossMidnight() {
-        func dated(_ minutesAgo: Double) -> String { (now - minutesAgo * 60).formatted(date: .abbreviated, time: .shortened) }
+        // The day with no year: nothing twelve hours old is said.
+        func dated(_ minutesAgo: Double) -> String {
+            let date = now - minutesAgo * 60
+            return "\(date.formatted(.dateTime.month(.abbreviated).day())) at \(date.formatted(date: .omitted, time: .shortened))"
+        }
+        #expect(!dated(860).contains(now.formatted(.dateTime.year())))
         let late = run(started: 860), old = run("Pat", started: 900, heard: 100)
         #expect(CrewProgress.startMessage([late], at: now).hasPrefix("They started \(dated(860)) and are on stop 4 of 12. "))
         #expect(CrewProgress.startMessage([old, late], at: now).hasPrefix("Pat started \(dated(900)) and was on stop 4 of 12 as of \(time(100)). Mike started \(dated(860)) and is on stop 4 of 12. "))
         // Heard before midnight too.
         let night = now - 13 * 3_600
         #expect(CrewProgress.startMessage([run(started: 860, heard: 850)], at: night).hasPrefix("They started \(dated(860)) and were on stop 4 of 12 as of \(dated(850)). "))
+    }
+
+    /// Those with no name known are counted, not each called a helper.
+    @Test func thoseWithNoNameAreCounted() {
+        let mike = run(), pat = run("Pat"), one = run(""), two = run("")
+        #expect(CrewProgress.title([one]) == "A helper is running this route")
+        #expect(CrewProgress.title([one, two]) == "2 helpers are running this route")
+        #expect(CrewProgress.title([one, mike]) == "Mike and a helper are running this route")
+        #expect(CrewProgress.title([one, mike, two, pat]) == "Mike, Pat, and 2 helpers are running this route")
+        #expect(CrewProgress.title([mike, pat]) == "Mike and Pat are running this route")
     }
 
     @Test func aHelpersLineSaysTheirRunOrTheirLast() {

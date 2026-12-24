@@ -51,7 +51,7 @@ nonisolated struct CrewHelperRun: Equatable, Identifiable {
     /// "stop 4 of 12 · as of 2:14 PM", or "all 12 stops done".
     func position(at now: Date) -> String {
         if isAllDone { return total == 1 ? "1 stop done" : "all \(total) stops done" }
-        return isCurrent(at: now) ? stop : "\(stop) · as of \(CrewModeCopy.time(updatedAt, now: now))"
+        return isCurrent(at: now) ? stop : "\(stop) · as of \(CrewProgress.time(updatedAt, now: now))"
     }
 }
 
@@ -83,8 +83,21 @@ nonisolated enum CrewProgress {
     }
 
     /// "Mike is running this route"
+    /// Those with no name known are counted, not each called a helper:
+    /// "Mike and a helper", "2 helpers".
     static func title(_ running: [CrewHelperRun]) -> String {
-        "\(running.map(\.name).formatted(.list(type: .and))) \(running.count == 1 ? "is" : "are") running this route"
+        var names = running.map(\.name).filter { $0 != CrewImportRules.unnamedHelper }
+        let unnamed = running.count - names.count
+        if unnamed == 1 { names.append(names.isEmpty ? CrewImportRules.unnamedHelper : "a helper") }
+        if unnamed > 1 { names.append("\(unnamed) helpers") }
+        return "\(names.formatted(.list(type: .and))) \(running.count == 1 ? "is" : "are") running this route"
+    }
+
+    /// A time today, or a day and time before, with no year: a run is never
+    /// said once it is twelve hours old.
+    static func time(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        let time = date.formatted(date: .omitted, time: .shortened)
+        return calendar.isDate(date, inSameDayAs: now) ? time : "\(date.formatted(.dateTime.month(.abbreviated).day())) at \(time)"
     }
 
     /// Under the title, before the owner starts the same route.
@@ -95,11 +108,11 @@ nonisolated enum CrewProgress {
             } else if run.isCurrent(at: now) {
                 "\(are) on \(run.stop)"
             } else {
-                "\(were) on \(run.stop) as of \(CrewModeCopy.time(run.updatedAt, now: now, calendar: calendar))"
+                "\(were) on \(run.stop) as of \(time(run.updatedAt, now: now, calendar: calendar))"
             }
             // Before today the time begins with its date.
             let began = calendar.isDate(run.startedAt, inSameDayAs: now) ? "started at" : "started"
-            return "\(who) \(began) \(CrewModeCopy.time(run.startedAt, now: now, calendar: calendar)) and \(place)."
+            return "\(who) \(began) \(time(run.startedAt, now: now, calendar: calendar)) and \(place)."
         }
         if running.count == 1, let run = running.first {
             return told(run, "They", "have", "are", "were") + " If you both record the same stop, PlowR keeps both jobs and asks which to bill."
