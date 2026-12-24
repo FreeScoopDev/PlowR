@@ -339,13 +339,12 @@ struct CrewCleanupTests {
         defer { crew.finish() }
         let name = report.recordName, there = [fromHelper(report.record, at: crew.start)], week = crew.start + 7 * Self.day
         try await cleanUp(crew, iCloudHas: there)
-        for (seconds, may) in [(120.0, true), (121, false), (600, false), (-1, false), (0, true)] {
-            crew.harness.now = week + seconds
+        for (seconds, may) in [(0.0, true), (120, true), (121, false), (600, false)] {
+            (crew.harness.now, crew.harness.elapsed) = (week + seconds, .seconds(seconds))
             #expect(crew.sync.mayDelete(named: name) == may, "\(seconds)")
         }
         // It took its time to answer: that counts too.
-        crew.harness.now = week + 600
-        crew.harness.engine?.onFetch = { crew.harness.now = week + 1_200 }
+        crew.harness.engine?.onFetch = { (crew.harness.now, crew.harness.elapsed) = (week + 1_200, .seconds(1_200)) }
         try await cleanUp(crew, iCloudHas: there)
         #expect(!crew.sync.mayDelete(named: name) && crew.harness.engine?.asked.count == 2)
         crew.harness.engine?.onFetch = nil
@@ -356,9 +355,25 @@ struct CrewCleanupTests {
         // The helper changed it meanwhile.
         var later = report
         later.revision = 2
-        crew.harness.now = week + 3_600
+        (crew.harness.now, crew.harness.elapsed) = (week + 3_600, .seconds(3_600))
         try await cleanUp(crew, iCloudHas: [fromHelper(later.record, at: crew.start)])
         #expect(!crew.sync.mayDelete(named: name) && deleted(crew).count == 3)
+    }
+
+    /// The phone's clock, set back by as long as was waited or anything else, says
+    /// nothing of how old iCloud's answer is.
+    @Test func aClockSetBackMakesNoAnswerNew() async throws {
+        let (crew, report) = try await received()
+        defer { crew.finish() }
+        let name = report.recordName, week = crew.start + 7 * Self.day
+        try await cleanUp(crew, iCloudHas: [fromHelper(report.record, at: crew.start)])
+        crew.harness.now = week - 60
+        #expect(crew.sync.mayDelete(named: name))
+        crew.harness.elapsed = .seconds(50 * 60)
+        for seconds in [-60.0, 0, 60] {
+            crew.harness.now = week + seconds
+            #expect(!crew.sync.mayDelete(named: name), "\(seconds)")
+        }
     }
 
     enum Off: CaseIterable { case sync, crewSharing }

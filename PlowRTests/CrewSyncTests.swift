@@ -92,6 +92,9 @@ struct CrewSyncTests {
         var runningUploadBegan: Date?
         /// What time it is; nil: the real one.
         var now: Date?
+        /// How long this launch has lasted, whatever its clock says.
+        var elapsed: Duration = .zero
+        private let began = ContinuousClock.now
         /// A scheduled pass's wait: never over by itself in a test, unless
         /// a test opens a gate.
         var wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(600)) }
@@ -134,6 +137,7 @@ struct CrewSyncTests {
                 latestUploadBegan: { [weak self] in [self?.uploadBegan, self?.runningUploadBegan].compactMap { $0 }.max() },
                 saveJob: { [weak self] in try self?.saveJob($0) },
                 now: { [weak self] in self?.now ?? .now },
+                instant: { [weak self] in self.map { $0.began + $0.elapsed } ?? .now },
                 wait: wait)
             let sync = CrewSync(dependencies: dependencies)
             sync.configure(context: context, observingSaves: false)

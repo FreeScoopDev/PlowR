@@ -118,6 +118,8 @@ final class CrewSync: CrewEngineHandler {
         /// Saves one report's job, or one photo.
         var saveJob: @MainActor (ModelContext) throws -> Void = { try $0.save() }
         var now: () -> Date = { .now }
+        /// Goes on while the phone sleeps, and never back, whatever its clock is set to.
+        var instant: () -> ContinuousClock.Instant = { .now }
         /// How long a scheduled pass waits for things to settle.
         var wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(2)) }
     }
@@ -216,10 +218,10 @@ final class CrewSync: CrewEngineHandler {
     /// The crew's records this engine was asked to delete since the last fetch
     /// began, each with when iCloud was asked if it still had the same. A fetch may
     /// bring a change to one, so none goes until it is over.
-    @ObservationIgnored private var deletesAsked: [String: Date] = [:]
+    @ObservationIgnored private var deletesAsked: [String: ContinuousClock.Instant] = [:]
     /// How long that answer is good for. The engine sends when it can, which may
     /// be hours later, and a helper may have changed their report by then.
-    private static let answerIsGoodFor: TimeInterval = 120
+    private static let answerIsGoodFor: Duration = .seconds(120)
     /// Those iCloud refused: not asked again in this launch.
     @ObservationIgnored private var deletesRefused: Set<String> = []
     /// When the app's own records last came from iCloud, in this launch.
@@ -1393,7 +1395,7 @@ final class CrewSync: CrewEngineHandler {
 
     private func delete(_ deletes: [String: String], in container: ModelContainer, from engine: any CrewEngine) async {
         // From before it is asked: PlowR may be suspended while it answers.
-        let business = operatorID, askedAt = dependencies.now()
+        let business = operatorID, askedAt = dependencies.instant()
         guard let answer = try? await engine.fetch(CrewCleanup.names(toAskFor: deletes)) else {
             Self.log.info("Nothing was cleaned up: iCloud couldn't be asked")
             return
@@ -1422,11 +1424,9 @@ final class CrewSync: CrewEngineHandler {
         return CrewRecordType.receipt.id(fromName: name).map { state.receipts[$0]?.isWaiting == false } ?? true
     }
 
-    /// Not one from later than now: this phone's clock has gone back, and there
-    /// is no telling how old it is.
     private func isAnswerGood(for name: String) -> Bool {
         guard let askedAt = deletesAsked[name] else { return false }
-        return (0...Self.answerIsGoodFor).contains(dependencies.now().timeIntervalSince(askedAt))
+        return askedAt.duration(to: dependencies.instant()) <= Self.answerIsGoodFor
     }
 
     private func withdrawDelete(of name: String) {
