@@ -113,10 +113,17 @@ struct CrewView: View {
         if let needsALook {
             Section {
                 NavigationLink { CrewWorkView() } label: {
-                    Label("Crew Work", systemImage: PlowRSymbol.workLog.name)
-                        .labelStyle(.settingsLink)
+                    HStack {
+                        Label("Crew Work", systemImage: PlowRSymbol.workLog.name)
+                            .labelStyle(.settingsLink)
+                        Spacer()
+                        if needsALook > 0 {
+                            Text("\(needsALook)")
+                                .foregroundStyle(PlowRColor.inkSecondary)
+                                .accessibilityHidden(true)
+                        }
+                    }
                 }
-                .badge(needsALook)
                 .accessibilityValue(needsALook == 0 ? "" : needsALook == 1 ? "1 needs a look" : "\(needsALook) need a look")
             }
             .listRowBackground(PlowRColor.surface)

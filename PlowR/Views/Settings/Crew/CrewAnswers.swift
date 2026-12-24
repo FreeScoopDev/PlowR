@@ -24,6 +24,7 @@ struct CrewReasonView: View {
     let reason: CrewLookReason
     let look: CrewLook
     let ask: (CrewAsk) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: PlowRLayout.space1) {
@@ -34,7 +35,8 @@ struct CrewReasonView: View {
             if !reason.actions.isEmpty {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: PlowRLayout.space2) { buttons }
-                    VStack(alignment: .leading, spacing: 0) { buttons }
+                    // Each keeps its own 44 pt; larger text fills it, and they'd touch.
+                    VStack(alignment: .leading, spacing: typeSize.isAccessibilitySize ? PlowRLayout.space2 : 0) { buttons }
                 }
             }
         }
@@ -128,7 +130,8 @@ private struct CrewAnswers: ViewModifier {
             .sheet(isPresented: $choosingClient, onDismiss: clientChosen) {
                 ClientPickerForProposalView(newClientKind: .existingCustomer, emptyMessage: "Add the client this work was for.") { client = $0 }
             }
-            .confirmationDialog("Which of their places?", isPresented: $choosingPlace, titleVisibility: .visible) {
+            // In the middle of the screen: there is no row to point at on iPad.
+            .alert("Which of their places?", isPresented: $choosingPlace) {
                 if let client {
                     ForEach(Place.all(of: client), id: \.id) { place in
                         Button(place.address.isEmpty ? place.label : "\(place.label): \(place.address)") { save(client, at: place) }
