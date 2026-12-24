@@ -169,11 +169,14 @@ struct CrewCleanupTests {
             crew.harness.look = .zone(business: nil)
             await crew.relaunch()
             await fetch(crew, bringing: [ours])
-            crew.harness.uploadBegan = crew.start + 8 * Self.day
-            crew.harness.now = crew.start + 9 * Self.day
+            // Set aside now, and still all that says what was known.
             try lock(folder, 0o700)
             crew.harness.engine?.answer = CrewRecordsAgain(records: iCloudHas + [ours])
-            await fetch(crew)
+            for days in [8.0, 9, 10] {
+                crew.harness.now = crew.start + days * Self.day
+                await fetch(crew, bringing: [ours])
+                crew.harness.uploadBegan = crew.harness.now.map { $0 + 60 }
+            }
         }
         #expect(deleted(crew) == (missing == .nothing ? [name] : []))
         #expect(crew.sync.mayDelete(named: name) == (missing == .nothing))
@@ -257,6 +260,19 @@ struct CrewCleanupTests {
         #expect(deleted(crew).isEmpty)
     }
 
+    /// With no word of when it was saved, it is said to be seen, and no more.
+    @Test func whatWasJustSeenDeletesNothing() async throws {
+        let (crew, report) = try await received()
+        defer { crew.finish() }
+        var state = crew.harness.saved()
+        func look() throws -> CrewCleanup.Found {
+            try CrewCleanup(state: state, records: crew.fresh(), now: crew.start + 7 * Self.day, uploadBegan: crew.start + 60).look()
+        }
+        #expect(try look().deletes == [report.recordName: "receipt-" + report.recordName] && look().firstSeen.isEmpty)
+        state.savedHere = [:]
+        #expect(try look().deletes.isEmpty && look().firstSeen == [report.recordName])
+    }
+
     // MARK: The queue
 
     /// It is written down, asked for once, and over once iCloud says so.
@@ -289,6 +305,9 @@ struct CrewCleanupTests {
         #expect(!crew.sync.mayDelete(named: name))
         await crew.relaunch()
         #expect(!crew.sync.mayDelete(named: name) && crew.harness.saved().crewDeletes == [name])
+        // The fetch alone isn't enough: iCloud couldn't be asked.
+        await fetch(crew)
+        #expect(!crew.sync.mayDelete(named: name) && crew.harness.engine?.asked.count == 1)
         try await cleanUp(crew, iCloudHas: there)
         #expect(crew.sync.mayDelete(named: name) && crew.harness.engine?.allDeletes == [name])
         // The routes' own go as they always have.
@@ -363,7 +382,7 @@ struct CrewCleanupTests {
 
     // MARK: Photos
 
-    enum MissingOfPhoto: CaseIterable { case nothing, theReportsReceipt, thePhoto, anUpload, aPicture }
+    enum MissingOfPhoto: CaseIterable { case nothing, theReportsReceipt, theReportsImport, thePhoto, anUpload, aPicture }
 
     @Test(arguments: MissingOfPhoto.allCases)
     func aPhotoGoesOnlyWithEveryCondition(_ missing: MissingOfPhoto) async throws {
@@ -383,15 +402,22 @@ struct CrewCleanupTests {
         if missing == .theReportsReceipt {
             iCloudHas.append(try receipt(report.recordName, crew, by: "_mike"))
         }
+        var bringing: [CKRecord] = []
+        if missing == .theReportsImport {
+            var later = report
+            later.revision = 2
+            crew.harness.saveJob = { _ in throw CocoaError(.fileWriteOutOfSpace) }
+            bringing = [fromHelper(later.record, at: crew.start)]
+        }
         if missing == .thePhoto {
             let context = crew.fresh()
             for photo in try context.fetch(FetchDescriptor<StopPhoto>()) { context.delete(photo) }
             try context.save()
         }
-        try await cleanUp(crew, iCloudHas: iCloudHas)
+        try await cleanUp(crew, iCloudHas: iCloudHas, bringing: bringing)
         let expected = switch missing {
         case .nothing: [name, report.recordName]
-        case .theReportsReceipt: [String]()
+        case .theReportsReceipt, .theReportsImport: [String]()
         case .thePhoto, .anUpload, .aPicture: [report.recordName]
         }
         #expect(deleted(crew) == expected.sorted())
