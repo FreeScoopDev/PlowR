@@ -69,8 +69,9 @@ final class FakeCrewEngine: CrewEngine {
         fetchesNow += 1
         handler?.handle(.willFetch)
         await onFetchNow?()
-        if let fetchNowError { throw fetchNowError }
+        // It is over, whether or not iCloud answered.
         handler?.handle(.didFetch)
+        if let fetchNowError { throw fetchNowError }
     }
     func deleteZone() async throws {
         deleteZoneCalls += 1

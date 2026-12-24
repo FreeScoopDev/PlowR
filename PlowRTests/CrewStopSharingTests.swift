@@ -137,6 +137,27 @@ struct CrewStopSharingTests {
         #expect(model.problem == nil && engine.deleteZoneCalls == 1)
     }
 
+    /// iCloud has something new each time, and is still handing it over at the end:
+    /// that isn't all of it.
+    @Test func workStillComingStopsNothing() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let model = model(crew), engine = try engine(crew)
+        engine.onFetchNow = { [weak crew, weak engine] in
+            guard let crew, let engine else { return }
+            let report = crew.report(after: Double(engine.fetchesNow) * 20)
+            crew.sync.handle(.fetched(records: records([crew.theRun.record, report.record], crew), deletions: []))
+        }
+        // Another fetch begins as each is saved.
+        crew.harness.saveJob = { [weak crew] in
+            try $0.save()
+            crew?.sync.handle(.willFetch)
+        }
+        await confirmStop(model)
+        #expect(engine.fetchesNow == 3 && engine.deleteZoneCalls == 0 && crew.sync.knowsZone)
+        #expect(model.problem == CrewCopy.couldNotStop && model.question == nil)
+    }
+
     /// Two that can't be read, one that can't be made a job, one that won't save, a
     /// photo with no report: each is counted, once, and nothing is stopped by asking.
     @Test func whatCantBeSavedIsCountedAndAskedAbout() async throws {
