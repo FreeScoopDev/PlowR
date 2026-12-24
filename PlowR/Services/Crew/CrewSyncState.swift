@@ -53,6 +53,14 @@ nonisolated struct CrewSyncState: Codable, Equatable {
     /// What the owner is deleting, by name, until the records are seen not to
     /// have it (`CrewRemovals`).
     var removals: [String: CrewRemoval] = [:]
+    /// When what was made of a report, a photo, or a delete of either was last
+    /// saved here, or first seen here if another device saved it, by the
+    /// report's or photo's name (`CrewCleanup`).
+    var savedHere: [String: Date] = [:]
+    /// The crew's records, and receipts, being deleted from iCloud
+    /// (`CrewCleanup`): written down before the engine is told. Apart from
+    /// `pendingDeletes`, which are the business's own and are asked again.
+    var crewDeletes: Set<String> = []
     /// iCloud has begun to hand over changes and hasn't come to the end: a
     /// report can be here before the receipt that says the owner deleted its
     /// job, which was written after it.
@@ -82,6 +90,8 @@ extension CrewSyncState {
         photosTaken = try container.decodeIfPresent(Set<String>.self, forKey: .photosTaken) ?? []
         receipts = try container.decodeIfPresent([String: CrewKeptReceipt].self, forKey: .receipts) ?? [:]
         removals = try container.decodeIfPresent([String: CrewRemoval].self, forKey: .removals) ?? [:]
+        savedHere = try container.decodeIfPresent([String: Date].self, forKey: .savedHere) ?? [:]
+        crewDeletes = try container.decodeIfPresent(Set<String>.self, forKey: .crewDeletes) ?? []
         isFetchPartial = try container.decodeIfPresent(Bool.self, forKey: .isFetchPartial) ?? false
     }
 }

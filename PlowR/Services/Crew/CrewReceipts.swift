@@ -15,6 +15,9 @@ nonisolated struct CrewKeptReceipt: Codable, Equatable {
     var systemFields: Data?
     /// To be sent, until iCloud has it as it is here.
     var isWaiting = false
+    /// iCloud has it as it is here, and the business's own account wrote that:
+    /// what a delete from the zone goes by (`CrewCleanup`). nil: not known.
+    var isConfirmed: Bool?
     /// Whose stop it was: a late photo of a deleted job goes to their gallery.
     /// Known here only, and never in the receipt.
     var clientID: String?
@@ -28,6 +31,12 @@ nonisolated struct CrewKeptReceipt: Codable, Equatable {
         self.clientID = clientID
         self.systemFields = systemFields
         self.isWaiting = isWaiting
+    }
+
+    /// The business's own copy, as iCloud has it.
+    init(fromICloud receipt: CrewReceipt, systemFields: Data) {
+        self.init(receipt, systemFields: systemFields)
+        isConfirmed = true
     }
 
     private var value: CrewReceipt? { try? CrewReceipt(record: receipt.record) }
@@ -166,6 +175,7 @@ nonisolated extension CrewSyncState {
         var kept = old ?? CrewKeptReceipt(receipt)
         kept.receipt = CrewStoredRecord(receipt.record)
         kept.isWaiting = true
+        kept.isConfirmed = nil
         if !clientID.isEmpty { kept.clientID = clientID }
         receipts[name] = kept
     }
@@ -177,15 +187,17 @@ nonisolated extension CrewSyncState {
     /// One that doesn't is written again from what is here, if `mayRewrite`.
     mutating func hear(_ theirs: CrewReceipt, systemFields: Data, isOwners: Bool, mayRewrite: Bool) {
         guard var ours = receipts[theirs.reportID] else {
-            if isOwners { receipts[theirs.reportID] = CrewKeptReceipt(theirs, systemFields: systemFields) }
+            if isOwners { receipts[theirs.reportID] = CrewKeptReceipt(fromICloud: theirs, systemFields: systemFields) }
             return
         }
         let isUnsent = ours.isWaiting || ours.systemFields == nil
         let isSameAnswer = theirs.isRemoved ? ours.isAskedFor != true : !ours.isRemoved
         ours.systemFields = systemFields
+        ours.isConfirmed = nil
         if isOwners, !isUnsent || theirs.revision > ours.revision || theirs.revision == ours.revision && isSameAnswer {
             ours.receipt = CrewStoredRecord(theirs.record)
             ours.isWaiting = false
+            ours.isConfirmed = true
             ours.isAskedFor = nil
         } else if isUnsent || mayRewrite {
             ours.isWaiting = true
@@ -200,6 +212,7 @@ nonisolated extension CrewSyncState {
         guard var ours = receipts[report] else { return }
         if mayRewrite || ours.systemFields == nil { ours.isWaiting = true }
         ours.systemFields = systemFields
+        ours.isConfirmed = nil
         receipts[report] = ours
     }
 
@@ -209,6 +222,7 @@ nonisolated extension CrewSyncState {
         ours.systemFields = systemFields
         if ours.receipt == CrewStoredRecord(saved.record) {
             ours.isWaiting = false
+            ours.isConfirmed = true
             ours.isAskedFor = nil
         }
         receipts[saved.reportID] = ours
@@ -219,11 +233,17 @@ nonisolated extension CrewSyncState {
     mutating func receiptWasDeleted(_ report: String, at now: Date) {
         guard let ours = receipts[report] else { return }
         guard now.timeIntervalSince(ours.importedAt) < CrewKeptReceipt.keptFor else {
-            receipts[report] = nil
+            forgetReceipt(of: report)
             return
         }
         receipts[report]?.systemFields = nil
+        receipts[report]?.isConfirmed = nil
         receipts[report]?.isWaiting = true
+    }
+
+    mutating func forgetReceipt(of report: String) {
+        receipts[report] = nil
+        savedHere[report] = nil
     }
 
     /// The zone is gone, or another account's: of its receipts only what the
@@ -231,7 +251,7 @@ nonisolated extension CrewSyncState {
     mutating func forgetReceipts(but kept: (String, CrewKeptReceipt) -> Bool) {
         receipts = receipts.filter { kept($0.key, $0.value) }.mapValues {
             var receipt = $0
-            (receipt.systemFields, receipt.isWaiting) = (nil, false)
+            (receipt.systemFields, receipt.isWaiting, receipt.isConfirmed) = (nil, false, nil)
             return receipt
         }
         removals = [:]

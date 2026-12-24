@@ -119,12 +119,13 @@ final class SyncHealth {
     static let shared = SyncHealth()
 
     static let lastExportKey = "syncLastExportAt"
+    static let lastExportStartKey = "syncLastExportStartedAt"
     static let lastImportKey = "syncLastImportAt"
     static let failingSinceKey = "syncFailingSince"
     static let exportFailureKey = "syncExportFailure"
     static let lastErrorKey = "syncLastError"
     /// Every key kept, for Delete Account & Data's tests.
-    static let keys = [lastExportKey, lastImportKey, failingSinceKey, exportFailureKey, lastErrorKey]
+    static let keys = [lastExportKey, lastExportStartKey, lastImportKey, failingSinceKey, exportFailureKey, lastErrorKey]
 
     /// Errors iCloud has a passing reason for (no connection, busy, asked
     /// to wait): alone they block nothing until uploads have failed for
@@ -152,6 +153,9 @@ final class SyncHealth {
 
     /// The last upload to iCloud that worked.
     private(set) var lastExport: Date?
+    /// When that upload started. It can't have missed anything saved before
+    /// then; what was saved while it ran, it may have (`CrewCleanup`).
+    private(set) var lastExportStart: Date?
     /// The last download from iCloud that worked.
     private(set) var lastImport: Date?
     /// The end of the first failed upload after the last one that worked;
@@ -209,6 +213,7 @@ final class SyncHealth {
 
     private func load() {
         lastExport = defaults.object(forKey: Self.lastExportKey) as? Date
+        lastExportStart = defaults.object(forKey: Self.lastExportStartKey) as? Date
         lastImport = defaults.object(forKey: Self.lastImportKey) as? Date
         failingSince = defaults.object(forKey: Self.failingSinceKey) as? Date
         exportFailure = defaults.data(forKey: Self.exportFailureKey)
@@ -234,6 +239,7 @@ final class SyncHealth {
             switch event.kind {
             case .exporting:
                 lastExport = event.ended
+                lastExportStart = event.started
                 failingSince = nil
                 exportFailure = nil
             case .importing:
@@ -258,6 +264,7 @@ final class SyncHealth {
             if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
         }
         put(lastExport, Self.lastExportKey)
+        put(lastExportStart, Self.lastExportStartKey)
         put(lastImport, Self.lastImportKey)
         put(failingSince, Self.failingSinceKey)
         put(exportFailure.flatMap { try? JSONEncoder().encode($0) }, Self.exportFailureKey)
@@ -267,6 +274,7 @@ final class SyncHealth {
     /// Delete Account & Data removed the preferences: what's held here goes too.
     func forget() {
         lastExport = nil
+        lastExportStart = nil
         lastImport = nil
         failingSince = nil
         exportFailure = nil

@@ -38,6 +38,8 @@ protocol CrewEngine: AnyObject {
 protocol CrewEngineHandler: AnyObject {
     /// The record to send for `name`, or nil if it's no longer wanted.
     func record(named name: String) -> CKRecord?
+    /// Whether the delete of `name`, asked for before, may still go.
+    func mayDelete(named name: String) -> Bool
     func handle(_ event: CrewEngineEvent)
 }
 
@@ -294,6 +296,7 @@ final class CloudCrewEngine: CrewEngine, CKSyncEngineDelegate {
         var records: [CKRecord.ID: CKRecord] = [:]
         var unwanted: [CKSyncEngine.PendingRecordZoneChange] = []
         for change in changes {
+            if case .deleteRecord(let id) = change, handler?.mayDelete(named: id.recordName) != true { unwanted.append(change) }
             guard case .saveRecord(let id) = change else { continue }
             if let record = handler?.record(named: id.recordName) {
                 records[id] = record

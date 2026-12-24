@@ -538,8 +538,16 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   anything made while a fetch is cut short, whose receipts come last. So **new code
   in which the owner deletes a job, check, missed stop, or photo calls
   `CrewRemovals.note`** (many at once: `tell`, once), or a helper's comes back; a merge must not. A deleted
-  photo has a receipt too, under its own name. Nothing deletes a helper's records
-  from the zone yet. A job knows its report (`crewReportID`), so
+  photo has a receipt too, under its own name. **What is deleted from the zone is
+  `CrewCleanup`'s rule alone**, after a whole fetch, and anything not known means no:
+  a report or photo a week after a receipt that iCloud has as it is here
+  (`isConfirmed`), once this device has the record (or the owner deleted it) and an
+  upload of the app's own records that began after that was saved here
+  (`savedHere`, `SyncHealth.lastExportStart`) has worked; a run a week after its end;
+  a receipt last, at 90 days. So **code that saves something of a helper's calls
+  `noteSavedHere`**. iCloud is asked first whether it still has the same
+  (`stillTrue`); the names go in `crewDeletes`, saved before the engine is told, never
+  in `pendingDeletes`; and `mayDelete` is the last check before one leaves. A job knows its report (`crewReportID`), so
   it is made once. A report carries no price: its lines are priced from the
   business's catalog as they come in (`InvoiceLines.recordedPrice`), and one
   the catalog can't price has `needsPrice`. While such a line would be charged

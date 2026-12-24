@@ -15,6 +15,8 @@ final class FakeCrewEngine: CrewEngine {
     var saves: [[String]] = []
     var deletes: [[String]] = []
     var deleteZoneCalls = 0
+    /// Runs as iCloud deletes the zone.
+    var onZoneDelete: (() -> Void)?
     var deleteZoneError: (any Error)?
     var stops = 0
     /// What iCloud answers a look with, and how often it was asked.
@@ -49,6 +51,7 @@ final class FakeCrewEngine: CrewEngine {
     }
     func deleteZone() async throws {
         deleteZoneCalls += 1
+        onZoneDelete?()
         stoppedBeforeZoneDelete = stops > 0
         if let deleteZoneError { throw deleteZoneError }
     }
@@ -79,6 +82,9 @@ struct CrewSyncTests {
         var ownImportSucceeded = true
         /// Saves one report's job; a test makes it fail.
         var saveJob: @MainActor (ModelContext) throws -> Void = { try $0.save() }
+        var onZoneDelete: (() -> Void)?
+        /// When the last upload of the app's own records that worked began.
+        var uploadBegan: Date?
         /// What time it is; nil: the real one.
         var now: Date?
         /// A scheduled pass's wait: never over by itself in a test, unless
@@ -113,11 +119,13 @@ struct CrewSyncTests {
                 makeEngine: { [unowned self] in
                     let engine = FakeCrewEngine()
                     engine.look = look
+                    engine.onZoneDelete = onZoneDelete
                     engines.append(engine)
                     return engine
                 },
                 build: { [weak self] in self?.build ?? "" },
                 ownImportSucceeded: { [weak self] in self?.ownImportSucceeded ?? false },
+                uploadBegan: { [weak self] in self?.uploadBegan },
                 saveJob: { [weak self] in try self?.saveJob($0) },
                 now: { [weak self] in self?.now ?? .now },
                 wait: wait)
