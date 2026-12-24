@@ -82,6 +82,7 @@ struct CrewSettingsTab: View {
                         HelpGuideView(guide: .forHelper, showsBusinessLinks: false)
                     } label: {
                         Label("Help Guide", systemImage: PlowRSymbol.help.name)
+                            .labelStyle(.settingsLink)
                     }
                     Button {
                         if let url = URL(string: "mailto:\(CheckPlowR.supportAddress)?subject=PlowR%20Support") {

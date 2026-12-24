@@ -97,8 +97,8 @@ struct HelpGuideTests {
 
     /// The website describes what's on the App Store: the published copy is
     /// pinned to the newest release. A release PR that adds a version to
-    /// CHANGELOG.md fails here until it copies the JSON over and remakes the
-    /// page, so the page moves with each release and never ahead of it.
+    /// CHANGELOG.md fails here until it remakes the copy with
+    /// scripts/help_guide_pin.py and then the page, so the page moves with each release and never ahead of it.
     @Test func thePageIsTheNewestRelease() throws {
         let changelog = try #require(String(data: repoFile("CHANGELOG.md"), encoding: .utf8))
         let page = try #require(String(data: repoFile("docs/help.html"), encoding: .utf8))
@@ -456,5 +456,14 @@ struct HelpGuideTests {
                 #expect(topic[mark] == nil, "\(topic["id"] ?? ""): make the copy with scripts/help_guide_pin.py")
             }
         }
+    }
+
+    /// The pin script's `--crew` keeps the crew topics and removes their
+    /// marks, so the test above can't tell it was used too soon. Until a
+    /// release build has crew sharing, the website's copy says nothing of it.
+    @Test func theWebsiteWaitsForCrewSharing() throws {
+        guard !CrewFeature.releaseValue else { return }
+        let early = Self.strings(in: try rawGuide(Self.publishedPath)).filter(Self.mentionsCrew)
+        #expect(early == [], "made with --crew before crew sharing is in a release build")
     }
 }
