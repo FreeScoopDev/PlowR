@@ -64,8 +64,10 @@ nonisolated enum CrewProgress {
             .sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
     }
 
+    /// Each person's latest run of `route` still going. A later one that has
+    /// ended doesn't end an earlier one: it may be on their other device.
     static func running(_ route: UUID, _ runs: [CrewHelperRun], at now: Date) -> [CrewHelperRun] {
-        latest(runs.filter { $0.routeID == route.uuidString }).filter { $0.isRunning(at: now) }
+        latest(runs.filter { $0.routeID == route.uuidString && $0.isRunning(at: now) })
     }
 
     /// What a route's row and page say of its helpers; none: nothing to say.

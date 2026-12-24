@@ -48,9 +48,13 @@ struct CrewProgressTests {
         #expect(lines(run(of: 0)) == ["Mike · stop 4"])
     }
 
-    /// A person's own earlier run says nothing once there is a later one.
+    /// A person's own earlier run says nothing once there is a later one, unless
+    /// the earlier is still going: started and ended on their other device, the
+    /// later one doesn't end it.
     @Test func onlyEachPersonsLatestRunCounts() {
-        #expect(lines(run(done: 2, started: 400, heard: 390), run(done: 5, started: 60, ended: 10)) == ["Mike · 5 of 12 done · ended \(time(10))"])
+        #expect(lines(run(done: 2, started: 400, heard: 390), run(done: 5, started: 60, ended: 10)) == ["Mike · stop 3 of 12 · as of \(time(390))"])
+        let going = CrewProgress.running(route, [run(done: 2, started: 300, heard: 5), run(done: 5, started: 60, ended: 59)], at: now)
+        #expect(going.map(\.done) == [2])
         #expect(lines(run(done: 2, started: 400, ended: 390), run(done: 5, started: 60)) == ["Mike · stop 6 of 12"])
         #expect(lines(run(done: 9, ended: 30), run("Pat", started: 100)) == ["Pat · stop 4 of 12"])
     }
