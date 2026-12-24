@@ -1136,8 +1136,8 @@ final class CrewSync: CrewEngineHandler {
     private func ownerDeletes(_ removals: [CrewRemoval]) {
         guard mayUseICloud, !dependencies.syncOff(), !erased, !stopping,
               knowsZone || look == .notYet || look == .couldNotAsk else { return }
-        // With its report gone from iCloud, a photo is too.
-        let mine = removals.filter { $0.operatorID == operatorID && state.receipts[$0.report ?? ""]?.isReportGone != true }
+        // A photo's too when its report has left iCloud: it may still be there.
+        let mine = removals.filter { $0.operatorID == operatorID }
         guard !mine.isEmpty else { return }
         for removal in mine {
             state.removals[removal.name] = removal
@@ -1222,9 +1222,13 @@ final class CrewSync: CrewEngineHandler {
         return state.inbox[name] != nil
     }
 
-    /// Whether the helper reads that the business has `job`, or soon will.
+    /// Whether the helper still reads that the business has `job`: iCloud has
+    /// its receipt, and their phone hasn't dropped the job yet
+    /// (`CrewOutbox.keepsSentWork`).
     func hasReceipt(for job: ServiceRecord) -> Bool {
-        !job.crewReportID.isEmpty && state.receipts[job.crewReportID] != nil
+        guard !job.crewReportID.isEmpty, let kept = state.receipts[job.crewReportID] else { return false }
+        return !kept.isWaiting && kept.systemFields != nil
+            && dependencies.now().timeIntervalSince(kept.importedAt) <= CrewOutbox.keepsSentWork
     }
 
     // MARK: Into the Service Log

@@ -7,7 +7,9 @@
 - A job, check, missed stop, or photo the owner deletes doesn't come back when
   iCloud brings its report or picture again: on this device, on another of the
   business's, or on a new phone. The receipt says it was deleted, and the helper still
-  reads "received"; the job's delete question says so. A job the helper changes after
+  reads "received", for the week their phone keeps the job; until then the job's delete
+  question says so, once the receipt has gone. A deleted photo has a receipt even when
+  its report has left iCloud. A job the helper changes after
   that is held for the owner to decide.
 - A report the business has received, but whose job isn't on this device, waits for
   it instead of making a second one. After three days it can be added by hand.

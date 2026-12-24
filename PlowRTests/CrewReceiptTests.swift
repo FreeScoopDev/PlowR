@@ -662,6 +662,28 @@ struct CrewReceiptTests {
         #expect(other.harness.files.photoNames(for: "op").isEmpty)
     }
 
+    /// A late photo of a report that has left iCloud, deleted by the owner: a
+    /// receipt says so all the same, or another device would take it in.
+    @Test func aDeletedPhotoIsToldOfOnceItsReportHasGone() async throws {
+        let crew = try await Crew(), other = try await Crew()
+        defer { crew.finish(); other.finish() }
+        let report = crew.report(), late = photo(of: report, crew)
+        await crew.arrive([report])
+        await other.arrive([report])
+        for device in [crew, other] { fetch([], deleted: [deletion(report.recordName, .stopReport)], device) }
+        try await arrive(late, crew)
+        let context = crew.fresh(), one = try #require(try context.fetch(FetchDescriptor<StopPhoto>()).first)
+        CrewRemovals.note([one], in: context)
+        context.delete(one)
+        try context.save()
+        await crew.sync.publishNow()
+        #expect(kept(late.recordName, crew)?.isRemoved == true && queued(crew).contains("receipt-" + late.recordName))
+        let sent = try #require(crew.sync.record(named: "receipt-" + late.recordName).flatMap { CrewCloudRecord.crewRecord(from: $0)?.record })
+        fetch([Self.fromOwner(try CrewReceipt(record: sent))], other)
+        try await arrive(late, other)
+        #expect(try photos(other).isEmpty && other.sync.heldPhotos.isEmpty)
+    }
+
     /// A photo of a job the owner deleted goes to that client's gallery, on
     /// any device that had the report. With the client gone too, it is listed.
     @Test(arguments: [true, false])
@@ -735,9 +757,24 @@ struct CrewReceiptTests {
     @Test func deletingAJobSaysWhatItsHelperSees() async throws {
         let crew = try await Crew()
         defer { crew.finish() }
+        crew.harness.now = crew.start
         await crew.arrive([crew.report()])
         let job = try crew.job()
+        // Not while the receipt is still to go.
+        #expect(!crew.sync.hasReceipt(for: job))
+        iCloudSaves(crew)
         #expect(CrewRemovals.deleteLine(for: job, hasReceipt: crew.sync.hasReceipt(for: job)) == "Mike still sees it as received.")
+        // The helper's phone has dropped it a week on.
+        crew.harness.now = crew.start + 7 * 86_400
+        #expect(crew.sync.hasReceipt(for: job))
+        crew.harness.now = crew.start + 8 * 86_400
+        #expect(!crew.sync.hasReceipt(for: job))
+        crew.harness.now = crew.start
+        // One iCloud no longer has: its zone is gone.
+        var state = crew.harness.saved()
+        state.receipts[job.crewReportID]?.systemFields = nil
+        try crew.harness.files.save(state, for: "op")
+        #expect(!crew.harness.makeSync().hasReceipt(for: job))
         #expect(CrewRemovals.deleteLine(for: job, hasReceipt: false) == nil)
         let own = ServiceRecord(operatorID: "op", sourceKey: "k", source: .route)
         #expect(!crew.sync.hasReceipt(for: own) && CrewRemovals.deleteLine(for: own, hasReceipt: true) == nil)
