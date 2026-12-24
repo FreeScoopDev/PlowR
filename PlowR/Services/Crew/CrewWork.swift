@@ -148,8 +148,8 @@ enum CrewWork {
 
     /// Why `record`'s job needs a look, for its page. A business with no crew
     /// has none, and nothing is read for it.
-    static func reasons(for record: ServiceRecord, isAvailable: Bool = CrewFeature.isAvailable, in context: ModelContext) -> [CrewLookReason] {
-        guard record.hasCrewData, isAvailable else { return [] }
+    static func reasons(for record: ServiceRecord, isAvailable: Bool? = nil, in context: ModelContext) -> [CrewLookReason] {
+        guard record.hasCrewData, isAvailable ?? CrewFeature.isAvailable else { return [] }
         return reasons(for: copies(of: record, in: context), facts: Facts(in: context), isPage: true, in: context)
     }
 

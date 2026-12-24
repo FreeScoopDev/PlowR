@@ -833,7 +833,7 @@ struct CrewWorkTests {
         let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "PlowR")
         func source(_ path: String) throws -> String { try String(contentsOf: root.appending(path: path), encoding: .utf8) }
         #expect(try source("Views/Settings/Crew/CrewAnswers.swift").contains("if CrewFeature.isAvailable {\n            content\n                .onAppear"))
-        #expect(try source("Services/Crew/CrewWork.swift").contains("isAvailable: Bool = CrewFeature.isAvailable, in context"))
+        #expect(try source("Services/Crew/CrewWork.swift").contains("guard record.hasCrewData, isAvailable ?? CrewFeature.isAvailable else { return [] }"))
         // Home's row has a number only from there, and Settings' only entry is inside its check.
         let home = try source("Views/DashboardView.swift"), settings = try source("Views/SettingsView.swift")
         #expect(home.contains(".followsCrewWork {\n            crewJobs = CrewWork.jobCount("))
