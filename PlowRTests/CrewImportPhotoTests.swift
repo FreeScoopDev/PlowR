@@ -149,6 +149,20 @@ struct CrewImportPhotoTests {
         #expect(try crew.fresh().fetch(FetchDescriptor<Proposal>()).map(\.total) == [40])
     }
 
+    /// The job lost whose it is (put back from an older backup): it is found
+    /// by its run and stop.
+    @Test func aPhotoFindsAJobByItsRunAndStop() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report()
+        await crew.arrive([report])
+        let context = crew.fresh()
+        try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first).crewReportID = ""
+        try context.save()
+        try await arrive([photo(of: report)], crew)
+        #expect(try stored(crew).map(\.recordID) == [crew.job().id.uuidString])
+    }
+
     // MARK: With a passed stop
 
     /// With the check or the missed stop, and then with the job, also one that
