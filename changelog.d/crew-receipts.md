@@ -18,7 +18,8 @@
 - Nothing is made of a report while the fetch that brought it is cut short: the
   receipt that says its job was deleted may be in the part still to come.
 - Crew sharing's state file is set aside, not written over, when it can't be read
-  and sharing is started again. The pictures it named stay.
+  and sharing is started again. The pictures it named stay. One that couldn't be read
+  only for a moment is read again and kept, with the receipts and deletes waiting in it.
 - A receipt iCloud refuses over a copy that can't be read as one goes on top of that
   copy, instead of being refused without end. The business's own from a newer PlowR is
   left as it is, and this one waits.

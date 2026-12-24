@@ -775,6 +775,74 @@ struct CrewReceiptTests {
         #expect(try aside.map { try Data(contentsOf: $0) } == [garbage])
     }
 
+    /// The file couldn't be read when the business signed in, and can be by the
+    /// next pass, or by the owner's next delete: it is the state, not the blank
+    /// one, and what was waiting in it still goes.
+    @Test(arguments: [false, true])
+    func aStateThatCouldntBeReadForAMomentIsKept(_ deletesFirst: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report(), other = crew.report(after: 30), waits = crew.report(after: 60) { $0.clientID = UUID().uuidString }
+        crew.harness.ownImportSucceeded = false
+        await crew.arrive([report, other, waits])
+        let before = crew.harness.saved()
+        try #require(before.receipts.count == 2 && before.inbox[waits.recordName] != nil)
+        try lock(crew.harness.files.stateFile(for: "op"), 0o000)
+        crew.sync = crew.harness.makeSync()
+        #expect(crew.sync.received.isEmpty)
+        try lock(crew.harness.files.stateFile(for: "op"), 0o600)
+        if deletesFirst {
+            let context = crew.fresh()
+            ServiceLog.deleteRecord(try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first { $0.crewReportID == other.recordName }), in: context)
+            #expect(crew.harness.saved().removals.keys.sorted() == [other.recordName])
+            #expect(crew.harness.saved().receipts == before.receipts && crew.harness.saved().inbox == before.inbox)
+            try context.save()
+        }
+        await crew.sync.publishNow()
+        #expect(kept(report.recordName, crew) == before.receipts[report.recordName] && crew.reportsHere == [waits.recordName])
+        #expect(kept(other.recordName, crew)?.isRemoved == deletesFirst)
+        #expect(Set(queued(crew)) == ["receipt-" + report.recordName, "receipt-" + other.recordName])
+        #expect(try asides(crew).isEmpty && crew.harness.engine?.looks == 0)
+    }
+
+    /// Nor could a new one be written, and the engine started on the blank one:
+    /// it starts again from what the file knows, and what came meanwhile with it.
+    @Test func anEngineStartedWithoutTheStateStartsAgain() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let files = crew.harness.files, file = files.stateFile(for: "op"), folder = files.folder(for: "op")
+        await crew.arrive([crew.report()])
+        crew.sync.handle(.stateUpdate(Data("before".utf8)))
+        let before = crew.harness.saved()
+        try lock(file, 0o000)
+        try lock(folder, 0o500)
+        defer { try? lock(folder, 0o700) }
+        crew.harness.look = .zone(business: nil)
+        await crew.relaunch()
+        let late = crew.report(after: 30), job = try crew.job()
+        try #require(crew.harness.engine?.startedWith == [nil])
+        ClientRemoval.delete(crew.pat, keepingRecords: false, in: crew.harness.context)
+        fetch([CrewCloudRecordTests.Saved.make(late.record, by: "_mike", changedBy: "_mike", at: crew.start + 700)], crew)
+        #expect(crew.reportsHere == [late.recordName])
+        try lock(folder, 0o700)
+        try lock(file, 0o600)
+        crew.sync.handle(.stateUpdate(Data("after".utf8)))
+        // iCloud brings the new report again after "before".
+        #expect(crew.harness.engine?.stops == 1 && crew.reportsHere.isEmpty)
+        await crew.sync.publishNow()
+        #expect(crew.harness.engine?.startedWith == [Data("before".utf8)] && crew.harness.saved().zoneSaved)
+        #expect(kept(job.crewReportID, crew)?.isRemoved == true && crew.harness.saved().sent.keys.contains(CrewBusiness.recordName))
+        #expect(before.receipts.count == crew.harness.saved().receipts.count)
+        #expect(try asides(crew).isEmpty)
+    }
+
+    private func lock(_ file: URL, _ permissions: Int) throws {
+        try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: file.path)
+    }
+    private func asides(_ crew: Crew) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: crew.harness.files.folder(for: "op").path).filter { $0.hasPrefix("state-unreadable") }
+    }
+
     @Test func aStateFromBeforeReceiptsLoads() throws {
         let state = try JSONDecoder().decode(CrewSyncState.self, from: Data(#"{"zoneSaved": true}"#.utf8))
         #expect(state.zoneSaved && state.receipts.isEmpty && state.removals.isEmpty)

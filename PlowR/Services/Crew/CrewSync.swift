@@ -135,9 +135,11 @@ final class CrewSync: CrewEngineHandler {
     /// know which pictures it names. Until iCloud is found to have the zone,
     /// which brings everything again: not one made here since.
     @ObservationIgnored private var stateIsUnreadable = false {
-        didSet { isStateSetAside = false }
+        didSet { stateIsOwed = false }
     }
-    @ObservationIgnored private var isStateSetAside = false
+    /// `state` is a blank one in place of the file there, which couldn't be read
+    /// and hasn't been set aside: it may only have been so for a moment.
+    @ObservationIgnored private var stateIsOwed = false
     @ObservationIgnored private var engine: (any CrewEngine)?
     @ObservationIgnored private var engineStarted = false
     @ObservationIgnored private var zoneSaveQueued = false
@@ -253,6 +255,7 @@ final class CrewSync: CrewEngineHandler {
         guard isAvailable, !dependencies.skipsCloudKit(), !operatorID.isEmpty else { return }
         erased = false
         setupFailure = nil
+        readStateIfOwed()
         if !knowsZone {
             state.setupRequested = true
             look = .notYet
@@ -411,6 +414,7 @@ final class CrewSync: CrewEngineHandler {
         defer { passRunning = false }
         repeat {
             passAgain = false
+            readStateIfOwed()
             await pass()
             settleRemovals()
             await importWork()
@@ -581,8 +585,9 @@ final class CrewSync: CrewEngineHandler {
             if let business {
                 state.serverFields[CrewBusiness.recordName] = CrewCloudRecord.systemFields(of: business)
             }
-            // The zone was here all along, and brings everything again.
-            if saveState(), stateIsUnreadable {
+            // The zone was here all along, and brings everything again (not to
+            // a state read only now, which knows how far it had come).
+            if saveState(), stateIsUnreadable, state.engineState == nil {
                 stateIsUnreadable = false
                 dependencies.files.removeStatesSetAside(for: operatorID)
             }
@@ -696,19 +701,49 @@ final class CrewSync: CrewEngineHandler {
         holds = [:]
         photoHolds = [:]
         (receiptsRewritten, removalsHere, askedFor) = ([], [], [])
-        (state, stateIsUnreadable) = operatorID.isEmpty ? (CrewSyncState(), false) : dependencies.files.read(for: operatorID)
+        (state, stateIsUnreadable) = (CrewSyncState(), false)
+        if !operatorID.isEmpty {
+            let read = dependencies.files.read(for: operatorID)
+            (state, stateIsUnreadable) = (read.state, read.isUnreadable)
+            stateIsOwed = read.found == .unreadable
+        }
         scheduleSync()
     }
 
+    /// The file couldn't be read at sign-in: tried again before anything is
+    /// done with the blank state in its place. Read now, it is the state, with
+    /// only what the owner has deleted since added to it. The rest comes again:
+    /// an engine started on the blank one starts anew from what the file knows.
+    /// True if it was read.
+    @discardableResult
+    private func readStateIfOwed() -> Bool {
+        guard stateIsOwed, !operatorID.isEmpty else { return false }
+        let read = dependencies.files.read(for: operatorID)
+        guard read.found == .state else { return false }
+        let deleted = state.removals
+        (state, stateIsUnreadable) = (read.state, read.isUnreadable)
+        state.removals.merge(deleted) { $1 }
+        importIsDue = true
+        readsAgain = true
+        if engineStarted {
+            stopEngine(.idle)
+            hasFetched = false
+            zoneFetchFailed = false
+        }
+        scheduleSync()
+        return true
+    }
+
     /// False: it couldn't be written, and the file is as it was. One that
-    /// can't be read is set aside, never written over.
+    /// can't be read is set aside, never written over; one that can be by now
+    /// is the state.
     @discardableResult
     private func saveState() -> Bool {
         guard !operatorID.isEmpty else { return false }
         do {
-            if stateIsUnreadable, !isStateSetAside {
+            if stateIsOwed, !readStateIfOwed() {
                 try dependencies.files.setStateAside(for: operatorID)
-                isStateSetAside = true
+                stateIsOwed = false
             }
             try dependencies.files.save(state, for: operatorID)
             return true
@@ -734,6 +769,14 @@ final class CrewSync: CrewEngineHandler {
     func handle(_ event: CrewEngineEvent) {
         // Whatever was on its way when it was erased isn't written down again.
         guard !erased else { return }
+        if readStateIfOwed() {
+            // From the engine that has just been stopped: the next one brings
+            // it again. Not what ends the state itself.
+            switch event {
+            case .signedOut, .switchedAccounts, .zoneDeleted: break
+            default: return
+            }
+        }
         switch event {
         case .stateUpdate(let data):
             state.engineState = data
@@ -1134,6 +1177,7 @@ final class CrewSync: CrewEngineHandler {
     /// The owner is deleting these: written down first, and believed once the
     /// records don't have them.
     private func ownerDeletes(_ removals: [CrewRemoval]) {
+        readStateIfOwed()
         guard mayUseICloud, !dependencies.syncOff(), !erased, !stopping,
               knowsZone || look == .notYet || look == .couldNotAsk else { return }
         // A photo's too when its report has left iCloud: it may still be there.

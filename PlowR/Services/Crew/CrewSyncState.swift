@@ -246,16 +246,19 @@ nonisolated struct CrewSyncFiles {
     /// be read (the engine then fetches everything again, which is safe).
     func load(for operatorID: String) -> CrewSyncState { read(for: operatorID).state }
 
-    /// As `load`, and whether the file is there and can't be read (damaged, or
-    /// written by a newer PlowR), now or before a new one took its place.
-    func read(for operatorID: String) -> (state: CrewSyncState, isUnreadable: Bool) {
+    enum Found { case state, nothing, unreadable }
+
+    /// As `load`, with whether a file is there and can't be read (damaged, or
+    /// written by a newer PlowR), now or before a new one took its place; and
+    /// what was found this time.
+    func read(for operatorID: String) -> (state: CrewSyncState, isUnreadable: Bool, found: Found) {
         do {
             let data = try Data(contentsOf: stateFile(for: operatorID))
-            return (try JSONDecoder().decode(CrewSyncState.self, from: data), !statesSetAside(for: operatorID).isEmpty)
+            return (try JSONDecoder().decode(CrewSyncState.self, from: data), !statesSetAside(for: operatorID).isEmpty, .state)
         } catch CocoaError.fileReadNoSuchFile {
-            return (CrewSyncState(), !statesSetAside(for: operatorID).isEmpty)
+            return (CrewSyncState(), !statesSetAside(for: operatorID).isEmpty, .nothing)
         } catch {
-            return (CrewSyncState(), true)
+            return (CrewSyncState(), true, .unreadable)
         }
     }
 
@@ -270,9 +273,7 @@ nonisolated struct CrewSyncFiles {
     /// it may be all that names the pictures here.
     func setStateAside(for operatorID: String) throws {
         let file = stateFile(for: operatorID)
-        // Gone already, or a good one that has taken its place.
-        guard fileManager.fileExists(atPath: file.path),
-              (try? JSONDecoder().decode(CrewSyncState.self, from: Data(contentsOf: file))) == nil else { return }
+        guard fileManager.fileExists(atPath: file.path) else { return }
         let aside = folder(for: operatorID).appending(path: Self.asidePrefix + UUID().uuidString + ".json")
         try fileManager.moveItem(at: file, to: aside)
     }
