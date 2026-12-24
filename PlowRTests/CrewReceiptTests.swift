@@ -463,6 +463,34 @@ struct CrewReceiptTests {
         #expect(crew.sync.heldReports.isEmpty)
     }
 
+    /// However much of a helper's goes with the client, crew sharing is told
+    /// once, and writes its file once.
+    @Test func aClientsDeleteIsToldOfOnce() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let reports = [crew.report(), crew.report(after: 30), pass(crew, .belowTrigger), pass(crew, .cantService)]
+        let pictures = [photo(of: reports[0], crew), photo(of: reports[2], crew)]
+        await crew.arrive(reports)
+        for picture in pictures { try await arrive(picture, crew) }
+        let told = Told()
+        let observer = NotificationCenter.default.addObserver(forName: CrewRemovals.notification, object: crew.harness.container, queue: nil) {
+            told.names.append(($0.userInfo?[CrewRemovals.key] as? [CrewRemoval] ?? []).map(\.name))
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        ClientRemoval.delete(crew.pat, keepingRecords: false, in: crew.harness.context)
+        let all = Set(reports.map(\.recordName) + pictures.map(\.recordName))
+        #expect(told.names.count == 1 && Set(told.names.joined()) == all && Set(crew.harness.saved().removals.keys) == all)
+        await crew.sync.publishNow()
+        #expect(all.allSatisfy { kept($0, crew)?.isRemoved == true })
+        // One with nothing of a helper's: nothing is said.
+        let sam = try #require(try crew.harness.context.fetch(FetchDescriptor<Client>()).first { $0.name == "Sam Roe" })
+        ClientRemoval.delete(sam, keepingRecords: false, in: crew.harness.context)
+        #expect(told.names.count == 1)
+    }
+
+    /// Posted on the main actor, where it is read.
+    private final class Told: @unchecked Sendable { var names: [[String]] = [] }
+
     /// Not said until it is so: before the save, if it never is, while the
     /// other device's copy is there, or when two copies are made one.
     @Test func onlyWhatIsGoneIsSaidToBeDeleted() async throws {

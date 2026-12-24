@@ -107,19 +107,21 @@ enum ClientRemoval {
                 visit.isRecurring = false
             }
         }
+        // Read before the deletes, and told of once.
+        var removals: [CrewRemoval] = []
         if !keepingRecords {
             for document in documents(of: id, in: context) { context.delete(document) }
             for record in ServiceLog.records(ofClient: id, in: context) {
-                CrewRemovals.note(record, in: context)
+                removals += CrewRemovals.removals(of: record)
                 context.delete(record)
             }
             // Days below the contract's trigger are records too.
             for check in TriggerChecks.of(clientID: id, in: context) {
-                CrewRemovals.note(check, in: context)
+                removals += CrewRemovals.removals(of: check)
                 context.delete(check)
             }
             for missed in CrewPasses.missedStops(ofClient: id, in: context) {
-                CrewRemovals.note(missed, in: context)
+                removals += CrewRemovals.removals(of: missed)
                 context.delete(missed)
             }
             // Their client credit is a record too (credit used on their
@@ -133,7 +135,7 @@ enum ClientRemoval {
             context.delete(contract)
         }
         let theirPhotos = photos(of: id, in: context)
-        CrewRemovals.note(theirPhotos, in: context)
+        CrewRemovals.tell(removals + CrewRemovals.removals(of: theirPhotos), in: context)
         for photo in theirPhotos { context.delete(photo) }
         // The texts sent them are a log of the client, not the business's
         // records: they go with the client, as photos do.

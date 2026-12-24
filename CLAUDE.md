@@ -537,7 +537,7 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   (`CrewSync.missingReports`, `addToLog`, `dontAdd`; no screen has them yet), nor is
   anything made while a fetch is cut short, whose receipts come last. So **new code
   in which the owner deletes a job, check, missed stop, or photo calls
-  `CrewRemovals.note`**, or a helper's comes back; a merge must not. A deleted
+  `CrewRemovals.note`** (many at once: `tell`, once), or a helper's comes back; a merge must not. A deleted
   photo has a receipt too, under its own name. Nothing deletes a helper's records
   from the zone yet. A job knows its report (`crewReportID`), so
   it is made once. A report carries no price: its lines are priced from the

@@ -71,34 +71,45 @@ enum CrewRemovals {
     nonisolated static let notification = Notification.Name("CrewRemovals.ownerDeleted")
     nonisolated static let key = "removals"
 
-    static func note(_ job: ServiceRecord, in context: ModelContext) {
-        guard !job.crewReportID.isEmpty else { return }
-        tell([CrewRemoval(name: job.crewReportID, operatorID: job.operatorID, revision: job.takenIn?.revision ?? 0,
-                          clientID: job.clientID)], in: context)
-    }
+    static func note(_ job: ServiceRecord, in context: ModelContext) { tell(removals(of: job), in: context) }
 
-    /// With its photos, which are deleted with it. Never one the business made.
+    /// With its photos, which are deleted with it.
     static func note(_ check: TriggerCheck, photos: [StopPhoto] = [], in context: ModelContext) {
+        let mine = removals(of: check)
+        guard !mine.isEmpty else { return }
+        tell(mine + removals(of: photos), in: context)
+    }
+
+    static func note(_ photos: [StopPhoto], in context: ModelContext) { tell(removals(of: photos), in: context) }
+
+    static func removals(of job: ServiceRecord) -> [CrewRemoval] {
+        guard !job.crewReportID.isEmpty else { return [] }
+        return [CrewRemoval(name: job.crewReportID, operatorID: job.operatorID, revision: job.takenIn?.revision ?? 0,
+                            clientID: job.clientID)]
+    }
+
+    /// None of one the business made.
+    static func removals(of check: TriggerCheck) -> [CrewRemoval] {
         let isHelpers = check.isFromStop && (!check.performedByName.isEmpty || check.crewReportRevision > 0)
-        guard isHelpers else { return }
-        tell([CrewRemoval(name: CrewPass.check(check).reportName, operatorID: check.operatorID,
-                          revision: check.crewReportRevision, clientID: check.clientID)], in: context)
-        note(photos, in: context)
+        guard isHelpers else { return [] }
+        return [CrewRemoval(name: CrewPass.check(check).reportName, operatorID: check.operatorID,
+                            revision: check.crewReportRevision, clientID: check.clientID)]
     }
 
-    static func note(_ missed: MissedStop, in context: ModelContext) {
-        tell([CrewRemoval(name: CrewPass.missed(missed).reportName, operatorID: missed.operatorID,
-                          revision: missed.crewReportRevision, clientID: missed.clientID)], in: context)
+    static func removals(of missed: MissedStop) -> [CrewRemoval] {
+        [CrewRemoval(name: CrewPass.missed(missed).reportName, operatorID: missed.operatorID,
+                     revision: missed.crewReportRevision, clientID: missed.clientID)]
     }
 
-    static func note(_ photos: [StopPhoto], in context: ModelContext) {
-        tell(photos.filter { !$0.crewReportID.isEmpty }.map {
+    static func removals(of photos: [StopPhoto]) -> [CrewRemoval] {
+        photos.filter { !$0.crewReportID.isEmpty }.map {
             CrewRemoval(name: CrewRecordType.photo.name($0.id.uuidString), operatorID: $0.operatorID, clientID: $0.clientID,
                         report: $0.crewReportID)
-        }, in: context)
+        }
     }
 
-    private static func tell(_ removals: [CrewRemoval], in context: ModelContext) {
+    /// All of one delete at once: each telling writes crew sharing's file.
+    static func tell(_ removals: [CrewRemoval], in context: ModelContext) {
         guard !removals.isEmpty else { return }
         NotificationCenter.default.post(name: notification, object: context.container, userInfo: [key: removals])
     }
