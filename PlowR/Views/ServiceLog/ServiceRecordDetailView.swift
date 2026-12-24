@@ -193,6 +193,7 @@ struct ServiceRecordDetailView: View {
         .onAppear(perform: load)
         // Put on hold, or answered elsewhere, while the page is open.
         .onChange(of: record.crewReviewRaw) { loadHoldText() }
+        .onChange(of: record.isOnHold) { loadHoldText() }
         // A photo deleted (held back for its Undo) leaves; undone, it's back.
         .onChange(of: undoCenter.pendingDeletions) { loadPhotos() }
     }

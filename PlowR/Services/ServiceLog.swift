@@ -997,7 +997,10 @@ enum ServiceLog {
             if isBillable != record.isBillable {
                 record.answerAll(bill: isBillable)
             } else if isTurnedOff {
-                record.setBillsOnceAnswered(false)   // put on hold meanwhile
+                // Put on hold meanwhile. A helper's job says itself that it
+                // isn't billed after that; the business's own has only the
+                // owner's answer to say it (`dropHold`).
+                if record.takenIn == nil { record.answerAll(bill: false) } else { record.setBillsOnceAnswered(false) }
             }
         }
         if let arrived { record.takeWork(arrived.new, over: arrived.old, isBilled: !record.invoiceID.isEmpty) }
@@ -1199,7 +1202,11 @@ enum ServiceLog {
             let copyInvoice = invoice(of: record, in: context)
             if let survivorInvoice, let copyInvoice, survivorInvoice.id != copyInvoice.id { continue }
             let linesBefore = survivor.lines
-            if survivorInvoice == nil, copyInvoice != nil {
+            // A helper's job on an invoice still on its way from iCloud: this
+            // copy may be the only one that says so.
+            let isBilledOnCopy = copyInvoice != nil || survivor.invoiceID.isEmpty && !record.invoiceID.isEmpty
+                && (survivor.hasCrewData || record.hasCrewData)
+            if survivorInvoice == nil, isBilledOnCopy {
                 survivor.invoiceID = record.invoiceID
                 // Billed lines win: the survivor must match the bill it takes.
                 // An invoice with no services on the copy (made ahead, for the

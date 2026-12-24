@@ -225,12 +225,20 @@ extension ServiceRecord {
 
     // MARK: Two copies of one job
 
+    /// Whether there is anything here from sharing work with a crew: a
+    /// helper's job, or one the owner has had to look at beside one.
+    var hasCrewData: Bool { !crewReportID.isEmpty || !crewReviewRaw.isEmpty }
+
     /// A copy of the same job is being merged into this one
     /// (`ServiceLog.mergeDuplicates`): what the later version of the report
     /// said stands, and so does anything either copy is held for. `before`:
     /// this job's lines until the merge chose between the two copies'.
     func takeCrewWork(from copy: ServiceRecord, having before: [Line], isBilled: Bool) {
-        guard !crewReportID.isEmpty || !copy.crewReportID.isEmpty else { return }
+        guard !crewReportID.isEmpty || !copy.crewReportID.isEmpty else {
+            // The business's own work, which a helper's job may have been held beside.
+            if hasCrewData || copy.hasCrewData { takeOwnReviews(from: copy, isBilled: isBilled) }
+            return
+        }
         let had = takenIn, isOfAReport = !crewReportID.isEmpty, hasCopysLines = lines != before
         let takesReport = !copy.crewReportID.isEmpty
             && (!isOfAReport || (copy.takenIn?.revision ?? 0) > (had?.revision ?? 0))
@@ -247,6 +255,15 @@ extension ServiceRecord {
         takeReviews(from: copy, mineIs: had?.revision ?? 0, isBilled: isBilled)
         if !isBilled { takePrices(from: before + copy.lines) }
         pointOutMissingWork(lackedAlready: takesReport && (!isOfAReport || hasCopysLines) ? copy.lines : before)
+        if !isBilled { holdBillingIfNeeded() }
+    }
+
+    /// The owner's answer on either copy stands for both, and so does a hold.
+    /// But a hold says that the job was billable (`dropHold`), so one that is
+    /// no charge here doesn't take it.
+    private func takeOwnReviews(from copy: ServiceRecord, isBilled: Bool) {
+        if !isBillable && !hasOpenHold && copy.hasOpenHold { return }
+        takeReviews(from: copy, isBilled: isBilled)
         if !isBilled { holdBillingIfNeeded() }
     }
 

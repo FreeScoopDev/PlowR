@@ -10,7 +10,9 @@ import SwiftData
 /// came in (`CrewImporter`) or each came from a device that hadn't heard of
 /// the other (`keep(in:)`, wherever `ServiceLog.mergeDuplicates` runs). A hold
 /// goes the same way once nothing asks for it: the other job was deleted, or
-/// two devices each held one of the two. A log with no helper's work is never
+/// two devices each held one of the two. What day it is depends on the
+/// device's time zone, so that decides only whether a job is held, never
+/// whether a hold goes (`held(in:)`). A log with no helper's work is never
 /// looked at.
 enum CrewTwoPeople {
     /// One job, with every copy there is of it (`ServiceLog.jobs`).
@@ -19,13 +21,17 @@ enum CrewTwoPeople {
         /// Whose work it is: "" for the business's own.
         let who: String
         let moment: Moment
+        /// When, whatever the time zone: `moment` has its day on this device.
+        let time: Date
         /// Going by the ID alone: the invoice itself may still be on its way,
         /// and one deleted or voided takes the ID off its jobs.
         let isInvoiced: Bool
         /// The owner has said whether to bill it beside the other.
         let isAnswered: Bool
         /// Waiting for them to.
-        let isHeld: Bool
+        var isHeld: Bool { !isAnswered && records.contains { $0.crewReviews.contains(.twoPeople) } }
+        /// Held, and not on an invoice, which leaves nothing to ask.
+        var isAsked: Bool { isHeld && !isInvoiced }
 
         var isCrew: Bool { records.contains { !$0.crewReportID.isEmpty } }
 
@@ -35,12 +41,18 @@ enum CrewTwoPeople {
             let main = records.first { !$0.crewReportID.isEmpty } ?? records.first { !$0.runID.isEmpty }
                 ?? ServiceLog.oldest(records) ?? records[0]
             who = main.performer
-            moment = Moment(place: Place.id(clientID: main.clientID, propertyID: main.propertyID),
-                            day: calendar.startOfDay(for: ServiceLog.matchDay(main.startedAt ?? main.performedAt, main.runDay)))
+            time = ServiceLog.matchDay(main.startedAt ?? main.performedAt, main.runDay)
+            moment = Moment(place: Place.id(clientID: main.clientID, propertyID: main.propertyID), day: calendar.startOfDay(for: time))
             isInvoiced = records.contains { !$0.invoiceID.isEmpty }
             isAnswered = records.contains { $0.hasAnswered(.twoPeople) }
-            isHeld = !isAnswered && records.contains { $0.crewReviews.contains(.twoPeople) }
         }
+
+        /// Whether the two can be on one day in some time zone. The longest
+        /// day, when the clocks go back, has 25 hours.
+        func isNear(_ other: Job) -> Bool { abs(time.timeIntervalSince(other.time)) < 25 * 3_600 }
+
+        /// Whether the owner has to choose between this one, which is billed, and `other`.
+        func asks(beside other: Job) -> Bool { !isAnswered && who != other.who }
     }
 
     /// One place on one day.
@@ -55,10 +67,17 @@ enum CrewTwoPeople {
         if (try? settle(isAllHere: isAllHere, in: context, calendar: calendar)) == true { try? context.save() }
     }
 
-    /// iCloud's first import since launch has worked, or there is none to wait for.
     private static var isAllHere: Bool {
-        PlowRApp.skipsCloudKit || !PlowRApp.isCloudKitAvailable || PlowRApp.isSyncTurnedOff || CloudImportWatch.shared.importSucceeded
+        isAllHere(syncs: !PlowRApp.skipsCloudKit && PlowRApp.isCloudKitAvailable && !PlowRApp.isSyncTurnedOff,
+                  importSucceeded: CloudImportWatch.shared.importSucceeded)
     }
+
+    /// Whether every job there is has come, so that a hold may be taken off:
+    /// iCloud's first import since launch has worked, or the database opened
+    /// without iCloud (`syncs` is false). Signed out of iCloud, it still opens
+    /// with it, and no import ever comes: holds then stay until the owner
+    /// answers, or signs in.
+    nonisolated static func isAllHere(syncs: Bool, importSucceeded: Bool) -> Bool { !syncs || importSucceeded }
 
     /// Holds the job that has to wait of every two that need it, takes the
     /// hold off one that no longer does, and gives two jobs under one visit's
@@ -115,14 +134,15 @@ enum CrewTwoPeople {
                     change(job.records) { leave(key, job) }
                 }
             }
-            for together in togetherOnADay(jobs) where together.count > 1 || together[0].isHeld || together[0].isAnswered {
-                let waiting = try waiting(of: together, chargesNothing: chargesNothing)
-                for (job, waits) in zip(together, waiting) where !job.isInvoiced {
-                    if job.isAnswered {
-                        change(job.records) { shareAnswer(job) }
-                    } else if waits {
+            for job in jobs where job.isAnswered && !job.isInvoiced { change(job.records) { shareAnswer(job) } }
+            for together in togetherOnADay(jobs) where together.count > 1 {
+                for job in try waiting(in: together, chargesNothing: chargesNothing) { change(job.records) { hold(job) } }
+            }
+            for there in Dictionary(grouping: jobs, by: \.moment.place).values {
+                for (job, waits) in held(in: there) {
+                    if waits {
                         change(job.records) { hold(job) }
-                    } else if job.isHeld && isAllHere {
+                    } else if isAllHere {
                         change(job.records) { job.records.forEach { $0.dropHold(.twoPeople) } }
                     }
                 }
@@ -152,26 +172,38 @@ enum CrewTwoPeople {
         return all.filter { $0.value.count > 1 }
     }
 
-    /// Which of `jobs`, at one place on one day and `inOrder`, wait: those with
-    /// another person's before them that doesn't, unless the owner has
-    /// answered for either of the two.
-    ///
-    /// One held already goes last, so what has been asked stays asked, and
-    /// the other isn't held too when an invoice goes or a job comes in. Two
-    /// held apart on two devices are again in the one order, which goes by
-    /// nothing but what iCloud brings both, so both keep the same one held.
-    private static func waiting(of jobs: [Job], chargesNothing: (ServiceRecord) throws -> Bool) rethrows -> [Bool] {
-        var waits = jobs.map { _ in false }
-        let asked = jobs.indices.filter { jobs[$0].isHeld && !jobs[$0].isInvoiced }
-        var billed: [Job] = []
-        for index in jobs.indices.filter({ !asked.contains($0) }) + asked {
-            let job = jobs[index]
-            if !job.isInvoiced, !job.isAnswered, billed.contains(where: { !$0.isAnswered && $0.who != job.who }) {
-                waits[index] = try job.isHeld || !job.records.allSatisfy(chargesNothing)
+    /// Which of `jobs`, at one place on one day and `inOrder`, have to wait and
+    /// aren't held yet: those with another person's before them that doesn't,
+    /// unless the owner has answered for either of the two. One held already
+    /// makes no other wait, so the other isn't held too when an invoice goes
+    /// or a job comes in.
+    private static func waiting(in jobs: [Job], chargesNothing: (ServiceRecord) throws -> Bool) rethrows -> [Job] {
+        var billed: [Job] = [], waiting: [Job] = []
+        for job in jobs where !job.isAsked {
+            if !job.isInvoiced, !job.isAnswered, billed.contains(where: { $0.asks(beside: job) }),
+               try !job.records.allSatisfy(chargesNothing) {
+                waiting.append(job)
+            } else {
+                billed.append(job)
             }
-            if !waits[index] { billed.append(job) }
         }
-        return waits
+        return waiting
+    }
+
+    /// The held ones of `jobs`, at one place and `inOrder`, and whether each
+    /// still waits: while another person's that doesn't is `isNear` it. Not by
+    /// the day: a device in another time zone may have held it for a job this
+    /// one has on the day before, and the two would undo each other forever.
+    ///
+    /// Two held apart on two devices are in the one order, which goes by
+    /// nothing but what iCloud brings both, so both keep the same one held.
+    private static func held(in jobs: [Job]) -> [(job: Job, waits: Bool)] {
+        var billed = jobs.filter { !$0.isAsked }
+        return jobs.filter(\.isAsked).map { job in
+            let waits = billed.contains { $0.isNear(job) && $0.asks(beside: job) }
+            if !waits { billed.append(job) }
+            return (job, waits)
+        }
     }
 
     /// Two devices can each give the day's visit to another job. The visit
@@ -208,6 +240,8 @@ enum CrewTwoPeople {
         jobs(besides: record, in: context, calendar: calendar).compactMap { ServiceLog.oldest($0.records) }
     }
 
+    /// Those on the same day. For a held job with none, which another device
+    /// held by its own time zone, the nearest it can be about.
     private static func jobs(besides record: ServiceRecord, in context: ModelContext, calendar: Calendar) -> [Job] {
         guard !record.clientID.isEmpty else { return [] }
         let all = ServiceLog.jobs(ServiceLog.records(ofClient: record.clientID, in: context))
@@ -215,8 +249,13 @@ enum CrewTwoPeople {
         let mine = Job(own, calendar: calendar)
         let theirs = all.filter { job in job.contains { $0.source != .beforeLog } }
             .map { Job($0, calendar: calendar) }
-            .filter { $0.who != mine.who && $0.moment == mine.moment }
-        let inOrder = ServiceLog.byAge(theirs, \.records)
+            .filter { $0.who != mine.who && $0.moment.place == mine.moment.place }
+        var found = theirs.filter { $0.moment == mine.moment }
+        if found.isEmpty && mine.isHeld {
+            func distance(_ job: Job) -> TimeInterval { abs(job.time.timeIntervalSince(mine.time)) }
+            found = theirs.filter(mine.isNear).min { distance($0) < distance($1) }.map { [$0] } ?? []
+        }
+        let inOrder = ServiceLog.byAge(found, \.records)
         return inOrder.filter { $0.who.isEmpty } + inOrder.filter { !$0.who.isEmpty }
     }
 
