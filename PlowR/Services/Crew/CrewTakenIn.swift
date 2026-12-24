@@ -33,6 +33,10 @@ nonisolated struct CrewTakenIn: Codable, Equatable {
     /// Whether the job goes on a bill once nothing holds it: it was billable
     /// when it was put on hold, or what the owner has said since.
     var billsOnceAnswered: Bool?
+
+    /// For a job that lost what it had of its report: every version is later,
+    /// and its services are never replaced.
+    static let unknown = CrewTakenIn(revision: 0, keepsVisitsLines: true)
 }
 
 /// What the owner has to look at on a helper's job.
@@ -213,26 +217,34 @@ extension ServiceRecord {
 
     /// The report said the stop was passed, and says done again: that is
     /// nothing to look at any more. If the owner had already taken the job off
-    /// the bill for it, they are told.
-    func isDoneAgain(isBilled: Bool) {
+    /// the bill for it, they are told. Also on an invoice: the job is as
+    /// billable as it was once that is voided.
+    func isDoneAgain() {
         let wasAnswered = hasAnswered(.undone)
         reviewValues = reviewValues.filter { $0 != CrewReview.undone.rawValue && $0 != CrewReview.undone.answered }
-        guard !isBilled, !isBillable, !hasOpenHold else { return }
-        if takenIn?.billsOnceAnswered == true {
-            isBillable = true
-        } else if wasAnswered {
-            addReviews([CrewReview.changed.rawValue])
-        }
+        billAgain(takenIn?.billsOnceAnswered == true, wasAnswered: wasAnswered)
     }
+
+    private func billAgain(_ bills: Bool, wasAnswered: Bool) {
+        guard !isBillable, !hasOpenHold else { return }
+        if bills { isBillable = true } else if wasAnswered { addReviews([CrewReview.changed.rawValue]) }
+    }
+
+    /// Whether the job is billed now, or once nothing holds it.
+    private var isToBeBilled: Bool { isBillable || hasOpenHold && wasBillable }
 
     /// A copy's reasons, with this one's. Where one copy still asks what the
     /// other has the owner's answer to, the answer stands, unless the question
     /// is of a later version of the report. Whether the stop was passed is as
-    /// the later version says.
-    func takeReviews(from copy: ServiceRecord, mineIs mine: Int? = nil, isBilled: Bool = false) {
+    /// the later version says; if that is done again, the job is billed only if
+    /// the owner has taken neither copy off the bill (`isDoneAgain`). `mine` and
+    /// `wasToBeBilled`: this one's version, and `isToBeBilled`, before a merge
+    /// took anything from the copy.
+    func takeReviews(from copy: ServiceRecord, mineIs mine: Int? = nil, wasToBeBilled: Bool? = nil, isBilled: Bool = false) {
         let mine = mine ?? takenIn?.revision ?? 0, theirs = copy.takenIn?.revision ?? 0
+        let bills = (wasToBeBilled ?? isToBeBilled) && copy.isToBeBilled
         let here = Set(reviewValues), there = Set(copy.reviewValues)
-        var all = here.union(there), takesAnswer = false
+        var all = here.union(there), takesAnswer = false, passBefore: Set<String> = []
         for reason in CrewReview.allCases where reason.holdsBilling {
             let states = [reason.rawValue, reason.answered]
             let ours = here.intersection(states), copys = there.intersection(states)
@@ -241,6 +253,7 @@ extension ServiceRecord {
             let copyStands: Bool
             if reason == .undone && mine != theirs {
                 copyStands = theirs > mine
+                if (copyStands ? copys : ours).isEmpty { passBefore = copyStands ? ours : copys }
             } else if ours.isEmpty || copys.isEmpty {
                 copyStands = ours.isEmpty
             } else {
@@ -252,6 +265,14 @@ extension ServiceRecord {
             if copyStands && !copyAsks { takesAnswer = true }
         }
         reviewValues = Array(all)
+        guard passBefore.isEmpty else {
+            setBillsOnceAnswered(bills)
+            // Their answer goes with the pass, so they are told, also on an
+            // invoice, where nothing else shows that it was ever given.
+            if !bills && passBefore.contains(CrewReview.undone.answered) { addReviews([CrewReview.changed.rawValue]) }
+            if !bills && !isBilled { isBillable = false }
+            return billAgain(bills, wasAnswered: false)
+        }
         if takesAnswer, !isBilled, !hasOpenHold, isBillable != copy.isBillable { isBillable = copy.isBillable }
     }
 
@@ -271,7 +292,8 @@ extension ServiceRecord {
             if hasCrewData || copy.hasCrewData { takeOwnReviews(from: copy, isBilled: isBilled) }
             return
         }
-        let had = takenIn, isOfAReport = !crewReportID.isEmpty, hasCopysLines = lines != before
+        let had = takenIn, wasToBeBilled = isToBeBilled
+        let isOfAReport = !crewReportID.isEmpty, hasCopysLines = lines != before
         let takesReport = !copy.crewReportID.isEmpty
             && (!isOfAReport || (copy.takenIn?.revision ?? 0) > (had?.revision ?? 0))
         if takesReport {
@@ -284,7 +306,7 @@ extension ServiceRecord {
                 crewReportData = copy.crewReportData
             }
         }
-        takeReviews(from: copy, mineIs: had?.revision ?? 0, isBilled: isBilled)
+        takeReviews(from: copy, mineIs: had?.revision ?? 0, wasToBeBilled: wasToBeBilled, isBilled: isBilled)
         if !isBilled { takePrices(from: before + copy.lines) }
         pointOutMissingWork(lackedAlready: takesReport && (!isOfAReport || hasCopysLines) ? copy.lines : before)
         if !isBilled { holdBillingIfNeeded() }
@@ -305,7 +327,7 @@ extension ServiceRecord {
     /// it already, and what is left is the notes and the times.
     private func takeLaterVersion(from copy: ServiceRecord, over had: CrewTakenIn?, hasCopysLines: Bool, isBilled: Bool) {
         guard var next = copy.takenIn else { return }
-        var old = had ?? CrewTakenIn(revision: 0, keepsVisitsLines: true)
+        var old = had ?? .unknown
         if hasCopysLines {
             (old.lines, old.notApplied, old.notRemoved) = (next.lines, next.notApplied, next.notRemoved)
         } else {

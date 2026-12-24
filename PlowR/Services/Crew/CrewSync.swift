@@ -7,7 +7,7 @@ import SwiftData
 /// Crew sharing's sync, on the business's side: keeps the `PlowRCrew` zone
 /// in the crew container (`iCloud.com.Scoops.PlowR.crew`) in step with what
 /// `CrewProjector` says crew may see, and has what crew send back made into
-/// jobs (`CrewImporter`). The only type that talks to the crew container.
+/// jobs (`CrewImporter`), with their photos (`CrewPhotoImporter`). The only type that talks to the crew container.
 ///
 /// **Off in a release build** (`CrewFeature`): with crew sharing
 /// unavailable nothing is made: no engine, no container object, no request.
@@ -108,7 +108,7 @@ final class CrewSync: CrewEngineHandler {
         }
         /// Whether the app's own records have come from iCloud since launch.
         var ownImportSucceeded: @MainActor () -> Bool = { CloudImportWatch.shared.importSucceeded }
-        /// Saves one report's job.
+        /// Saves one report's job, or one photo.
         var saveJob: @MainActor (ModelContext) throws -> Void = { try $0.save() }
         /// How long a scheduled pass waits for things to settle.
         var wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(2)) }
@@ -129,6 +129,10 @@ final class CrewSync: CrewEngineHandler {
     @ObservationIgnored private let dependencies: Dependencies
     @ObservationIgnored private var context: ModelContext?
     @ObservationIgnored private var state = CrewSyncState()
+    /// This business's file is there and couldn't be read, so `state` doesn't
+    /// know which pictures it names. Until a state that knows the zone, which
+    /// brings everything again, is written in its place.
+    @ObservationIgnored private var stateIsUnreadable = false
     @ObservationIgnored private var engine: (any CrewEngine)?
     @ObservationIgnored private var engineStarted = false
     @ObservationIgnored private var zoneSaveQueued = false
@@ -178,6 +182,7 @@ final class CrewSync: CrewEngineHandler {
     /// which may end without reaching the zone.
     @ObservationIgnored private var zoneFetchFailed = false
     @ObservationIgnored private var holds: [String: CrewReportHold] = [:]
+    @ObservationIgnored private var photoHolds: [String: CrewPhotoHold] = [:]
     /// Why the owner's last setup failed, said until they try again.
     @ObservationIgnored private var setupFailure: Problem?
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
@@ -324,6 +329,7 @@ final class CrewSync: CrewEngineHandler {
             throw error
         }
         forgetZone()
+        state.photosTaken = []
         state.stoppedAfterZoneDelete = false
         setupFailure = nil
         look = .noZone
@@ -649,16 +655,22 @@ final class CrewSync: CrewEngineHandler {
         hasFetched = false
         zoneFetchFailed = false
         holds = [:]
-        state = operatorID.isEmpty ? CrewSyncState() : dependencies.files.load(for: operatorID)
+        photoHolds = [:]
+        (state, stateIsUnreadable) = operatorID.isEmpty ? (CrewSyncState(), false) : dependencies.files.read(for: operatorID)
         scheduleSync()
     }
 
-    private func saveState() {
-        guard !operatorID.isEmpty else { return }
+    /// False: it couldn't be written, and the file is as it was.
+    @discardableResult
+    private func saveState() -> Bool {
+        guard !operatorID.isEmpty else { return false }
         do {
             try dependencies.files.save(state, for: operatorID)
+            if knowsZone { stateIsUnreadable = false }
+            return true
         } catch {
             Self.log.error("Crew sync couldn't keep its state: \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 
@@ -679,7 +691,9 @@ final class CrewSync: CrewEngineHandler {
             return
         case .signedOut, .switchedAccounts:
             // What was sent went to the other account's zone: start afresh.
-            state = CrewSyncState(stoppedAfterZoneDelete: state.stoppedAfterZoneDelete)
+            // That zone still has its photos, so those taken are still known.
+            state = CrewSyncState(stoppedAfterZoneDelete: state.stoppedAfterZoneDelete, photosTaken: state.photosTaken)
+            stateIsUnreadable = false
             removeInboxPhotos()
             stopEngine(.problem(.notSignedIn))
             sendProblem = nil
@@ -787,6 +801,7 @@ final class CrewSync: CrewEngineHandler {
             }
         }
         for deletion in deletions where deletion.zoneName == Self.zoneName {
+            state.photosTaken.remove(deletion.name)
             if deletion.type == CKRecord.SystemType.share {
                 // The share was deleted (the system sheet's own Stop
                 // Sharing): nobody is connected. Nothing more is deleted.
@@ -815,6 +830,7 @@ final class CrewSync: CrewEngineHandler {
     /// way back is the owner's own tap (`startSharing`).
     private func zoneWasDeleted() {
         forgetZone()
+        state.photosTaken = []
         state.stoppedAfterZoneDelete = true
         look = .noZone
         stopEngine(.problem(.zoneDeleted))
@@ -930,6 +946,11 @@ final class CrewSync: CrewEngineHandler {
             case .stopReport: _ = try CrewStopReport(record: record)
             case .photo:
                 _ = try CrewPhoto(record: record)
+                // In the records already, or deleted from them by the owner.
+                if state.photosTaken.contains(record.name) {
+                    state.unread[record.name] = nil
+                    return
+                }
                 guard let imageFile else { throw CocoaError(.fileNoSuchFile) }
                 try dependencies.files.keepPhoto(from: imageFile, named: record.name, for: operatorID)
             default: return
@@ -937,11 +958,14 @@ final class CrewSync: CrewEngineHandler {
         } catch {
             let reason = CrewUnreadRecord.Reason(error)
             Self.log.error("A crew record couldn't be read: \(reason.rawValue, privacy: .public)")
+            let wasUnread = state.unread[record.name]?.reason.isOfPicture == true
             state.unread[record.name] = CrewUnreadRecord(type: record.type, name: record.name, reason: reason,
-                                                         build: dependencies.build())
+                                                         build: dependencies.build(), report: record.text("reportID"),
+                                                         isReadAgain: wasUnread ? true : nil)
             return
         }
-        state.unread[record.name] = nil
+        // Until this picture has been looked at (`setAside`).
+        if state.unread[record.name]?.reason != .badPicture { state.unread[record.name] = nil }
         state.inbox[record.name] = CrewInboxRecord(record, origin: origin)
     }
 
@@ -961,13 +985,36 @@ final class CrewSync: CrewEngineHandler {
             && context?.hasChanges == false
     }
 
-    /// Makes a job, or a passed stop's check or missed stop, of each report
-    /// kept here, the earliest finished first. A report leaves the inbox only
-    /// once that is saved. One that can't be either yet stays, and `heldReports` says why.
+    /// The reports first, then the photos that go with what was made of them.
+    /// Due again if either was cut short: signed out, erased, fetching again,
+    /// or a form in use since the one before.
     private func importWork() async {
         guard importIsDue, mayImport, let container = context?.container else { return }
         importIsDue = false
+        removeStrayPictures()
         let business = operatorID
+        guard await importReports(of: business, into: container), await importPhotos(of: business, into: container) else {
+            importIsDue = true
+            return
+        }
+    }
+
+    /// Deletes the pictures here that no record kept here names: the app
+    /// stopped, or the delete failed, once their photo had left. As there, only
+    /// once the file doesn't list them either. None while that file can't be
+    /// read: it may name them, and they may be the only copy.
+    private func removeStrayPictures() {
+        guard !stateIsUnreadable else { return }
+        let strays = dependencies.files.photoNames(for: operatorID).filter { state.inbox[$0] == nil && state.unread[$0] == nil }
+        guard !strays.isEmpty, saveState() else { return }
+        for name in strays { dependencies.files.removePhoto(named: name, for: operatorID) }
+    }
+
+    /// Makes a job, or a passed stop's check or missed stop, of each report
+    /// kept here, the earliest finished first. A report leaves the inbox only
+    /// once that is saved. One that can't be either yet stays, and `heldReports`
+    /// says why. False: it was cut short.
+    private func importReports(of business: String, into container: ModelContainer) async -> Bool {
         let runs = state.inbox.values.compactMap { try? CrewRun(record: $0.record) }
         let runsByID = Dictionary(runs.map { ($0.runID, $0) }, uniquingKeysWith: { first, _ in first })
         let names = state.inbox.values.filter { $0.stored.type == CrewRecordType.stopReport.rawValue }
@@ -976,12 +1023,7 @@ final class CrewSync: CrewEngineHandler {
             .map(\.name)
         holds = holds.filter { state.inbox[$0.key] != nil }
         for name in names {
-            // Signed out, erased, fetching again, or a form in use since the
-            // one before.
-            guard mayImport, business == operatorID else {
-                importIsDue = true
-                return
-            }
+            guard mayImport, business == operatorID else { return false }
             guard let item = state.inbox[name] else { continue }
             let importer = CrewImporter(container: container, operatorID: business,
                                         clientsAreHere: dependencies.ownImportSucceeded(),
@@ -1001,6 +1043,116 @@ final class CrewSync: CrewEngineHandler {
             // A storm's worth of stops doesn't hold up the screen.
             await Task.yield()
         }
+        return true
+    }
+
+    /// Puts each photo kept here with what was made of its report, one save
+    /// each. It and its picture leave only once that is saved; one that waits
+    /// stays, and `heldPhotos` says why. False: it was cut short.
+    private func importPhotos(of business: String, into container: ModelContainer) async -> Bool {
+        photoHolds = photoHolds.filter { state.inbox[$0.key] != nil }
+        let photos = state.inbox.values.compactMap { try? CrewPhoto(record: $0.record) }
+            .sorted { ($0.takenAt, $0.photoID) < ($1.takenAt, $1.photoID) }
+        let importer = CrewPhotoImporter(container: container, operatorID: business, save: dependencies.saveJob)
+        for photo in photos {
+            guard mayImport, business == operatorID else { return false }
+            let name = photo.recordName
+            guard let item = state.inbox[name] else { continue }
+            guard let id = UUID(uuidString: photo.photoID) else {
+                photoHolds[name] = .unusable
+                continue
+            }
+            do {
+                var place = try importer.place(of: photo, id: id)
+                if place == .found {
+                    let file = dependencies.files.photosFolder(for: business).appending(path: name)
+                    // Off the main thread: a day's photos would hold up the screen.
+                    let read = await Task.detached(priority: .utility) { Self.read(file) }.value
+                    // A newer copy, or none any more, or no longer this business.
+                    guard mayImport, business == operatorID, state.inbox[name] == item else { return false }
+                    switch read {
+                    case .picture(let picture):
+                        place = try importer.attach(photo, id: id, picture: picture,
+                                                    arrivedAt: item.origin.savedAt ?? .now)
+                    case .unreadable(let reason):
+                        setAside(photo, reason)
+                        continue
+                    case .notNow:
+                        throw CocoaError(.fileReadUnknown)
+                    }
+                }
+                guard place != .noReport else {
+                    photoHolds[name] = .waitingForReport
+                    continue
+                }
+                photoIsIn(name)
+                if place == .found { refreshScreens(photo: id) }
+            } catch {
+                Self.log.error("A helper's photo couldn't be saved: \(error.localizedDescription, privacy: .public)")
+                photoHolds[name] = .notSaved
+                state.importFailures[name, default: 0] += 1
+                saveState()
+            }
+            await Task.yield()
+        }
+        return true
+    }
+
+    private nonisolated enum PictureRead {
+        case picture(Data)
+        case unreadable(CrewUnreadRecord.Reason)
+        /// The file is there and this phone can't open it now.
+        case notNow
+    }
+
+    private nonisolated static func read(_ file: URL) -> PictureRead {
+        guard let data = try? Data(contentsOf: file) else {
+            return FileManager.default.fileExists(atPath: file.path) ? .notNow : .unreadable(.noPicture)
+        }
+        return CrewPhotoImporter.readable(data).map { .picture($0) } ?? .unreadable(.badPicture)
+    }
+
+    /// `name` is in the records: it goes from here, and isn't taken in again.
+    /// Its picture is deleted only once the file no longer lists it.
+    private func photoIsIn(_ name: String) {
+        let before = state
+        state.inbox[name] = nil
+        state.unread[name] = nil
+        state.importFailures[name] = nil
+        state.photosTaken.insert(name)
+        photoHolds[name] = nil
+        guard saveState() else {
+            state = before
+            return
+        }
+        dependencies.files.removePhoto(named: name, for: operatorID)
+    }
+
+    /// Its picture can't be read. iCloud's copy is fetched again, once; if that
+    /// is no better its job says so (`unreadablePhotoCount`). With no zone to
+    /// ask, this is the only copy, and it stays.
+    private func setAside(_ photo: CrewPhoto, _ reason: CrewUnreadRecord.Reason) {
+        let name = photo.recordName
+        guard knowsZone else {
+            photoHolds[name] = .unreadable
+            return
+        }
+        let isReadAgain = state.unread[name]?.reason.isOfPicture == true
+        let before = state
+        state.inbox[name] = nil
+        state.importFailures[name] = nil
+        state.unread[name] = CrewUnreadRecord(type: CrewRecordType.photo.rawValue, name: name, reason: reason,
+                                              build: dependencies.build(), report: photo.reportID,
+                                              isReadAgain: isReadAgain ? true : nil)
+        photoHolds[name] = nil
+        guard saveState() else {
+            state = before
+            return
+        }
+        dependencies.files.removePhoto(named: name, for: operatorID)
+        guard !isReadAgain else { return }
+        readsAgain = true
+        passAgain = true
     }
 
     /// The screens' own context keeps what it read before a job was saved
@@ -1013,6 +1165,32 @@ final class CrewSync: CrewEngineHandler {
         _ = try? context.fetch(FetchDescriptor<ServiceRecord>(predicate: #Predicate { $0.clientID == clientID }))
         _ = try? context.fetch(FetchDescriptor<TriggerCheck>(predicate: #Predicate { $0.clientID == clientID }))
         _ = try? context.fetch(FetchDescriptor<MissedStop>(predicate: #Predicate { $0.clientID == clientID }))
+    }
+
+    /// As above: an edit of a photo here must not put an older one back.
+    private func refreshScreens(photo id: UUID) {
+        _ = try? context?.fetch(FetchDescriptor<StopPhoto>(predicate: #Predicate { $0.id == id }))
+    }
+
+    /// The photos here that aren't with a job, and why, by name.
+    var heldPhotos: [CrewHeldPhoto] {
+        photoHolds.compactMap { name, hold in
+            guard let item = state.inbox[name], let photo = try? CrewPhoto(record: item.record) else { return nil }
+            return CrewHeldPhoto(name: name, report: photo.reportID, hold: hold, arrivedAt: item.origin.savedAt ?? photo.takenAt,
+                                 failures: state.importFailures[name] ?? 0)
+        }
+        .sorted { $0.name < $1.name }
+    }
+
+    /// How many photos of the report named `report` can't be read, fetched
+    /// again and all: its job says so. Not one that another of the business's
+    /// devices could read, whose photo has come from there.
+    func unreadablePhotoCount(ofReport report: String) -> Int {
+        let unread = state.unread.values.filter {
+            $0.report == report && $0.isReadAgain == true && $0.reason.isOfPicture && state.inbox[$0.name] == nil
+        }.map(\.name) + heldPhotos.filter { $0.report == report && $0.hold == .unreadable }.map(\.name)
+        guard let context else { return unread.count }
+        return CrewPhotos.notIn(context, of: unread).count
     }
 
     /// The reports here that aren't in the records, and why, by name.
@@ -1107,7 +1285,9 @@ extension CrewSync: CrewErasing {
         erased = true
         turnOff()
         state = CrewSyncState()
+        stateIsUnreadable = false
         holds = [:]
+        photoHolds = [:]
         zoneFetchFailed = false
         sendProblem = nil
         look = .notYet

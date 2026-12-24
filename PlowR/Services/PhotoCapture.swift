@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import SwiftData
 import UIKit
 
 /// Where a photo's time came from, which the Service Report says: PlowR's
@@ -172,6 +173,10 @@ extension StopPhoto {
     /// Its time as the app shows it: when it was taken if known, else when
     /// it was saved.
     var displayTime: Date { capturedAt ?? takenAt }
+
+    /// Which row it is in a list. Not `id`, which two devices' copies of a
+    /// helper's photo share while both are here (`CrewPhotos.settle`).
+    var rowID: PersistentIdentifier { persistentModelID }
 
     /// What that time is: "Taken", "File Dated", or "Added" (saved).
     var displayTimeLabel: String {

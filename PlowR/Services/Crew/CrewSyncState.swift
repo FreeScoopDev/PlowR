@@ -19,8 +19,9 @@ nonisolated struct CrewSyncState: Codable, Equatable {
     /// name, to re-save it from (`CrewCloudRecord.ckRecord(from:base:)`).
     var serverFields: [String: Data] = [:]
     /// The crew's own records (runs, stop reports, photos) fetched, by name.
-    /// A report leaves once its job is saved (`CrewImporter`); one that can't
-    /// be a job yet stays, and `CrewSync.heldReports` says why.
+    /// A report leaves once its job is saved (`CrewImporter`), a photo once it
+    /// is with it (`CrewPhotoImporter`); one that can't be yet stays, and
+    /// `CrewSync.heldReports` or `heldPhotos` says why.
     var inbox: [String: CrewInboxRecord] = [:]
     /// The crew's records this PlowR couldn't read, by name: listed, and
     /// fetched again (`CrewSync.readAgain`), since iCloud's change token has
@@ -40,8 +41,12 @@ nonisolated struct CrewSyncState: Codable, Equatable {
     /// The name last seen on the share for each iCloud ID, so a helper who is
     /// gone keeps theirs.
     var names: [String: String] = [:]
-    /// How many times in a row a report's job couldn't be saved, by name.
+    /// How many times in a row a report's job, or a photo, couldn't be saved,
+    /// by name.
     var importFailures: [String: Int] = [:]
+    /// The photos taken into the records here, by name, until iCloud's copy is
+    /// gone: one the owner has deleted since doesn't come back with it.
+    var photosTaken: Set<String> = []
 
     /// The records last sent, as crew records.
     var sentRecords: [CrewRecord] { sent.values.map(\.record) }
@@ -64,6 +69,7 @@ extension CrewSyncState {
         setupRequested = try container.decodeIfPresent(Bool.self, forKey: .setupRequested) ?? false
         names = try container.decodeIfPresent([String: String].self, forKey: .names) ?? [:]
         importFailures = try container.decodeIfPresent([String: Int].self, forKey: .importFailures) ?? [:]
+        photosTaken = try container.decodeIfPresent(Set<String>.self, forKey: .photosTaken) ?? []
     }
 }
 
@@ -120,6 +126,10 @@ nonisolated struct CrewUnreadRecord: Codable, Equatable {
         case incomplete
         /// The photo is there and its picture couldn't be copied.
         case noPicture
+        /// The picture is here and can't be read as one.
+        case badPicture
+
+        var isOfPicture: Bool { self == .noPicture || self == .badPicture }
     }
 
     var type: String
@@ -127,10 +137,17 @@ nonisolated struct CrewUnreadRecord: Codable, Equatable {
     var reason: Reason
     /// The build that couldn't read it: another one may.
     var build: String
+    /// A photo's report, if it says.
+    var report: String?
+    /// It was fetched again, and still couldn't be read.
+    var isReadAgain: Bool?
 
-    /// Whether to fetch it again in `build`. A picture may copy the next time;
+    /// Whether to fetch it again in `build`. A picture may copy the next time,
+    /// and one that can't be read may have been damaged on its way, once;
     /// anything else reads the same until PlowR is another build.
-    func isWorthReading(in build: String) -> Bool { reason == .noPicture || self.build != build }
+    func isWorthReading(in build: String) -> Bool {
+        reason == .noPicture || reason == .badPicture && isReadAgain != true || self.build != build
+    }
 }
 
 nonisolated extension CrewUnreadRecord.Reason {
@@ -214,10 +231,19 @@ nonisolated struct CrewSyncFiles {
 
     /// The business's state, or a fresh one when there is none or it can't
     /// be read (the engine then fetches everything again, which is safe).
-    func load(for operatorID: String) -> CrewSyncState {
-        guard let data = try? Data(contentsOf: stateFile(for: operatorID)),
-              let state = try? JSONDecoder().decode(CrewSyncState.self, from: data) else { return CrewSyncState() }
-        return state
+    func load(for operatorID: String) -> CrewSyncState { read(for: operatorID).state }
+
+    /// As `load`, and whether the state is fresh because the file is there
+    /// and can't be read: damaged, or written by a newer PlowR.
+    func read(for operatorID: String) -> (state: CrewSyncState, isUnreadable: Bool) {
+        do {
+            let data = try Data(contentsOf: stateFile(for: operatorID))
+            return (try JSONDecoder().decode(CrewSyncState.self, from: data), false)
+        } catch CocoaError.fileReadNoSuchFile {
+            return (CrewSyncState(), false)
+        } catch {
+            return (CrewSyncState(), true)
+        }
     }
 
     func save(_ state: CrewSyncState, for operatorID: String) throws {
@@ -247,6 +273,11 @@ nonisolated struct CrewSyncFiles {
             throw error
         }
         return destination
+    }
+
+    /// The names of the files in the photos folder.
+    func photoNames(for operatorID: String) -> [String] {
+        (try? fileManager.contentsOfDirectory(atPath: photosFolder(for: operatorID).path)) ?? []
     }
 
     func removePhoto(named name: String, for operatorID: String) {

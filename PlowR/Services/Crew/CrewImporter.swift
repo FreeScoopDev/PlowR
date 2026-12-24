@@ -358,12 +358,12 @@ struct CrewImporter {
             if job.crewReportID.isEmpty { sign(job, with: report, from: origin) }
             // One that lost what it had of the report: nothing on it can be
             // told from the owner's, so nothing on it is replaced.
-            let old = job.takenIn ?? CrewTakenIn(revision: 0, keepsVisitsLines: true)
+            let old = job.takenIn ?? .unknown
             if report.outcome == .done {
                 job.takeWork(next, over: old, isBilled: isBilled)
                 if let left = report.leftAt { job.leftAt = left }
                 if let arrived = report.arrivedAt, !isBilled || job.arrivedAt == nil { job.arrivedAt = arrived }
-                if old.passedAs != nil { job.isDoneAgain(isBilled: isBilled) }
+                if old.passedAs != nil { job.isDoneAgain() }
             } else {
                 job.takePass(report.outcome, reason: report.cantServiceReason, note: report.notes, revision: report.revision, over: old)
             }
