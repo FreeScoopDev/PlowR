@@ -266,6 +266,11 @@ nonisolated struct CrewSyncFiles {
         return destination
     }
 
+    /// The names of the files in the photos folder.
+    func photoNames(for operatorID: String) -> [String] {
+        (try? fileManager.contentsOfDirectory(atPath: photosFolder(for: operatorID).path)) ?? []
+    }
+
     func removePhoto(named name: String, for operatorID: String) {
         try? fileManager.removeItem(at: photosFolder(for: operatorID).appending(path: name))
     }

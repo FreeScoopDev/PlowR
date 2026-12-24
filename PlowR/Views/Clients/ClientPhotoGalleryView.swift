@@ -57,7 +57,7 @@ struct ClientPhotoGalleryView: View {
             } else {
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 3) {
-                        ForEach(clientPhotos) { photo in
+                        ForEach(clientPhotos, id: \.rowID) { photo in
                             photoCell(photo)
                                 .onTapGesture { selectedPhoto = photo }
                         }

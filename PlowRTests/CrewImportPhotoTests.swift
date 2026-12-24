@@ -3,6 +3,7 @@ import CoreData
 import Foundation
 import SwiftData
 import Testing
+import UniformTypeIdentifiers
 @testable import PlowR
 
 /// A helper's photos in the business's records: each once, with what was made
@@ -43,7 +44,7 @@ struct CrewImportPhotoTests {
     }
 
     private func stored(_ crew: Crew) throws -> [StopPhoto] {
-        try crew.fresh().fetch(FetchDescriptor<StopPhoto>(sortBy: [SortDescriptor(\.takenAt)]))
+        try crew.fresh().fetch(FetchDescriptor<StopPhoto>(sortBy: [SortDescriptor(\.capturedAt), SortDescriptor(\.takenAt)]))
     }
     private func photosHere(_ crew: Crew) -> [String] { crew.sync.received.filter { $0.type == "CrewPhoto" }.map(\.name) }
     private func files(_ crew: Crew) -> [String] {
@@ -79,8 +80,8 @@ struct CrewImportPhotoTests {
         #expect(all.map(\.isBefore) == [true, true, true, false, false, false, false])
         #expect(all.allSatisfy { $0.caption == "Damage" && $0.captureSource == .camera })
         #expect(all.map(\.capturedAt) == photos.map(\.capturedAt))
-        // The second it was taken; the fraction is this device's own.
-        #expect(all.map { Int($0.takenAt.timeIntervalSince1970) } == photos.map { Int($0.takenAt.timeIntervalSince1970) })
+        // The minute it was saved; where in it is this device's own.
+        #expect(all.allSatisfy { (Self.taken..<Self.taken + 60).contains($0.takenAt) })
         #expect(ServiceLog.photos(of: job, in: crew.fresh()).count == 7)
         // Nothing is left here but the run.
         #expect(photosHere(crew).isEmpty && files(crew).isEmpty && crew.sync.heldPhotos.isEmpty)
@@ -280,9 +281,8 @@ struct CrewImportPhotoTests {
         try await arrive([photo(of: report)], crew)
         let context = crew.fresh()
         let mine = try #require(try context.fetch(FetchDescriptor<StopPhoto>()).first)
-        let fraction = mine.takenAt.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
-        try #require(fraction > 0)
-        // The other device's: alike but for its own fraction, and with a job or
+        try #require(mine.takenAt > Self.taken)
+        // The other device's: alike but for its own time, and with a job or
         // check of that device's which isn't here any more.
         let theirs = StopPhoto(operatorID: "op", clientID: mine.clientID, routeID: mine.routeID, isBefore: false, imageData: mine.imageData)
         (theirs.id, theirs.crewReportID, theirs.capturedAt) = (mine.id, mine.crewReportID, mine.capturedAt)
@@ -320,14 +320,34 @@ struct CrewImportPhotoTests {
         context.insert(twin)
         try context.save()
         #expect(try !CrewPhotos.settle(in: crew.fresh()) && stored(crew).count == 2)
+        // Two rows of a list, though they share an ID.
+        #expect(try Set(stored(crew).map(\.id)).count == 1 && Set(stored(crew).map(\.rowID)).count == 2)
     }
 
-    /// The fraction stays within the second, on whole milliseconds.
-    @Test func aPhotosTimeKeepsItsSecond() {
-        for time in [Date(timeIntervalSince1970: 1_800_000_000.999), Date(timeIntervalSince1970: 1_800_000_000)] {
-            let signed = Set((0..<50).map { _ in CrewPhotos.signed(time) })
-            #expect(signed.allSatisfy { Int($0.timeIntervalSince1970) == 1_800_000_000 } && signed.count > 10)
+    /// The time shown keeps its second. One that isn't shown keeps its minute,
+    /// and so its day, and is spread over all of it.
+    @Test func aPhotosTimeKeepsWhatIsShown() {
+        let minute = Self.taken.timeIntervalSince1970
+        for time in [minute + 59.999, minute + 59] {
+            let shown = Set((0..<50).map { _ in CrewPhotos.signed(Date(timeIntervalSince1970: time), isShown: true) })
+            #expect(shown.allSatisfy { Int($0.timeIntervalSince1970) == Int(minute) + 59 } && shown.count > 10)
         }
+        for time in [minute, minute + 59.999] {
+            let hidden = (0..<200).map { _ in CrewPhotos.signed(Date(timeIntervalSince1970: time), isShown: false).timeIntervalSince1970 }
+            #expect(hidden.allSatisfy { $0 > minute && $0 < minute + 60 })
+            #expect(Set(hidden.map { Int($0) }).count > 30)
+        }
+    }
+
+    /// Which of the two it is goes by whether the photo says when it was taken.
+    @Test func aPhotoWithNoTimeOfItsOwnKeepsItsSecond() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report()
+        await crew.arrive([report])
+        let photos = (0..<8).map { index in photo(of: report, after: Double(index)) { $0.capturedAt = nil } }
+        try await arrive(photos, crew)
+        #expect(try stored(crew).map { Int($0.displayTime.timeIntervalSince(Self.taken)) } == Array(0..<8))
     }
 
     /// The owner deleted the job: its photos stay in the client's gallery.
@@ -394,6 +414,85 @@ struct CrewImportPhotoTests {
         await crew.sync.readingAgain?.value
         #expect(crew.sync.unreadablePhotoCount(ofReport: name) == (isBetterThen ? 0 : 1))
         #expect(crew.sync.unreadablePhotoCount(ofReport: "another") == 0 && crew.harness.engine?.asked.isEmpty == true)
+    }
+
+    /// Another of the business's devices could read it, and its photo is here.
+    @Test(arguments: [false, true])
+    func aPhotoAnotherDeviceReadIsntSaidToBeUnreadable(_ isZoneGone: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report(), one = photo(of: report), other = photo(of: report, after: 5), bad = Data("bad".utf8)
+        await crew.arrive([report])
+        crew.harness.engine?.answer = CrewRecordsAgain(records: try records([one, other], bad, crew))
+        crew.sync.handle(.fetched(records: try records([one, other], bad, crew), deletions: []))
+        if isZoneGone { crew.sync.handle(.zoneDeleted(zoneName: CrewSync.zoneName)) }
+        crew.sync.appBecameActive()
+        await crew.sync.publishNow()
+        await crew.sync.readingAgain?.value
+        await crew.sync.publishNow()
+        try #require(crew.sync.unreadablePhotoCount(ofReport: report.recordName) == 2)
+        let context = crew.fresh()
+        let theirs = StopPhoto(operatorID: "op", clientID: crew.pat.id.uuidString, routeID: "", isBefore: false, imageData: try Self.picture())
+        theirs.id = try #require(UUID(uuidString: one.photoID))
+        (theirs.crewReportID, theirs.recordID) = (report.recordName, try crew.job().id.uuidString)
+        context.insert(theirs)
+        try context.save()
+        #expect(crew.sync.unreadablePhotoCount(ofReport: report.recordName) == 1)
+    }
+
+    /// Cut short, with a good header: ImageIO makes a picture of it, part grey.
+    @Test(arguments: [UTType.jpeg, .png, .heic], [800, 2_000, 3_000])
+    func aPictureCutShortCantBeRead(_ type: UTType, _ width: Int) throws {
+        let whole = try TestPicture.data(width: width, height: width / 2, type: type)
+        #expect(CrewPhotoImporter.readable(whole) != nil)
+        for part in [0.98, 0.6] {
+            let cut = Data(whole.prefix(Int(Double(whole.count) * part)))
+            if type == .jpeg { try #require(PhotoSize.pixelSize(of: cut) != nil) }
+            #expect(CrewPhotoImporter.readable(cut) == nil, "\(part)")
+        }
+    }
+
+    /// The end mark of a preview inside the file isn't the picture's.
+    @Test func aPreviewsEndIsntThePictures() throws {
+        let whole = try TestPicture.data(width: 800, height: 400)
+        let preview = try TestPicture.data(width: 40, height: 20)
+        let length = preview.count + 2
+        var file = Data([0xFF, 0xD8, 0xFF, 0xED, UInt8(length >> 8), UInt8(length & 0xFF)])
+        file.append(preview)
+        file.append(whole.dropFirst(2))
+        #expect(CrewPhotoImporter.readable(file) != nil)
+        #expect(CrewPhotoImporter.readable(Data(file.dropLast(40))) == nil)
+    }
+
+    // MARK: Pictures left behind
+
+    /// The app stopped before it deleted them. One that something here still
+    /// names stays, and so do all while the state can't be written.
+    @Test func aPictureNothingNamesIsDeleted() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report(), waits = photo(of: report), unread = photo(of: report)
+        try await arrive([waits], crew)
+        var state = crew.harness.saved()
+        state.unread[unread.recordName] = CrewUnreadRecord(type: "CrewPhoto", name: unread.recordName, reason: .badPicture,
+                                                           build: "1", report: report.recordName, isReadAgain: true)
+        try crew.harness.files.save(state, for: "op")
+        let folder = crew.harness.files.photosFolder(for: "op"), named = Set([waits.recordName, unread.recordName])
+        let strays: Set = [photo(of: report).recordName, waits.recordName + ".new"]
+        for name in strays.union([unread.recordName]) { try Self.picture().write(to: folder.appending(path: name)) }
+        func lock(_ isLocked: Bool) throws {
+            try FileManager.default.setAttributes([.posixPermissions: isLocked ? 0o500 : 0o700],
+                                                  ofItemAtPath: crew.harness.files.folder(for: "op").path)
+        }
+        defer { try? lock(false) }
+        try lock(true)
+        await crew.relaunch()
+        #expect(Set(files(crew)) == named.union(strays))
+        try lock(false)
+        await crew.relaunch()
+        #expect(Set(files(crew)) == named)
+        await crew.arrive([report])
+        #expect(try stored(crew).map(\.id.uuidString) == [waits.photoID])
     }
 
     /// iCloud couldn't be asked: nothing is said yet. A picture that never

@@ -557,8 +557,10 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   while there is nothing (`CrewSync.heldPhotos`). It is known by its own ID
   (`StopPhoto.id`), and `CrewSyncState.photosTaken` keeps one the owner deleted
   from coming back. `CrewPhotos.settle` keeps one of two devices' copies, told
-  apart only by the fraction of a second in `takenAt` (`signed`): never delete a
-  copy by anything a device can't see alike, or each deletes the other's. It also
+  apart only by `takenAt`, whose place in its minute (its second, when that is the
+  time shown) each device picks (`signed`): never delete a copy by anything a
+  device can't see alike, or each deletes the other's. Copies share an `id` until
+  then: list photos by `rowID`. It also
   puts a photo whose job or check was folded away with the one that stayed. A
   picture that can't be read is fetched again once, and then its job says so.
   **Two people's jobs at one place on one day**: one

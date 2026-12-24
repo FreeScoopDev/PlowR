@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import OSLog
 import SwiftData
 
@@ -74,7 +75,8 @@ struct CrewPhotoImporter {
         stored.id = id
         stored.crewReportID = photo.reportID
         stored.caption = photo.caption
-        stored.takenAt = CrewPhotos.signed(photo.takenAt > .distantPast ? photo.takenAt : arrivedAt)
+        stored.takenAt = CrewPhotos.signed(photo.takenAt > .distantPast ? photo.takenAt : arrivedAt,
+                                           isShown: photo.capturedAt == nil)
         stored.capturedAt = photo.capturedAt
         stored.captureSourceRaw = photo.captureSource
         successor.take(stored, of: photo.reportID)
@@ -90,9 +92,29 @@ struct CrewPhotoImporter {
     }
 
     /// A picture as it is stored: no larger than the business's own, and with
-    /// no location. nil: it can't be read.
+    /// no location. nil: it can't be read, all of it. A file cut short can have
+    /// a good header, which is all that `shrunk` reads of a small one.
     nonisolated static func readable(_ picture: Data) -> Data? {
-        PhotoSize.shrunk(picture, .photo) ?? PhotoCapture.removingLocation(from: picture)
+        guard hasItsEnd(picture), let stored = PhotoSize.shrunk(picture, .photo) ?? PhotoCapture.removingLocation(from: picture),
+              let source = CGImageSourceCreateWithData(stored as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+              image.dataProvider?.data != nil else { return nil }
+        return stored
+    }
+
+    /// Whether a JPEG or PNG goes on to its end mark. ImageIO decodes one that
+    /// doesn't, with the rest of the picture grey, and says nothing of it.
+    private nonisolated static func hasItsEnd(_ picture: Data) -> Bool {
+        if picture.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return picture.range(of: Data("IEND".utf8), options: .backwards) != nil }
+        guard picture.starts(with: [0xFF, 0xD8]) else { return true }
+        // Past the parts before the picture itself: a small preview in one of
+        // them has an end mark of its own.
+        let bytes = [UInt8](picture)
+        var at = 2
+        while at + 3 < bytes.count, bytes[at] == 0xFF, bytes[at + 1] != 0xDA {
+            at += bytes[at + 1] == 0xFF ? 1 : 2 + Int(bytes[at + 2]) << 8 + Int(bytes[at + 3])
+        }
+        return at < bytes.count && Data(bytes[at...]).range(of: Data([0xFF, 0xD9])) != nil
     }
 }
 
@@ -116,13 +138,24 @@ enum CrewPhotos {
         return try CrewPasses.latest(of: CrewPasses.of(run: run, stop: stop, in: context)).map { .pass($0) }
     }
 
-    /// `time` with a fraction of a second of this device's own, in whole
-    /// milliseconds, which is what iCloud keeps. Two devices can each take a
-    /// photo in, and the copies are alike in everything else: without it each
-    /// device could delete the copy the other keeps, and the photo is gone.
-    static func signed(_ time: Date) -> Date {
-        let second = time.timeIntervalSinceReferenceDate.rounded(.down)
-        return Date(timeIntervalSinceReferenceDate: second + Double(Int.random(in: 1...999)) / 1_000)
+    /// `time` with a part of this device's own, in whole milliseconds, which is
+    /// what iCloud keeps. Two devices can each take a photo in, and the copies
+    /// are alike in everything else: without it each device could delete the
+    /// copy the other keeps, and the photo is gone. Anywhere in its minute, so
+    /// two are hardly ever the same; in its second if `isShown`, as the photo's
+    /// own time (`displayTime`).
+    static func signed(_ time: Date, isShown: Bool) -> Date {
+        let span = isShown ? 1 : 60
+        let start = (time.timeIntervalSinceReferenceDate / Double(span)).rounded(.down) * Double(span)
+        return Date(timeIntervalSinceReferenceDate: start + Double(Int.random(in: 1..<span * 1_000)) / 1_000)
+    }
+
+    /// Those of `names` (photos' record names) that aren't in the records.
+    static func notIn(_ context: ModelContext, of names: [String]) -> [String] {
+        names.filter { name in
+            guard let id = CrewRecordType.photo.id(fromName: name).flatMap({ UUID(uuidString: $0) }) else { return true }
+            return (try? context.fetchCount(FetchDescriptor<StopPhoto>(predicate: #Predicate { $0.id == id }))) ?? 0 == 0
+        }
     }
 
     /// `settle`, saved. After `CrewPasses.keep`, wherever that runs.

@@ -985,11 +985,21 @@ final class CrewSync: CrewEngineHandler {
     private func importWork() async {
         guard importIsDue, mayImport, let container = context?.container else { return }
         importIsDue = false
+        removeStrayPictures()
         let business = operatorID
         guard await importReports(of: business, into: container), await importPhotos(of: business, into: container) else {
             importIsDue = true
             return
         }
+    }
+
+    /// Deletes the pictures here that no record kept here names: the app
+    /// stopped, or the delete failed, once their photo had left. As there, only
+    /// once the file doesn't list them either.
+    private func removeStrayPictures() {
+        let strays = dependencies.files.photoNames(for: operatorID).filter { state.inbox[$0] == nil && state.unread[$0] == nil }
+        guard !strays.isEmpty, saveState() else { return }
+        for name in strays { dependencies.files.removePhoto(named: name, for: operatorID) }
     }
 
     /// Makes a job, or a passed stop's check or missed stop, of each report
@@ -1165,11 +1175,14 @@ final class CrewSync: CrewEngineHandler {
     }
 
     /// How many photos of the report named `report` can't be read, fetched
-    /// again and all: its job says so.
+    /// again and all: its job says so. Not one that another of the business's
+    /// devices could read, whose photo has come from there.
     func unreadablePhotoCount(ofReport report: String) -> Int {
-        state.unread.values.filter {
+        let unread = state.unread.values.filter {
             $0.report == report && $0.isReadAgain == true && $0.reason.isOfPicture && state.inbox[$0.name] == nil
-        }.count + heldPhotos.filter { $0.report == report && $0.hold == .unreadable }.count
+        }.map(\.name) + heldPhotos.filter { $0.report == report && $0.hold == .unreadable }.map(\.name)
+        guard let context else { return unread.count }
+        return CrewPhotos.notIn(context, of: unread).count
     }
 
     /// The reports here that aren't in the records, and why, by name.

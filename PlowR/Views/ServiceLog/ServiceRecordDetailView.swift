@@ -214,7 +214,7 @@ struct ServiceRecordDetailView: View {
     private var photoStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(photos) { photo in
+                ForEach(photos, id: \.rowID) { photo in
                     // A small copy, made off the main thread (PhotoThumbnails).
                     PhotoThumbnail(photo: photo, side: 88)
                         .frame(width: 88, height: 88)
