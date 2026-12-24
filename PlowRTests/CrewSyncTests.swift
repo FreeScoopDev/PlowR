@@ -64,13 +64,18 @@ final class FakeCrewEngine: CrewEngine {
     var onFetchNow: (() async -> Void)?
     var fetchNowError: (any Error)?
     var fetchesNow = 0
+    /// A fetch cancelled by `stop` may have been over by then: it fails otherwise.
+    var stoppedFetchEndsWell = false
     private weak var handler: (any CrewEngineHandler)?
     func fetchNow() async throws {
+        guard handler != nil else { throw CKError(.networkUnavailable) }
         fetchesNow += 1
+        let stopsBefore = stops
         handler?.handle(.willFetch)
         await onFetchNow?()
         // It is over, whether or not iCloud answered.
         handler?.handle(.didFetch)
+        if stops != stopsBefore, !stoppedFetchEndsWell { throw CKError(.operationCancelled) }
         if let fetchNowError { throw fetchNowError }
     }
     func deleteZone() async throws {
@@ -79,7 +84,11 @@ final class FakeCrewEngine: CrewEngine {
         stoppedBeforeZoneDelete = stops > 0
         if let deleteZoneError { throw deleteZoneError }
     }
-    func stop() { stops += 1 }
+    /// As the app's: no event comes after it, and a fetch still going on is cancelled.
+    func stop() {
+        stops += 1
+        handler = nil
+    }
 }
 
 /// Crew sharing's sync on the business's side (`CrewSync`), driven entirely

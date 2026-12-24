@@ -442,7 +442,8 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   and only `CrewModel.confirm` acts. A new action that takes crew data off
   another device needs its own confirmation case, and a test that the ask
   alone does nothing. **Stop Sharing fetches and imports first**
-  (`CrewSync.saveWork`): a fetch that fails or is cut short stops nothing, and
+  (`CrewSync.saveWork`): a fetch that fails, is cut short, or was made by an
+  engine since replaced stops nothing, and
   what can't be saved (`workNotSaved`) is counted and asked about
   (`stopSharingAnyway`, good only for the records it names). Who is invited comes from the zone's share
   (`CrewShares` over `CrewShareStore`; tests and the sample launch use

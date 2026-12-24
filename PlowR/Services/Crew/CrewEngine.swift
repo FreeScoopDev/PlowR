@@ -27,7 +27,8 @@ protocol CrewEngine: AnyObject {
     /// Throws when iCloud couldn't be asked.
     func fetch(_ names: [String]) async throws -> CrewRecordsAgain
     /// Fetches everything new in the zone now, and returns once `handler` has had
-    /// it all. Throws when iCloud couldn't be asked, or was cut short.
+    /// it all. Throws when iCloud couldn't be asked, was cut short, or doesn't have
+    /// the zone (`CloudCrewEngine.saysZoneIsGone`).
     func fetchNow() async throws
     /// Deletes the zone now, waiting for iCloud's answer. A zone that isn't
     /// there (or that the user already deleted) is no failure.
@@ -146,6 +147,8 @@ final class CloudCrewEngine: CrewEngine, CKSyncEngineDelegate {
     private let zoneID = CKRecordZone.ID(zoneName: CrewSync.zoneName, ownerName: CKCurrentUserDefaultName)
     private var engine: CKSyncEngine?
     private weak var handler: (any CrewEngineHandler)?
+    /// How the zone's last fetch failed, for `fetchNow`: the engine may tell only its delegate.
+    private var zoneFetchError: CKError?
 
     init() {
         container = CKContainer(identifier: CrewSync.containerID)
@@ -171,8 +174,11 @@ final class CloudCrewEngine: CrewEngine, CKSyncEngineDelegate {
         }
     }
 
-    private static func saysZoneIsGone(_ error: any Error) -> Bool {
-        guard let code = (error as? CKError)?.code else { return false }
+    /// Alone, or as the crew zone's own error in a partial failure.
+    static func saysZoneIsGone(_ error: any Error) -> Bool {
+        guard let error = error as? CKError else { return false }
+        let zoneID = CKRecordZone.ID(zoneName: CrewSync.zoneName, ownerName: CKCurrentUserDefaultName)
+        let code = (error.partialErrorsByItemID?[zoneID] as? CKError)?.code ?? error.code
         return code == .zoneNotFound || code == .userDeletedZone
     }
 
@@ -214,7 +220,9 @@ final class CloudCrewEngine: CrewEngine, CKSyncEngineDelegate {
 
     func fetchNow() async throws {
         guard let engine else { throw CKError(.networkUnavailable) }
+        zoneFetchError = nil
         try await engine.fetchChanges(CKSyncEngine.FetchChangesOptions(scope: .zoneIDs([zoneID])))
+        if let zoneFetchError { throw zoneFetchError }
     }
 
     func deleteZone() async throws {
@@ -264,6 +272,7 @@ final class CloudCrewEngine: CrewEngine, CKSyncEngineDelegate {
             }
             handler.handle(.fetched(records: changes.modifications.map(\.record), deletions: deletions))
         case .didFetchRecordZoneChanges(let ended):
+            if ended.zoneID.zoneName == CrewSync.zoneName { zoneFetchError = ended.error }
             handler.handle(.zoneFetchEnded(zoneName: ended.zoneID.zoneName, failed: ended.error != nil))
         case .sentDatabaseChanges(let sent):
             for zone in sent.savedZones { handler.handle(.zoneSaved(zoneName: zone.zoneID.zoneName)) }

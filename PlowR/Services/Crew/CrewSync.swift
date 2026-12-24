@@ -419,32 +419,64 @@ final class CrewSync: CrewEngineHandler {
         return .stopped
     }
 
+    /// How one fetch of all iCloud has ended.
+    private enum FetchEnd {
+        case all, failed
+        /// iCloud says the zone isn't there.
+        case zoneGone
+    }
+
     /// Fetches all that iCloud has of the crew's work now, and makes jobs of it.
-    /// False: this business has no zone any more, and nothing is to be deleted.
-    /// Throws when not everything could be fetched.
+    /// False: this business has no zone any more, and nothing is to be deleted; what
+    /// was here is made jobs of all the same. Throws when not everything could be fetched.
     private func saveWork() async throws -> Bool {
         isSavingWork = true
         defer { isSavingWork = false }
         let business = operatorID
-        // As it would be soon anyway: the import waits for what isn't.
-        try? context?.save()
+        var hasZone: Bool { business == operatorID && knowsZone && !erased }
+        // The last fetch brought all there was, to the engine that is here still.
+        var isAllHere = false
         readsAgain = true
-        // Again when a picture was fetched again, or more came meanwhile.
+        // Again when a picture was fetched again, more came meanwhile, or another
+        // engine took the place of the one that fetched: what one was brought says
+        // nothing of what the other has yet to bring.
         for _ in 0..<3 {
             // The first starts the engine, if nothing has yet.
             await passToItsEnd()
-            if business == operatorID, knowsZone, !erased {
-                guard engineStarted, let engine, await isAnswered({ (try? await engine.fetchNow()) != nil }) else { throw CouldNotCheck() }
+            let asked = engineStarted ? engine : nil
+            var end = FetchEnd.failed
+            if hasZone, let asked { end = await fetchAll(from: asked) }
+            let isReplaced = asked != nil && asked !== engine
+            if end == .zoneGone, hasZone, !isReplaced {
+                Self.log.info("Crew sync stopped: its zone wasn't there to fetch")
+                zoneWasDeleted()
+                saveState()
             }
+            // Each time: the import waits for what is changed on screen and not
+            // saved. If it can't be, what waits is counted (`workNotSaved`).
+            try? context?.save()
             importIsDue = true
             await passToItsEnd()
-            guard business == operatorID, knowsZone, !erased else { return false }
-            if let readingAgain { _ = await isAnswered { await readingAgain.value; return true } }
-            if !importIsDue, !isFetching { break }
+            guard hasZone else { return false }
+            guard end == .all || isReplaced else { throw CouldNotCheck() }
+            if let readingAgain { await answer { await readingAgain.value } }
+            isAllHere = end == .all && asked === engine
+            if isAllHere, !importIsDue, !isFetching { break }
         }
-        guard business == operatorID, knowsZone, !erased else { return false }
-        guard engineStarted, !isFetching, !zoneFetchFailed, !state.isFetchPartial else { throw CouldNotCheck() }
+        guard hasZone else { return false }
+        guard isAllHere, engineStarted, !isFetching, !zoneFetchFailed, !state.isFetchPartial else { throw CouldNotCheck() }
         return true
+    }
+
+    private func fetchAll(from engine: any CrewEngine) async -> FetchEnd {
+        await answer {
+            do {
+                try await engine.fetchNow()
+                return .all
+            } catch {
+                return CloudCrewEngine.saysZoneIsGone(error) ? .zoneGone : .failed
+            }
+        } ?? .failed
     }
 
     /// A pass that begins now or later, and its import, over.
@@ -454,9 +486,10 @@ final class CrewSync: CrewEngineHandler {
         await withCheckedContinuation { passWaiters.append($0) }
     }
 
-    /// `ask`'s answer; false once iCloud has been silent for too long
+    /// `ask`'s answer; nil once iCloud has been silent for too long
     /// (`Dependencies.quiet`): the owner is waiting for it.
-    private func isAnswered(_ ask: @escaping @MainActor () async -> Bool) async -> Bool {
+    @discardableResult
+    private func answer<Answer: Sendable>(_ ask: @escaping @MainActor () async -> Answer) async -> Answer? {
         let once = CrewOnce()
         return await withCheckedContinuation { continuation in
             let watch = Task { [weak self, quiet = dependencies.quiet] in
@@ -465,7 +498,7 @@ final class CrewSync: CrewEngineHandler {
                     heard = self?.eventCount
                     await quiet()
                 } while !Task.isCancelled && heard != self?.eventCount
-                if !Task.isCancelled, once.take() { continuation.resume(returning: false) }
+                if !Task.isCancelled, once.take() { continuation.resume(returning: nil) }
             }
             Task {
                 let answer = await ask()
@@ -478,19 +511,24 @@ final class CrewSync: CrewEngineHandler {
     /// What iCloud has of the crew's work that isn't in the business's records, by
     /// record name: what an import left here, what couldn't be read, and what the
     /// business is said to have and can't be found. Not a stop with nothing entered,
-    /// or work that has just gone in on another of the business's devices.
+    /// or work that has just gone in on another of the business's devices, with the
+    /// photos here that wait for it.
     private var workNotSaved: Set<String> {
+        let missing = missingReports
         var names = Set(state.unread.values.filter { $0.type != CrewRecordType.photo.rawValue }.map(\.name))
         for (name, item) in state.inbox {
             switch CrewRecordType(rawValue: item.stored.type) {
-            case .photo: names.insert(name)
+            case .photo:
+                let report = item.record.text("reportID") ?? ""
+                let waitsForOther = photoHolds[name] == .waitingForReport && holds[report] == .receivedElsewhere
+                if !waitsForOther || missing.contains(report) { names.insert(name) }
             case .stopReport where holds[name] != .nothingEntered && holds[name] != .receivedElsewhere: names.insert(name)
             default: break
             }
         }
         let photos = state.unread.values.filter { $0.type == CrewRecordType.photo.rawValue }.map(\.name)
         names.formUnion(context.map { CrewPhotos.notIn($0, of: photos) } ?? photos)
-        return names.union(missingReports)
+        return names.union(missing)
     }
 
     // MARK: Running

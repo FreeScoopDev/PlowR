@@ -41,6 +41,15 @@ struct CrewStopSharingTests {
         CrewPhoto(photoID: UUID().uuidString, reportID: report, isBefore: false, takenAt: crew.start)
     }
 
+    /// `photo` as iCloud has it, with its picture.
+    private func record(of photo: CrewPhoto, _ crew: Crew, picture data: Data? = nil) throws -> CKRecord {
+        let record = records([photo.record], crew)[0]
+        let file = crew.harness.files.root.appending(path: "incoming-\(UUID().uuidString).jpg")
+        try (data ?? TestPicture.data(width: 40, height: 20, properties: [:])).write(to: file)
+        record[CrewSchema.imageField] = CKAsset(fileURL: file)
+        return record
+    }
+
     private func confirmStop(_ model: CrewModel) async { await model.confirm(model.askToStopSharing()) }
 
     /// The first question alone fetches nothing, and stops nothing.
@@ -237,24 +246,18 @@ struct CrewStopSharingTests {
         defer { crew.finish() }
         let model = model(crew), engine = try engine(crew)
         let report = crew.report(), photo = photo(of: report.recordName, crew)
-        func record(_ data: Data) throws -> CKRecord {
-            let record = records([photo.record], crew)[0]
-            let file = crew.harness.files.root.appending(path: "incoming-\(UUID().uuidString).jpg")
-            try data.write(to: file)
-            record[CrewSchema.imageField] = CKAsset(fileURL: file)
-            return record
-        }
-        engine.answer = CrewRecordsAgain(records: [try record(TestPicture.data(width: 40, height: 20, properties: [:]))])
-        try bring(records([crew.theRun.record, report.record], crew) + [try record(Data("no picture".utf8))], crew)
+        engine.answer = CrewRecordsAgain(records: [try record(of: photo, crew)])
+        try bring(records([crew.theRun.record, report.record], crew) + [try record(of: photo, crew, picture: Data("no picture".utf8))], crew)
         await confirmStop(model)
         #expect(engine.asked == [[photo.recordName]] && model.question == nil && engine.deleteZoneCalls == 1)
         #expect(try crew.fresh().fetch(FetchDescriptor<StopPhoto>()).map(\.id.uuidString) == [photo.photoID])
     }
 
-    enum Gone: CaseIterable { case deleted, otherBusiness, switchedAccounts }
+    enum Gone: CaseIterable { case deleted, notFound, otherBusiness, switchedAccounts }
 
     /// The zone went while it was asked about, or another's is there: there is
-    /// nothing of this business's to delete. What was here is still made a job.
+    /// nothing of this business's to delete, and no failure to tell of, though the
+    /// fetch was cancelled. What was here is still made a job.
     @Test(arguments: Gone.allCases)
     func aZoneGoneMeanwhileIsNotDeleted(_ gone: Gone) async throws {
         let crew = try await Crew()
@@ -269,37 +272,111 @@ struct CrewStopSharingTests {
             crew?.sync.handle(.fetched(records: work, deletions: []))
             switch gone {
             case .deleted: crew?.sync.handle(.zoneDeleted(zoneName: CrewSync.zoneName))
+            case .notFound: break
             case .otherBusiness: crew?.sync.handle(.fetched(records: [theirs], deletions: []))
             case .switchedAccounts: crew?.sync.handle(.switchedAccounts)
             }
         }
+        if gone == .notFound { engine.fetchNowError = CKError(.zoneNotFound) }
         await confirmStop(model)
-        #expect(crew.harness.engines.allSatisfy { $0.deleteZoneCalls == 0 })
-        #expect(model.question == nil && !model.knowsZone)
-        if gone == .deleted {
-            #expect(crew.sync.status == .problem(.zoneDeleted) && model.problem == nil)
-            #expect(try crew.jobs().count == 1)
+        #expect(crew.harness.engines.allSatisfy { $0.deleteZoneCalls == 0 } && engine.stops == 1)
+        #expect(model.question == nil && model.problem == nil && !model.knowsZone)
+        if gone == .deleted || gone == .notFound {
+            #expect(crew.sync.status == .problem(.zoneDeleted))
+            #expect(try crew.jobs().count == 1 && crew.reportsHere.isEmpty)
         }
     }
 
+    @Test func aZoneGoneIsToldFromOtherFailures() {
+        let zone = CKRecordZone.ID(zoneName: CrewSync.zoneName, ownerName: CKCurrentUserDefaultName)
+        func partial(_ id: CKRecordZone.ID) -> CKError {
+            CKError(.partialFailure, userInfo: [CKPartialErrorsByItemIDKey: [id: CKError(.userDeletedZone)]])
+        }
+        let gone = [CKError(.zoneNotFound), CKError(.userDeletedZone), partial(zone)]
+        #expect(gone.allSatisfy { CloudCrewEngine.saysZoneIsGone($0) })
+        let not = [CKError(.networkFailure), CKError(.unknownItem), partial(CKRecordZone.ID(zoneName: "another"))]
+        #expect(!not.contains { CloudCrewEngine.saysZoneIsGone($0) })
+    }
+
+    enum Replacement: CaseIterable { case fetches, fails, replacedToo }
+
+    /// Another Apple Account, with a zone of this business's too, came in the middle
+    /// of a fetch that then ended well: the new engine has fetched nothing by that.
+    @Test(arguments: Replacement.allCases)
+    func aFetchCountsOnlyForItsOwnEngine(_ replacement: Replacement) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let model = model(crew), first = try engine(crew)
+        let work = records([crew.theRun.record, crew.report().record], crew)
+        crew.harness.look = .zone(business: nil)
+        let replace: () async -> Void = { [weak crew] in
+            crew?.sync.handle(.switchedAccounts)
+            await crew?.sync.publishNow()
+        }
+        first.stoppedFetchEndsWell = true
+        first.onFetchNow = replace
+        crew.harness.prepareEngine = { [weak crew] engine in
+            engine.stoppedFetchEndsWell = true
+            switch replacement {
+            case .fetches: engine.onFetchNow = { crew?.sync.handle(.fetched(records: work, deletions: [])) }
+            case .fails: engine.fetchNowError = CKError(.networkUnavailable)
+            case .replacedToo: engine.onFetchNow = replace
+            }
+        }
+        var jobsBefore: Int?
+        crew.harness.onZoneDelete = { [weak crew] in jobsBefore = try? crew?.jobs().count }
+        await confirmStop(model)
+        let engines = crew.harness.engines
+        #expect(first.deleteZoneCalls == 0 && first.fetchesNow == 1 && model.question == nil)
+        switch replacement {
+        case .fetches:
+            #expect(engines.count == 2 && engines[1].fetchesNow == 1 && engines[1].deleteZoneCalls == 1)
+            #expect(jobsBefore == 1 && model.problem == nil)
+        case .fails, .replacedToo:
+            #expect(engines.count == (replacement == .fails ? 2 : 4) && engines.allSatisfy { $0.deleteZoneCalls == 0 })
+            #expect(model.problem == CrewCopy.couldNotStop && crew.sync.knowsZone)
+        }
+    }
+
+    /// Something is changed on screen and not saved, before or as iCloud answers:
+    /// the import waits for that, so it is saved first, each time.
+    @Test(arguments: [false, true])
+    func whatIsChangedOnScreenIsSavedFirst(_ isDuringFetch: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let model = model(crew), engine = try engine(crew)
+        let work = records([crew.theRun.record, crew.report().record], crew)
+        engine.onFetchNow = { [weak crew, weak engine] in
+            crew?.sync.handle(.fetched(records: work, deletions: []))
+            if isDuringFetch { crew?.mowing.name = "Mowing \(engine?.fetchesNow ?? 0)" }
+        }
+        if !isDuringFetch { crew.mowing.name = "Mowing 1" }
+        #expect(crew.harness.context.hasChanges == !isDuringFetch)
+        await confirmStop(model)
+        #expect(model.question == nil && model.problem == nil && engine.deleteZoneCalls == 1)
+        #expect(try crew.jobs().count == 1)
+        #expect(try crew.fresh().fetch(FetchDescriptor<ServiceItem>()).map(\.name) == ["Mowing 1"])
+    }
+
     /// Said to be received, by a device that may be lost, and nowhere here: it
-    /// would go with the zone. One received just now is on its way.
+    /// would go with the zone, as would its photo. One received just now is on its
+    /// way, and its photo with it.
     @Test(arguments: [false, true])
     func workReceivedAndNotFoundIsCounted(_ isOld: Bool) async throws {
         let crew = try await Crew()
         defer { crew.finish() }
         let model = model(crew), engine = try engine(crew)
-        let report = crew.report()
+        let report = crew.report(), photo = photo(of: report.recordName, crew)
         crew.harness.now = crew.start + 10 * 24 * 60 * 60
         let receipt = CrewReceipt(reportID: report.recordName, importedAt: crew.start + (isOld ? 0 : 10 * 24 * 60 * 60 - 60),
                                   serviceRecordID: "elsewhere", problem: "", revision: 1)
         let owners = CrewCloudRecordTests.Saved.make(receipt.record, by: CKCurrentUserDefaultName, changedBy: CKCurrentUserDefaultName,
                                                      at: crew.start)
-        try bring(records([crew.theRun.record, report.record], crew) + [owners], crew)
+        try bring(records([crew.theRun.record, report.record], crew) + [owners, try record(of: photo, crew)], crew)
         crew.sync.ownImportSucceeded()
         await confirmStop(model)
         #expect(crew.sync.heldReports.map(\.hold) == [.receivedElsewhere])
-        #expect(model.question == (isOld ? .stopSharingAnyway(losing: [report.recordName]) : nil))
+        #expect(model.question == (isOld ? .stopSharingAnyway(losing: [report.recordName, photo.recordName]) : nil))
         #expect(engine.deleteZoneCalls == (isOld ? 0 : 1))
     }
 

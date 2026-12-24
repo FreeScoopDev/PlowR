@@ -7,4 +7,6 @@
 - Crew sharing (in no release build yet): Stop Sharing first fetches what helpers sent
   and saves it to the business's records, as the shared copy may hold work this phone
   hasn't seen. If iCloud can't be reached nothing is stopped, and if something can't be
-  saved PlowR says how many items would be deleted, with Stop Anyway and Keep Sharing.
+  saved PlowR says how many items would be deleted, with Stop Anyway and Keep Sharing. If sharing
+  turns out to have been turned off elsewhere, what already came is still saved and no
+  error is shown.
