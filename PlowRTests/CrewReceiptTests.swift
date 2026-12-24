@@ -235,6 +235,83 @@ struct CrewReceiptTests {
         #expect(queued(crew).count == 1 && kept(name, crew)?.isWaiting == false)
     }
 
+    /// iCloud's copy can't be read as this report's receipt: ours goes on top
+    /// of it, once for each refusal, and settles. Only the business's own from
+    /// a newer PlowR is left alone, and ours waits for the next pass.
+    @Test(arguments: ["noReport", "otherReport", "newer"], [false, true])
+    func aRefusalByAReceiptThatCantBeReadEnds(_ what: String, _ isOwners: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report(), other = crew.report(after: 30), name = report.recordName
+        await crew.arrive([report, other])
+        try #require(queued(crew).count == 2)
+        let theirs = unreadable(what, name, other: other.recordName, by: isOwners ? CKCurrentUserDefaultName : "_mike")
+        let waits = what == "newer" && isOwners
+        for refusals in 1...3 {
+            refuse(name, .serverRecordChanged, theirs: theirs, crew)
+            #expect(queued(crew).count == 2 + (waits ? 0 : refusals))
+        }
+        #expect(kept(name, crew)?.isWaiting == true && (kept(name, crew)?.systemFields == nil) == waits)
+        #expect(kept(other.recordName, crew)?.systemFields == nil)
+        if waits {
+            await crew.sync.publishNow()
+            #expect(queued(crew).count == 3)
+            refuse(name, .serverRecordChanged, theirs: theirs, crew)
+            #expect(queued(crew).count == 3)
+        } else {
+            let sent = try #require(crew.sync.record(named: "receipt-" + name))
+            #expect(sent["reportID"] as? String == name && sent["format"] as? Int == 1)
+            iCloudSaves(crew)
+            await crew.sync.publishNow()
+            #expect(kept(name, crew)?.isWaiting == false && queued(crew).count == 5)
+        }
+    }
+
+    /// Refused with nothing to write it on: not again in answer to that.
+    @Test func aRefusalThatShowsNoReceiptWaits() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report(), name = report.recordName
+        await crew.arrive([report])
+        let otherType = CKRecord(recordType: "CrewRun", recordID: CKRecord.ID(recordName: "receipt-" + name, zoneID: CrewCloudRecordTests.zone))
+        for theirs in [nil, otherType] {
+            refuse(name, .serverRecordChanged, theirs: theirs, crew)
+            #expect(queued(crew).count == 1 && kept(name, crew)?.isWaiting == true)
+        }
+        await crew.sync.publishNow()
+        #expect(queued(crew).count == 2)
+    }
+
+    /// A fetch brings one: a helper's is written over once a launch, and the
+    /// business's own from a newer PlowR stays.
+    @Test(arguments: ["noReport", "otherReport", "newer"])
+    func aFetchedReceiptThatCantBeReadIsWrittenOver(_ what: String) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report(), other = crew.report(after: 30), name = report.recordName
+        await crew.arrive([report, other])
+        iCloudSaves(crew)
+        if what == "newer" { fetch([unreadable(what, name, other: other.recordName, by: CKCurrentUserDefaultName)], crew) }
+        #expect(kept(name, crew)?.isWaiting == false && queued(crew).count == 2)
+        for _ in 0..<2 {
+            fetch([unreadable(what, name, other: other.recordName, by: "_mike")], crew)
+            #expect(queued(crew).count == 3)
+            iCloudSaves(crew)
+        }
+        #expect(kept(name, crew)?.isWaiting == false && kept(other.recordName, crew)?.isWaiting == false)
+    }
+
+    /// A record under the receipt's name that isn't this report's receipt.
+    private func unreadable(_ what: String, _ name: String, other: String, by writer: String) -> CKRecord {
+        let ck = Self.fromOwner(receipt(name), by: writer)
+        switch what {
+        case "noReport": ck["reportID"] = nil
+        case "otherReport": ck["reportID"] = other
+        default: ck["format"] = 2
+        }
+        return ck
+    }
+
     /// A delete not sent yet isn't lost to the receipt it is to replace.
     @Test func aDeleteGoesOnTopOfAnotherDevicesReceipt() async throws {
         let crew = try await Crew()

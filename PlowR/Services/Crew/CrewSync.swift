@@ -193,7 +193,8 @@ final class CrewSync: CrewEngineHandler {
     /// Those this launch has written over a copy that wasn't the business's
     /// own: once each, or two devices could go on answering each other.
     @ObservationIgnored private var receiptsRewritten: Set<String> = []
-    /// Of `receiptsQueued`, those iCloud refused, until the next pass.
+    /// Of `receiptsQueued`, those iCloud refused that can't go again as they
+    /// are, until the next pass.
     @ObservationIgnored private var receiptsRefused: Set<String> = []
     /// The removals noted in this launch: their save may still be coming.
     @ObservationIgnored private var removalsHere: Set<String> = []
@@ -1064,8 +1065,16 @@ final class CrewSync: CrewEngineHandler {
     }
 
     private func hearReceipt(_ record: CrewRecord, _ ck: CKRecord, _ origin: CrewRecordOrigin) {
-        guard let receipt = try? CrewReceipt(record: record), receipt.recordName == record.name else { return }
-        let isOwners = origin.changedBy == CKCurrentUserDefaultName, report = receipt.reportID
+        let isOwners = origin.changedBy == CKCurrentUserDefaultName
+        guard let receipt = try? CrewReceipt(record: record), receipt.recordName == record.name else {
+            // Written over ours by a helper, as a readable one would be. The
+            // business's own, from a newer PlowR, is left as it is.
+            guard !isOwners, let report = CrewRecordType.receipt.id(fromName: record.name), state.receipts[report] != nil else { return }
+            state.hearUnreadable(report, systemFields: CrewCloudRecord.systemFields(of: ck),
+                                 mayRewrite: receiptsRewritten.insert(report).inserted)
+            return
+        }
+        let report = receipt.reportID
         state.hear(receipt, systemFields: CrewCloudRecord.systemFields(of: ck), isOwners: isOwners,
                    mayRewrite: !isOwners && state.receipts[report] != nil && receiptsRewritten.insert(report).inserted)
         // One still waiting is read from here when it goes.
@@ -1077,10 +1086,25 @@ final class CrewSync: CrewEngineHandler {
     private func receiptWasRefused(_ report: String, _ failure: CrewFailedSave) {
         switch failure.problem {
         case .serverRecordChanged:
+            // Ours goes again at once only on iCloud's own copy: without one it
+            // would be refused again, and again.
+            guard let server = failure.serverRecord, isOwn(server.recordID.zoneID), server.recordID.recordName == failure.name,
+                  let record = CrewCloudRecord.crewRecord(from: server)?.record, record.type == CrewRecordType.receipt.rawValue else {
+                receiptsRefused.insert(report)
+                return
+            }
+            let isOwners = CrewRecordOrigin(server).changedBy == CKCurrentUserDefaultName
+            let systemFields = CrewCloudRecord.systemFields(of: server)
+            if let theirs = try? CrewReceipt(record: record), theirs.reportID == report {
+                state.hear(theirs, systemFields: systemFields, isOwners: isOwners, mayRewrite: true)
+            } else if isOwners, (try? record.format()).map({ $0 > CrewFormat.current }) ?? true {
+                // The business's own, from a newer PlowR: not written over.
+                receiptsRefused.insert(report)
+                return
+            } else {
+                state.hearUnreadable(report, systemFields: systemFields, mayRewrite: true)
+            }
             receiptsQueued.remove(report)
-            guard let server = failure.serverRecord, isOwn(server.recordID.zoneID), let theirs = Self.receipt(in: server) else { return }
-            state.hear(theirs, systemFields: CrewCloudRecord.systemFields(of: server),
-                       isOwners: CrewRecordOrigin(server).changedBy == CKCurrentUserDefaultName, mayRewrite: true)
         case .unknownItem:
             receiptsQueued.remove(report)
             state.receipts[report]?.systemFields = nil

@@ -182,6 +182,16 @@ nonisolated extension CrewSyncState {
         receipts[theirs.reportID] = ours
     }
 
+    /// iCloud's copy of the receipt of `report` can't be read as one, or is
+    /// about another report: ours goes on top of it, if `mayRewrite` or it
+    /// hasn't been sent.
+    mutating func hearUnreadable(_ report: String, systemFields: Data, mayRewrite: Bool) {
+        guard var ours = receipts[report] else { return }
+        if mayRewrite || ours.systemFields == nil { ours.isWaiting = true }
+        ours.systemFields = systemFields
+        receipts[report] = ours
+    }
+
     /// iCloud saved a receipt: sent, unless it says something else by now.
     mutating func receiptWasSaved(_ saved: CrewReceipt, systemFields: Data) {
         guard var ours = receipts[saved.reportID] else { return }

@@ -17,3 +17,6 @@
   receipt that says its job was deleted may be in the part still to come.
 - Crew sharing's state file is set aside, not written over, when it can't be read
   and sharing is started again. The pictures it named stay.
+- A receipt iCloud refuses over a copy that can't be read as one goes on top of that
+  copy, instead of being refused without end. The business's own from a newer PlowR is
+  left as it is, and this one waits.
