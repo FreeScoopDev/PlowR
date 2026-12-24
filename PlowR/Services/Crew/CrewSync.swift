@@ -161,6 +161,21 @@ final class CrewSync: CrewEngineHandler {
     @ObservationIgnored private var engineStarted = false
     @ObservationIgnored private var zoneSaveQueued = false
     @ObservationIgnored private var sendProblem: Problem?
+    /// When iCloud last said it was full, in this launch.
+    @ObservationIgnored private var fullAt: Date?
+    /// The helpers the owner is taking off here, by their ID on the share.
+    @ObservationIgnored private var takingOff: Set<String> = []
+    /// The system's sharing sheet. Who goes while it is up went by the owner's
+    /// hand, and so did who is missing from the first list heard after it closed.
+    enum ShareSheet { case away, up, closed }
+    @ObservationIgnored var shareSheet = ShareSheet.away {
+        didSet { if shareSheet == .closed { sheetCloses += 1 } }
+    }
+    /// How many times it has closed. A list asked for before the last time may
+    /// not have what was done there: it isn't heard.
+    @ObservationIgnored private(set) var sheetCloses = 0
+    /// `sheetCloses` when the fetch going on began.
+    @ObservationIgnored private var sheetClosesAtFetch = 0
     @ObservationIgnored private var pending: Task<Void, Never>?
     /// The last pass `scheduleSync` started, so a caller can wait for it.
     @ObservationIgnored private(set) var scheduledPass: Task<Void, Never>?
@@ -815,6 +830,8 @@ final class CrewSync: CrewEngineHandler {
         state.isFetchPartial = false
         state.crewDeletes = []
         state.savedHere = [:]
+        state.forgetCrew()
+        shareSheet = .away
         // Of what still waits here: it isn't to come back with the zone gone.
         state.forgetReceipts { [inbox = state.inbox] report, _ in inbox[report] != nil }
         zoneSaveQueued = false
@@ -1063,6 +1080,7 @@ final class CrewSync: CrewEngineHandler {
             return
         case .willFetch:
             isFetching = true
+            sheetClosesAtFetch = sheetCloses
             deletesAsked = [:]
             return
         case .didFetch:
@@ -1111,7 +1129,7 @@ final class CrewSync: CrewEngineHandler {
             // read from iCloud by `CrewShares`. Never an owner record or a
             // helper's, and only the people's names are kept of it.
             if ck.recordType == CKRecord.SystemType.share {
-                if let share = ck as? CKShare { keepNames(of: CloudCrewShareStore.participants(of: share)) }
+                if let share = ck as? CKShare { hearFetchedShare(CloudCrewShareStore.participants(of: share)) }
                 shareRevision += 1
                 continue
             }
@@ -1143,6 +1161,7 @@ final class CrewSync: CrewEngineHandler {
             if deletion.type == CKRecord.SystemType.share {
                 // The share was deleted (the system sheet's own Stop
                 // Sharing): nobody is connected. Nothing more is deleted.
+                hearFetchedShare([])
                 shareRevision += 1
             } else if state.sent[deletion.name] != nil {
                 // An owner record deleted by someone else: put back, as new.
@@ -1277,7 +1296,7 @@ final class CrewSync: CrewEngineHandler {
 
     private func note(_ problem: CrewSendProblem) {
         switch problem {
-        case .quotaExceeded: sendProblem = .iCloudFull
+        case .quotaExceeded: (sendProblem, fullAt) = (.iCloudFull, dependencies.now())
         case .notSignedIn: sendProblem = .notSignedIn
         case .other(let code): sendProblem = .couldNotSend(code: code)
         case .serverRecordChanged: sendProblem = .couldNotSend(code: CKError.Code.serverRecordChanged.rawValue)
@@ -1292,7 +1311,11 @@ final class CrewSync: CrewEngineHandler {
     private func forget(_ name: String) -> Bool {
         let isUnread = state.unread.removeValue(forKey: name) != nil
         guard let item = state.inbox.removeValue(forKey: name) else { return isUnread }
-        if let run = try? CrewRun(record: item.record) { state.keepWhatsLeft(of: run, at: dependencies.now()) }
+        if let run = try? CrewRun(record: item.record) {
+            state.keepLast(run, item.origin)
+            state.keepWhatsLeft(of: run, at: dependencies.now())
+        }
+        state.runsOver.remove(name)
         return true
     }
 
@@ -1304,7 +1327,9 @@ final class CrewSync: CrewEngineHandler {
     private func receive(_ record: CrewRecord, imageFile: URL?, origin: CrewRecordOrigin) {
         do {
             switch CrewRecordType(rawValue: record.type) {
-            case .run: _ = try CrewRun(record: record)
+            case .run:
+                _ = try CrewRun(record: record)
+                state.runsOver.remove(record.name)
             case .stopReport:
                 state.receipts[record.name]?.isReportGone = nil
                 _ = try CrewStopReport(record: record)
@@ -1943,17 +1968,84 @@ final class CrewSync: CrewEngineHandler {
             .sorted { $0.name < $1.name }
     }
 
-    /// Keeps the name each person on the share has, for the jobs they do. One
-    /// who is gone from it keeps the last.
-    func keepNames(of people: [CrewParticipant]) {
+    // MARK: Who is on the crew, and where
+
+    /// Everyone on the share now. Keeps the name each has, for the jobs they
+    /// do (one who is gone from it keeps the last), and who had joined and left.
+    /// Not for a list asked for before the sharing sheet closed (`sheetCloses`).
+    func hearShare(_ people: [CrewParticipant]) {
+        // An answer that was on its way when everything was erased.
+        guard !erased else { return }
+        let before = state
         var names = state.names
         for person in people where !person.isOwner {
             let name = person.name.trimmingCharacters(in: .whitespacesAndNewlines)
             if let id = person.userRecordID, !name.isEmpty { names[id] = name }
         }
-        guard names != state.names else { return }
         state.names = names
+        state.hearShare(people) { shareSheet != .away || takingOff.contains($0.id) }
+        if shareSheet == .closed { shareSheet = .away }
+        if state != before { saveState() }
+    }
+
+    private func hearFetchedShare(_ people: [CrewParticipant]) {
+        guard !isFetching || sheetClosesAtFetch == sheetCloses else { return }
+        hearShare(people)
+    }
+
+    /// The owner takes someone off: iCloud may say so before `remove` answers.
+    func takingOff(_ participantID: String, _ remove: () async throws -> [CrewMember]) async rethrows -> [CrewMember] {
+        takingOff.insert(participantID)
+        defer { takingOff.remove(participantID) }
+        let list = try await remove()
+        if state.joined?.contains(where: { $0.id == participantID }) == true {
+            state.joined?.removeAll { $0.id == participantID }
+            saveState()
+        }
+        return list
+    }
+
+    /// Whether what a screen says of the crew may be said: with crew sharing
+    /// unavailable, or no zone known here, there is no crew.
+    private var hasCrew: Bool {
+        _ = workRevision   // `state` itself isn't observed
+        return isAvailable && knowsZone
+    }
+
+    /// The runs of those on the crew, for the business's screens. Read only.
+    /// Not for the question before a start (`runsToAskAbout`).
+    var helperRuns: [CrewHelperRun] {
+        hasCrew ? state.helperRuns.filter { state.isOnCrew($0.person) } : []
+    }
+
+    /// The runs to ask about before the owner starts `route`: everyone's but the
+    /// owner's own, on the crew or not. Who this phone has on the crew can be out
+    /// of date, and a run left out would start two people on the same stops.
+    func runsToAskAbout(on route: UUID) -> [CrewHelperRun] {
+        hasCrew ? CrewProgress.running(route, state.helperRuns, at: now) : []
+    }
+
+    /// Whether anyone is known to have joined.
+    var hasHelpers: Bool { hasCrew && state.joined?.isEmpty == false }
+
+    /// Who left by themselves, and the owner hasn't dismissed yet.
+    var helpersWhoLeft: [CrewPerson] { hasCrew ? state.left : [] }
+
+    func dismissLeft(_ person: CrewPerson) {
+        state.left.removeAll { $0.id == person.id }
         saveState()
+    }
+
+    /// The last run of `person` whose runs have left iCloud.
+    func keptLastRun(of person: String) -> CrewLastRun? { hasCrew ? state.lastRuns[person] : nil }
+
+    /// The business's iCloud had no room when the crew's zone last asked. Not
+    /// once an upload of the app's own records, begun since, has worked: they
+    /// share the same space.
+    var isICloudFull: Bool {
+        _ = status
+        guard hasCrew, sendProblem == .iCloudFull, let fullAt else { return false }
+        return dependencies.uploadBegan().map { $0 <= fullAt } ?? true
     }
 
     /// The owner records whose iCloud copy is kept to re-save from.
@@ -2041,12 +2133,14 @@ extension CrewSync: CrewErasing {
         erased = true
         turnOff()
         state = CrewSyncState()
+        shareSheet = .away
         stateIsUnreadable = false
         holds = [:]
         photoHolds = [:]
         zoneFetchFailed = false
         sendProblem = nil
         look = .notYet
+        workRevision &+= 1
         try dependencies.files.eraseAll()
     }
 }

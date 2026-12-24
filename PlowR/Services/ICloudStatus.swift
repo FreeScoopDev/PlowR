@@ -45,8 +45,13 @@ final class ICloudStatus {
         var message: String
     }
 
-    static let shared = ICloudStatus(check: accountStatus, databaseOpened: { PlowRApp.isCloudKitAvailable },
-                                     syncTurnedOff: { PlowRApp.isSyncTurnedOff }, health: .shared)
+    static let shared: ICloudStatus = {
+        #if DEBUG
+        if let demo = CrewDemo.current?.iCloudStatus { return demo }
+        #endif
+        return ICloudStatus(check: accountStatus, databaseOpened: { PlowRApp.isCloudKitAvailable },
+                            syncTurnedOff: { PlowRApp.isSyncTurnedOff }, health: .shared)
+    }()
     /// The warning the user closed on the Dashboard. It comes back when the
     /// problem does, after iCloud has worked in between.
     static let dismissedKey = "iCloudWarningDismissed"
@@ -171,6 +176,18 @@ final class ICloudStatus {
     var homeCard: HomeCard? {
         if let blocked { return .blocked(blocked) }
         return banner.map { .account($0) }
+    }
+
+    /// The same for a business with helpers, whose work needs its space too:
+    /// `crewIsFull` when the crew's zone has found iCloud full.
+    func homeCard(hasHelpers: Bool, crewIsFull: Bool) -> HomeCard? {
+        guard hasHelpers, warning == nil else { return homeCard }
+        if let blocked, health.blockage(now: now()) == .full {
+            return .blocked(Warning(title: blocked.title, message: "\(blocked.message) \(CrewCopy.iCloudFull)"))
+        }
+        // Uploads blocked for another reason: that is what Home says.
+        if let homeCard { return homeCard }
+        return crewIsFull ? .blocked(Warning(title: "iCloud is full", message: CrewCopy.iCloudFullAlone)) : nil
     }
 
     func dismissBanner() {

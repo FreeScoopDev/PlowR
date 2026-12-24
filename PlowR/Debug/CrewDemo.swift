@@ -15,13 +15,16 @@ import UIKit
 /// `unsaved` (as `on`, and Stop Sharing finds two things it can't save),
 /// `work` (as `on`, with a week of helpers' work that needs a look for every
 /// reason there is: `sampleWork`), `workempty` (as `on`, with none),
+/// `progress` (seven routes, one for each thing a route can say of its helpers,
+/// their last runs, and one who left), `nospace` (as `on`, iCloud full for
+/// the crew's zone; `nospaceall`: for the app's own uploads too),
 /// `full` (five helpers), `six` (over the limit), `elsewhere` (turned off
 /// on another device), `other` (the zone holds another business), `syncoff`,
 /// and `signedout`. Without `-PlowRDemoPro YES`, `on` shows as paused.
 @MainActor
 final class CrewDemo {
     enum State: String {
-        case new, nohelpers, on, unsaved, full, six, work, workempty, elsewhere, other, syncoff, signedout
+        case new, nohelpers, on, unsaved, full, six, work, workempty, progress, nospace, nospaceall, elsewhere, other, syncoff, signedout
     }
 
     /// The launch's sample crew, or nil for an ordinary launch.
@@ -44,7 +47,7 @@ final class CrewDemo {
         shareStore = DemoCrewShareStore(participants: Self.people(for: state))
         var saved = CrewSyncState()
         switch state {
-        case .nohelpers, .on, .unsaved, .full, .six, .work, .workempty:
+        case .nohelpers, .on, .unsaved, .full, .six, .work, .workempty, .progress, .nospace, .nospaceall:
             saved.zoneSaved = true
             if state == .unsaved {
                 for name in ["report-demo-1", "photo-demo-1"] {
@@ -56,6 +59,9 @@ final class CrewDemo {
                 for name in ["route-old-1", "stop-old-1", "stop-old-2"] { saved.serverFields[name] = Data() }
             }
             if state == .work { Self.addWaitingWork(to: &saved, files: files, now: .now) }
+            if state == .progress { Self.addRuns(to: &saved, now: .now) }
+            // As a share heard at an earlier launch: Home doesn't read it.
+            saved.hearShare(Self.people(for: state)) { _ in false }
         case .elsewhere:
             saved.stoppedAfterZoneDelete = true
         case .new, .other, .syncoff, .signedout:
@@ -74,9 +80,21 @@ final class CrewDemo {
             wait: { try? await Task.sleep(for: .milliseconds(200)) })
     }
 
+    /// An iCloud account that is there and has no room, for Home's card.
+    var iCloudStatus: ICloudStatus? {
+        guard state == .nospace || state == .nospaceall, let defaults = UserDefaults(suiteName: "PlowRDemoCrew") else { return nil }
+        defaults.removePersistentDomain(forName: "PlowRDemoCrew")
+        let health = SyncHealth(defaults: defaults)
+        if state == .nospaceall {
+            health.record(SyncEvent(kind: .exporting, started: .now - 7_200, ended: .now - 7_200, succeeded: false,
+                                    error: SyncError(domain: CKError.errorDomain, code: CKError.Code.quotaExceeded.rawValue)))
+        }
+        return ICloudStatus(check: { .available }, databaseOpened: { true }, health: health, defaults: defaults)
+    }
+
     private static func people(for state: State) -> [CrewParticipant] {
         let owner = CrewParticipant(id: "owner", isOwner: true, acceptance: .accepted, name: "You")
-        let helpers = [
+        var helpers = [
             CrewParticipant(id: "h1", acceptance: .accepted, name: "Sam Rivera"),
             CrewParticipant(id: "h2", acceptance: .pending, phone: "(603) 555-0142"),
             CrewParticipant(id: "h3", acceptance: .accepted, name: "Dana Whitcomb"),
@@ -84,13 +102,70 @@ final class CrewDemo {
             CrewParticipant(id: "h5", acceptance: .accepted, name: "Marcus Bell"),
             CrewParticipant(id: "h6", acceptance: .pending, phone: "(603) 555-0177")
         ]
+        for index in helpers.indices where helpers[index].acceptance == .accepted { helpers[index].userRecordID = helpers[index].id }
         switch state {
         case .nohelpers: return [owner]
-        case .on, .unsaved, .work, .workempty: return [owner] + helpers.prefix(2)
+        case .on, .unsaved, .work, .workempty, .nospace, .nospaceall: return [owner] + helpers.prefix(2)
+        case .progress:
+            return [owner] + [helpers[0], helpers[2], helpers[4]] + ["Lee Ortiz", "Robin Vale"].map {
+                CrewParticipant(id: $0, acceptance: .accepted, name: $0, userRecordID: $0)
+            }
         case .full: return [owner] + helpers.prefix(5)
         case .six: return [owner] + helpers
         case .new, .elsewhere, .other, .syncoff, .signedout: return []
         }
+    }
+}
+
+// MARK: - Helpers' progress
+
+extension CrewDemo {
+    private struct DemoRun {
+        var route: Int, person: String, done: Int, startedHoursAgo: Double, heardMinutesAgo: Double, isEnded = false
+    }
+
+    private static let progressRoutes = ["Elm Street", "Hillside", "Lakeview", "Main Street", "North End", "Old Mill", "Park Avenue"]
+    private static func routeID(_ index: Int) -> UUID { UUID(uuidString: "00000000-0000-4000-8000-00000000000\(index)") ?? UUID() }
+
+    private static func addRuns(to saved: inout CrewSyncState, now: Date) {
+        saved.names = [sam.id: sam.name, dana.id: dana.name, "h5": "Marcus Bell", "h9": "Jo Finch"]
+        let runs = [
+            DemoRun(route: 0, person: "h1", done: 3, startedHoursAgo: 2, heardMinutesAgo: 6),
+            DemoRun(route: 1, person: "h3", done: 3, startedHoursAgo: 5, heardMinutesAgo: 180),
+            DemoRun(route: 2, person: "h5", done: 5, startedHoursAgo: 16, heardMinutesAgo: 13 * 60),   // says nothing
+            DemoRun(route: 3, person: "h5", done: 12, startedHoursAgo: 4, heardMinutesAgo: 15),
+            DemoRun(route: 4, person: "h1", done: 11, startedHoursAgo: 3, heardMinutesAgo: 1, isEnded: true),
+            DemoRun(route: 5, person: "h1", done: 1, startedHoursAgo: 2.5, heardMinutesAgo: 10),
+            DemoRun(route: 5, person: "h3", done: 4, startedHoursAgo: 6, heardMinutesAgo: 20),
+            DemoRun(route: 6, person: "h9", done: 4, startedHoursAgo: 1, heardMinutesAgo: 5)   // no longer on the crew
+        ]
+        for (index, run) in runs.enumerated() {
+            let heard = now - run.heardMinutesAgo * 60
+            let made = CrewRun(runID: "demo-\(index)", routeID: routeID(run.route).uuidString, routeName: progressRoutes[run.route],
+                               memberID: run.person, memberName: "", startedAt: now - run.startedHoursAgo * 3_600,
+                               endedAt: run.isEnded ? heard : nil, completedCount: run.done, totalStops: 12, updatedAt: heard)
+            saved.inbox[made.recordName] = CrewInboxRecord(made.record, origin: CrewRecordOrigin(createdBy: run.person, changedBy: run.person,
+                                                                                                 savedAt: heard))
+        }
+        // Its run has left iCloud. Robin Vale has none.
+        saved.lastRuns["Lee Ortiz"] = CrewLastRun(routeName: "Elm Street", startedAt: now - 20 * 86_400)
+        saved.left = [CrewPerson(id: "gone", name: "Priya Nolan")]
+    }
+
+    /// The routes those runs are of.
+    private static func addProgressRoutes(in context: ModelContext) {
+        let known = Set(((try? context.fetch(FetchDescriptor<PlowRoute>())) ?? []).map(\.id))
+        guard !known.contains(routeID(0)),
+              let client = (try? context.fetch(FetchDescriptor<Client>()))?.first(where: { $0.operatorID == DemoLaunch.operatorID }) else { return }
+        for (index, name) in progressRoutes.enumerated() {
+            let route = PlowRoute(name: name, operatorID: DemoLaunch.operatorID)
+            route.id = routeID(index)
+            context.insert(route)
+            let stop = RouteStop(order: 0, client: client)
+            context.insert(stop)
+            stop.route = route
+        }
+        try? context.save()
     }
 }
 
@@ -138,6 +213,7 @@ extension CrewDemo {
     /// Helpers' jobs in the sample business, one for each reason a job needs a
     /// look, and some that need none. Once: the sample store may be kept.
     static func sampleWork(in context: ModelContext, now: Date = .now) {
+        if current?.state == .progress { addProgressRoutes(in: context) }
         guard current?.state == .work else { return }
         // Missing work is only said once the business's own records have come.
         Task {
@@ -243,9 +319,11 @@ private final class DemoCrewEngine: CrewEngine {
     }
 
     func queue(saves: [String], deletes: [String]) {
+        let isFull = state == .nospace || state == .nospaceall
         later { handler in
             handler.handle(.willSend)
-            handler.handle(.sent(saved: saves.compactMap { handler.record(named: $0) }, failed: [],
+            handler.handle(.sent(saved: isFull ? [] : saves.compactMap { handler.record(named: $0) },
+                                 failed: isFull ? saves.map { CrewFailedSave(name: $0, problem: .quotaExceeded) } : [],
                                  deleted: deletes, failedDeletes: [:]))
             handler.handle(.didSend)
         }

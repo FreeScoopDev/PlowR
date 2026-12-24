@@ -20,6 +20,8 @@ struct CrewView: View {
     @Bindable private var model = CrewModel.shared
     /// The number in Crew Work that needs a look; nil: the row isn't shown.
     @State private var needsALook: Int?
+    /// Each helper's latest job, for one whose runs this phone never had.
+    @State private var lastJobs: [String: CrewLastRun] = [:]
     @Environment(\.modelContext) private var modelContext
 
     private var routes: [PlowRoute] {
@@ -64,6 +66,7 @@ struct CrewView: View {
         .disabled(model.isGettingReady || model.isWorking)
         .task { await model.appeared() }
         .followsCrewWork {
+            loadLastJobs()
             guard model.knowsZone || CrewWork.hasAny(operatorID: authManager.userID, in: modelContext) else { return needsALook = nil }
             needsALook = CrewWork.needsALook(operatorID: authManager.userID, waiting: model.sync.waitingWork, in: modelContext)
                 .count(where: \.asks)
@@ -74,6 +77,7 @@ struct CrewView: View {
         .onChange(of: model.sync.shareRevision) {
             Task { await model.refreshMembers() }
         }
+        .onChange(of: model.members) { loadLastJobs() }
         .onAppear { model.screenIsUp = true }
         .onDisappear { model.screenIsUp = false }
         .sheet(isPresented: $showingWhatHelpersSee, onDismiss: {
@@ -87,7 +91,7 @@ struct CrewView: View {
         })
         // The system's sheet adds the people; the list is read when it closes.
         .sheet(item: $model.invitation, onDismiss: {
-            Task { await model.refreshMembers() }
+            Task { await model.sharingSheetClosed() }
         }, content: { invitation in
             CrewShareSheet(invitation: invitation)
                 .ignoresSafeArea()
@@ -177,7 +181,32 @@ struct CrewView: View {
 
     // MARK: Sharing
 
+    private func loadLastJobs() {
+        lastJobs = CrewLastRun.fromJobs(of: model.members.compactMap(\.userRecordID), operatorID: authManager.userID,
+                                        at: model.sync.now, in: modelContext)
+    }
+
+    /// Whoever left by themselves, each until it is dismissed.
+    private var leftSection: some View {
+        ForEach(model.sync.helpersWhoLeft) { person in
+            Section {
+                Text(person.leftNotice).foregroundStyle(PlowRColor.ink)
+                Button("Dismiss") { model.sync.dismissLeft(person) }
+            }
+            .listRowBackground(PlowRColor.surface)
+        }
+    }
+
+    /// The run a helper is on, or their last; nil for one who hasn't joined, or
+    /// whom iCloud hasn't said enough of to know their runs.
+    private func runLine(_ member: CrewMember) -> String? {
+        guard member.hasJoined, let person = member.userRecordID else { return nil }
+        return CrewProgress.helperLine(person, model.sync.helperRuns, kept: model.sync.keptLastRun(of: person), job: lastJobs[person],
+                                       at: model.sync.now)
+    }
+
     @ViewBuilder private var sharingSections: some View {
+        leftSection
         Section {
             if model.knowsNobodyIsInvited {
                 VStack(alignment: .leading, spacing: 4) {
@@ -196,7 +225,12 @@ struct CrewView: View {
                     LabeledContent {
                         Text(member.standing)
                     } label: {
-                        Text(member.name).foregroundStyle(PlowRColor.ink)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(member.name).foregroundStyle(PlowRColor.ink)
+                            if let line = runLine(member) {
+                                Text(line).font(.footnote).foregroundStyle(PlowRColor.inkSecondary)
+                            }
+                        }
                     }
                 }
                 .swipeActions(edge: .trailing) {

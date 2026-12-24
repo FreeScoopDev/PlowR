@@ -63,6 +63,14 @@ nonisolated struct CrewSyncState: Codable, Equatable {
     var crewDeletes: Set<String> = []
     /// What is still of use of the runs that have left iCloud, by run ID.
     var runsGone: [String: CrewRunGone] = [:]
+    /// Who has joined, as the share last said; nil: not heard yet.
+    var joined: [CrewPerson]?
+    /// Who left the crew by themselves, until the owner dismisses it.
+    var left: [CrewPerson] = []
+    /// The last run of each person whose runs have left iCloud, by iCloud ID.
+    var lastRuns: [String: CrewLastRun] = [:]
+    /// The runs here, by record name, from a zone that is gone.
+    var runsOver: Set<String> = []
     /// iCloud has begun to hand over changes and hasn't come to the end: a
     /// report can be here before the receipt that says the owner deleted its
     /// job, which was written after it.
@@ -95,6 +103,10 @@ extension CrewSyncState {
         savedHere = try container.decodeIfPresent([String: Date].self, forKey: .savedHere) ?? [:]
         crewDeletes = try container.decodeIfPresent(Set<String>.self, forKey: .crewDeletes) ?? []
         runsGone = try container.decodeIfPresent([String: CrewRunGone].self, forKey: .runsGone) ?? [:]
+        joined = try container.decodeIfPresent([CrewPerson].self, forKey: .joined)
+        left = try container.decodeIfPresent([CrewPerson].self, forKey: .left) ?? []
+        lastRuns = try container.decodeIfPresent([String: CrewLastRun].self, forKey: .lastRuns) ?? [:]
+        runsOver = try container.decodeIfPresent(Set<String>.self, forKey: .runsOver) ?? []
         isFetchPartial = try container.decodeIfPresent(Bool.self, forKey: .isFetchPartial) ?? false
     }
 }

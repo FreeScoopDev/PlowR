@@ -20,11 +20,15 @@ final class FakeCrewShareStore: CrewShareStore {
     var afterRefusal: [CrewParticipant]?
     var fetchFails = false
     var invitations = 0
+    /// What happens here between the question and iCloud's answer.
+    var beforeAnswer: (() async -> Void)?
 
     struct Unreachable: Error {}
 
     func fetch() async throws -> CrewShareCopy? {
         fetches += 1
+        let participants = participants
+        await beforeAnswer?()
         if fetchFails { throw Unreachable() }
         return participants.map { CrewShareCopy(participants: $0) }
     }

@@ -448,7 +448,8 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   (`stopSharingAnyway`, good only for the records it names). Who is invited comes from the zone's share
   (`CrewShares` over `CrewShareStore`; tests and the sample launch use
   fakes). Debug: `-PlowRDemoCrew on` (or `new`, `nohelpers`, `unsaved`, `work`
-  (helpers' work with every reason it can need a look), `workempty`, `full`, `six`,
+  (helpers' work with every reason it can need a look), `workempty`, `progress`
+  (helpers' runs in every state), `nospace` and `nospaceall` (iCloud full), `full`, `six`,
   `elsewhere`, `other`, `syncoff`, `signedout`) beside `-PlowRDemo YES
   -PlowRDemoOffline YES -crewSyncDebugOn YES` shows the Crew screen from
   sample data with no iCloud (`CrewDemo`).
@@ -459,6 +460,17 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   undone whole. What isn't in the records comes from `CrewSync.waitingWork`. A
   line with no price has no total (`ServiceLog.knownTotal` is nil): never show
   or add up its $0.
+  **Where helpers are on a route is only ever shown** (`CrewProgress`, from
+  `CrewSync.helperRuns`): never written to the route or its stops. Whose run it is comes
+  from iCloud (`CrewRecordOrigin`), never `memberID`. **Every start of a business's route
+  goes through `RouteStart.begin`** and shows the question it may give back, never
+  `ActiveRouteStore.start` (`CrewProgressTests` scans for it: any `.start(` given something
+  with no label is listed there). The question counts every run but the owner's own
+  (`CrewSync.runsToAskAbout`), never only those of who seems to be on the crew. Who joined, who left,
+  and each helper's last run are in `CrewSyncState` and go with the zone
+  (`forgetCrew`); a new way for the owner to take someone off goes through
+  `CrewSync.takingOff` (the system's sheet: `CrewSync.shareSheet`; a list asked for before it closed is
+  never heard, `sheetCloses`), or it says they left.
   **A helper's side** (step 4): `CrewHelperSync` joins from a tapped
   invite and reads the owner's zone through `CrewHelperEngine` (the only
   way to iCloud; it takes names to save and can't delete), into its own store under

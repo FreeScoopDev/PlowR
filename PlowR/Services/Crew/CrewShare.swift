@@ -29,6 +29,8 @@ nonisolated struct CrewMember: Equatable, Identifiable {
     /// Their name, or the phone number or email the invite went to.
     var name: String
     var hasJoined: Bool
+    /// As `CrewParticipant.userRecordID`: whose runs are theirs.
+    var userRecordID: String?
 
     var standing: String { hasJoined ? "Joined" : "Invited" }
 }
@@ -40,7 +42,7 @@ nonisolated enum CrewMembers {
     static func list(from participants: [CrewParticipant]) -> [CrewMember] {
         participants
             .filter { !$0.isOwner && $0.acceptance != .removed }
-            .map { CrewMember(id: $0.id, name: name(of: $0), hasJoined: $0.acceptance == .accepted) }
+            .map { CrewMember(id: $0.id, name: name(of: $0), hasJoined: $0.acceptance == .accepted, userRecordID: $0.userRecordID) }
             .sorted {
                 let order = $0.name.localizedCaseInsensitiveCompare($1.name)
                 return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
