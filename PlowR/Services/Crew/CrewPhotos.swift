@@ -1,0 +1,200 @@
+import Foundation
+import OSLog
+import SwiftData
+
+/// Why a helper's photo isn't with its job yet. It stays on this phone with
+/// its picture, listed (`CrewSync.heldPhotos`), and is looked at again at the
+/// next import.
+nonisolated enum CrewPhotoHold: Equatable {
+    /// Nothing here is made of its report, which may still come.
+    case waitingForReport
+    /// Its name isn't an ID: it couldn't be told from a copy of itself.
+    case unusable
+    /// Its picture can't be read, and the zone is gone: there is no other copy.
+    case unreadable
+    /// It couldn't be saved.
+    case notSaved
+}
+
+nonisolated struct CrewHeldPhoto: Equatable {
+    /// The photo's record name, and its report's.
+    var name: String
+    var report: String
+    var hold: CrewPhotoHold
+    /// When iCloud got it; when it was taken, if iCloud didn't say.
+    var arrivedAt: Date
+    /// Saves that failed in a row.
+    var failures = 0
+
+    /// How long a photo waits for its report before the owner is asked.
+    static let waitsAtMost: TimeInterval = 7 * 86_400
+
+    /// Whether it is to be listed as one with no job.
+    func hasNoJob(at now: Date) -> Bool {
+        switch hold {
+        case .waitingForReport: now.timeIntervalSince(arrivedAt) >= Self.waitsAtMost
+        case .unusable: true
+        case .unreadable, .notSaved: false
+        }
+    }
+}
+
+/// Puts a helper's photo with what was made of its report: a job, billed or
+/// not, or a passed stop's check or missed stop. It changes nothing else, so
+/// it can come at any time. `StopPhoto.id` is the photo's own ID, by which it
+/// is known again. Each has a context and a save of its own.
+@MainActor
+struct CrewPhotoImporter {
+    let container: ModelContainer
+    let operatorID: String
+    var save: @MainActor (ModelContext) throws -> Void = { try $0.save() }
+
+    enum Place: Equatable {
+        case alreadyIn, noReport, found
+    }
+
+    func place(of photo: CrewPhoto, id: UUID) throws -> Place {
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        return try find(photo, id: id, in: context).place
+    }
+
+    /// Saves it with `picture` where it belongs, if it isn't in yet.
+    func attach(_ photo: CrewPhoto, id: UUID, picture: Data, arrivedAt: Date) throws -> Place {
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        let (place, successor) = try find(photo, id: id, in: context)
+        guard let successor else { return place }
+        let (clientID, routeID) = switch successor {
+        case .job(let job): (job.clientID, job.routeID)
+        case .pass(.check(let check)): (check.clientID, "")
+        case .pass(.missed(let missed)): (missed.clientID, missed.routeID)
+        }
+        let stored = StopPhoto(operatorID: operatorID, clientID: clientID, routeID: routeID, isBefore: photo.isBefore, imageData: picture)
+        stored.id = id
+        stored.crewReportID = photo.reportID
+        stored.caption = photo.caption
+        stored.takenAt = CrewPhotos.signed(photo.takenAt > .distantPast ? photo.takenAt : arrivedAt)
+        stored.capturedAt = photo.capturedAt
+        stored.captureSourceRaw = photo.captureSource
+        successor.take(stored, of: photo.reportID)
+        context.insert(stored)
+        try save(context)
+        return place
+    }
+
+    private func find(_ photo: CrewPhoto, id: UUID, in context: ModelContext) throws -> (place: Place, successor: CrewPasses.Successor?) {
+        guard try context.fetchCount(FetchDescriptor<StopPhoto>(predicate: #Predicate { $0.id == id })) == 0 else { return (.alreadyIn, nil) }
+        let successor = try CrewPhotos.home(ofReport: photo.reportID, in: context)
+        return (successor == nil ? .noReport : .found, successor)
+    }
+
+    /// A picture as it is stored: no larger than the business's own, and with
+    /// no location. nil: it can't be read.
+    nonisolated static func readable(_ picture: Data) -> Data? {
+        PhotoSize.shrunk(picture, .photo) ?? PhotoCapture.removingLocation(from: picture)
+    }
+}
+
+/// Helpers' photos in the business's records.
+enum CrewPhotos {
+    /// Said on a job's page of the photos that came with it and can't be shown.
+    static func unreadableText(_ count: Int) -> String {
+        count == 1 ? "1 photo couldn't be read." : "\(count) photos couldn't be read."
+    }
+
+    /// What a report's photos are with: its job (of two devices' copies the
+    /// one a merge keeps), or what was made of the stop when it was passed.
+    static func home(ofReport name: String, in context: ModelContext) throws -> CrewPasses.Successor? {
+        let named = try context.fetch(FetchDescriptor<ServiceRecord>(predicate: #Predicate { $0.crewReportID == name }))
+        if let job = ServiceLog.oldest(named) { return .job(job) }
+        guard let (run, stop) = CrewStopReport.runAndStop(fromName: name) else { return nil }
+        // One that lost whose it is (put back from an older backup).
+        let runID = run.uuidString, stopID = stop.uuidString
+        let found = try context.fetch(FetchDescriptor<ServiceRecord>(predicate: #Predicate { $0.runID == runID && $0.stopID == stopID }))
+        if let job = ServiceLog.oldest(found) { return .job(job) }
+        return try CrewPasses.latest(of: CrewPasses.of(run: run, stop: stop, in: context)).map { .pass($0) }
+    }
+
+    /// `time` with a fraction of a second of this device's own, in whole
+    /// milliseconds, which is what iCloud keeps. Two devices can each take a
+    /// photo in, and the copies are alike in everything else: without it each
+    /// device could delete the copy the other keeps, and the photo is gone.
+    static func signed(_ time: Date) -> Date {
+        let second = time.timeIntervalSinceReferenceDate.rounded(.down)
+        return Date(timeIntervalSinceReferenceDate: second + Double(Int.random(in: 1...999)) / 1_000)
+    }
+
+    /// `settle`, saved. After `CrewPasses.keep`, wherever that runs.
+    static func keep(in context: ModelContext) {
+        if (try? settle(in: context)) == true { try? context.save() }
+    }
+
+    /// Two devices can each take a photo in before hearing of the other: one
+    /// copy is kept. And what a photo was with can be gone, folded into the
+    /// other device's before the photo itself came: it goes where its report's
+    /// photos are now. One whose job the owner deleted stays in the client's
+    /// gallery. True if anything changed. With no helper's photo it reads
+    /// nothing more, and never a picture.
+    @discardableResult
+    static func settle(in context: ModelContext) throws -> Bool {
+        var fetch = FetchDescriptor<StopPhoto>(predicate: #Predicate { $0.crewReportID != "" })
+        fetch.propertiesToFetch = [\.id, \.crewReportID, \.recordID, \.checkID, \.takenAt]
+        let photos = try context.fetch(fetch)
+        guard !photos.isEmpty else { return false }
+        var changed = false, kept: [StopPhoto] = []
+        for copies in Dictionary(grouping: photos, by: { $0.crewReportID + " " + $0.id.uuidString }).values {
+            guard copies.count > 1, let first = copies.map(\.takenAt).min() else {
+                kept += copies
+                continue
+            }
+            for copy in copies {
+                // Two that can't be told apart both stay (`signed`).
+                if copy.takenAt.timeIntervalSince(first) < 0.0005 {
+                    kept.append(copy)
+                } else {
+                    context.delete(copy)
+                    changed = true
+                }
+            }
+        }
+        return try putBack(kept, in: context) || changed
+    }
+
+    private static func putBack(_ photos: [StopPhoto], in context: ModelContext) throws -> Bool {
+        let jobs = Dictionary(grouping: try context.fetch(FetchDescriptor<ServiceRecord>(predicate: #Predicate {
+            $0.crewReportID != ""
+        })), by: \.crewReportID)
+        let checks = try context.fetch(FetchDescriptor<TriggerCheck>(predicate: #Predicate {
+            $0.performedByName != "" && $0.sourceRaw == "stop"
+        }))
+        let missed = try context.fetch(FetchDescriptor<MissedStop>())
+        let passes = Dictionary(grouping: checks.map(CrewPass.check) + missed.map(CrewPass.missed), by: \.reportName)
+        var changed = false
+        for photo in photos {
+            let report = photo.crewReportID
+            if let copies = jobs[report] {
+                if photo.checkID.isEmpty, copies.contains(where: { $0.id.uuidString == photo.recordID }) { continue }
+                guard let job = ServiceLog.oldest(copies) else { continue }
+                CrewPasses.Successor.job(job).take(photo, of: report)
+            } else if photo.recordID.isEmpty, let pass = CrewPasses.latest(of: passes[report] ?? []) {
+                let checkID = if case .check(let check) = pass { check.id.uuidString } else { "" }
+                guard photo.checkID != checkID else { continue }
+                CrewPasses.Successor.pass(pass).take(photo, of: report)
+            } else {
+                continue
+            }
+            changed = true
+        }
+        return changed
+    }
+}
+
+nonisolated extension CrewStopReport {
+    /// The run and stop in a report's record name; nil if it doesn't have them.
+    static func runAndStop(fromName name: String) -> (run: UUID, stop: UUID)? {
+        guard let id = recordType.id(fromName: name), id.count == 73,
+              let run = UUID(uuidString: String(id.prefix(36))), let stop = UUID(uuidString: String(id.suffix(36))) else { return nil }
+        return (run, stop)
+    }
+}

@@ -1,11 +1,12 @@
+import CloudKit
 import Foundation
 import SwiftData
 import Testing
 @testable import PlowR
 
 /// What an arriving report does, for everything it can find here: each event
-/// against each state, twice, as anything from iCloud can come again. Photos,
-/// and jobs the owner deleted or another device has, aren't taken in yet.
+/// against each state, twice, as anything from iCloud can come again. Jobs the
+/// owner deleted, or another device has, aren't told from new ones yet.
 @MainActor
 struct CrewImportRulesTests {
     enum State: String, CaseIterable, CustomTestStringConvertible {
@@ -16,7 +17,7 @@ struct CrewImportRulesTests {
     }
 
     enum Event: String, CaseIterable, CustomTestStringConvertible {
-        case sameVersion, olderVersion, newerDone, newerPass, deletedInICloud, otherDevice, otherPerson, clientDeleted
+        case sameVersion, olderVersion, newerDone, newerPass, deletedInICloud, otherDevice, otherPerson, clientDeleted, photo
         var testDescription: String { rawValue }
     }
 
@@ -57,6 +58,7 @@ struct CrewImportRulesTests {
         var missed: [String]
         var invoiced: [Double]
         var visits: Int
+        var photos: [String]
 
         @MainActor init(_ crew: CrewImporterTests.Crew) throws {
             let context = crew.fresh()
@@ -66,6 +68,7 @@ struct CrewImportRulesTests {
                 .map { "\($0.id) \($0.crewReportRevision) \($0.reason) \($0.note) \($0.reportedAt) \($0.day)" }.sorted()
             invoiced = try context.fetch(FetchDescriptor<Proposal>()).map(\.total)
             visits = try context.fetch(FetchDescriptor<Client>()).reduce(0) { $0 + $1.totalVisits }
+            photos = try context.fetch(FetchDescriptor<StopPhoto>()).map { "\($0.id) \($0.recordID) \($0.checkID) \($0.crewReportID)" }
         }
         var passes: Int { checks.count + missed.count }
     }
@@ -102,9 +105,9 @@ struct CrewImportRulesTests {
 
         try await happen(event, state, base, crew)
         let after = try Records(crew)
-        try expect(after, since: before, event, state, crew)
+        try expect(after, since: before, event, state, crew, of: base)
         // Nothing is gone unsaid: in the records, or still here and listed.
-        #expect(after.jobs.count + after.passes + crew.sync.heldReports.count >= 1)
+        #expect(after.jobs.count + after.passes + crew.sync.heldReports.count + crew.sync.heldPhotos.count >= 1)
         #expect(crew.sync.heldReports.count == crew.reportsHere.count)
         // Never a second job to bill.
         #expect(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: crew.fresh()).flatMap(\.records).count <= (state == .billed ? 0 : 1))
@@ -163,9 +166,18 @@ struct CrewImportRulesTests {
         case .clientDeleted:
             if !again { ClientRemoval.delete(crew.pat, keepingRecords: true, in: crew.harness.context) }
             await crew.arrive([base])
+        case .photo:
+            let photo = CrewPhoto(photoID: Self.photoID, reportID: base.recordName, isBefore: true, takenAt: crew.start)
+            let file = crew.harness.files.root.appending(path: "incoming.jpg")
+            try TestPicture.data(width: 40, height: 20).write(to: file)
+            crew.sync.handle(.fetched(records: [
+                CrewCloudRecord.ckRecord(from: photo.record, zoneID: CrewCloudRecordTests.zone, imageFile: file)
+            ], deletions: []))
+            await crew.arrive([])
         }
     }
 
+    private static let photoID = UUID().uuidString
     private static let danasRun = UUID().uuidString
 
     /// What another of the owner's devices made of the same report.
@@ -199,9 +211,17 @@ struct CrewImportRulesTests {
     }
 
     private func expect(_ after: Records, since before: Records, _ event: Event, _ state: State,
-                        _ crew: CrewImporterTests.Crew) throws {
+                        _ crew: CrewImporterTests.Crew, of report: CrewStopReport) throws {
         let jobs = try crew.jobs(), mine = jobs.first { $0.performedByName == "Mike" }
+        if event != .photo { #expect(after.photos.isEmpty) }
         switch (event, state) {
+        case (.photo, .nothing):
+            #expect(jobs.isEmpty && after.passes == 0 && after.photos.isEmpty && crew.sync.heldPhotos.map(\.hold) == [.waitingForReport])
+        case (.photo, _):
+            #expect(after.jobs == before.jobs && after.checks == before.checks && after.missed == before.missed && after.visits == before.visits)
+            let check = after.checks.first.map { String($0.prefix(36)) } ?? ""
+            #expect(after.photos == ["\(Self.photoID) \(mine?.id.uuidString ?? "") \(check) \(report.recordName)"] && crew.sync.heldPhotos.isEmpty)
+
         case (.sameVersion, .nothing), (.olderVersion, .nothing), (.newerDone, .nothing), (.otherDevice, .nothing):
             #expect(jobs.count == 1 && after.passes == 0 && after.visits == 1 && mine?.isBillable == true)
         case (.newerPass, .nothing):

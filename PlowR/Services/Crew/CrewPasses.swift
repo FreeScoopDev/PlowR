@@ -111,6 +111,16 @@ enum CrewPasses {
     enum Successor {
         case job(ServiceRecord)
         case pass(CrewPass)
+
+        /// Puts `photo`, of the report named `report`, with it.
+        func take(_ photo: StopPhoto, of report: String) {
+            switch self {
+            case .job(let job): (photo.recordID, photo.checkID) = (job.id.uuidString, "")
+            case .pass(.check(let check)): photo.checkID = check.id.uuidString
+            // It has only the report's name to be known by.
+            case .pass(.missed): (photo.checkID, photo.crewReportID) = ("", report)
+            }
+        }
     }
 
     /// Deletes `passes`, all of the report named `report`, once their photos
@@ -122,13 +132,7 @@ enum CrewPasses {
         let photos = try context.fetch(FetchDescriptor<StopPhoto>(predicate: #Predicate {
             checks.contains($0.checkID) || ($0.crewReportID == report && $0.recordID == "")
         }))
-        for photo in photos {
-            switch successor {
-            case .job(let job): (photo.recordID, photo.checkID) = (job.id.uuidString, "")
-            case .pass(.check(let check)): photo.checkID = check.id.uuidString
-            case .pass(.missed): (photo.checkID, photo.crewReportID) = ("", report)
-            }
-        }
+        for photo in photos { successor.take(photo, of: report) }
         for pass in passes {
             switch pass {
             case .check(let check): context.delete(check)

@@ -37,6 +37,8 @@ struct ServiceRecordDetailView: View {
     /// The contract covering the job: what it covers needs no price.
     @State private var contract: Contract?
     @State private var photos: [StopPhoto] = []
+    /// Of a helper's job: how many of its photos can't be read.
+    @State private var unreadablePhotos = 0
     /// The minutes field as it opened: left alone, the exact recorded time is
     /// kept rather than the whole minutes shown.
     private let minutesAsLoaded: String
@@ -200,25 +202,30 @@ struct ServiceRecordDetailView: View {
 
     @ViewBuilder
     private var photosSection: some View {
-        if !photos.isEmpty {
+        if !photos.isEmpty || unreadablePhotos > 0 {
             Section(title: "Photos") {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(photos) { photo in
-                            // A small copy, made off the main thread (PhotoThumbnails).
-                            PhotoThumbnail(photo: photo, side: 88)
-                                .frame(width: 88, height: 88)
-                                .clipShape(RoundedRectangle(cornerRadius: PlowRLayout.cornerSmall, style: .continuous))
-                                .overlay(alignment: .bottomLeading) { PhotoTag(photo: photo) }
-                                // One element: "Before photo, Damage".
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityLabel(photo.spokenName)
-                                .accessibilityAddTraits(.isImage)
-                        }
-                    }
-                }
+                if !photos.isEmpty { photoStrip }
+                if unreadablePhotos > 0 { SectionNote(verbatim: CrewPhotos.unreadableText(unreadablePhotos)) }
             }
             .listRowBackground(PlowRColor.surface)
+        }
+    }
+
+    private var photoStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(photos) { photo in
+                    // A small copy, made off the main thread (PhotoThumbnails).
+                    PhotoThumbnail(photo: photo, side: 88)
+                        .frame(width: 88, height: 88)
+                        .clipShape(RoundedRectangle(cornerRadius: PlowRLayout.cornerSmall, style: .continuous))
+                        .overlay(alignment: .bottomLeading) { PhotoTag(photo: photo) }
+                        // One element: "Before photo, Damage".
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(photo.spokenName)
+                        .accessibilityAddTraits(.isImage)
+                }
+            }
         }
     }
 
@@ -254,6 +261,7 @@ struct ServiceRecordDetailView: View {
     /// The record's photos, less any whose delete is held back for its Undo.
     private func loadPhotos() {
         photos = ServiceLog.photos(of: record, in: modelContext).filter { !undoCenter.isPendingDeletion($0) }
+        unreadablePhotos = record.crewReportID.isEmpty ? 0 : CrewSync.shared.unreadablePhotoCount(ofReport: record.crewReportID)
     }
 
     private func loadHoldText() { holdText = record.isOnHold ? record.holdText : "" }

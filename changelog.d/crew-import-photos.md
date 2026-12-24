@@ -7,3 +7,13 @@
   invoice is voided, where it had read No Charge though nobody chose that.
 - A job that lost what it had of its report goes on hold when another device says
   the stop was passed, where the pass was dropped without a word.
+- A helper's photos come in with their job, any number of them, or with the check
+  or missed stop of a stop they passed. One that comes before its report waits,
+  and one that comes later is added, to an invoiced job too, whose bill stays as
+  it is. Each is stored no larger than the business's own and without a location.
+- A photo is stored once, also when two devices each take it in, and one the
+  owner deletes doesn't come back on that device. The devices tell the two copies
+  apart by the fraction of a second in the time it was saved, which each sets for
+  itself; without that each could delete the copy the other keeps.
+- A picture that can't be read is fetched from iCloud once more. If that is no
+  better the job's page says "1 photo couldn't be read.", and iCloud's copy stays.
