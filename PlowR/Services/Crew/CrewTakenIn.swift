@@ -310,6 +310,10 @@ extension ServiceRecord {
     /// Whether the job is billed now, or once nothing holds it.
     private var isToBeBilled: Bool { isBillable || hasOpenHold && wasBillable }
 
+    /// The helper's last word is that nobody did it, and the owner hasn't said
+    /// to bill it anyway: it is no visit's work (`ServiceLog.takeVisit`).
+    var isPassedAndNotBilled: Bool { takenIn?.passedAs != nil && !(hasAnswered(.undone) && isToBeBilled) }
+
     /// A copy's reasons, with this one's. Where one copy still asks what the
     /// other has the owner's answer to, the answer stands, unless the question
     /// is of a later version of the report. Whether the stop was passed is as

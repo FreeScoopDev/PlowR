@@ -7,12 +7,14 @@
 - A job from a stop with no client can be given one: Choose Client prices it for that
   place, puts it on their page and in their totals, and it can be billed. It takes the
   day's visit as any helper's job does: the visit is done, and an invoice already made
-  for it is the job's.
+  for it is the job's. A stop the helper has since passed leaves the visit due until
+  the job is billed after all.
 - Photos that came without a job can be saved to a client's gallery, or deleted.
 - A job's page says who did it, and shows what the helper changed after the owner did.
 - A job with a service that has no price, or one on hold, says so everywhere a job's
-  billing shows, and is in Not Billed. Neither adds to the Work Log's value: a price
-  that isn't known is not $0, and a job on hold may never be billed.
+  billing shows, and is in Not Billed. A price that isn't known is not $0, and adds
+  nothing to the Work Log's value. A job on hold isn't in the value under Not Billed,
+  which is what Bill Unbilled Work would bill.
 - One copy of a job priced and the other not yet, on two devices, no longer keeps it
   off the bill until they are merged.
 - Record Services keeps what a helper changed while its form was open, and points it out.

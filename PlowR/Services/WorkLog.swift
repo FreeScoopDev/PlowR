@@ -151,8 +151,8 @@ enum WorkLog {
         let count: Int
         /// `record.minutes` added up, as the Season Report adds them.
         let minutes: Double
-        /// Without jobs on hold, which Bill Unbilled Work leaves out too: they
-        /// may never be billed.
+        /// Under Not Billed, without jobs on hold: what Bill Unbilled Work
+        /// would bill. Elsewhere all of the work, as no-charge jobs count too.
         let value: Double
         /// Services among them with no price, which `value` leaves out.
         var unpriced = 0
@@ -163,12 +163,14 @@ enum WorkLog {
             self.value = value
         }
 
-        /// `invoiceIDs`: as `status` takes them. A job on an invoice isn't on hold.
-        init(_ records: [ServiceRecord], service: ServiceKey?, invoiceIDs: Set<String>) {
+        /// `records`: those `billing` lists. `invoiceIDs`: as `status` takes
+        /// them. A job on an invoice isn't on hold.
+        init(_ records: [ServiceRecord], service: ServiceKey?, billing: BillingFilter, invoiceIDs: Set<String>) {
             count = records.count
             minutes = records.reduce(0) { $0 + $1.minutes }
             value = InvoiceLines.roundedToCent(records.reduce(0) { sum, record in
-                record.isOnHold && !invoiceIDs.contains(record.invoiceID) ? sum : sum + WorkLog.value(of: record, service: service)
+                billing == .notBilled && record.isOnHold && !invoiceIDs.contains(record.invoiceID)
+                    ? sum : sum + WorkLog.value(of: record, service: service)
             })
             unpriced = records.reduce(0) { sum, record in
                 record.crewReportID.isEmpty ? sum

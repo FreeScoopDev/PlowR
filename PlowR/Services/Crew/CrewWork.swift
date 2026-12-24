@@ -365,7 +365,9 @@ enum CrewWork {
         case (.billToo, _): CrewTwoPeople.answer(.billToo, for: record, in: context)
         case (.dontBillThis, _): CrewTwoPeople.answer(.dontBill, for: record, in: context)
         case (.billInstead, _): CrewTwoPeople.answer(.billInstead, for: record, in: context)
-        case (.billIt, _): copies.forEach { $0.answerToBill(.undone) }
+        case (.billIt, _):
+            copies.forEach { $0.answerToBill(.undone) }
+            ServiceLog.takeVisitAfterPass(for: copies, in: context)
         case (.dontBillIt, _): copies.forEach { $0.answerAll(bill: false) }
         case (.deleteJob, _): copies.forEach { ServiceLog.deleteRecord($0, in: context) }
         case (.isRight, .clock): copies.forEach { $0.dismiss(.clock) }
@@ -399,8 +401,9 @@ enum CrewWork {
     /// what couldn't be priced without knowing where priced as an import does
     /// it (`CrewImportRules.lines`), its photos theirs too, and counted in
     /// their totals. It is the work of their visit there that day
-    /// (`ServiceLog.takeVisit`), and on the invoice already made for that. It
-    /// is billed like any other from then on: held if someone else did the
+    /// (`ServiceLog.takeVisit`), and on the invoice already made for that,
+    /// unless the helper has since passed the stop: then only once it is to
+    /// be billed after all. It is billed like any other from then on: held if someone else did the
     /// place that day, and no charge if they are comped.
     static func chooseClient(_ client: Client, at place: Place, for record: ServiceRecord, in context: ModelContext,
                              locale: Locale = .current,

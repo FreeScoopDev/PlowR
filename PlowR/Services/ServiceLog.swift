@@ -197,13 +197,24 @@ enum ServiceLog {
     /// A finished job whose client has only now been said takes the day's
     /// visit, as it would have when it was recorded. `records`: every copy of
     /// it, with its client and place. A visit with a job of its own keeps
-    /// that one, and the two are two jobs at one place (`CrewTwoPeople`).
+    /// that one, and the two are two jobs at one place (`CrewTwoPeople`). A
+    /// stop the helper has since passed leaves the visit due
+    /// (`takeVisitAfterPass`).
     static func takeVisit(for records: [ServiceRecord], in context: ModelContext, calendar: Calendar = .current) {
-        guard let work = oldest(records).flatMap({ StopWork(finished: $0) }),
+        guard !records.contains(where: \.isPassedAndNotBilled),
+              let work = oldest(records).flatMap({ StopWork(finished: $0) }),
               let visit = visitForStop(work, in: context, calendar: calendar),
               record(forKey: visitKey(visit.id), in: context) == nil else { return }
         for record in records { record.sourceKey = visitKey(visit.id) }
         take(visit, for: records, of: work, isFinished: true, in: context)
+    }
+
+    /// A job whose stop was passed counts as done after all, by the owner's
+    /// answer or the helper's: it takes the visit it was kept from when its
+    /// client was chosen, or that work could be billed twice.
+    static func takeVisitAfterPass(for records: [ServiceRecord], in context: ModelContext, calendar: Calendar = .current) {
+        guard records.allSatisfy({ $0.visitID.isEmpty && $0.invoiceID.isEmpty }) else { return }
+        takeVisit(for: records, in: context, calendar: calendar)
     }
 
     /// The record `recordForStop` would use, if it exists yet; nothing is made.
@@ -1059,6 +1070,7 @@ enum ServiceLog {
                 let other = record.hasCrewData ? CrewTwoPeople.other(than: record, in: context) : nil
                 record.answerAll(bill: isBillable)
                 record.nameAnswer(beside: other)
+                if isBillable, record.takenIn?.passedAs != nil { takeVisitAfterPass(for: [record], in: context) }
             } else if isTurnedOff {
                 // Put on hold meanwhile. A helper's job says itself that it
                 // isn't billed after that; the business's own has only the

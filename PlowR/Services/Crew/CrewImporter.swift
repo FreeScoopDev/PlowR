@@ -396,6 +396,7 @@ struct CrewImporter {
         // deleted or voided takes its ID off its jobs.
         let isBilled = jobs.contains { !$0.invoiceID.isEmpty }
         let next = CrewTakenIn(report, lines: try lines(of: report, for: client, in: context))
+        var isDoneAgain = false
         for job in jobs where (job.takenIn?.revision ?? -1) < report.revision {
             if job.crewReportID.isEmpty { sign(job, with: report, from: origin) }
             // One that lost what it had of the report: nothing on it can be
@@ -405,7 +406,10 @@ struct CrewImporter {
                 job.takeWork(next, over: old, isBilled: isBilled)
                 if let left = report.leftAt { job.leftAt = left }
                 if let arrived = report.arrivedAt, !isBilled || job.arrivedAt == nil { job.arrivedAt = arrived }
-                if old.passedAs != nil { job.isDoneAgain() }
+                if old.passedAs != nil {
+                    job.isDoneAgain()
+                    isDoneAgain = true
+                }
             } else {
                 job.takePass(report.outcome, reason: report.cantServiceReason, note: report.notes, revision: report.revision, over: old)
             }
@@ -413,6 +417,7 @@ struct CrewImporter {
             pointOut(origin, finishedAt: isNewTime ? report.finishedAt : nil, on: job)
             if !isBilled { job.holdBillingIfNeeded() }
         }
+        if isDoneAgain { ServiceLog.takeVisitAfterPass(for: jobs, in: context, calendar: calendar) }
         try CrewTwoPeople.settle(clientID: report.clientID, isAllHere: clientsAreHere, in: context, calendar: calendar)
         return nil
     }

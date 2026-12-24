@@ -77,7 +77,7 @@ private struct WorkLogList: View {
         let services = WorkLog.services(in: records)
         let shown = WorkLog.filter(records, operatorID: operatorID, service: service, billing: billing,
                                    invoiceIDs: invoiceIDs, contracts: contracts)
-        let totals = WorkLog.Totals(shown, service: service, invoiceIDs: invoiceIDs)
+        let totals = WorkLog.Totals(shown, service: service, billing: billing, invoiceIDs: invoiceIDs)
         let clientsByID = Dictionary(clients.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
         List {
             if period == .custom {
