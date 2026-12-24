@@ -1030,6 +1030,8 @@ struct CrewHelperSendTests {
         #expect(await phone.sync.sendNow() == .allSent)
         if isSaidBefore { phone.engine.handler?.handle(Sync.fetched([Self.receipt(name)])) }
         phone.engine.handler?.handle(Sync.fetched(isSaidBefore ? [] : [Self.receipt(name)], deleted: [name]))
+        // Nothing to decide: nothing is kept.
+        #expect(phone.sync.membership?.reportsGone == [])
         phone.engine.handler?.handle(Sync.ended)
         await Self.settle()
         #expect(phone.engine.queued.isEmpty)
@@ -1152,7 +1154,7 @@ struct CrewHelperSendTests {
         let sync = phone.sync
         let read = Task { await sync.refresh() }
         await Self.until("reading") { phone.engine.isHolding }
-        // Another helper's, and one never sent, aren't this phone's to decide.
+        // Another helper's isn't this phone's to decide.
         phone.engine.handler?.handle(Sync.fetched([], deleted: [name, "report-r-other"]))
         #expect(kept()?.reportsGone == [name] && kept()?.engineState != Data([2]))
         phone.engine.handler?.handle(.stateUpdate(Data([2])))
