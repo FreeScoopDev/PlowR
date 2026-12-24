@@ -76,7 +76,7 @@ struct CrewCleanupTests {
 
     enum Missing: String, CaseIterable {
         case nothing
-        case aWeek, theReceiptInICloud, theOwnersHand, aReceiptAsItIsHere, theOwnersHandInICloud, aReceiptThere
+        case aWeek, theReceiptInICloud, theOwnersHand, aReceiptAsItIsHere, theOwnersHandInICloud, aReceiptThere, theReceiptsDate
         case theJob, thisVersionOfTheJob, itsVersion
         case anUpload, aLaterUpload, whenItWasSaved
         case itsImport, itsReading, itsDeletesSave
@@ -100,10 +100,15 @@ struct CrewCleanupTests {
         switch missing {
         case .nothing: break
         case .aWeek: crew.harness.now = crew.start + 7 * Self.day - 1
-        case .theReceiptInICloud, .itsVersion, .whenItWasSaved, .aReceiptThere:
+        case .theReceiptInICloud, .itsVersion, .whenItWasSaved, .aReceiptThere, .theReceiptsDate:
             var state = crew.harness.saved()
             if missing == .theReceiptInICloud { state.receipts[name]?.isWaiting = true }
             if missing == .aReceiptThere { state.receipts[name]?.systemFields = nil }
+            if missing == .theReceiptsDate {
+                var undated = theirs
+                undated.importedAt = .distantPast
+                state.receipts[name]?.receipt = CrewStoredRecord(undated.record)
+            }
             if missing == .whenItWasSaved { state.savedHere = [:] }
             if missing == .itsVersion {
                 // The report's second version was received, and this job is of the first.
