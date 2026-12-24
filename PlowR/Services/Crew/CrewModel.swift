@@ -137,6 +137,11 @@ enum CrewCopy {
         return "This iCloud account already shares routes for \(name). One iCloud account can share one business's routes. To share this business instead, open \(name) in PlowR and choose Stop Sharing."
     }
 
+    /// On Home's card, while iCloud is full and there are helpers.
+    static let iCloudFull = "Your helpers' work can't reach you until there is space. It's safe on their phones."
+    /// The same card when only the crew's zone has found iCloud full.
+    static let iCloudFullAlone = "\(iCloudFull) Free up iCloud space, or get more, in Settings › your name › iCloud."
+
     static func helpersTitle(count: Int) -> String {
         "Helpers (\(count) of \(Access.crewLimit))"
     }
@@ -246,7 +251,9 @@ final class CrewModel {
     /// Kept while the screen is away, and good for no more than it names.
     var question: CrewConfirmation?
     /// The share is ready for the system's sharing sheet.
-    var invitation: CrewInvitation?
+    var invitation: CrewInvitation? {
+        didSet { if invitation != nil { sync.ownerIsEditingShare = true } }
+    }
 
     @ObservationIgnored private let makeStore: @MainActor () -> any CrewShareStore
     @ObservationIgnored private var madeShares: CrewShares?
@@ -330,9 +337,16 @@ final class CrewModel {
         // Stop Sharing, or a zone deleted elsewhere, while iCloud answered.
         refresh()
         guard knowsZone else { return }
-        sync.keepNames(of: shares.people)
+        sync.hearShare(shares.people)
         members = list
         membersKnown = true
+    }
+
+    /// The system's sheet closed. It can take people off as well as add them,
+    /// and what it did is only known from the list.
+    func sharingSheetClosed() async {
+        await refreshMembers()
+        if invitation == nil { sync.ownerIsEditingShare = false }
     }
 
     /// The Crew screen appeared: a device that doesn't know the zone asks
@@ -416,6 +430,7 @@ final class CrewModel {
             let copy = try await shares.shareForInvite(title: CrewCopy.shareTitle(companyName: companyName))
             members = CrewMembers.list(from: copy.participants)
             membersKnown = true
+            sync.hearShare(copy.participants)
             // The list as iCloud has it now may already be full (it couldn't
             // be read before, or another device invited someone): the
             // screen says so, and no sheet opens.
@@ -509,7 +524,7 @@ final class CrewModel {
         isWorking = true
         defer { isWorking = false }
         do {
-            members = try await shares.remove(member)
+            members = try await sync.takingOff(member.id) { try await shares.remove(member) }
             membersKnown = true
         } catch {
             problem = CrewCopy.couldNotRemove

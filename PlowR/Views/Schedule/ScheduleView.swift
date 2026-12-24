@@ -13,6 +13,7 @@ struct ScheduleView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Query private var allRoutes: [PlowRoute]
     @State private var gate: ProGate?
+    @State private var startQuestion: RouteStart?
     /// Create Route's tip, above a busy day.
     @State private var dayTips = TipGroup(.firstAvailable) { RouteFromDayTip() }
     @Environment(\.modelContext) private var modelContext
@@ -164,6 +165,7 @@ struct ScheduleView: View {
             .tabToolbar()
             .onChange(of: todayRequests) { selectedDate = Date() }
             .proGateSheet($gate)
+            .asksBeforeRouteStart($startQuestion)
             .sheet(isPresented: $showingAddVisit) {
                 AddVisitView(initialDate: selectedDate)
             }
@@ -617,7 +619,7 @@ struct ScheduleView: View {
     /// opens the route screen (and its location prompt).
     private func start(_ route: PlowRoute) {
         $gate.unless(ProGate.startRoute(route, access: access, routes: allRoutes, operatorID: route.operatorID)) {
-            activeRoute.start(route, skipping: todaysRun(of: route).skippedOnRoute)
+            startQuestion = RouteStart.begin(route, skipping: todaysRun(of: route).skippedOnRoute, in: activeRoute)
         }
     }
 

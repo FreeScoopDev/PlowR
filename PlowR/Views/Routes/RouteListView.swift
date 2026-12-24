@@ -194,9 +194,15 @@ struct RouteRowView: View {
                 Text(stopsText)
                     .font(.caption)
                     .foregroundStyle(PlowRColor.inkSecondary)
-                Text(statusText)
+                // Its first run may be the one a helper is on: not "Not run yet".
+                if run.isRunning || lastRun != nil || !CrewProgressLines.hasAny(for: route.id) {
+                    Text(statusText)
+                        .font(.caption)
+                        .foregroundStyle(run.isRunning ? PlowRColor.brand : PlowRColor.inkSecondary)
+                }
+                CrewProgressLines(routeID: route.id)
                     .font(.caption)
-                    .foregroundStyle(run.isRunning ? PlowRColor.brand : PlowRColor.inkSecondary)
+                    .foregroundStyle(PlowRColor.brand)
             }
         }
         .padding(.vertical, 4)

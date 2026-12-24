@@ -396,7 +396,7 @@ struct DashboardView: View {
     /// database failed to open, never for a user not signed in to iCloud.
     @ViewBuilder
     private var iCloudBanner: some View {
-        switch iCloud.homeCard {
+        switch iCloud.homeCard(hasHelpers: CrewSync.shared.hasHelpers, crewIsFull: CrewSync.shared.isICloudFull) {
         case .blocked(let blocked): uploadsBlockedCard(blocked)
         case .account(let banner): accountCard(banner)
         case nil: EmptyView()

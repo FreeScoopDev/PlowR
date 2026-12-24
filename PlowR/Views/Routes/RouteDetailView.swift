@@ -14,6 +14,7 @@ struct RouteDetailView: View {
     /// Every route, for PlowR Pro's free-tier route (this business's oldest).
     @Query private var allRoutes: [PlowRoute]
     @State private var gate: ProGate?
+    @State private var startQuestion: RouteStart?
     private let crew = CrewModel.shared
     @Query private var allServices: [ServiceItem]
     @Query private var allChecks: [TriggerCheck]
@@ -94,6 +95,16 @@ struct RouteDetailView: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 0, leading: PlowRLayout.space4, bottom: 0, trailing: PlowRLayout.space4))
+            }
+            if CrewProgressLines.hasAny(for: route.id) {
+                Section {
+                    Label {
+                        CrewProgressLines(routeID: route.id).foregroundStyle(PlowRColor.ink)
+                    } icon: {
+                        Image(systemName: "person.2").foregroundStyle(PlowRColor.brand)
+                    }
+                }
+                .listRowBackground(PlowRColor.surface)
             }
             if !geocodedStops.isEmpty {
                 mapSection
@@ -194,6 +205,7 @@ struct RouteDetailView: View {
         .plowRGrouped()
         .navigationTitle(typeSize.isAccessibilitySize ? "" : route.name)
         .proGateSheet($gate)
+        .asksBeforeRouteStart($startQuestion)
         .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .large)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -229,9 +241,7 @@ struct RouteDetailView: View {
                 }
                 Button {
                     $gate.unless(startGate) {
-                        activeRoute.start(route, skipping: todaysRun.skippedOnRoute)
-                        skippedToday = []
-                        includedToday = []
+                        start(skipping: todaysRun.skippedOnRoute)
                     }
                 } label: {
                     Text(todaysRun.startTitle)
@@ -409,7 +419,13 @@ struct RouteDetailView: View {
     /// today's run, as are any skipped.
     private func start(from index: Int) {
         $gate.unless(startGate) {
-            activeRoute.start(route, skipping: todaysRun.skipping(from: index))
+            start(skipping: todaysRun.skipping(from: index))
+        }
+    }
+
+    /// Today's choices are for one run: they go once it starts.
+    private func start(skipping: Set<UUID>) {
+        startQuestion = RouteStart.begin(route, skipping: skipping, in: activeRoute) {
             skippedToday = []
             includedToday = []
         }
