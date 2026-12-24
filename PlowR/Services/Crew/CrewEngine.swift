@@ -125,6 +125,9 @@ enum CrewEngineEvent {
     case sent(saved: [CKRecord], failed: [CrewFailedSave], deleted: [String], failedDeletes: [String: CrewSendProblem])
     case willSend
     case didSend
+    /// A fetch began, and all it had was handed over.
+    case willFetch
+    case didFetch
 }
 
 /// The app's engine: `CKSyncEngine` on the crew container's private
@@ -266,6 +269,10 @@ final class CloudCrewEngine: CrewEngine, CKSyncEngineDelegate {
             handler.handle(.willSend)
         case .didSendChanges:
             handler.handle(.didSend)
+        case .willFetchChanges:
+            handler.handle(.willFetch)
+        case .didFetchChanges:
+            handler.handle(.didFetch)
         default:
             break
         }

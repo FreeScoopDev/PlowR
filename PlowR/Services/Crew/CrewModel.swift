@@ -311,6 +311,7 @@ final class CrewModel {
         // Stop Sharing, or a zone deleted elsewhere, while iCloud answered.
         refresh()
         guard knowsZone else { return }
+        sync.keepNames(of: shares.people)
         members = list
         membersKnown = true
     }

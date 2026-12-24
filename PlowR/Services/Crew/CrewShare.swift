@@ -17,6 +17,10 @@ nonisolated struct CrewParticipant: Equatable {
     /// What the invitation went to.
     var email: String?
     var phone: String?
+    /// Their iCloud ID in the crew container: the one iCloud puts on the
+    /// records they make (`CrewRecordOrigin.createdBy`). nil until iCloud
+    /// knows who they are. Never logged.
+    var userRecordID: String?
 }
 
 /// A helper on the Helpers list: someone invited or joined, never the owner.
@@ -93,6 +97,8 @@ protocol CrewShareStore: AnyObject {
 @MainActor
 final class CrewShares {
     private let store: any CrewShareStore
+    /// Everyone on the share when `members` last read it.
+    private(set) var people: [CrewParticipant] = []
 
     init(store: any CrewShareStore) {
         self.store = store
@@ -100,7 +106,8 @@ final class CrewShares {
 
     /// Everyone invited or joined. No share: nobody.
     func members() async throws -> [CrewMember] {
-        CrewMembers.list(from: try await store.fetch()?.participants ?? [])
+        people = try await store.fetch()?.participants ?? []
+        return CrewMembers.list(from: people)
     }
 
     /// The share to invite people to: iCloud's, or a new one when there is
@@ -198,7 +205,12 @@ final class CloudCrewShareStore: CrewShareStore {
     }
 
     private static func copy(of share: CKShare) -> CrewShareCopy {
-        CrewShareCopy(participants: share.participants.map { participant(from: $0) }, share: share)
+        CrewShareCopy(participants: participants(of: share), share: share)
+    }
+
+    /// The people on `share`, however it was come by.
+    static func participants(of share: CKShare) -> [CrewParticipant] {
+        share.participants.map { participant(from: $0) }
     }
 
     private static func participant(from participant: CKShare.Participant) -> CrewParticipant {
@@ -214,6 +226,7 @@ final class CloudCrewShareStore: CrewShareStore {
         }
         return CrewParticipant(id: participant.participantID, isOwner: participant.role == .owner,
                                acceptance: acceptance, name: name ?? "",
-                               email: identity.lookupInfo?.emailAddress, phone: identity.lookupInfo?.phoneNumber)
+                               email: identity.lookupInfo?.emailAddress, phone: identity.lookupInfo?.phoneNumber,
+                               userRecordID: identity.userRecordID?.recordName)
     }
 }

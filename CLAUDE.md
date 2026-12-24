@@ -524,6 +524,13 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   from iCloud, never from its fields (`CrewRecordOrigin`), and lists what it
   couldn't read (`CrewSyncState.unread`), fetched again by name: a picture at
   each return to the app, the rest once PlowR is another build.
+  **A helper's done report becomes a job through `CrewImporter`**, run by
+  `CrewSync` after a fetch, one database context per report, and leaves the
+  inbox only once its job is saved; one that can't be a job yet stays, and
+  `CrewSync.heldReports` says why. A job knows its report (`crewReportID`), so
+  it is made once. A report carries no price, so its lines have `needsPrice`
+  and the job isn't billable (`ServiceRecord.holdBillingIfNeeded`): new code
+  that adds up or bills lines must not read such a line's $0 as a price.
   A field added to a crew record goes in `CrewSchema` and
   `cloudkit/crew-schema.ckdb` together. Every erase path removes the folder but
   a `leave-owed.json` still owed (a list; a leave marked as another
