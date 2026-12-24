@@ -336,8 +336,11 @@ final class CrewModel {
         defer { isReadingMembers = false }
         refresh()
         guard knowsZone else { return }
-        let isAskedWithSheetUp = sync.shareSheet == .up
-        guard let list = try? await shares.members() else {
+        let sheetCloses = sync.sheetCloses
+        let answer = try? await shares.members()
+        // The sharing sheet closed meanwhile: the read started then has the list.
+        guard sheetCloses == sync.sheetCloses else { return }
+        guard let list = answer else {
             membersKnown = false
             membersReadFailed = true
             return
@@ -346,7 +349,7 @@ final class CrewModel {
         // Stop Sharing, or a zone deleted elsewhere, while iCloud answered.
         refresh()
         guard knowsZone else { return }
-        sync.hearShare(shares.people, isFromBeforeSheetClosed: isAskedWithSheetUp)
+        sync.hearShare(shares.people)
         members = list
         membersKnown = true
     }

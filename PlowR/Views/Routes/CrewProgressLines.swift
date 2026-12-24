@@ -1,13 +1,12 @@
-import Combine
 import SwiftUI
 
-/// Where helpers are on a route, for its row and its page. Whoever shows them
-/// reads `lines` again each `minute`, and shows nothing at all when there are
-/// none: a position gets old, and a run left running is no longer said.
+/// Where helpers are on a route, for its row and its page. While on screen it
+/// moves `checked` each minute, for whoever shows it to read `lines` again: a
+/// position gets old, and a run left running is no longer said. With no lines
+/// it isn't shown at all, and nothing is scheduled.
 struct CrewProgressLines: View {
     let lines: [String]
-
-    static let minute = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
+    @Binding var checked: Date
 
     /// Now, if later than `checked`: a run may have come since.
     static func lines(for routeID: UUID, checked: Date) -> [String] {
@@ -17,6 +16,10 @@ struct CrewProgressLines: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(lines, id: \.self) { Text($0) }
+        }
+        .task {
+            // Gone from the screen, the sleep throws, and that ends it.
+            while (try? await Task.sleep(for: .seconds(60))) != nil { checked = .now }
         }
     }
 }
@@ -31,11 +34,10 @@ struct CrewProgressSection: View {
         if !lines.isEmpty {
             Section {
                 Label {
-                    CrewProgressLines(lines: lines).foregroundStyle(PlowRColor.ink)
+                    CrewProgressLines(lines: lines, checked: $checked).foregroundStyle(PlowRColor.ink)
                 } icon: {
                     Image(systemName: "person.2").foregroundStyle(PlowRColor.brand)
                 }
-                .onReceive(CrewProgressLines.minute) { checked = $0 }
             }
             .listRowBackground(PlowRColor.surface)
         }

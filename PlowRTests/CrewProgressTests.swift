@@ -165,23 +165,40 @@ struct CrewProgressTests {
         #expect(crew.sync.helperRuns.isEmpty)
     }
 
-    /// Someone on the crew whose ID iCloud hasn't said may be whose run it is,
-    /// and no reason to say the run of anyone known to be another.
-    @Test func someoneWithNoIDIsNoReasonToSayARunOfAnother() throws {
+    /// With anyone on the crew whose ID iCloud hasn't said, every run counts, also
+    /// that of someone who seems to be another: names change and can be missing, and
+    /// a run wrongly left out starts the owner on the same stops with no question.
+    @Test func withSomeoneWhoseIDIsUnknownAnyRunCounts() throws {
         var state = CrewSyncState()
         state.names = ["_mike": "Mike", "_dana": "Dana"]
         let noID = CrewParticipant(id: "p-sam", acceptance: .accepted, name: "Sam")
         state.hearShare([owner, mike, dana, noID]) { _ in false }
         state.hearShare([owner, dana, noID]) { _ in false }
         #expect(state.left.map(\.name) == ["Mike"])
-        #expect(!state.isOnCrew("_mike"), "left")
-        state.left = []
-        #expect(!state.isOnCrew("_mike"), "has another name")
-        #expect(state.isOnCrew("_dana") && state.isOnCrew("_unknown") && state.isOnCrew(""))
-        state.names["_sam"] = "Sam"
-        #expect(state.isOnCrew("_sam"))
+        #expect(state.isOnCrew("_mike") && state.isOnCrew("_dana") && state.isOnCrew("_unknown") && state.isOnCrew(""))
         state.hearShare([owner, dana]) { _ in false }
-        #expect(!state.isOnCrew("_unknown"))
+        #expect(state.isOnCrew("_dana") && !state.isOnCrew("_mike") && !state.isOnCrew("_unknown"))
+    }
+
+    /// A later list may say less of the same person than an earlier one did.
+    @Test func anIDOnceKnownIsKept() throws {
+        var state = CrewSyncState()
+        state.names = ["_mike": "Mike"]
+        state.hearShare([owner, mike, dana]) { _ in false }
+        state.hearShare([owner, CrewParticipant(id: "p-mike", acceptance: .accepted, email: "a@example.com"), dana]) { _ in false }
+        #expect(state.joined?.map(\.userRecordID) == ["_mike", "_dana"])
+        #expect(state.joined?.first?.name == "Mike" && state.left.isEmpty)
+        #expect(state.isOnCrew("_mike") && !state.isOnCrew("_unknown"))
+    }
+
+    /// Every row of every business is on the Routes list: one with no crew lines
+    /// waits for nothing.
+    @Test func onlyARowWithCrewLinesLooksAgain() throws {
+        let views = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "PlowR/Views/Routes")
+        let list = try String(contentsOf: views.appending(path: "RouteListView.swift"), encoding: .utf8)
+        #expect(list.matches(of: /if !crewLines\.isEmpty \{\s*CrewProgressLines\(/).count == 1)
+        #expect(list.matches(of: /CrewProgressLines\(/).count == 1)
+        #expect(list.matches(of: /onReceive|Timer|TimelineView|Task\.sleep/).isEmpty)
     }
 
     // MARK: Starting the route
@@ -209,6 +226,26 @@ struct CrewProgressTests {
         #expect(store.isActive && started == 1)
         #expect(!store.sortedStops.contains { $0.id == skipped })
         store.end()
+    }
+
+    enum SaidLess: CaseIterable { case sameParticipant, backUnderAnother }
+
+    /// Mike's run goes on while the list no longer says the ID it is known by.
+    @Test(arguments: SaidLess.allCases) func startingAsksWhenTheListSaysLess(_ how: SaidLess) async throws {
+        let crew = try await crew()
+        defer { crew.finish() }
+        let store = makeStore(crew)
+        bring(theRun(crew), to: crew)
+        if how == .backUnderAnother {
+            crew.sync.hearShare([owner, dana])
+            #expect(crew.sync.helpersWhoLeft.map(\.name) == ["Mike"])
+        }
+        let id = how == .sameParticipant ? "p-mike" : "p-new"
+        crew.sync.hearShare([owner, dana, CrewParticipant(id: id, acceptance: .accepted, email: "a@example.com")])
+        #expect(try said(crew) == ["Mike · stop 4 of 12"])
+        let question = RouteStart.begin(try #require(crew.route), skipping: [], in: store, crew: crew.sync)
+        #expect(question?.title == "Mike is running this route")
+        #expect(!store.isActive)
     }
 
     enum Quiet: CaseIterable { case nobody, ended, leftRunning, goneFromCrew, otherRoute, crewOff }
@@ -506,9 +543,9 @@ struct CrewProgressTests {
         #expect(crew.sync.helpersWhoLeft.map(\.name) == ["Mike"])
     }
 
-    /// A list asked for with the sheet up, and answered once it closed, may be
-    /// from before the owner took someone off there.
-    @Test func aListFromBeforeTheSheetClosedSettlesNothing() async throws {
+    /// Dana is taken off in the sheet. A list asked for before it closed still
+    /// has her, and answers after the one asked for at the close.
+    @Test func aReadFromBeforeTheSheetClosedIsNotHeard() async throws {
         let crew = try await crew()
         defer { crew.finish() }
         let store = FakeCrewShareStore()
@@ -516,12 +553,50 @@ struct CrewProgressTests {
         let model = CrewModel(sync: crew.sync, makeStore: { store })
         await model.refreshMembers()
         crew.sync.shareSheet = .up
-        store.beforeAnswer = { [weak sync = crew.sync] in sync?.shareSheet = .closed }
+        let after = [owner, mike]
+        store.beforeAnswer = { [weak store, weak model] in
+            store?.beforeAnswer = nil
+            store?.participants = after
+            await model?.sharingSheetClosed()
+        }
         await model.refreshMembers()
-        store.beforeAnswer = nil
-        store.participants = [owner, mike]
+        #expect(store.fetches == 3 && model.membersKnown)
+        #expect(model.members.map(\.name) == ["Mike"])
         await model.refreshMembers()
         #expect(crew.sync.helpersWhoLeft.isEmpty && crew.sync.shareSheet == .away)
+    }
+
+    /// The same of iCloud's own fetch, which hands over a share from before the
+    /// close while the list asked for at the close is still on its way.
+    @Test func aFetchFromBeforeTheSheetClosedIsNotHeard() async throws {
+        let crew = try await crew()
+        defer { crew.finish() }
+        let store = FakeCrewShareStore()
+        store.participants = [owner, mike]
+        let model = CrewModel(sync: crew.sync, makeStore: { store })
+        // A test can't put people who joined on a real share: what is looked at
+        // is that nothing of it is heard, and the removal is still the owner's.
+        let share = CKShare(recordZoneID: CKRecordZone.ID(zoneName: CrewSync.zoneName))
+        let shareIsGone = CrewDeletedRecord(zoneName: CrewSync.zoneName, name: share.recordID.recordName, type: CKRecord.SystemType.share)
+        crew.sync.shareSheet = .up
+        crew.sync.handle(.willFetch)
+        var isStillOwners = false
+        store.beforeAnswer = { [weak sync = crew.sync] in
+            sync?.handle(.fetched(records: [share], deletions: []))
+            sync?.handle(.fetched(records: [], deletions: [shareIsGone]))
+            isStillOwners = sync?.shareSheet == .closed && sync?.hasHelpers == true
+        }
+        await model.sharingSheetClosed()
+        #expect(isStillOwners)
+        #expect(crew.sync.helpersWhoLeft.isEmpty && crew.sync.shareSheet == .away)
+        crew.sync.handle(.didFetch)
+
+        // One that begins after the close is heard.
+        crew.sync.shareSheet = .up
+        crew.sync.shareSheet = .closed
+        crew.sync.handle(.willFetch)
+        crew.sync.handle(.fetched(records: [share], deletions: []))
+        #expect(crew.sync.shareSheet == .away && !crew.sync.hasHelpers)
     }
 
     @Test(arguments: [false, true]) func aScreenGoneWithTheSheetUpHidesNobodyWhoLeavesLater(readFails: Bool) async throws {
@@ -590,6 +665,7 @@ struct CrewProgressTests {
         crew.sync.hearShare([owner, mike])
         #expect(crew.sync.keptLastRun(of: "_mike") != nil && !crew.sync.helpersWhoLeft.isEmpty && !crew.sync.helperRuns.isEmpty)
 
+        crew.sync.shareSheet = .up
         switch ending {
         case .stopSharing: _ = try await crew.sync.stopSharing()
         case .zoneDeleted: crew.sync.handle(.zoneDeleted(zoneName: CrewSync.zoneName))
@@ -601,6 +677,7 @@ struct CrewProgressTests {
             crew.sync.helperRuns.isEmpty && crew.sync.helpersWhoLeft.isEmpty && !crew.sync.hasHelpers && crew.sync.keptLastRun(of: "_mike") == nil
         }
         #expect(isNothingSaid())
+        if [.stopSharing, .zoneDeleted, .erased].contains(ending) { #expect(crew.sync.shareSheet == .away) }
         if ending == .otherBusiness {
             // Kept for its own.
             crew.sync.operatorID = "op"

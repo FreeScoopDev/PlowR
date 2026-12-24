@@ -468,7 +468,8 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   with no label is listed there). Who joined, who left,
   and each helper's last run are in `CrewSyncState` and go with the zone
   (`forgetCrew`); a new way for the owner to take someone off goes through
-  `CrewSync.takingOff` (the system's sheet: `CrewSync.shareSheet`), or it says they left.
+  `CrewSync.takingOff` (the system's sheet: `CrewSync.shareSheet`; a list asked for before it closed is
+  never heard, `sheetCloses`), or it says they left.
   **A helper's side** (step 4): `CrewHelperSync` joins from a tapped
   invite and reads the owner's zone through `CrewHelperEngine` (the only
   way to iCloud; it takes names to save and can't delete), into its own store under

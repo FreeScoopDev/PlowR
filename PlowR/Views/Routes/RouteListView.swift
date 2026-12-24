@@ -204,14 +204,13 @@ struct RouteRowView: View {
                         .foregroundStyle(run.isRunning ? PlowRColor.brand : PlowRColor.inkSecondary)
                 }
                 if !crewLines.isEmpty {
-                    CrewProgressLines(lines: crewLines)
+                    CrewProgressLines(lines: crewLines, checked: $checked)
                         .font(.caption)
                         .foregroundStyle(PlowRColor.brand)
                 }
             }
         }
         .padding(.vertical, 4)
-        .onReceive(CrewProgressLines.minute) { checked = $0 }
     }
 }
 

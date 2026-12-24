@@ -12,7 +12,8 @@
   was out this month doesn't read as "No runs yet". A job whose time can't be right (dated
   ahead, or from a phone whose clock is in doubt) is no last run.
 - A helper who leaves is named once on the Crew screen. One the owner removed isn't,
-  also when it was done in the system's sharing sheet and the list couldn't be read after.
+  also when it was done in the system's sharing sheet and the list couldn't be read after,
+  or an older list arrives late.
 - With iCloud full, Home also says that helpers' work can't come in, and that it is safe on
   their phones. Until now only the Crew screen knew when just the crew's space was refused.
   When the app's own uploads fail for another reason, Home goes on saying that.

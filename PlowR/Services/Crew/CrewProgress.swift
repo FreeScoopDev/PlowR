@@ -189,22 +189,21 @@ nonisolated extension CrewSyncState {
             one.acceptance == .accepted || one.acceptance == .unknown && before.contains { $0.isSame(as: one) }
         }
         joined = here.map { one in
-            let known = [one.name, one.userRecordID.flatMap { names[$0] } ?? "", one.phone ?? "", one.email ?? ""]
+            // A later list may leave out the ID an earlier one gave.
+            let userID = one.userRecordID ?? before.first { $0.id == one.id }?.userRecordID
+            let known = [one.name, userID.flatMap { names[$0] } ?? "", one.phone ?? "", one.email ?? ""]
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            return CrewPerson(id: one.id, userRecordID: one.userRecordID, name: known.first { !$0.isEmpty } ?? "")
+            return CrewPerson(id: one.id, userRecordID: userID, name: known.first { !$0.isEmpty } ?? "")
         }
         left.removeAll { person in here.contains { person.isSame(as: $0) } }
     }
 
-    /// Whether a run's person is still on the crew. Not known counts as yes: they
-    /// may be someone who joined and whose ID iCloud hasn't said, unless they are
-    /// known to be another, who left or has another name.
+    /// Whether a run's person is still on the crew. With anyone on it whose ID
+    /// iCloud hasn't said, it may be them: a question too many costs a tap, and
+    /// one not asked lets two people do the same stops.
     func isOnCrew(_ person: String) -> Bool {
         guard let joined, !person.isEmpty else { return true }
-        if joined.contains(where: { $0.userRecordID == person }) { return true }
-        if left.contains(where: { $0.userRecordID == person }) { return false }
-        let name = names[person] ?? ""
-        return joined.contains { $0.userRecordID == nil && (name.isEmpty || $0.name.isEmpty || $0.name == name) }
+        return joined.contains { $0.userRecordID == nil || $0.userRecordID == person }
     }
 
     /// The runs here of the zone there is now, by the helpers who made them.

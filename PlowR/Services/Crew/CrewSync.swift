@@ -168,7 +168,14 @@ final class CrewSync: CrewEngineHandler {
     /// The system's sharing sheet. Who goes while it is up went by the owner's
     /// hand, and so did who is missing from the first list heard after it closed.
     enum ShareSheet { case away, up, closed }
-    @ObservationIgnored var shareSheet = ShareSheet.away
+    @ObservationIgnored var shareSheet = ShareSheet.away {
+        didSet { if shareSheet == .closed { sheetCloses += 1 } }
+    }
+    /// How many times it has closed. A list asked for before the last time may
+    /// not have what was done there: it isn't heard.
+    @ObservationIgnored private(set) var sheetCloses = 0
+    /// `sheetCloses` when the fetch going on began.
+    @ObservationIgnored private var sheetClosesAtFetch = 0
     @ObservationIgnored private var pending: Task<Void, Never>?
     /// The last pass `scheduleSync` started, so a caller can wait for it.
     @ObservationIgnored private(set) var scheduledPass: Task<Void, Never>?
@@ -824,6 +831,7 @@ final class CrewSync: CrewEngineHandler {
         state.crewDeletes = []
         state.savedHere = [:]
         state.forgetCrew()
+        shareSheet = .away
         // Of what still waits here: it isn't to come back with the zone gone.
         state.forgetReceipts { [inbox = state.inbox] report, _ in inbox[report] != nil }
         zoneSaveQueued = false
@@ -1072,6 +1080,7 @@ final class CrewSync: CrewEngineHandler {
             return
         case .willFetch:
             isFetching = true
+            sheetClosesAtFetch = sheetCloses
             deletesAsked = [:]
             return
         case .didFetch:
@@ -1120,7 +1129,7 @@ final class CrewSync: CrewEngineHandler {
             // read from iCloud by `CrewShares`. Never an owner record or a
             // helper's, and only the people's names are kept of it.
             if ck.recordType == CKRecord.SystemType.share {
-                if let share = ck as? CKShare { hearShare(CloudCrewShareStore.participants(of: share)) }
+                if let share = ck as? CKShare { hearFetchedShare(CloudCrewShareStore.participants(of: share)) }
                 shareRevision += 1
                 continue
             }
@@ -1152,7 +1161,7 @@ final class CrewSync: CrewEngineHandler {
             if deletion.type == CKRecord.SystemType.share {
                 // The share was deleted (the system sheet's own Stop
                 // Sharing): nobody is connected. Nothing more is deleted.
-                hearShare([])
+                hearFetchedShare([])
                 shareRevision += 1
             } else if state.sent[deletion.name] != nil {
                 // An owner record deleted by someone else: put back, as new.
@@ -1963,9 +1972,8 @@ final class CrewSync: CrewEngineHandler {
 
     /// Everyone on the share now. Keeps the name each has, for the jobs they
     /// do (one who is gone from it keeps the last), and who had joined and left.
-    /// `isFromBeforeSheetClosed`: asked for with the sharing sheet still up, so
-    /// it may not have all that was done there.
-    func hearShare(_ people: [CrewParticipant], isFromBeforeSheetClosed: Bool = false) {
+    /// Not for a list asked for before the sharing sheet closed (`sheetCloses`).
+    func hearShare(_ people: [CrewParticipant]) {
         // An answer that was on its way when everything was erased.
         guard !erased else { return }
         let before = state
@@ -1976,8 +1984,13 @@ final class CrewSync: CrewEngineHandler {
         }
         state.names = names
         state.hearShare(people) { shareSheet != .away || takingOff.contains($0.id) }
-        if shareSheet == .closed, !isFromBeforeSheetClosed { shareSheet = .away }
+        if shareSheet == .closed { shareSheet = .away }
         if state != before { saveState() }
+    }
+
+    private func hearFetchedShare(_ people: [CrewParticipant]) {
+        guard !isFetching || sheetClosesAtFetch == sheetCloses else { return }
+        hearShare(people)
     }
 
     /// The owner takes someone off: iCloud may say so before `remove` answers.
@@ -2112,6 +2125,7 @@ extension CrewSync: CrewErasing {
         erased = true
         turnOff()
         state = CrewSyncState()
+        shareSheet = .away
         stateIsUnreadable = false
         holds = [:]
         photoHolds = [:]
