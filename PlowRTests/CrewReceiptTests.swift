@@ -295,7 +295,7 @@ struct CrewReceiptTests {
         #expect(kept(name, crew)?.isWaiting == false && queued(crew).count == 2)
         for _ in 0..<2 {
             fetch([unreadable(what, name, other: other.recordName, by: "_mike")], crew)
-            #expect(queued(crew).count == 3)
+            #expect(queued(crew).count == 3 && queued(crew).last == "receipt-" + name)
             iCloudSaves(crew)
         }
         #expect(kept(name, crew)?.isWaiting == false && kept(other.recordName, crew)?.isWaiting == false)
@@ -866,8 +866,13 @@ struct CrewReceiptTests {
         crew.harness.now = crew.start + 8 * 86_400
         #expect(!crew.sync.hasReceipt(for: job))
         crew.harness.now = crew.start
-        // One iCloud no longer has: its zone is gone.
+        // A later one that is still to go, and one iCloud no longer has: its
+        // zone is gone.
         var state = crew.harness.saved()
+        state.receipts[job.crewReportID]?.isWaiting = true
+        try crew.harness.files.save(state, for: "op")
+        #expect(!crew.harness.makeSync().hasReceipt(for: job))
+        state.receipts[job.crewReportID]?.isWaiting = false
         state.receipts[job.crewReportID]?.systemFields = nil
         try crew.harness.files.save(state, for: "op")
         #expect(!crew.harness.makeSync().hasReceipt(for: job))
