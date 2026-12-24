@@ -1080,8 +1080,8 @@ struct CrewHelperSendTests {
 
     /// Off for months: the report and its receipt were both deleted meanwhile, and
     /// this phone never saw the receipt. The business had it.
-    @Test(arguments: ReceiptGone.allCases)
-    func aReportWhoseReceiptIsGoneTooStays(_ order: ReceiptGone) async throws {
+    @Test(arguments: ReceiptGone.allCases, [false, true])
+    func aReportWhoseReceiptIsGoneTooStays(_ order: ReceiptGone, _ isReopened: Bool) async throws {
         let phone = try await Phone()
         defer { phone.finish() }
         let name = "report-r-s", receipt = "receipt-report-r-s"
@@ -1094,8 +1094,18 @@ struct CrewHelperSendTests {
         case .after: [[name, "report-r-t"], [receipt]]
         case .before: [[receipt], [name, "report-r-t"]]
         }
-        for names in deletions { phone.engine.handler?.handle(Sync.fetched([], deleted: names)) }
-        phone.engine.handler?.handle(Sync.ended)
+        let events = deletions.map { Sync.fetched([], deleted: $0) } + [Sync.ended]
+        phone.engine.handler?.handle(events[0])
+        if isReopened {
+            // PlowR ended between the two: iCloud goes on from there.
+            phone.engine.handler?.handle(.stateUpdate(Data([2])))
+            phone.engine.sends = .nothing
+            phone.engine.fetches = [.events(Array(events.dropFirst())), .events([])]
+            await phone.relaunch()
+            #expect(phone.engine.startedWith.last == .some(Data([2])))
+        } else {
+            for event in events.dropFirst() { phone.engine.handler?.handle(event) }
+        }
         // The other one's receipt wasn't said to be gone.
         await Self.until("the other is queued") { phone.engine.queued == ["report-r-t"] }
         #expect(phone.state(name) == .sent)
@@ -1123,20 +1133,167 @@ struct CrewHelperSendTests {
         #expect(phone.state(name) == .waiting)
     }
 
-    /// PlowR ended halfway through a read that said a report is gone: opened
-    /// again, it reads from before that.
-    @Test func aReadCutShortIsReadAgainFromBeforeAReportWent() async throws {
+    enum CutShort: CaseIterable { case tookTooLong, ended }
+
+    /// A read says a report is gone, and is cut short, by its time or with PlowR:
+    /// the next goes on from where it was, and the report is still sent again, but
+    /// only once a read has ended well.
+    @Test(arguments: CutShort.allCases)
+    func aReadCutShortGoesOnAndAReportGoneIsStillSentAgain(_ cut: CutShort) async throws {
+        let phone = try await Phone { $0.timeout = .milliseconds(300) }
+        defer { phone.finish() }
+        let name = "report-r-s"
+        func kept() -> CrewMembership? { phone.harness.files.readMembership().membership }
+        func timesSent() -> Int { phone.engine.sentNames.joined().filter { $0 == name }.count }
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        phone.engine.holdsFetch = true
+        let sync = phone.sync
+        let read = Task { await sync.refresh() }
+        await Self.until("reading") { phone.engine.isHolding }
+        // Another helper's, and one never sent, aren't this phone's to decide.
+        phone.engine.handler?.handle(Sync.fetched([], deleted: [name, "report-r-other"]))
+        #expect(kept()?.reportsGone == [name] && kept()?.engineState != Data([2]))
+        phone.engine.handler?.handle(.stateUpdate(Data([2])))
+        #expect(kept()?.reportsGone == [name] && kept()?.engineState == Data([2]))
+        phone.engine.holdsFetch = false
+        if cut == .ended {
+            // Nothing more of it, so that the last PlowR writes nothing over the next one's.
+            phone.engine.fetches = [.fails(.couldNotReach)]
+            phone.engine.release()
+        }
+        await read.value
+        phone.engine.release()
+        await Self.settle()
+        #expect(phone.engine.isRunning == (cut == .ended) && phone.state(name) == .sent)
+        phone.engine.fetches = [.fails(.couldNotReach, after: [.stateUpdate(Data([3]))]), .events([Sync.ended]), .events([])]
+        if cut == .ended { phone.reopen() }
+        await phone.sync.refresh()
+        #expect(phone.engine.startedWith.last == .some(Data([2])))
+        await phone.sync.refresh()
+        await Self.until("it is sent again") { timesSent() == 2 }
+        #expect(phone.state(name) == .sent && kept()?.reportsGone == [] && kept()?.engineState == Data([3]))
+    }
+
+    /// Not decided by a read that failed.
+    @Test func aReportGoneWaitsForAReadThatEndsWell() async throws {
         let phone = try await Phone()
         defer { phone.finish() }
-        func kept() -> Data? { phone.harness.files.readMembership().membership?.engineState }
+        let name = "report-r-s"
+        phone.engine.sends = .saves
         try phone.outbox.save(phone.report(), by: Self.me)
-        try phone.outbox.confirm(phone.report().record, systemFields: Data([1]), as: Self.me)
-        phone.engine.handler?.handle(.stateUpdate(Data([1])))
-        phone.engine.handler?.handle(Sync.fetched([], deleted: ["report-r-s"]))
-        phone.engine.handler?.handle(.stateUpdate(Data([2])))
-        #expect(kept() == Data([1]) && phone.state("report-r-s") == .sent)
+        #expect(await phone.sync.sendNow() == .allSent)
+        phone.engine.fetches = [.fails(.couldNotReach, after: [Sync.fetched([], deleted: [name])]), .events([Sync.ended])]
+        await phone.sync.refresh()
+        #expect(phone.state(name) == .sent && phone.sync.membership?.reportsGone == [name])
+        await phone.sync.refresh()
+        await Self.until("it is sent again") { phone.engine.sentNames.joined().filter { $0 == name }.count == 2 }
+    }
+
+    /// Everything must be read again meanwhile, or the invite is accepted again:
+    /// that read says nothing of what was deleted before.
+    @Test(arguments: [false, true])
+    func aReportGoneIsRememberedThroughAReadFromNothing(_ joinsAgain: Bool) async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        let name = "report-r-s"
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        phone.engine.handler?.handle(Sync.fetched([], deleted: [name]))
+        phone.engine.fetches = [.events(Sync.fullRead())]
+        if joinsAgain {
+            phone.sync.received(Sync.invite())
+            #expect(await phone.sync.join() == .joined)
+        } else {
+            phone.harness.writesFail = true
+            phone.engine.handler?.handle(Sync.fetched([Sync.business()]))
+            phone.harness.writesFail = false
+        }
+        await phone.sync.refresh()
+        #expect(phone.engine.startedWith.last == .some(nil))
+        await Self.until("it is sent again") { phone.engine.sentNames.joined().filter { $0 == name }.count == 2 }
+    }
+
+    enum Back: CaseIterable { case read, saved }
+
+    /// Deleted, and then in the zone again: read there, or saved from here.
+    @Test(arguments: Back.allCases)
+    func aReportThatComesBackIsNotSentAgain(_ back: Back) async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        let name = "report-r-s"
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        phone.engine.handler?.handle(Sync.fetched([], deleted: [name]))
+        #expect(phone.sync.membership?.reportsGone == [name])
+        switch back {
+        case .read: phone.engine.handler?.handle(Sync.fetched([phone.report().record]))
+        case .saved:
+            var changed = phone.report()
+            changed.notes = "Gate locked"
+            try phone.outbox.save(changed, by: Self.me)
+            #expect(await phone.sync.sendNow() == .allSent)
+        }
+        #expect(phone.sync.membership?.reportsGone == [])
         phone.engine.handler?.handle(Sync.ended)
-        #expect(kept() == Data([2]) && phone.state("report-r-s") == .waiting)
+        await Self.settle()
+        #expect(phone.state(name) == .sent && phone.engine.queued.isEmpty)
+    }
+
+    enum GoneEnding: CaseIterable { case removed, leaving, leftAnyway, signedOut, otherAccount }
+
+    /// Heard to be gone, and the crew ends, or the Apple Account goes, before a
+    /// read has ended well: it may be the last copy, so it stays and is named. On a
+    /// full phone too, once there is room.
+    @Test(arguments: GoneEnding.allCases, [false, true])
+    func aReportGoneBeforeAnEndingIsKeptAndNamed(_ ending: GoneEnding, _ isFull: Bool) async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        let name = "report-r-s"
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        phone.engine.sends = .nothing
+        phone.engine.handler?.handle(Sync.fetched([], deleted: [name]))
+        #expect(phone.state(name) == .sent && !phone.sync.isWorkWaiting)
+        phone.isFull = isFull
+        phone.engine.fetches = [.fails(.couldNotReach)]
+        switch ending {
+        case .removed:
+            phone.engine.look = .notThere
+            phone.engine.handler?.handle(.zoneDeleted(Self.zone))
+            await Self.until("ended") { phone.sync.activeMembership == nil }
+        case .leaving:
+            if !isFull {
+                guard case .jobsWaiting(let left) = await phone.sync.leave() else { return #expect(Bool(false), "asked") }
+                #expect(left.jobs == 1)
+            }
+            #expect(await phone.sync.leave(leavingJobs: !isFull) == (isFull ? .couldNotRemove : .left))
+        case .leftAnyway: #expect(await phone.sync.leave(leavingJobs: true) == (isFull ? .couldNotRemove : .left))
+        case .signedOut, .otherAccount:
+            phone.engine.identity = ending == .signedOut ? nil : CrewHelperIdentity(memberID: "_you", memberName: "Robin")
+            phone.engine.handler?.handle(ending == .signedOut ? .signedOut : .switchedAccounts)
+        }
+        if isFull {
+            #expect(phone.state(name) == .sent)
+            phone.isFull = false
+            phone.engine.fetches = [.events(Sync.fullRead())]
+            phone.sync.appBecameActive()
+            await phone.sync.refresh()
+        }
+        #expect(phone.state(name) == .waiting)
+        switch ending {
+        case .removed, .leaving, .leftAnyway:
+            #expect(phone.sync.membership == nil && phone.sync.unsent.map(\.jobs) == [1])
+        case .signedOut, .otherAccount:
+            if ending == .otherAccount {
+                await phone.sync.refresh()
+                await Self.until("asked about") { phone.sync.unsent.map(\.jobs) == [1] }
+            }
+        }
     }
 
     /// It can't be written: everything is read again, but no deletion is, so this

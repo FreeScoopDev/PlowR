@@ -554,7 +554,11 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   helper's phone, a report of theirs that is gone from the zone with no receipt for
   that version is sent again, each version once a launch (`CrewOutbox.sendAgain`), but
   only once the read has ended well, and not if its receipt was deleted too: the business
-  had it. So `tidy` keeps sent work no receipt covers until such a read. A job knows its report (`crewReportID`), so
+  had it. What was heard waits for that in the membership's file (`reportsGone`,
+  `receiptsGone`), written before the engine's next state, which is never held back; an
+  ending, an Apple Account change, or a last try at sending puts those reports back to
+  waiting first (`putGoneBack`), so they are kept and named. So `tidy` keeps sent work
+  no receipt covers until such a read. A job knows its report (`crewReportID`), so
   it is made once. A report carries no price: its lines are priced from the
   business's catalog as they come in (`InvoiceLines.recordedPrice`), and one
   the catalog can't price has `needsPrice`. While such a line would be charged

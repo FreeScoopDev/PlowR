@@ -1267,6 +1267,17 @@ final class CrewOutbox {
         return true
     }
 
+    /// Whether the report `name`, gone from the zone, was sent from here with no
+    /// receipt for this version. One that can't be read just now may be.
+    func mayBeLastCopy(report name: String, in zone: CrewZoneIdentity) -> Bool {
+        do {
+            guard let entry = try files.readWork(named: name) else { return false }
+            return entry.report != nil && entry.zone == zone && entry.isConfirmed && !entry.isCovered
+        } catch {
+            return !(error is CrewOutboxRefusal)
+        }
+    }
+
     /// iCloud no longer has the report `name`, sent from here, and no receipt says
     /// the business took this version in: this phone's copy may be the last. It
     /// waits again, as one never sent. Returns its version; nil if it stays as it

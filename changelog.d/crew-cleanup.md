@@ -17,7 +17,10 @@
 - If a helper's report is gone from the shared space and the business hasn't said it has
   that version, their phone sends it again, once each time PlowR is opened. A phone that
   was away for over a week keeps the report until it has read the shared space, and one
-  whose receipt has been deleted too isn't sent again: the business had it.
+  whose receipt has been deleted too isn't sent again: the business had it. What it
+  heard is kept if PlowR is ended or a slow read is cut short, and the read goes on from
+  where it was. If the crew ends or the Apple Account changes first, the report is kept
+  and named with the other jobs that weren't sent.
 - An old receipt stays while its report, or a photo of it, waits here or may still come.
 - A report that comes after its run was deleted still counts for the run's day, and has
   the route's name from then.

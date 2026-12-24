@@ -121,6 +121,8 @@ struct CrewHelperFilesTests {
         membership.skippedNewerFormatOn = "2.2.0"
         membership.heldStops = ["stop-x": CrewStoredRecord(CrewRecord(type: .stop, name: "stop-x"))]
         membership.fullFetch = CrewFullFetch(brought: ["route-a"])
+        membership.reportsGone = ["report-r-s"]
+        membership.receiptsGone = ["report-r-t": 2]
         try files.save(membership)
         // A new value of the files, as a relaunch has.
         let reopened = CrewHelperFiles(root: files.root)
@@ -141,6 +143,7 @@ struct CrewHelperFilesTests {
         #expect(membership.engineState == nil)
         #expect(membership.heldStops.isEmpty)
         #expect(membership.fullFetch == nil)
+        #expect(membership.reportsGone.isEmpty && membership.receiptsGone.isEmpty)
     }
 
     @Test func whoTheHelperIsSurvivesARelaunchAndIsEmptyInAnOlderFile() throws {
@@ -199,7 +202,12 @@ struct CrewHelperFilesTests {
         membership.heldStops = ["stop-x": CrewStoredRecord(CrewRecord(type: .stop, name: "stop-x",
                                                                      fields: ["name": .text("Pat Doe")]))]
         membership.fullFetch = CrewFullFetch(brought: ["route-a"])
+        // Only names, of work that couldn't be put back to waiting.
+        membership.reportsGone = ["report-r-s"]
+        membership.receiptsGone = ["report-r-t": 2]
         var expected = CrewMembership(zone: zone, joinedAt: Date(timeIntervalSince1970: 1_000))
+        expected.reportsGone = ["report-r-s"]
+        expected.receiptsGone = ["report-r-t": 2]
         expected.companyName = "Pat's Lawn & Snow"
         expected.accountChanged = true
         #expect(membership.signedOut() == expected)
