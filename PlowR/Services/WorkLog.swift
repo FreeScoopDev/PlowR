@@ -151,8 +151,8 @@ enum WorkLog {
         let count: Int
         /// `record.minutes` added up, as the Season Report adds them.
         let minutes: Double
-        /// Under Not Billed, without jobs on hold: what Bill Unbilled Work
-        /// would bill. Elsewhere all of the work, as no-charge jobs count too.
+        /// Under Not Billed, jobs on hold are left out. Elsewhere all of the
+        /// work, as no-charge jobs count too.
         let value: Double
         /// Services among them with no price, which `value` leaves out.
         var unpriced = 0

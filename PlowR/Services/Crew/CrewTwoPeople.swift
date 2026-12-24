@@ -99,8 +99,13 @@ enum CrewTwoPeople {
     /// the second time, and never a job the owner has answered for or one that
     /// is on an invoice. True if it changed anything; the caller saves.
     ///
+    /// Before that, a passed stop's job that is billed after all takes the
+    /// visit it left due (`ServiceLog.takeVisitAfterPass`): the client may have
+    /// been chosen on one device and the answer given on another.
+    ///
     /// `isAllHere`: false while iCloud may still bring the other job a held one
-    /// waits for. No hold is taken off until it is true.
+    /// waits for, or the one that has the visit. No hold is taken off, and no
+    /// visit taken, until it is true.
     @discardableResult
     static func settle(clientID: String? = nil, isAllHere: Bool = true, in context: ModelContext,
                        calendar: Calendar = .current) throws -> Bool {
@@ -140,6 +145,11 @@ enum CrewTwoPeople {
         }
 
         for (_, theirs) in Dictionary(grouping: records, by: \.clientID) {
+            if isAllHere, theirs.contains(where: { $0.visitLeftDue != nil }) {
+                for copies in ServiceLog.jobs(theirs) {
+                    change(copies) { ServiceLog.takeVisitAfterPass(for: copies, in: context, calendar: calendar) }
+                }
+            }
             let jobs = inOrder(ServiceLog.jobs(theirs)
                 .filter { $0.contains { $0.source != .beforeLog } }   // never billed
                 .map { Job($0, calendar: calendar) })

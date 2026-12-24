@@ -589,7 +589,10 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   **A stop a helper passed** is a `TriggerCheck` or a `MissedStop`
   (`CrewPasses`), never a job or a visit, and one report is only ever one of
   the three: what it says now replaces what it said before in one save, except
-  a job, which stays, held (`CrewReview.undone`). Each keeps the report's
+  a job, which stays, held (`CrewReview.undone`). A client chosen for that job
+  leaves their visit due: which one is in `takenIn` (`visitLeftDue`), and the job
+  takes that one alone, once it is billed after all
+  (`ServiceLog.takeVisitAfterPass`). Each keeps the report's
   version (`crewReportRevision`, 0 if it isn't known; a job's is in `takenIn`),
   and a report of an earlier one changes nothing: it may have waited on one
   device while another took the later in. `CrewPasses.settle` does the

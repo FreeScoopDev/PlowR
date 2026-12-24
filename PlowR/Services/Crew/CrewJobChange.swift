@@ -124,6 +124,8 @@ extension ServiceRecord {
         taken.keepsVisitsLines = keepsVisitsLines
         // The job's own first: the owner may have just said.
         taken.billsOnceAnswered = takenIn?.billsOnceAnswered ?? next.billsOnceAnswered ?? old.billsOnceAnswered
+        // No report says it, and an older version may name one since taken.
+        taken.visitLeftDue = takenIn?.visitLeftDue
         takenIn = taken
         if !result.refused.isEmpty || !result.kept.isEmpty || refusedTimes { addReviews([CrewReview.changed.rawValue]) }
     }

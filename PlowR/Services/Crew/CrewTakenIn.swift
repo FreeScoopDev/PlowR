@@ -33,6 +33,10 @@ nonisolated struct CrewTakenIn: Codable, Equatable {
     /// Whether the job goes on a bill once nothing holds it: it was billable
     /// when it was put on hold, or what the owner has said since.
     var billsOnceAnswered: Bool?
+    /// The visit (`ScheduledVisit.id`) the job would have taken when its client
+    /// was chosen, left due because the stop was passed: the only one it takes
+    /// if it is billed after all (`ServiceLog.takeVisitAfterPass`).
+    var visitLeftDue: String?
 
     /// For a job that lost what it had of its report: every version is later,
     /// and its services are never replaced.
@@ -119,6 +123,15 @@ extension ServiceRecord {
     }
 
     static func takenIn(_ data: Data) -> CrewTakenIn? { try? JSONDecoder().decode(CrewTakenIn.self, from: data) }
+
+    /// `CrewTakenIn.visitLeftDue`. A job with no report has none.
+    var visitLeftDue: String? { crewReportData.isEmpty ? nil : takenIn?.visitLeftDue }
+
+    func setVisitLeftDue(_ id: String?) {
+        guard var taken = takenIn, taken.visitLeftDue != id else { return }
+        taken.visitLeftDue = id
+        takenIn = taken
+    }
 
     // MARK: Who did it
 
@@ -374,6 +387,7 @@ extension ServiceRecord {
             return
         }
         let had = takenIn, wasToBeBilled = isToBeBilled
+        let leftDue = visitID.isEmpty ? had?.visitLeftDue ?? copy.visitLeftDue : nil
         let isOfAReport = !crewReportID.isEmpty, hasCopysLines = lines != before
         let takesReport = !copy.crewReportID.isEmpty
             && (!isOfAReport || (copy.takenIn?.revision ?? 0) > (had?.revision ?? 0))
@@ -387,6 +401,7 @@ extension ServiceRecord {
                 crewReportData = copy.crewReportData
             }
         }
+        setVisitLeftDue(leftDue)
         takeReviews(from: copy, mineIs: had?.revision ?? 0, wasToBeBilled: wasToBeBilled, isBilled: isBilled)
         if !isBilled { takePrices(from: before + copy.lines) }
         pointOutMissingWork(lackedAlready: takesReport && (!isOfAReport || hasCopysLines) ? copy.lines : before)

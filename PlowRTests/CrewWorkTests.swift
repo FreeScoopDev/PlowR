@@ -468,23 +468,184 @@ struct CrewWorkTests {
         #expect(try choose(crew) == nil)
         let passed = try crew.job()
         #expect(passed.clientID == crew.pat.id.uuidString && passed.visitID.isEmpty && passed.invoiceID.isEmpty)
+        #expect(passed.visitLeftDue == due.id.uuidString)
         #expect(try crew.visits().map(\.status) == [.scheduled] && offered(crew).isEmpty)
+        try await billAfterAll(how, report, crew)
+        let job = try crew.job()
+        #expect(job.isBillable && job.visitID == due.id.uuidString && job.invoiceID == number && job.visitLeftDue == nil)
+        #expect(try crew.visits().map(\.status) == [.completed, .scheduled] && offered(crew) == (isInvoicedAhead ? [] : [40]))
+    }
+
+    /// The job of `report`, passed since, is billed after all.
+    private func billAfterAll(_ how: String, _ report: CrewStopReport, _ crew: Crew) async throws {
         switch how {
-        case "Bill It":
-            try tap(.billIt, .becamePass, crew)
-        case "its page":
-            try edit(crew) { job in
-                ServiceLog.update(job, lines: job.lines, notes: job.notes, performedAt: job.performedAt, minutes: job.minutes,
-                                  isBillable: true, in: try #require(job.modelContext))
-            }
+        case "Bill It": try tap(.billIt, .becamePass, crew)
+        case "its page": try edit(crew) { try turnBilling(on: true, $0) }
         default:
             var again = report
             again.revision = 3
             await crew.arrive([again])
         }
+    }
+
+    /// Bill for This Work, on the job's page.
+    private func turnBilling(on isOn: Bool, _ job: ServiceRecord) throws {
+        ServiceLog.update(job, lines: job.lines, notes: job.notes, performedAt: job.performedAt, minutes: job.minutes,
+                          isBillable: isOn, in: try #require(job.modelContext))
+    }
+
+    /// No visit was there to leave due. One booked since, to go back that
+    /// afternoon, is work still to be done, whatever is billed for the trip.
+    @Test(arguments: ["Bill It", "its page", "done again"], [false, true])
+    func aVisitBookedAfterAPassStaysDue(_ how: String, isChosen: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = isChosen ? strayReport(crew) : crew.report(), context = crew.harness.context
+        await crew.arrive([report])
+        await crew.arrive([pass(report, .cantService)])
+        if isChosen { #expect(try choose(crew) == nil) }
+        let back = try crew.visit(at: crew.start + 10_800)
+        back.isRecurring = true
+        ServiceLog.link(back, to: ServiceLog.newDraftInvoice(for: crew.pat, items: [], operatorID: "op", now: crew.start, in: context), in: context)
+        try context.save()
+        if how == "its page" { try tap(.dontBillIt, .becamePass, crew) }
+        try await billAfterAll(how, report, crew)
+        CrewTwoPeople.keep(in: crew.fresh())
         let job = try crew.job()
-        #expect(job.isBillable && job.visitID == due.id.uuidString && job.invoiceID == number)
-        #expect(try crew.visits().map(\.status) == [.completed, .scheduled] && offered(crew) == (isInvoicedAhead ? [] : [40]))
+        #expect(job.isBillable && job.visitID.isEmpty && job.invoiceID.isEmpty && offered(crew) == [40])
+        #expect(try crew.visits().map(\.status) == [.scheduled])
+    }
+
+    /// The visit left due is the one taken, though another was booked since.
+    /// Moved to another day, or done by now, it isn't the job's any more.
+    @Test(arguments: ["beside another", "passed again", "moved", "done", "canceled"])
+    func onlyTheVisitLeftDueIsTaken(_ what: String) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let due = try crew.visit(), report = strayReport(crew)
+        await crew.arrive([report])
+        await crew.arrive([pass(report)])
+        #expect(try choose(crew) == nil)
+        let context = crew.fresh(), visits = try context.fetch(FetchDescriptor<ScheduledVisit>())
+        let visit = try #require(visits.first)
+        switch what {
+        case "beside another": _ = try crew.visit(at: crew.start + 10_800)
+        case "moved": visit.scheduledDate = crew.start + 3 * 86_400
+        case "passed again": break
+        case "done": ServiceLog.complete(visit, among: visits, in: context, now: crew.start)
+        default: visit.status = .cancelled
+        }
+        try context.save()
+        if what == "passed again" { await crew.arrive([pass(report, .cantService, revision: 3)]) }
+        try tap(.billIt, .becamePass, crew)
+        let job = try #require(try crew.jobs().first { !$0.crewReportID.isEmpty }), statuses = try crew.visits().map(\.status)
+        #expect(job.visitLeftDue == nil && job.visitID == (["beside another", "passed again"].contains(what) ? due.id.uuidString : ""))
+        let expected: [String: [VisitStatus]] = ["beside another": [.completed, .scheduled], "passed again": [.completed], "moved": [.scheduled], "done": [.completed]]
+        #expect(statuses == expected[what] ?? [.cancelled])
+    }
+
+    /// Not billed, the passed stop isn't the visit's work: Past Due's Done
+    /// records the owner's own.
+    @Test func aPassedStopIsntTheWorkOfAVisitDoneLater() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let due = try crew.visit(services: [crew.mowing.id.uuidString]), report = strayReport(crew)
+        await crew.arrive([report])
+        await crew.arrive([pass(report, .cantService)])
+        #expect(try choose(crew) == nil)
+        try tap(.dontBillIt, .becamePass, crew)
+        let context = crew.fresh(), visits = try context.fetch(FetchDescriptor<ScheduledVisit>())
+        let visit = try #require(visits.first)
+        #expect(visit.status == .scheduled)
+        ServiceLog.complete(visit, among: visits, in: context, now: crew.start, linking: ServiceLog.routeJob(for: visit, in: context))
+        try context.save()
+        let jobs = try crew.jobs(), own = try #require(jobs.first { $0.crewReportID.isEmpty })
+        #expect(jobs.count == 2 && own.isBillable && own.sourceKey == ServiceLog.visitKey(due.id) && offered(crew) == [40])
+        #expect(jobs.allSatisfy { $0.crewReportID.isEmpty || !$0.isBillable && $0.visitID.isEmpty })
+    }
+
+    /// A helper's job that was never passed takes no visit booked after it:
+    /// not when its billing is turned off and on, nor with a later version.
+    @Test(arguments: ["its page", "a later version"])
+    func anOrdinaryJobTakesNoLaterVisit(_ how: String) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report()
+        await crew.arrive([report])
+        _ = try crew.visit()
+        if how == "its page" {
+            for isOn in [false, true] { try edit(crew) { try turnBilling(on: isOn, $0) } }
+        } else {
+            var later = report
+            (later.revision, later.notes) = (2, "Gate was open")
+            await crew.arrive([later])
+            #expect(try crew.job().notes == "Gate was open")
+        }
+        let job = try crew.job()
+        #expect(try job.isBillable && job.visitID.isEmpty && crew.visits().map(\.status) == [.scheduled])
+    }
+
+    /// Billing turned on, on the page of one of two copies. The other is on an
+    /// invoice already: the visit stays due. It waits for the same answer:
+    /// both have the visit.
+    @Test(arguments: [false, true])
+    func aJobsPageGoesByEveryCopy(isOtherInvoiced: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let due = try crew.visit(), report = strayReport(crew)
+        await crew.arrive([report])
+        await crew.arrive([pass(report)])
+        #expect(try choose(crew) == nil)
+        try addCopy(crew)
+        let context = crew.fresh(), jobs = try context.fetch(FetchDescriptor<ServiceRecord>())
+        let mine = try #require(jobs.first { $0.takenIn != nil }), other = try #require(jobs.first { $0.takenIn == nil })
+        (other.crewReportData, other.crewReviewRaw, other.isBillable) = (mine.crewReportData, mine.crewReviewRaw, false)
+        if isOtherInvoiced { other.invoiceID = "made" }
+        try turnBilling(on: true, mine)
+        try context.save()
+        #expect(try crew.visits().map(\.status) == [isOtherInvoiced ? .scheduled : .completed])
+        #expect(try crew.jobs().allSatisfy { $0.visitID == (isOtherInvoiced ? "" : due.id.uuidString) })
+    }
+
+    /// The visit hadn't reached the device whose copy stays, so only the other
+    /// copy says which one was left due.
+    @Test func aMergeKeepsWhichVisitWasLeftDue() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let due = try crew.visit(), report = strayReport(crew)
+        await crew.arrive([report])
+        await crew.arrive([pass(report)])
+        #expect(try choose(crew) == nil)
+        try addCopy(crew)
+        let context = crew.fresh(), jobs = try context.fetch(FetchDescriptor<ServiceRecord>())
+        let mine = try #require(jobs.first { $0.takenIn != nil }), other = try #require(jobs.first { $0.takenIn == nil })
+        (other.crewReportData, other.crewReviewRaw, other.isBillable) = (mine.crewReportData, mine.crewReviewRaw, false)
+        mine.setVisitLeftDue(nil)
+        mine.answerToBill(.undone)
+        #expect(ServiceLog.mergeDuplicates(in: context, now: .now + 90_000) == 1)
+        #expect(try crew.job().id == mine.id && crew.job().visitLeftDue == due.id.uuidString)
+        CrewTwoPeople.keep(in: context)
+        #expect(try crew.job().visitID == due.id.uuidString && crew.visits().map(\.status) == [.completed])
+    }
+
+    /// The client chosen on one device and Bill It tapped on another, and
+    /// iCloud has brought both to the one job. While there may be more to
+    /// come, such as the job that has the visit, it waits.
+    @Test func aPassedStopBilledOnAnotherDeviceTakesItsVisit() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let due = try crew.visit(), report = strayReport(crew)
+        await crew.arrive([report])
+        await crew.arrive([pass(report)])
+        #expect(try choose(crew) == nil)
+        try edit(crew) { $0.answerToBill(.undone) }
+        let context = crew.fresh()
+        #expect(try !CrewTwoPeople.settle(isAllHere: false, in: context))
+        #expect(try CrewTwoPeople.settle(in: context) && !CrewTwoPeople.settle(in: context))
+        try context.save()
+        let job = try crew.job()
+        #expect(job.sourceKey == ServiceLog.visitKey(due.id) && job.visitID == due.id.uuidString && job.visitLeftDue == nil)
+        #expect(try crew.visits().map(\.status) == [.completed] && offered(crew) == [40])
     }
 
     /// Told to bill it first, and whose it is afterwards.

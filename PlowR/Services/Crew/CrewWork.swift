@@ -403,8 +403,8 @@ enum CrewWork {
     /// their totals. It is the work of their visit there that day
     /// (`ServiceLog.takeVisit`), and on the invoice already made for that,
     /// unless the helper has since passed the stop: then only once it is to
-    /// be billed after all. It is billed like any other from then on: held if someone else did the
-    /// place that day, and no charge if they are comped.
+    /// be billed after all. It is billed like any other from then on: held if
+    /// someone else did the place that day, and no charge if they are comped.
     static func chooseClient(_ client: Client, at place: Place, for record: ServiceRecord, in context: ModelContext,
                              locale: Locale = .current,
                              save: (ModelContext) throws -> Void = { try $0.save() }) -> SaveOrAlert.Failure? {
