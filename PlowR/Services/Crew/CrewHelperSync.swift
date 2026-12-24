@@ -291,6 +291,12 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// about it. Once each time PlowR is opened: the answer won't change
     /// between two tries.
     @ObservationIgnored private var checkedForSave = false
+    /// Reports a read said were deleted from the zone, until that is seen to here:
+    /// after a write that failed everything is read again, but no deletion is.
+    @ObservationIgnored private var reportsGone: Set<String> = []
+    /// Those sent again for it since PlowR was opened, by version: each once, or
+    /// a zone that goes on losing one would be sent it for ever.
+    @ObservationIgnored private var sentAgain: [String: Int] = [:]
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
 
     init(dependencies: Dependencies) {
@@ -1594,8 +1600,12 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// iCloud's bookkeeping for this phone's own records. Another member's
     /// reports and photos aren't kept. If it can't be written, everything is
     /// read again at the next read, as for the copy (`write`).
+    /// A report of this phone's that is gone from the zone, with nothing to say
+    /// the business has it, is sent again (`CrewOutbox.sendAgain`).
     private func keepCrewWork(_ records: [CKRecord], _ deleted: [String]) {
         guard let membership else { return }
+        reportsGone.formUnion(deleted.filter { CrewRecordType.stopReport.id(fromName: $0) != nil })
+        reportsGone.subtract(records.map(\.recordID.recordName))
         do {
             var open: [String: CrewRun] = [:]
             var over = Set(deleted.filter { CrewRecordType.run.id(fromName: $0) != nil })
@@ -1623,6 +1633,15 @@ final class CrewHelperSync: CrewHelperEngineHandler {
                 }
             }
             try dependencies.files.updateRuns(with: open, over: over)
+            // After the receipts that came with it.
+            for name in reportsGone.sorted() {
+                do {
+                    let version = try outbox.sendAgain(report: name, in: membership.zone, memberID: membership.memberID,
+                                                       sentAgain: sentAgain[name])
+                    if let version { sentAgain[name] = version }
+                } catch CrewOutboxRefusal.badName {}
+                reportsGone.remove(name)
+            }
         } catch {
             fetchFailed = true
             problem = .couldNotStore

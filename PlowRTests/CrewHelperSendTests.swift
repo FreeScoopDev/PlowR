@@ -980,6 +980,81 @@ struct CrewHelperSendTests {
         #expect(phone.status("report-r-s") == .received && phone.outbox.entry(named: "photo-p") == photo)
     }
 
+    /// The zone lost a report the business hasn't said it has: this phone's copy
+    /// goes again, by itself, and once only.
+    @Test func aReportGoneWithNoReceiptIsSentAgain() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        let name = "report-r-s", gone = Sync.fetched([], deleted: [name, "report-../x", "report-r-other"])
+        phone.engine.sends = .saves
+        var report = phone.report()
+        report.revision = 2
+        try phone.outbox.save(report, by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        func timesSent() -> Int { phone.engine.sentNames.joined().filter { $0 == name }.count }
+        let version = try #require(phone.outbox.entry(named: name)?.report?.revision)
+        // The business has only the version before this one.
+        phone.engine.handler?.handle(Sync.fetched([Self.receipt(name, revision: version - 1)], deleted: [name]))
+        #expect(phone.state(name) == .waiting && phone.outbox.entry(named: name)?.systemFields == nil)
+        await Self.until("it is queued by itself") { phone.engine.queued == [name] }
+        #expect(await phone.sync.sendNow() == .allSent)
+        #expect(phone.state(name) == .sent && timesSent() == 2 && phone.outbox.entry(named: name)?.report?.revision == version)
+        // Gone again with nothing said: not in this launch.
+        phone.engine.handler?.handle(gone)
+        await Self.settle()
+        #expect(phone.state(name) == .sent && phone.engine.queued.isEmpty)
+        await phone.relaunch()
+        phone.engine.handler?.handle(gone)
+        await Self.until("it is queued after a relaunch") { phone.engine.queued == [name] }
+    }
+
+    /// The business has it, said before or in the same read: that is how a
+    /// report leaves the zone.
+    @Test(arguments: [false, true])
+    func aReportGoneWithItsReceiptStays(_ isSaidBefore: Bool) async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        let name = "report-r-s"
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        if isSaidBefore { phone.engine.handler?.handle(Sync.fetched([Self.receipt(name)])) }
+        phone.engine.handler?.handle(Sync.fetched(isSaidBefore ? [] : [Self.receipt(name)], deleted: [name]))
+        await Self.settle()
+        #expect(phone.engine.queued.isEmpty)
+        #expect(phone.state(name) == .received && phone.engine.sentNames.joined().filter { $0 == name }.count == 1)
+    }
+
+    /// It can't be written: everything is read again, but no deletion is, so this
+    /// phone remembers.
+    @Test func aReportGoneOnAFullDiskIsSentLater() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        let name = "report-r-s"
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        phone.engine.fetches = [.events(Sync.fullRead() + [Sync.ended])]
+        phone.isFull = true
+        phone.engine.handler?.handle(Sync.fetched([], deleted: [name]))
+        #expect(phone.state(name) == .sent)
+        phone.isFull = false
+        await phone.sync.refresh()
+        await phone.sync.refresh()
+        await Self.until("it is sent again") { phone.engine.sentNames.joined().filter { $0 == name }.count == 2 }
+    }
+
+    /// Another person's, recorded on this phone before: it isn't this one's to send.
+    @Test func anothersReportGoneStaysAsItIs() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        let you = CrewWriter(zone: Self.zone, memberID: "_you", memberName: "Pat")
+        try phone.outbox.save(phone.report(member: "_you"), by: you)
+        try phone.outbox.confirm(phone.report(member: "_you").record, systemFields: Data([1]), as: you)
+        phone.engine.handler?.handle(Sync.fetched([], deleted: ["report-r-s"]))
+        #expect(phone.state("report-r-s") == .sent)
+    }
+
     /// The first read brings the receipts before iCloud has said who this is.
     @Test func aReceiptCountsBeforeThisPersonIsKnown() async throws {
         let phone = try await Phone(memberID: "")

@@ -1267,6 +1267,21 @@ final class CrewOutbox {
         return true
     }
 
+    /// iCloud no longer has the report `name`, sent from here, and no receipt says
+    /// the business took this version in: this phone's copy may be the last. It
+    /// waits again, as one never sent. Returns its version; nil if it stays as it
+    /// is. `sentAgain`: the version sent again before, which isn't twice.
+    func sendAgain(report name: String, in zone: CrewZoneIdentity, memberID: String, sentAgain: Int?) throws -> Int? {
+        guard var entry = try files.readWork(named: name), let report = entry.report, entry.zone == zone,
+              memberID.isEmpty || entry.memberID == memberID, entry.isConfirmed, !entry.isCovered,
+              report.revision > sentAgain ?? -1 else { return nil }
+        entry.state = .waiting
+        (entry.systemFields, entry.sentAt, entry.problem) = (nil, nil, nil)
+        entry.isRenumbered = false
+        try write(entry)
+        return report.revision
+    }
+
     /// iCloud didn't take it: it waits, and says why.
     func note(_ problem: CrewOutboxEntry.Problem, named name: String, as writer: CrewWriter) throws {
         guard var entry = try files.readWork(named: name), entry.isBy(writer), entry.needsSending,
