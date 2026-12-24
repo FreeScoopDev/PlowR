@@ -9,12 +9,15 @@
 - A run goes a week after it ended, once its reports have gone, or a month after its
   last change. A receipt outlives its report and goes after 90 days.
 - iCloud is asked first whether it still has the same: a change a helper made since, or
-  a receipt written over, keeps the record there. Its answer is good for two minutes: a
+  a receipt written over, keeps the record there. Its answer is good for two minutes,
+  whatever the phone's clock is set to: a
   delete that waited longer for a connection is dropped, and iCloud is asked again after
   the next fetch. A delete that iCloud refuses isn't asked for again until the next
   launch.
 - If a helper's report is gone from the shared space and the business hasn't said it has
-  that version, their phone sends it again, once each time PlowR is opened.
+  that version, their phone sends it again, once each time PlowR is opened. A phone that
+  was away for over a week keeps the report until it has read the shared space, and one
+  whose receipt has been deleted too isn't sent again: the business had it.
 - An old receipt stays while its report, or a photo of it, waits here or may still come.
 - A report that comes after its run was deleted still counts for the run's day, and has
   the route's name from then.

@@ -450,7 +450,7 @@ struct CrewClosedCopyTests {
         phone.engine.sends = .saves
         _ = await phone.sync.sendNow()
         phone.harness.now += 30 * 86_400
-        phone.outbox.tidy()
+        phone.outbox.tidy(afterRead: true)
         #expect(phone.sync.hasSentJobs && !phone.outbox.entries().contains { $0.report != nil })
         phone.sync.received(Sync.invite())
         #expect(await phone.sync.join() == .joined)
@@ -470,7 +470,7 @@ struct CrewClosedCopyTests {
         _ = await phone.sync.sendNow()
         #expect(phone.sync.hasSentJobs)
         phone.harness.now += 30 * 86_400
-        phone.outbox.tidy()
+        phone.outbox.tidy(afterRead: true)
         #expect(!phone.outbox.entries().contains { $0.report != nil })
         await phone.relaunch()
         #expect(phone.sync.hasSentJobs)

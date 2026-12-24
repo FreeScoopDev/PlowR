@@ -64,11 +64,16 @@ struct CrewHelperSendTests {
 
         /// PlowR ended and opened again.
         func relaunch() async {
+            reopen()
+            await sync.refresh()
+        }
+
+        /// The same, with nothing read yet.
+        func reopen() {
             sync.openRouteStore?.putAway()
             engine.stop()
             sync = harness.sync()
             sync.start()
-            await sync.refresh()
         }
 
         var store: ActiveRouteStore { get throws { try #require(sync.openRouteStore) } }
@@ -985,7 +990,11 @@ struct CrewHelperSendTests {
     @Test func aReportGoneWithNoReceiptIsSentAgain() async throws {
         let phone = try await Phone()
         defer { phone.finish() }
-        let name = "report-r-s", gone = Sync.fetched([], deleted: [name, "report-../x", "report-r-other"])
+        let name = "report-r-s"
+        func readGone(_ phone: Phone) {
+            phone.engine.handler?.handle(Sync.fetched([], deleted: [name, "report-../x", "report-r-other"]))
+            phone.engine.handler?.handle(Sync.ended)
+        }
         phone.engine.sends = .saves
         var report = phone.report()
         report.revision = 2
@@ -995,16 +1004,17 @@ struct CrewHelperSendTests {
         let version = try #require(phone.outbox.entry(named: name)?.report?.revision)
         // The business has only the version before this one.
         phone.engine.handler?.handle(Sync.fetched([Self.receipt(name, revision: version - 1)], deleted: [name]))
+        phone.engine.handler?.handle(Sync.ended)
         #expect(phone.state(name) == .waiting && phone.outbox.entry(named: name)?.systemFields == nil)
         await Self.until("it is queued by itself") { phone.engine.queued == [name] }
         #expect(await phone.sync.sendNow() == .allSent)
         #expect(phone.state(name) == .sent && timesSent() == 2 && phone.outbox.entry(named: name)?.report?.revision == version)
         // Gone again with nothing said: not in this launch.
-        phone.engine.handler?.handle(gone)
+        readGone(phone)
         await Self.settle()
         #expect(phone.state(name) == .sent && phone.engine.queued.isEmpty)
         await phone.relaunch()
-        phone.engine.handler?.handle(gone)
+        readGone(phone)
         await Self.until("it is queued after a relaunch") { phone.engine.queued == [name] }
     }
 
@@ -1020,9 +1030,113 @@ struct CrewHelperSendTests {
         #expect(await phone.sync.sendNow() == .allSent)
         if isSaidBefore { phone.engine.handler?.handle(Sync.fetched([Self.receipt(name)])) }
         phone.engine.handler?.handle(Sync.fetched(isSaidBefore ? [] : [Self.receipt(name)], deleted: [name]))
+        phone.engine.handler?.handle(Sync.ended)
         await Self.settle()
         #expect(phone.engine.queued.isEmpty)
         #expect(phone.state(name) == .received && phone.engine.sentNames.joined().filter { $0 == name }.count == 1)
+    }
+
+    enum Away: CaseIterable { case ended, asleep }
+
+    /// Away for over a week, PlowR ended or only asleep: the report isn't tidied
+    /// before the read that says it is gone.
+    @Test(arguments: Away.allCases)
+    func aReportGoneWhileAwayIsSentAgain(_ away: Away) async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        let name = "report-r-s"
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        phone.harness.now += 8 * 24 * 60 * 60
+        phone.engine.fetches = [.events([Sync.fetched([], deleted: [name]), Sync.ended]), .events([])]
+        if away == .ended { phone.reopen() }
+        phone.sync.appBecameActive()
+        #expect(phone.state(name) == .sent)
+        await Self.until("it is sent again") { phone.engine.sentNames.joined().filter { $0 == name }.count == 2 }
+        #expect(phone.state(name) == .sent)
+    }
+
+    /// iCloud was read, and said nothing of its going: it is tidied as ever. A
+    /// read that failed says nothing either way.
+    @Test func aReportStillThereIsTidiedAfterARead() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        let name = "report-r-s"
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        phone.harness.now += 8 * 24 * 60 * 60
+        phone.engine.fetches = [.fails(.couldNotReach, after: [])]
+        phone.sync.appBecameActive()
+        await phone.sync.refresh()
+        #expect(phone.state(name) == .sent)
+        phone.engine.fetches = [.events([Sync.ended])]
+        await phone.sync.refresh()
+        #expect(phone.outbox.entries().isEmpty)
+    }
+
+    enum ReceiptGone: CaseIterable { case together, after, before }
+
+    /// Off for months: the report and its receipt were both deleted meanwhile, and
+    /// this phone never saw the receipt. The business had it.
+    @Test(arguments: ReceiptGone.allCases)
+    func aReportWhoseReceiptIsGoneTooStays(_ order: ReceiptGone) async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        let name = "report-r-s", receipt = "receipt-report-r-s"
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        try phone.outbox.save(phone.report("t"), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        let deletions = switch order {
+        case .together: [[name, receipt, "report-r-t"]]
+        case .after: [[name, "report-r-t"], [receipt]]
+        case .before: [[receipt], [name, "report-r-t"]]
+        }
+        for names in deletions { phone.engine.handler?.handle(Sync.fetched([], deleted: names)) }
+        phone.engine.handler?.handle(Sync.ended)
+        // The other one's receipt wasn't said to be gone.
+        await Self.until("the other is queued") { phone.engine.queued == ["report-r-t"] }
+        #expect(phone.state(name) == .sent)
+    }
+
+    /// A change the business never had goes, whatever became of the receipt for
+    /// the version before it.
+    @Test func aChangeStillGoesWhenItsReceiptIsGone() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        let name = "report-r-s"
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        var changed = phone.report()
+        changed.notes = "Gate locked"
+        try phone.outbox.save(changed, by: Self.me)
+        phone.engine.handler?.handle(Sync.fetched([], deleted: [name, "receipt-" + name]))
+        phone.engine.handler?.handle(Sync.ended)
+        #expect(await phone.sync.sendNow() == .allSent)
+        #expect(phone.engine.sentNames.joined().filter { $0 == name }.count == 2)
+        // That one lost as well: its receipt was never heard of.
+        phone.engine.handler?.handle(Sync.fetched([], deleted: [name]))
+        phone.engine.handler?.handle(Sync.ended)
+        #expect(phone.state(name) == .waiting)
+    }
+
+    /// PlowR ended halfway through a read that said a report is gone: opened
+    /// again, it reads from before that.
+    @Test func aReadCutShortIsReadAgainFromBeforeAReportWent() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        func kept() -> Data? { phone.harness.files.readMembership().membership?.engineState }
+        try phone.outbox.save(phone.report(), by: Self.me)
+        try phone.outbox.confirm(phone.report().record, systemFields: Data([1]), as: Self.me)
+        phone.engine.handler?.handle(.stateUpdate(Data([1])))
+        phone.engine.handler?.handle(Sync.fetched([], deleted: ["report-r-s"]))
+        phone.engine.handler?.handle(.stateUpdate(Data([2])))
+        #expect(kept() == Data([1]) && phone.state("report-r-s") == .sent)
+        phone.engine.handler?.handle(Sync.ended)
+        #expect(kept() == Data([2]) && phone.state("report-r-s") == .waiting)
     }
 
     /// It can't be written: everything is read again, but no deletion is, so this
@@ -1037,6 +1151,7 @@ struct CrewHelperSendTests {
         phone.engine.fetches = [.events(Sync.fullRead() + [Sync.ended])]
         phone.isFull = true
         phone.engine.handler?.handle(Sync.fetched([], deleted: [name]))
+        phone.engine.handler?.handle(Sync.ended)
         #expect(phone.state(name) == .sent)
         phone.isFull = false
         await phone.sync.refresh()
@@ -1052,6 +1167,7 @@ struct CrewHelperSendTests {
         try phone.outbox.save(phone.report(member: "_you"), by: you)
         try phone.outbox.confirm(phone.report(member: "_you").record, systemFields: Data([1]), as: you)
         phone.engine.handler?.handle(Sync.fetched([], deleted: ["report-r-s"]))
+        phone.engine.handler?.handle(Sync.ended)
         #expect(phone.state("report-r-s") == .sent)
     }
 

@@ -1386,15 +1386,18 @@ final class CrewOutbox {
     /// Removes work iCloud confirmed `keepsSentWork` ago (a report not
     /// before its photos have gone too, or the helper has seen that they
     /// can't, and then with those), and the pictures of sent photos whose
-    /// run has ended. Nothing else unconfirmed is touched.
-    func tidy() {
+    /// run has ended. Nothing else unconfirmed is touched. What no receipt
+    /// covers goes only `afterRead`, a read that ended well: until then iCloud
+    /// may have lost it, and this phone's copy be the last (`sendAgain`).
+    func tidy(afterRead: Bool = false) {
         let time = now()
         let all = files.readWork()
         guard !all.isEmpty else { return }
         let byName = Dictionary(all.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         let photos = Dictionary(grouping: all.filter { !$0.isConfirmed && $0.photo != nil }, by: { $0.photo?.reportID ?? "" })
         for entry in all where !entry.needsSending {
-            if let sentAt = entry.sentAt, time.timeIntervalSince(sentAt) > Self.keepsSentWork,
+            let report = entry.photo.flatMap { byName[$0.reportID] } ?? entry
+            if let sentAt = entry.sentAt, time.timeIntervalSince(sentAt) > Self.keepsSentWork, afterRead || report.isCovered,
                photos[entry.name, default: []].allSatisfy({ $0.isGivenUp && $0.isToldNotSent }) {
                 for photo in photos[entry.name, default: []] { try? files.removeWork(named: photo.name) }
                 try? files.removeWork(named: entry.name)

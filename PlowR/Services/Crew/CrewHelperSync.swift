@@ -291,11 +291,16 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// about it. Once each time PlowR is opened: the answer won't change
     /// between two tries.
     @ObservationIgnored private var checkedForSave = false
-    /// Reports a read said were deleted from the zone, until that is seen to here:
-    /// after a write that failed everything is read again, but no deletion is.
+    /// Reports a read said were deleted from the zone, until that is seen to here,
+    /// once a read has ended well: a receipt's own deletion may come later in it.
+    /// After a write that failed everything is read again, but no deletion is.
     @ObservationIgnored private var reportsGone: Set<String> = []
+    /// The engine's state while there are any. Kept only once they are seen to, so
+    /// that PlowR opened again hears of them again.
+    @ObservationIgnored private var heldState: Data?
     /// Those sent again for it since PlowR was opened, by version: each once, or
-    /// a zone that goes on losing one would be sent it for ever.
+    /// a zone that goes on losing one would be sent it for ever. And those whose
+    /// receipt was deleted, which the business had: they aren't sent again.
     @ObservationIgnored private var sentAgain: [String: Int] = [:]
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
 
@@ -1025,6 +1030,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     }
 
     private func markRead() {
+        guard sendGoneAgain() else { return }
         problem = nil
         noAccount = false
         change {
@@ -1040,6 +1046,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             $0.hasLeft = false
         }
         openRoutes()
+        outbox.tidy(afterRead: true)
     }
 
     // MARK: Events
@@ -1058,6 +1065,10 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             if noAccount, !passRunning { requestRefresh() }
         case .stateUpdate(let state):
             guard !restartOwed else { return }
+            guard reportsGone.isEmpty else {
+                heldState = state
+                return
+            }
             change { $0.engineState = state }
         case .zoneDeleted(let zone):
             guard !restartOwed, zone == membership.zone, membership.zoneCheck != .answeredThere else { return }
@@ -1600,12 +1611,16 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// iCloud's bookkeeping for this phone's own records. Another member's
     /// reports and photos aren't kept. If it can't be written, everything is
     /// read again at the next read, as for the copy (`write`).
-    /// A report of this phone's that is gone from the zone, with nothing to say
-    /// the business has it, is sent again (`CrewOutbox.sendAgain`).
+    /// Reports gone from the zone are seen to when the read ends (`sendGoneAgain`).
     private func keepCrewWork(_ records: [CKRecord], _ deleted: [String]) {
         guard let membership else { return }
         reportsGone.formUnion(deleted.filter { CrewRecordType.stopReport.id(fromName: $0) != nil })
         reportsGone.subtract(records.map(\.recordID.recordName))
+        for report in deleted.compactMap(CrewRecordType.receipt.id(fromName:)) {
+            // Not a change that hasn't gone: the business never had that.
+            guard let entry = outbox.entry(named: report), entry.isConfirmed, let version = entry.report?.revision else { continue }
+            sentAgain[report] = version
+        }
         do {
             var open: [String: CrewRun] = [:]
             var over = Set(deleted.filter { CrewRecordType.run.id(fromName: $0) != nil })
@@ -1633,7 +1648,25 @@ final class CrewHelperSync: CrewHelperEngineHandler {
                 }
             }
             try dependencies.files.updateRuns(with: open, over: over)
-            // After the receipts that came with it.
+        } catch {
+            crewWorkWasntKept()
+        }
+    }
+
+    private func crewWorkWasntKept() {
+        fetchFailed = true
+        problem = .couldNotStore
+        restartOwed = true
+        Self.log.error("What a read said of the crew's work couldn't be kept")
+    }
+
+    /// A report of this phone's that is gone from the zone, with nothing to say
+    /// the business has it, is sent again (`CrewOutbox.sendAgain`). After all the
+    /// receipts, and deletions of receipts, that came in the same read. False if
+    /// it couldn't be written.
+    private func sendGoneAgain() -> Bool {
+        guard let membership else { return false }
+        do {
             for name in reportsGone.sorted() {
                 do {
                     let version = try outbox.sendAgain(report: name, in: membership.zone, memberID: membership.memberID,
@@ -1643,11 +1676,14 @@ final class CrewHelperSync: CrewHelperEngineHandler {
                 reportsGone.remove(name)
             }
         } catch {
-            fetchFailed = true
-            problem = .couldNotStore
-            restartOwed = true
-            Self.log.error("What a read said of the crew's work couldn't be kept")
+            crewWorkWasntKept()
+            return false
         }
+        if let state = heldState {
+            heldState = nil
+            change { $0.engineState = state }
+        }
+        return true
     }
 
     /// The crew's runs still going, as last read, without this phone's own.
@@ -2079,6 +2115,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     private func stopEngine() {
         engine?.stop()
         engineStarted = false
+        heldState = nil
     }
 
     private func askAccount() async -> CrewHelperAccount {
