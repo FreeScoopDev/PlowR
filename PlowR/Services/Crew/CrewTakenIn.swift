@@ -46,7 +46,12 @@ extension ServiceRecord {
 
     /// Why it is on hold, for the owner.
     var holdText: String {
-        "This job was recorded by \(performedByName.isEmpty ? "you" : performedByName) and changed from someone else's phone. "
+        let performer = switch performedByName {
+        case "": "you"
+        case CrewImportRules.unnamedHelper: CrewImportRules.unnamedHelper.lowercased()   // mid-sentence
+        default: performedByName
+        }
+        return "This job was recorded by \(performer) and changed from someone else's phone. "
             + "Check it before you bill it."
     }
 

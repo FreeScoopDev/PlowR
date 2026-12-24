@@ -213,6 +213,23 @@ struct CrewImportPricingTests {
         #expect(ServiceLog.billingStatus(of: job, in: context) == .notBilled)
     }
 
+    /// The stand-in for a name nobody knows reads as part of the sentence. A
+    /// real name stays as written.
+    @Test func aHeldJobNamesWhoRecordedIt() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        await crew.arrive([crew.report()], changedBy: "_dana")
+        let context = crew.fresh()
+        let job = try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first)
+        var unnamed = CrewRecordTests.report
+        unnamed.memberName = ""
+        let standIn = CrewImportRules.performer(of: unnamed, origin: CrewRecordOrigin(createdBy: "_mike"), names: [:]).name
+        for (name, said) in [(standIn, "a helper"), ("Al Moss", "Al Moss"), ("", "you")] {
+            job.performedByName = name
+            #expect(job.holdText == "This job was recorded by \(said) and changed from someone else's phone. Check it before you bill it.")
+        }
+    }
+
     // MARK: The job's page
 
     /// A helper's service is the catalog's own row, ticked, with its amount:
@@ -304,6 +321,28 @@ struct CrewImportPricingTests {
         // $75 a visit, and the edging beside it; the job with no price for
         // the raking is in neither total.
         #expect(work.map(\.total) == [once ? 170 : 20] && work.first?.records.count == (once ? 2 : 1))
+    }
+
+    /// On the job's page too: a covered service with no price holds nothing
+    /// up, and the visit is billed at the contract's. One outside it does.
+    @Test func aCoveredServiceNeedsNoPriceOnThePage() {
+        let feeding = item("Feeding", "perSqFt", 0.02)   // and nothing measured
+        let contract = Contract(name: "Season", startDate: .now, endDate: .now + 86_400, operatorID: "op")
+        contract.pricingRaw = "perVisit"
+        contract.price = 75
+        contract.serviceIDs = [feeding.id.uuidString]
+        let covered = ServiceRecord.Line(serviceID: feeding.id.uuidString, name: "Feeding", unitType: "perSqFt", price: 0, needsPrice: true)
+        let extra = ServiceRecord.Line(serviceID: "", name: "Raked", unitType: "flat", price: 0, needsPrice: true)
+        let services = ServiceLog.activeServices([feeding], operatorID: "op")
+
+        let page = StopRecording.loading([covered], services: services, zones: [])
+        #expect(page.recordLines == [covered] && page.unpricedCount(under: nil) == 1)
+        #expect(page.unpricedCount(under: contract) == 0)
+        #expect(page.invoiceLines(under: contract).map(\.lineTotal) == [75])
+
+        let withExtra = StopRecording.loading([covered, extra], services: services, zones: [])
+        #expect(withExtra.unpricedCount(under: contract) == 1)
+        #expect(withExtra.invoiceLines(under: contract).isEmpty)
     }
 
     /// The same work, once by a helper and once by the business: the same

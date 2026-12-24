@@ -49,6 +49,9 @@ enum CrewImportRules {
         return report.clientID.isEmpty && report.saysNothing ? .hold(.nothingEntered) : .makeJob
     }
 
+    /// The performer's name when nobody's is known.
+    static let unnamedHelper = "A helper"
+
     /// Who did it. The ID is iCloud's word for who made the record, and the
     /// report's `memberID` is never read. The name: as the share last had it
     /// for that ID, else what their phone wrote. Both empty for a record made
@@ -59,7 +62,7 @@ enum CrewImportRules {
         if id == CKCurrentUserDefaultName { return ("", "") }
         let known = (id.isEmpty ? nil : names[id]) ?? report.memberName
         let name = known.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (id, name.isEmpty ? "A helper" : name)
+        return (id, name.isEmpty ? unnamedHelper : name)
     }
 
     /// Someone else changed it after it was made. Every helper can write to
