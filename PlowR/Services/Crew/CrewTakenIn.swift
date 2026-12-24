@@ -3,71 +3,209 @@ import Foundation
 /// What of a helper's report a job was made from (`ServiceRecord.crewReportData`):
 /// which version, and what it said then. A later version is told apart by
 /// number, and what the helper changed from what the owner corrected since by
-/// comparing the job with this.
+/// comparing the job with this. A field added later is optional: what is
+/// already stored lacks it.
 nonisolated struct CrewTakenIn: Codable, Equatable {
     /// `CrewStopReport.revision`.
     var revision: Int
-    /// The report's services as lines, whether or not they went on the job.
+    /// The report's services as lines, whether or not they went on the job,
+    /// each at the price it had when it, or its amount, first came.
     var lines: [ServiceRecord.Line] = []
     var notes = ""
     var startedAt: Date?
     var finishedAt: Date?
     var minutes: Double = 0
     /// Those of `lines` the job doesn't have: it already had the services of a
-    /// visit ticked off before the report came.
+    /// visit ticked off before the report came, the owner had changed them, or
+    /// the job was on an invoice.
     var notApplied: [ServiceRecord.Line] = []
+    /// Lines still on the job that the helper has since taken off the report.
+    var notRemoved: [ServiceRecord.Line]?
+    /// The helper changed the times or minutes, and the job kept its own.
+    var timesNotApplied: Bool?
+    /// The job had a visit's services before the report came: they are the
+    /// business's, and no version of the report changes them.
+    var keepsVisitsLines: Bool?
+    /// The report now says the stop was passed: its outcome, and the reason
+    /// or note with it. The rest here is of the last version that said done.
+    var passedAs: String?
+    var passNote: String?
+    /// Whether the job goes on a bill once nothing holds it: it was billable
+    /// when it was put on hold.
+    var billsOnceAnswered: Bool?
 }
 
 /// What the owner has to look at on a helper's job.
 nonisolated enum CrewReview: String, CaseIterable {
+    /// Someone else has a job there that day (`CrewTwoPeople`).
+    case twoPeople
     /// Someone other than who made the report changed it last.
     case otherHand
-    /// The report says something the job doesn't (`CrewTakenIn.notApplied`).
+    /// The report said done, and a later version says the stop was passed.
+    case undone
+    /// The report says something the job doesn't (`CrewTakenIn.notApplied`,
+    /// `notRemoved`, `timesNotApplied`).
     case changed
+    /// The helper's phone may have the wrong time.
+    case clock
 
     /// Whether the job stays off every bill until the owner answers.
-    var holdsBilling: Bool { self == .otherHand }
+    var holdsBilling: Bool {
+        switch self {
+        case .twoPeople, .otherHand, .undone: true
+        case .changed, .clock: false
+        }
+    }
+
+    /// How an answered one is kept, so it isn't asked again.
+    var answered: String { "answered." + rawValue }
 }
 
 extension ServiceRecord {
     var takenIn: CrewTakenIn? {
-        get { try? JSONDecoder().decode(CrewTakenIn.self, from: crewReportData) }
+        get { Self.takenIn(crewReportData) }
         set { crewReportData = newValue.flatMap { try? JSONEncoder().encode($0) } ?? Data() }
     }
 
+    static func takenIn(_ data: Data) -> CrewTakenIn? { try? JSONDecoder().decode(CrewTakenIn.self, from: data) }
+
+    // MARK: Who did it
+
+    /// Whose work it is, to tell people apart: "" for the business's own. A
+    /// helper's always has a name (`CrewImportRules.performer`).
+    var performer: String {
+        guard !performedByName.isEmpty else { return "" }
+        return performedByID.isEmpty ? "name:" + performedByName : performedByID
+    }
+
+    /// The helper inside a sentence: "Mike", "a helper".
+    var performerNameInside: String {
+        performedByName == CrewImportRules.unnamedHelper ? performedByName.lowercased() : performedByName
+    }
+
+    // MARK: What the owner has to look at
+
     /// As stored: a later PlowR's reasons are kept, though this one has no
     /// case for them.
-    private var reviewValues: [String] { crewReviewRaw.split(separator: ",").map { String($0) } }
+    private var reviewValues: [String] {
+        get { crewReviewRaw.split(separator: ",").map { String($0) } }
+        set {
+            let all = Set(newValue).sorted().joined(separator: ",")
+            if crewReviewRaw != all { crewReviewRaw = all }
+        }
+    }
 
+    /// Not answered yet.
     var crewReviews: Set<CrewReview> { Set(reviewValues.compactMap { CrewReview(rawValue: $0) }) }
 
+    func hasAnswered(_ reason: CrewReview) -> Bool { reviewValues.contains(reason.answered) }
+
+    private var hasOpenHold: Bool { crewReviews.contains { $0.holdsBilling } }
+
     /// Off every bill until the owner has looked at it.
-    var isOnHold: Bool { !isBillable && crewReviews.contains { $0.holdsBilling } }
+    var isOnHold: Bool { !isBillable && hasOpenHold }
 
     /// Why it is on hold, for the owner.
     var holdText: String {
-        let performer = switch performedByName {
-        case "": "you"
-        case CrewImportRules.unnamedHelper: CrewImportRules.unnamedHelper.lowercased()   // mid-sentence
-        default: performedByName
+        let reasons = crewReviews
+        var said: [String] = []
+        if reasons.contains(.twoPeople) { said.append(CrewTwoPeople.text(for: self)) }
+        if reasons.contains(.otherHand) {
+            said.append("This job was recorded by \(performer.isEmpty ? "you" : performerNameInside) and changed from "
+                + "someone else's phone. Check it before you bill it.")
         }
-        return "This job was recorded by \(performer) and changed from someone else's phone. "
-            + "Check it before you bill it."
+        if reasons.contains(.undone) {
+            let pass = takenIn?.passedAs == CrewStopReport.Outcome.cantService.rawValue ? "couldn't service" : "below trigger"
+            said.append("\(performer.isEmpty ? "You" : performedByName) changed this job to \(pass). "
+                + "It won't be billed until you choose.")
+        }
+        return said.joined(separator: " ")
     }
 
-    /// Adds `reasons` to what the owner has to look at.
+    /// Adds `reasons` to what the owner has to look at: asked again, if one
+    /// was answered before.
     func addReviews(_ reasons: [String]) {
-        let all = Set(reviewValues).union(reasons).sorted().joined(separator: ",")
-        if crewReviewRaw != all { crewReviewRaw = all }
+        let answered = reasons.compactMap { CrewReview(rawValue: $0)?.answered }
+        reviewValues = reviewValues.filter { !answered.contains($0) } + reasons
     }
 
-    /// Off every bill while the owner has something to look at first. Never
-    /// turned back on here. A line with no price doesn't come into it: that
-    /// job is as billable as the client, once it has one
-    /// (`ServiceLog.BillingStatus.needsPrice`).
+    /// Off every bill while the owner has something to look at first. Turned
+    /// back on only by their answer, or by the helper's (`isDoneAgain`). A line
+    /// with no price doesn't come into it: that job is as billable as the
+    /// client, once it has one (`ServiceLog.BillingStatus.needsPrice`).
     func holdBillingIfNeeded() {
-        if isBillable && crewReviews.contains(where: { $0.holdsBilling }) { isBillable = false }
+        guard isBillable && hasOpenHold else { return }
+        isBillable = false
+        setBillsOnceAnswered(true)
     }
+
+    private func setBillsOnceAnswered(_ bills: Bool) {
+        guard var taken = takenIn, taken.billsOnceAnswered != bills else { return }
+        taken.billsOnceAnswered = bills
+        takenIn = taken
+    }
+
+    /// The owner said to bill the job whatever `reason` says. Billed once
+    /// nothing else holds it.
+    func answerToBill(_ reason: CrewReview) {
+        reviewValues = reviewValues.map { $0 == reason.rawValue ? reason.answered : $0 }
+        if !hasOpenHold { isBillable = true } else { setBillsOnceAnswered(true) }
+    }
+
+    /// The owner said whether to bill the job, whatever held it.
+    func answerAll(bill: Bool) {
+        reviewValues = reviewValues.map { value in
+            CrewReview(rawValue: value).flatMap { $0.holdsBilling ? $0.answered : nil } ?? value
+        }
+        setBillsOnceAnswered(bill)
+        if isBillable != bill { isBillable = bill }
+    }
+
+    /// The report said the stop was passed, and says done again: that is
+    /// nothing to look at any more. If the owner had already taken the job off
+    /// the bill for it, they are told.
+    func isDoneAgain(isBilled: Bool) {
+        let wasAnswered = hasAnswered(.undone)
+        reviewValues = reviewValues.filter { $0 != CrewReview.undone.rawValue && $0 != CrewReview.undone.answered }
+        guard !isBilled, !isBillable, !hasOpenHold else { return }
+        if takenIn?.billsOnceAnswered == true {
+            isBillable = true
+        } else if wasAnswered {
+            addReviews([CrewReview.changed.rawValue])
+        }
+    }
+
+    /// A copy's reasons, with this one's. Where one copy still asks what the
+    /// other has the owner's answer to, the answer stands, unless the question
+    /// is of a later version of the report. Whether the stop was passed is as
+    /// the later version says.
+    func takeReviews(from copy: ServiceRecord, mineIs mine: Int? = nil, isBilled: Bool = false) {
+        let mine = mine ?? takenIn?.revision ?? 0, theirs = copy.takenIn?.revision ?? 0
+        let here = Set(reviewValues), there = Set(copy.reviewValues)
+        var all = here.union(there), takesAnswer = false
+        for reason in CrewReview.allCases where reason.holdsBilling {
+            let states = [reason.rawValue, reason.answered]
+            let ours = here.intersection(states), copys = there.intersection(states)
+            guard ours != copys else { continue }
+            let copyAsks = copys.contains(reason.rawValue)
+            let copyStands: Bool
+            if reason == .undone && mine != theirs {
+                copyStands = theirs > mine
+            } else if ours.isEmpty || copys.isEmpty {
+                copyStands = ours.isEmpty
+            } else {
+                let isAskedAgain = reason != .twoPeople && (copyAsks ? theirs > mine : mine > theirs)
+                copyStands = isAskedAgain == copyAsks
+            }
+            all.subtract(states)
+            all.formUnion(copyStands ? copys : ours)
+            if copyStands && !copyAsks { takesAnswer = true }
+        }
+        reviewValues = Array(all)
+        if takesAnswer, !isBilled, !hasOpenHold, isBillable != copy.isBillable { isBillable = copy.isBillable }
+    }
+
+    // MARK: Two copies of one job
 
     /// A copy of the same job is being merged into this one
     /// (`ServiceLog.mergeDuplicates`): what the later version of the report
@@ -75,18 +213,20 @@ extension ServiceRecord {
     /// this job's lines until the merge chose between the two copies'.
     func takeCrewWork(from copy: ServiceRecord, having before: [Line], isBilled: Bool) {
         guard !crewReportID.isEmpty || !copy.crewReportID.isEmpty else { return }
+        let had = takenIn
         let takesReport = !copy.crewReportID.isEmpty
-            && (crewReportID.isEmpty || (copy.takenIn?.revision ?? 0) > (takenIn?.revision ?? 0))
+            && (crewReportID.isEmpty || (copy.takenIn?.revision ?? 0) > (had?.revision ?? 0))
         if takesReport {
             performedByID = copy.performedByID
             performedByName = copy.performedByName
             crewReportID = copy.crewReportID
             crewReportData = copy.crewReportData
         }
-        addReviews(copy.reviewValues)
+        takeReviews(from: copy, mineIs: had?.revision ?? 0, isBilled: isBilled)
         if !isBilled { takePrices(from: before + copy.lines) }
         pointOutMissingWork(lackedAlready: takesReport ? copy.lines : before)
-        holdBillingIfNeeded()
+        if takesReport, let had { pointOutTakenOff(since: had) }
+        if !isBilled { holdBillingIfNeeded() }
     }
 
     /// A line with no price here takes the one the other copy has for it.
@@ -101,6 +241,17 @@ extension ServiceRecord {
             (line.price, line.needsPrice) = (priced.price, nil)
             return line
         }
+    }
+
+    /// A service the later version took off that this copy still has.
+    private func pointOutTakenOff(since had: CrewTakenIn) {
+        guard var taken = takenIn else { return }
+        let off = CrewImportRules.missing(had.lines, from: taken.lines)
+        let kept = lines.filter { off.contains($0) }
+        guard !kept.isEmpty else { return }
+        taken.notRemoved = kept
+        takenIn = taken
+        addReviews([CrewReview.changed.rawValue])
     }
 
     /// Work the report has and the job doesn't, now that one copy's lines

@@ -99,6 +99,8 @@ struct PlowRApp: App {
             ClientRemoval.takeInactiveClientsOffRoutes(in: container.mainContext)
             // The Service Log: the same work recorded on two devices, merged.
             ServiceLog.mergeDuplicates(in: container.mainContext)
+            // Two people's jobs at one place that two devices brought together.
+            CrewTwoPeople.keep(in: container.mainContext)
             // A restored record iCloud brought too (only after a restore).
             BackupDuplicates.sweep(in: container.mainContext)
             // Other devices' restore markers as iCloud brings them (BackupMarkers).

@@ -130,27 +130,29 @@ struct CrewTwoDevicesTests {
         return record
     }
 
-    /// The business's own priced job and a helper's, under one visit: each is
-    /// offered for its own price, and billing one leaves the other.
+    /// The business's own priced job and a helper's, under one visit, brought
+    /// together by iCloud: one is offered, the helper's waits for the owner,
+    /// and the visit stays with the business's.
     @Test func twoPeoplesJobsUnderOneVisitAreEachTheirOwn() async throws {
         let crew = try await Crew()
         defer { crew.finish() }
         let context = crew.fresh()
-        let own = record("own", run: "a", price: 60, at: 0, crew), mikes = record("mike", report: "m", run: "b", price: 40, at: 1, crew)
+        let own = record("own", run: "a", price: 60, at: 1, crew), mikes = record("mike", report: "m", run: "b", price: 40, at: 0, crew)
+        (mikes.performedByID, mikes.performedByName, mikes.stopID, mikes.visitID) = ("_mike", "Mike", "s", "v")
         [own, mikes].forEach { context.insert($0) }
         try context.save()
+        CrewTwoPeople.keep(in: context)
+        #expect(!context.hasChanges)
+        #expect(mikes.sourceKey == "stop:b:s" && mikes.visitID.isEmpty && own.sourceKey == "visit:v")
+        #expect(mikes.isOnHold && mikes.crewReviews == [.twoPeople] && own.isBillable && own.crewReviewRaw.isEmpty)
         let work = try #require(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context).first)
-        #expect(Set(work.records.map(\.clientName)) == ["own", "mike"] && work.total == 100)
-        let ownOnly = WorkBilling.ClientWork(client: try crew.client(), records: [own])
-        let invoice = try #require(WorkBilling.invoice(ownOnly, operatorID: "op", in: context))
+        #expect(work.records.map(\.clientName) == ["own"] && work.total == 60)
+        let invoice = try #require(WorkBilling.invoice(work, operatorID: "op", in: context))
         #expect(invoice.subtotal == 60 && own.invoiceID == invoice.id.uuidString && mikes.invoiceID.isEmpty)
-        #expect(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context).map(\.total) == [40])
-
-        // The helper's still needs a price: the business's own isn't held up.
-        own.invoiceID = ""
-        mikes.lines = [ServiceRecord.Line(serviceID: "", name: "x", unitType: "flat", price: 0, needsPrice: true)]
-        #expect(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context).map(\.total) == [60])
-        #expect(WorkBilling.jobsAwaitingAPrice(in: nil, operatorID: "op", in: context).map(\.clientName) == ["mike"])
+        #expect(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context).isEmpty)
+        // The merge leaves both, and undoes nothing.
+        #expect(ServiceLog.mergeDuplicates(in: context, now: crew.start + 200_000) == 0)
+        #expect(try !CrewTwoPeople.settle(in: context) && mikes.isOnHold)
     }
 
     /// Two reports are two jobs, whatever a third record shares with both.

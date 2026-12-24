@@ -35,6 +35,14 @@ enum ServiceLog {
         a.createdAt != b.createdAt ? a.createdAt < b.createdAt : a.id.uuidString < b.id.uuidString
     }
 
+    /// `items` by the age of the oldest of each one's records, as `oldest`
+    /// tells age.
+    static func byAge<Item>(_ items: [Item], _ records: (Item) -> [ServiceRecord]) -> [Item] {
+        items.compactMap { item in oldest(records(item)).map { (item, $0) } }
+            .sorted { isOlder($0.1, than: $1.1) }
+            .map(\.0)
+    }
+
     /// A client's records, newest first.
     static func records(ofClient clientID: String, in context: ModelContext) -> [ServiceRecord] {
         let descriptor = FetchDescriptor<ServiceRecord>(
@@ -967,15 +975,28 @@ enum ServiceLog {
     /// services (`servicesLocked`) and whether it's billable stay as they
     /// are: they're what the bill says. Change the invoice instead. Never
     /// dated in the future.
+    ///
+    /// `opened`: the record as the page opened. A helper's job can change
+    /// under an open page: what came in meanwhile is taken in over the edits,
+    /// as if they had been made first, so neither is lost unsaid.
     static func update(_ record: ServiceRecord, lines: [ServiceRecord.Line], notes: String, performedAt: Date,
-                       minutes: Double, isBillable: Bool, now: Date = .now, in context: ModelContext) {
+                       minutes: Double, isBillable: Bool, opened: ServiceRecord.Fields? = nil, now: Date = .now,
+                       in context: ModelContext) {
+        let isInvoiced = invoice(of: record, in: context) != nil
+        let arrived = opened.flatMap { record.reportTakenIn(since: $0) }
+        let isBillable = opened.map { record.isBillable(chosen: isBillable, opened: $0) } ?? isBillable
         record.notes = notes
         record.performedAt = min(performedAt, now)
         record.minutes = max(0, minutes)
         if !servicesLocked(record, in: context) { record.lines = lines }
         // As the owner set it, a helper's line with no price or not: that job
-        // isn't billed until it has one (`BillingStatus.needsPrice`).
-        if invoice(of: record, in: context) == nil { record.isBillable = isBillable }
+        // isn't billed until it has one (`BillingStatus.needsPrice`). Turned
+        // on, it is their answer to whatever held it.
+        if !isInvoiced {
+            if isBillable && !record.isBillable { record.answerAll(bill: true) }
+            record.isBillable = isBillable
+        }
+        if let arrived { record.takeWork(arrived.new, over: arrived.old, isBilled: isInvoiced) }
     }
 
     /// Deletes `record`, unless it's on an invoice: delete the invoice first,

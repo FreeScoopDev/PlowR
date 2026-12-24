@@ -263,7 +263,8 @@ struct CrewImporterTests {
         var pass = report
         pass.outcome = .belowTrigger
         await crew.arrive([pass])
-        #expect(crew.holds == [.changed] && crew.reportsHere.count == 1)
+        #expect(crew.holds.isEmpty && crew.reportsHere.isEmpty)
+        #expect(try crew.job().crewReviews == [.undone] && crew.job().isOnHold && crew.job().minutes == 33)
         #expect(try crew.client().totalVisits == 1)
     }
 
@@ -631,19 +632,13 @@ struct CrewImporterTests {
         #expect(WorkBilling.jobsNeedingServices(in: nil, operatorID: "op", in: crew.fresh()).isEmpty)
     }
 
-    /// Passes, and a later version of a job that is in: kept for later, and
-    /// the job isn't touched.
-    @Test func whatIsNotANewJobIsKept() async throws {
+    /// A pass is kept for later, and is no job.
+    @Test func aPassIsKept() async throws {
         let crew = try await Crew()
         defer { crew.finish() }
-        let first = crew.report()
-        await crew.arrive([first])
-        var later = first
-        (later.revision, later.minutes) = (2, 55)
-        let pass = crew.report(after: 5) { $0.outcome = .belowTrigger }
-        await crew.arrive([later, pass])
-        #expect(try crew.job().minutes == 10 && crew.job().takenIn?.revision == 1)
-        #expect(Set(crew.holds) == [.changed, .passed] && crew.reportsHere.count == 2)
+        await crew.arrive([crew.report { $0.outcome = .belowTrigger }])
+        #expect(try crew.jobs().isEmpty)
+        #expect(crew.holds == [.passed] && crew.reportsHere.count == 1)
     }
 
     /// Taken out of iCloud before it was in the log: this is the only copy.

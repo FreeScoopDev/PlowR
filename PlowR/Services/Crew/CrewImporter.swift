@@ -18,8 +18,6 @@ nonisolated enum CrewReportHold: Equatable {
     case nothingEntered
     /// Below trigger, or couldn't be serviced: not a job.
     case passed
-    /// A later version of a report whose job is in the log.
-    case changed
     /// The job couldn't be saved.
     case notSaved
 }
@@ -39,12 +37,14 @@ enum CrewImportRules {
         case makeJob
         /// The job has this version, or a newer one.
         case alreadyIn
+        /// The job is of an earlier version.
+        case changeJob
         case hold(CrewReportHold)
     }
 
     /// `jobRevision`: the version its job was made from; nil with no job.
     static func decide(_ report: CrewStopReport, jobRevision: Int?) -> Decision {
-        if let jobRevision { return report.revision > jobRevision ? .hold(.changed) : .alreadyIn }
+        if let jobRevision { return report.revision > jobRevision ? .changeJob : .alreadyIn }
         guard report.outcome == .done else { return .hold(.passed) }
         return report.clientID.isEmpty && report.saysNothing ? .hold(.nothingEntered) : .makeJob
     }
@@ -70,6 +70,14 @@ enum CrewImportRules {
     static func isByAnotherHand(_ origin: CrewRecordOrigin) -> Bool {
         guard let maker = origin.createdBy, let changer = origin.changedBy else { return false }
         return maker != changer
+    }
+
+    /// The helper's phone may have the wrong time: it says the work was
+    /// finished well after iCloud had the report, or over a week before.
+    static func isClockDoubtful(finishedAt: Date?, savedAt: Date?) -> Bool {
+        guard let finishedAt, let savedAt else { return false }
+        let early = finishedAt.timeIntervalSince(savedAt)
+        return early > 600 || early < -7 * 86_400
     }
 
     /// What was done, as lines at the business's own prices today, for the
@@ -135,7 +143,7 @@ nonisolated extension CrewStopReport {
 
 /// Makes the Service Log job of a helper's done report, by the same rules as
 /// the business's own Done (`StopWork`), and at most one per report however
-/// often it arrives.
+/// often it arrives. A later version changes that job (`CrewJobChange`).
 ///
 /// Each report has a context of its own, so a save that fails is thrown away
 /// whole and never touches a form the owner has open. **Its services are priced
@@ -178,6 +186,8 @@ struct CrewImporter {
                 guard let job = ServiceLog.oldest(jobs), !jobs.contains(where: { !$0.crewReportID.isEmpty }) else { return nil }
                 sign(job, with: report, from: item.origin)
                 job.takenIn = CrewTakenIn(report, lines: job.lines)
+            case .changeJob:
+                if let hold = try change(jobs, to: report, origin: item.origin, in: context) { return hold }
             case .makeJob:
                 if let hold = try makeJob(from: report, origin: item.origin, run: run, in: context) { return hold }
             }
@@ -203,11 +213,9 @@ struct CrewImporter {
                          in context: ModelContext) throws -> CrewReportHold? {
         guard let runID = UUID(uuidString: report.runID), let stopID = UUID(uuidString: report.stopID),
               let startedAt = report.startedAt, let finishedAt = report.finishedAt else { return .unusable }
-        let client = try context.fetch(FetchDescriptor<Client>())
-            .first { $0.id.uuidString == report.clientID && $0.operatorID == operatorID }
+        let client = try client(of: report, in: context)
         if client == nil && !report.clientID.isEmpty && !clientsAreHere { return .waitingForClient }
         if run == nil && !runsAreHere { return .waitingForRun }
-        let catalog = try context.fetch(FetchDescriptor<ServiceItem>()).filter { $0.operatorID == operatorID }
 
         let minutes = Double(max(0, report.minutes))
         var routeName = run?.routeName ?? ""
@@ -229,21 +237,19 @@ struct CrewImporter {
             job.notes += "\n" + report.notes
         }
 
-        // Measured where the work was: a place since removed has no area, and
-        // never the main one's.
-        let zones = client.map { Place.zones(of: $0, propertyID: report.propertyID) } ?? []
-        let lines = CrewImportRules.lines(of: report, catalog: catalog, zones: zones, locale: locale)
+        let lines = try lines(of: report, for: client, in: context)
         var taken = CrewTakenIn(report, lines: lines)
         if job.lines.isEmpty {
             if !lines.isEmpty { job.lines = lines }
         } else {
             // Ticked off before the report came: its services and prices stay.
             taken.notApplied = CrewImportRules.missing(lines, from: job.lines)
+            taken.keepsVisitsLines = true
         }
         job.takenIn = taken
         sign(job, with: report, from: origin)
         if !taken.notApplied.isEmpty { job.addReviews([CrewReview.changed.rawValue]) }
-        if CrewImportRules.isByAnotherHand(origin) { job.addReviews([CrewReview.otherHand.rawValue]) }
+        pointOut(origin, finishedAt: finishedAt, on: job)
         job.holdBillingIfNeeded()
 
         // As the business's own Done (`BusinessRecorder`), but work can arrive
@@ -253,7 +259,60 @@ struct CrewImporter {
             client.totalServiceMinutes += minutes
             client.lastServiceDate = max(client.lastServiceDate ?? .distantPast, finishedAt)
         }
+        try CrewTwoPeople.settle(clientID: work.clientID, in: context, calendar: calendar)
         return nil
+    }
+
+    /// Takes a later version of `report` into its job, and into every copy of
+    /// it another device made, each by what that copy had of it. An invoice is
+    /// never changed, nor the services, times, or billing of a job on one.
+    private func change(_ jobs: [ServiceRecord], to report: CrewStopReport, origin: CrewRecordOrigin,
+                        in context: ModelContext) throws -> CrewReportHold? {
+        let client = try client(of: report, in: context)
+        if client == nil && !report.clientID.isEmpty && !clientsAreHere { return .waitingForClient }
+        let invoiceIDs = Set(try context.fetch(FetchDescriptor<Proposal>()).filter(\.isInvoice).map(\.id.uuidString))
+        // One that isn't here may still be on its way.
+        let isBilled = jobs.contains { !$0.invoiceID.isEmpty && (invoiceIDs.contains($0.invoiceID) || !clientsAreHere) }
+        let next = CrewTakenIn(report, lines: try lines(of: report, for: client, in: context))
+        for job in jobs where (job.takenIn?.revision ?? -1) < report.revision {
+            if job.crewReportID.isEmpty { sign(job, with: report, from: origin) }
+            // One that lost what it had of the report: nothing on it can be
+            // told from the owner's, so nothing on it is replaced.
+            let old = job.takenIn ?? CrewTakenIn(revision: 0, keepsVisitsLines: true)
+            if report.outcome == .done {
+                job.takeWork(next, over: old, isBilled: isBilled)
+                if let left = report.leftAt { job.leftAt = left }
+                if let arrived = report.arrivedAt, !isBilled || job.arrivedAt == nil { job.arrivedAt = arrived }
+                if old.passedAs != nil { job.isDoneAgain(isBilled: isBilled) }
+            } else {
+                job.takePass(report, over: old)
+            }
+            let isNewTime = report.outcome == .done && !CrewJobChange.isSame(old.finishedAt, report.finishedAt)
+            pointOut(origin, finishedAt: isNewTime ? report.finishedAt : nil, on: job)
+            if !isBilled { job.holdBillingIfNeeded() }
+        }
+        try CrewTwoPeople.settle(clientID: report.clientID, in: context, calendar: calendar)
+        return nil
+    }
+
+    private func pointOut(_ origin: CrewRecordOrigin, finishedAt: Date?, on job: ServiceRecord) {
+        if CrewImportRules.isByAnotherHand(origin) { job.addReviews([CrewReview.otherHand.rawValue]) }
+        if CrewImportRules.isClockDoubtful(finishedAt: finishedAt, savedAt: origin.savedAt) {
+            job.addReviews([CrewReview.clock.rawValue])
+        }
+    }
+
+    private func client(of report: CrewStopReport, in context: ModelContext) throws -> Client? {
+        try context.fetch(FetchDescriptor<Client>())
+            .first { $0.id.uuidString == report.clientID && $0.operatorID == operatorID }
+    }
+
+    /// The report's services at today's prices, measured where the work was: a
+    /// place since removed has no area, and never the main one's.
+    private func lines(of report: CrewStopReport, for client: Client?, in context: ModelContext) throws -> [ServiceRecord.Line] {
+        let catalog = try context.fetch(FetchDescriptor<ServiceItem>()).filter { $0.operatorID == operatorID }
+        return CrewImportRules.lines(of: report, catalog: catalog,
+                                     zones: client.map { Place.zones(of: $0, propertyID: report.propertyID) } ?? [], locale: locale)
     }
 
     private func sign(_ job: ServiceRecord, with report: CrewStopReport, from origin: CrewRecordOrigin) {

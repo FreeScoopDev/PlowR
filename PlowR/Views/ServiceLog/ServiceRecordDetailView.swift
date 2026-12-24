@@ -26,6 +26,8 @@ struct ServiceRecordDetailView: View {
     @State private var storedLines: [String: ServiceRecord.Line] = [:]
     /// The form as loaded, to tell whether anything changed.
     @State private var loaded: Snapshot?
+    /// The record then: a helper's job can change while the page is open.
+    @State private var opened: ServiceRecord.Fields?
     @State private var showingDeleteConfirm = false
     /// Looked up once, on opening, not on every keystroke.
     @State private var invoice: Proposal?
@@ -262,6 +264,7 @@ struct ServiceRecordDetailView: View {
         customItems = form.customItems
         keptLines = form.keptLines
         storedLines = form.storedLines
+        opened = ServiceRecord.Fields(of: record)
         loaded = snapshot
     }
 
@@ -283,7 +286,7 @@ struct ServiceRecordDetailView: View {
     private func save() {
         guard canSave, let minutes = minutesToSave else { return }
         ServiceLog.update(record, lines: recording.recordLines, notes: notes, performedAt: performedAt,
-                          minutes: minutes, isBillable: isBillable, in: modelContext)
+                          minutes: minutes, isBillable: isBillable, opened: opened, in: modelContext)
         loaded = snapshot
         dismiss()
     }
