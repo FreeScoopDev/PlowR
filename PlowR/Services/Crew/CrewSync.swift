@@ -1326,6 +1326,9 @@ final class CrewSync: CrewEngineHandler {
         // Until this picture has been looked at (`setAside`).
         if state.unread[record.name]?.reason != .badPicture { state.unread[record.name] = nil }
         state.inbox[record.name] = CrewInboxRecord(record, origin: origin)
+        // Worked out for the version before; the next import looks at this one.
+        holds[record.name] = nil
+        photoHolds[record.name] = nil
     }
 
     // MARK: Receipts

@@ -338,6 +338,77 @@ struct CrewStopSharingTests {
         }
     }
 
+    enum OldEngine: CaseIterable { case replacedInImport, findsNoZone, isCancelled }
+
+    /// The engine is replaced as its work is made jobs of, or its fetch ends badly once
+    /// it has been: neither says anything of the new engine's zone, which is fetched first.
+    @Test(arguments: OldEngine.allCases)
+    func theNewEngineIsAskedForItself(_ old: OldEngine) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let model = model(crew), first = try engine(crew)
+        let work = records([crew.theRun.record, crew.report().record], crew)
+        let more = records([crew.theRun.record, crew.report(after: 20).record], crew)
+        crew.harness.look = .zone(business: nil)
+        crew.harness.prepareEngine = { [weak crew] engine in
+            engine.onFetchNow = { crew?.sync.handle(.fetched(records: more, deletions: [])) }
+        }
+        switch old {
+        case .replacedInImport:
+            try bring(work, crew)
+            var isReplaced = false
+            crew.harness.saveJob = { [weak crew] in
+                try $0.save()
+                guard !isReplaced else { return }
+                isReplaced = true
+                crew?.sync.handle(.switchedAccounts)
+                Task { await crew?.sync.publishNow() }
+            }
+        case .findsNoZone, .isCancelled:
+            first.stoppedFetchEndsWell = old == .findsNoZone
+            if old == .findsNoZone { first.fetchNowError = CKError(.zoneNotFound) }
+            first.onFetchNow = { [weak crew] in
+                crew?.sync.handle(.switchedAccounts)
+                await crew?.sync.publishNow()
+            }
+        }
+        var jobsBefore: Int?
+        crew.harness.onZoneDelete = { [weak crew] in jobsBefore = try? crew?.jobs().count }
+        await confirmStop(model)
+        let engines = crew.harness.engines
+        try #require(engines.count == 2)
+        #expect(first.fetchesNow == 1 && first.deleteZoneCalls == 0)
+        #expect(engines[1].fetchesNow == 1 && engines[1].deleteZoneCalls == 1)
+        #expect(jobsBefore == (old == .replacedInImport ? 2 : 1) && model.problem == nil && model.question == nil)
+    }
+
+    /// Held here with nothing entered, then filled in by the helper, while what is changed
+    /// on screen can't be saved, so nothing is made a job: the new version is asked about.
+    @Test func aChangedReportIsNotJudgedByTheOneBefore() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let model = model(crew), engine = try engine(crew), context = crew.harness.context
+        let filledIn = crew.report { $0.revision = 2 }
+        var empty = filledIn
+        (empty.clientID, empty.completedServiceIDs, empty.quantities, empty.serviceNames, empty.revision) = ("", [], [], [], 1)
+        await crew.arrive([empty])
+        #expect(crew.holds == [.nothingEntered])
+
+        // Changed again as each save ends: there is always something not saved.
+        let mowing = crew.mowing
+        let observer = NotificationCenter.default.addObserver(forName: ModelContext.didSave, object: context, queue: nil) { _ in
+            MainActor.assumeIsolated { mowing.name += "." }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        mowing.name += "."
+        try bring(records([filledIn.record], crew), crew)
+        await confirmStop(model)
+        #expect(context.hasChanges && engine.fetchesNow == 3)
+        #expect(try crew.jobs().isEmpty)
+        #expect(model.question == .stopSharingAnyway(losing: [filledIn.recordName]))
+        #expect(engine.deleteZoneCalls == 0 && crew.sync.knowsZone)
+    }
+
     /// Something is changed on screen and not saved, before or as iCloud answers:
     /// the import waits for that, so it is saved first, each time.
     @Test(arguments: [false, true])
