@@ -11,9 +11,9 @@ import SwiftData
 /// the other (`keep(in:)`, wherever `ServiceLog.mergeDuplicates` runs). A hold
 /// goes the same way once nothing asks for it: the other job was deleted, or
 /// two devices each held one of the two. What day it is depends on the
-/// device's time zone, so that decides only whether a job is held, never
-/// whether a hold goes (`held(in:)`). A log with no helper's work is never
-/// looked at.
+/// device's time zone, so a hold keeps the one it was placed in
+/// (`ServiceRecord.holdOffsets`), and every device goes by that day from then
+/// on. A log with no helper's work is never looked at.
 enum CrewTwoPeople {
     /// One job, with every copy there is of it (`ServiceLog.jobs`).
     struct Job {
@@ -50,9 +50,30 @@ enum CrewTwoPeople {
             billedBeside = records.reduce(into: []) { $0.formUnion($1.billedBeside) }
         }
 
-        /// Whether the two can be on one day in some time zone. The longest
-        /// day, when the clocks go back, has 25 hours.
-        func isNear(_ other: Job) -> Bool { abs(time.timeIntervalSince(other.time)) < 25 * 3_600 }
+        /// Where the hold was placed (`ServiceRecord.holdOffsets`): more than
+        /// one if two devices each placed it. None if it isn't held.
+        var holdOffsets: Set<Int> { isHeld ? records.reduce(into: []) { $0.formUnion($1.holdOffsets) } : [] }
+
+        /// Whether the two are on one day `offset` seconds from GMT.
+        func isOnOneDay(with other: Job, at offset: Int) -> Bool {
+            func day(_ job: Job) -> Double { ((job.time.timeIntervalSince1970 + Double(offset)) / 86_400).rounded(.down) }
+            return day(self) == day(other)
+        }
+
+        /// Whether this one, held, is on one day with `other`, by the day it
+        /// was held by. One that doesn't say goes by this device's.
+        func isHeldOnTheDay(of other: Job) -> Bool {
+            let offsets = holdOffsets
+            return offsets.isEmpty ? moment == other.moment : offsets.contains { isOnOneDay(with: other, at: $0) }
+        }
+
+        /// What a hold beside `other`, on the same day here, keeps: this job's
+        /// offset, or on the day the clocks change the other's, if only that
+        /// puts both on one day. Nil if neither does (the first and the last
+        /// hour of a day of 25): a hold nothing would keep isn't placed.
+        func offset(beside other: Job, calendar: Calendar) -> Int? {
+            [time, other.time].map { calendar.timeZone.secondsFromGMT(for: $0) }.first { isOnOneDay(with: other, at: $0) }
+        }
 
         /// Whether the owner has to choose between this one, which is billed, and `other`,
         /// which they haven't answered for. An answer is about the person it
@@ -107,18 +128,18 @@ enum CrewTwoPeople {
             marked = try context.fetch(FetchDescriptor(predicate: #Predicate { $0.crewReportID != "" || $0.crewReviewRaw != "" }))
         }
         guard !marked.isEmpty else { return false }
-        var hasChanged = false
+        var changes = 0
         func change(_ records: [ServiceRecord], _ body: () -> Void) {
             let before = records.map { ServiceRecord.Fields(of: $0) }
             body()
-            if zip(records, before).contains(where: { ServiceRecord.Fields(of: $0) != $1 }) { hasChanged = true }
+            if zip(records, before).contains(where: { ServiceRecord.Fields(of: $0) != $1 }) { changes += 1 }
         }
 
         // Something to look at came while it was on an invoice, which is gone.
-        for record in marked where record.invoiceID.isEmpty && record.holdBillingIfNeeded() { hasChanged = true }
+        for record in marked where record.invoiceID.isEmpty && record.holdBillingIfNeeded() { changes += 1 }
 
         let clients = Array(Set(marked.map(\.clientID)).subtracting([""]))
-        guard !clients.isEmpty else { return hasChanged }
+        guard !clients.isEmpty else { return changes > 0 }
         let records = try context.fetch(FetchDescriptor<ServiceRecord>(predicate: #Predicate { clients.contains($0.clientID) }))
 
         // Read only once a job would have to wait.
@@ -142,20 +163,30 @@ enum CrewTwoPeople {
                 }
             }
             for job in jobs where job.isAnswered && !job.isInvoiced { change(job.records) { shareAnswer(job) } }
-            for together in togetherOnADay(jobs) where together.count > 1 {
-                for job in try waiting(in: together, chargesNothing: chargesNothing) { change(job.records) { hold(job) } }
-            }
-            for there in Dictionary(grouping: jobs, by: \.moment.place).values {
-                for (job, waits) in held(in: there) {
-                    if waits {
-                        change(job.records) { hold(job) }
-                    } else if isAllHere {
-                        change(job.records) { job.records.forEach { $0.dropHold(.twoPeople) } }
+            // Until nothing changes: a job let go may have to wait for another,
+            // and one that now waits may have been what another waited for. It
+            // ends, as a job is only ever held for one before it, and stays
+            // so while that one is billed.
+            var before = -1
+            while before != changes {
+                before = changes
+                for together in togetherOnADay(jobs) where together.count > 1 {
+                    for (job, offset) in try waiting(in: together, calendar: calendar, chargesNothing: chargesNothing) {
+                        change(job.records) { hold(job, from: [offset]) }
+                    }
+                }
+                for there in Dictionary(grouping: jobs, by: \.moment.place).values {
+                    for (job, waits) in held(in: there) {
+                        if waits {
+                            change(job.records) { hold(job, from: job.holdOffsets) }
+                        } else if isAllHere {
+                            change(job.records) { job.records.forEach { $0.dropHold(.twoPeople) } }
+                        }
                     }
                 }
             }
         }
-        return hasChanged
+        return changes > 0
     }
 
     /// Who comes first, the same on every device: a job on an invoice, then
@@ -183,13 +214,16 @@ enum CrewTwoPeople {
     /// aren't held yet: those with another person's before them that doesn't,
     /// unless the owner has answered for either of the two. One held already
     /// makes no other wait, so the other isn't held too when an invoice goes
-    /// or a job comes in. Nor does one answered for, which goes first.
-    private static func waiting(in jobs: [Job], chargesNothing: (ServiceRecord) throws -> Bool) rethrows -> [Job] {
-        var billed: [Job] = [], waiting: [Job] = []
+    /// or a job comes in. Nor does one answered for, which goes first. With
+    /// each, the offset its hold keeps.
+    private static func waiting(in jobs: [Job], calendar: Calendar,
+                                chargesNothing: (ServiceRecord) throws -> Bool) rethrows -> [(job: Job, offset: Int)] {
+        var billed: [Job] = [], waiting: [(job: Job, offset: Int)] = []
         for job in jobs.filter(\.isAnswered) + jobs.filter({ !$0.isAnswered && !$0.isAsked }) {
-            if !job.isInvoiced, !job.isAnswered, billed.contains(where: { $0.asks(beside: job) }),
+            if !job.isInvoiced, !job.isAnswered,
+               let offset = billed.lazy.filter({ $0.asks(beside: job) }).compactMap({ job.offset(beside: $0, calendar: calendar) }).first,
                try !job.records.allSatisfy(chargesNothing) {
-                waiting.append(job)
+                waiting.append((job, offset))
             } else {
                 billed.append(job)
             }
@@ -198,16 +232,18 @@ enum CrewTwoPeople {
     }
 
     /// The held ones of `jobs`, at one place and `inOrder`, and whether each
-    /// still waits: while another person's that doesn't is `isNear` it. Not by
-    /// the day: a device in another time zone may have held it for a job this
-    /// one has on the day before, and the two would undo each other forever.
+    /// still waits: while another person's that doesn't is on its day. That is
+    /// the day it was held by (`isHeldOnTheDay`), not this device's: one in
+    /// another time zone may have held it for a job this one has on the day
+    /// before, and the two would undo each other forever. Held by two days, it
+    /// waits while either has such a job.
     ///
     /// Two held apart on two devices are in the one order, which goes by
     /// nothing but what iCloud brings both, so both keep the same one held.
     private static func held(in jobs: [Job]) -> [(job: Job, waits: Bool)] {
         var billed = jobs.filter { !$0.isAsked }
         return jobs.filter(\.isAsked).map { job in
-            let waits = billed.contains { $0.isNear(job) && $0.asks(beside: job) }
+            let waits = billed.contains { job.isHeldOnTheDay(of: $0) && $0.asks(beside: job) }
             if !waits { billed.append(job) }
             return (job, waits)
         }
@@ -232,9 +268,11 @@ enum CrewTwoPeople {
     /// A record that isn't of a report can't say whether it was billable
     /// before (`CrewTakenIn.billsOnceAnswered`), so only one that is gets
     /// held: being held says that it was (`ServiceRecord.dropHold`).
-    private static func hold(_ job: Job) {
+    private static func hold(_ job: Job, from offsets: Set<Int>) {
         for record in job.records where record.takenIn != nil || record.isBillable {
-            if !record.crewReviews.contains(.twoPeople) { record.addReviews([CrewReview.twoPeople.rawValue]) }
+            if !record.crewReviews.contains(.twoPeople) {
+                record.addReviews([CrewReview.twoPeople.rawValue] + offsets.map(ServiceRecord.holdOffset))
+            }
             record.holdBillingIfNeeded()
         }
     }
@@ -247,8 +285,9 @@ enum CrewTwoPeople {
         jobs(besides: record, in: context, calendar: calendar).compactMap { ServiceLog.oldest($0.records) }
     }
 
-    /// Those on the same day. For a held job with none, which another device
-    /// held by its own time zone, the nearest it can be about.
+    /// Those on the same day: for a held job the day it was held by, so every
+    /// device names the same one. Held by two, it is about the day of the
+    /// lower offset that has any, never about jobs of both.
     private static func jobs(besides record: ServiceRecord, in context: ModelContext, calendar: Calendar) -> [Job] {
         guard !record.clientID.isEmpty else { return [] }
         let all = ServiceLog.jobs(ServiceLog.records(ofClient: record.clientID, in: context))
@@ -257,11 +296,9 @@ enum CrewTwoPeople {
         let theirs = all.filter { job in job.contains { $0.source != .beforeLog } }
             .map { Job($0, calendar: calendar) }
             .filter { $0.who != mine.who && $0.moment.place == mine.moment.place }
-        var found = theirs.filter { $0.moment == mine.moment }
-        if found.isEmpty && mine.isHeld {
-            func distance(_ job: Job) -> TimeInterval { abs(job.time.timeIntervalSince(mine.time)) }
-            found = theirs.filter(mine.isNear).min { distance($0) < distance($1) }.map { [$0] } ?? []
-        }
+        let offsets = mine.holdOffsets.sorted()
+        let found = offsets.isEmpty ? theirs.filter { $0.moment == mine.moment }
+            : offsets.lazy.map { offset in theirs.filter { mine.isOnOneDay(with: $0, at: offset) } }.first { !$0.isEmpty } ?? []
         let inOrder = ServiceLog.byAge(found, \.records)
         return inOrder.filter { $0.who.isEmpty } + inOrder.filter { !$0.who.isEmpty }
     }

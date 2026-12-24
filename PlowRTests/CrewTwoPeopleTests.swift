@@ -29,6 +29,12 @@ struct CrewTwoPeopleTests {
         WorkBilling.unbilledWork(in: nil, operatorID: "op", in: crew.fresh()).map(\.total)
     }
 
+    private func calendar(_ zone: String) throws -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: zone))
+        return calendar
+    }
+
     private func helpers(_ crew: Crew, in context: ModelContext? = nil) throws -> ServiceRecord {
         try #require(try (context ?? crew.fresh()).fetch(FetchDescriptor<ServiceRecord>()).first { !$0.crewReportID.isEmpty })
     }
@@ -44,6 +50,8 @@ struct CrewTwoPeopleTests {
         // An older PlowR goes by `isBillable` alone.
         #expect(job.crewReviews == [.twoPeople] && !job.isBillable && job.isOnHold)
         #expect(ServiceLog.billingStatus(of: job, in: crew.fresh()) == .onHold)
+        let offset = TimeZone.current.secondsFromGMT(for: crew.start - 3_600)
+        #expect(job.crewReviewRaw == "twoPeople,utcOffset.\(offset)")
         #expect(offered(crew) == [60] && job.lines.map(\.price) == [40] && job.crewReportID.isEmpty == false)
         let day = WorkBilling.day(crew.start - 3_600, now: .now)
         #expect(job.holdText == "You and Mike both recorded Pat Doe on \(day). Mike's job won't be billed until you choose.")
@@ -201,6 +209,28 @@ struct CrewTwoPeopleTests {
         #expect(try !CrewTwoPeople.settle(in: context))
     }
 
+    /// Answered beside the business's own job, and then changed to a pass: no
+    /// charge is still about everyone, and Bill This Job Too about that one.
+    @Test(arguments: [CrewTwoPeople.Answer.dontBill, .billToo])
+    func aPassLaterLeavesTheAnswerAsItWas(_ answer: CrewTwoPeople.Answer) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let own = try ownJob(crew), report = crew.report()
+        await crew.arrive([report])
+        let context = crew.harness.context
+        #expect(CrewTwoPeople.answer(answer, for: try helpers(crew, in: context), in: context))
+        try context.save()
+        var pass = report
+        (pass.revision, pass.outcome, pass.completedServiceIDs, pass.quantities) = (2, .belowTrigger, [], [])
+        await crew.arrive([pass])
+        try #require(try helpers(crew).crewReviews == [.undone])
+        context.delete(own)
+        try context.save()
+        await crew.arrive([crew.report(after: 60) { $0.memberName = "Dana" }], by: "_dana")
+        let danas = try #require(try crew.jobs().first { $0.performedByName == "Dana" })
+        #expect(danas.isOnHold == (answer == .billToo) && danas.isBillable == (answer == .dontBill))
+    }
+
     /// The job it was held beside is deleted: billable again, if it was. Not
     /// while iCloud may still be bringing the other.
     @Test(arguments: ["the helper's", "their own", "no charge"])
@@ -285,11 +315,6 @@ struct CrewTwoPeopleTests {
     /// held, neither takes the hold off or adds one, and both know beside whom.
     @Test(arguments: [false, true])
     func twoTimeZonesDontUndoEachOther(_ easternIsFirst: Bool) async throws {
-        func calendar(_ zone: String) throws -> Calendar {
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = try #require(TimeZone(identifier: zone))
-            return calendar
-        }
         let eastern = try calendar("America/New_York"), central = try calendar("America/Chicago")
         let crew = try await Crew()
         defer { crew.finish() }
@@ -312,18 +337,125 @@ struct CrewTwoPeopleTests {
         for calendar in [eastern, central] { #expect(try !CrewTwoPeople.settle(in: context, calendar: calendar)) }
     }
 
-    /// Only a job that could be on the same day somewhere keeps a hold.
-    @Test(arguments: [(24.5, true), (25.5, false)])
-    func aJobOfAnotherDayKeepsNoHold(_ hours: Double, _ isKept: Bool) async throws {
-        let crew = try await Crew()
+    /// Only a job of the day it was held by keeps a hold, whether it says
+    /// which that was or this device's day has to do.
+    @Test(arguments: [(1.0, true), (3, false), (24, false), (24.5, false)], [true, false])
+    func aJobOfAnotherDayKeepsNoHold(_ held: (hours: Double, isKept: Bool), _ saysItsDay: Bool) async throws {
+        let crew = try await Crew(), eastern = try calendar("America/New_York")
         defer { crew.finish() }
         await crew.arrive([crew.report()])
         let context = crew.harness.context, mikes = try helpers(crew, in: context)
-        let own = try ownJob(crew) { $0.runDay = mikes.runDay }
-        #expect(try CrewTwoPeople.settle(in: context) && mikes.isOnHold)
-        own.runDay = mikes.runDay.map { $0 - hours * 3_600 }
-        #expect(try CrewTwoPeople.settle(in: context) == !isKept)
-        #expect(mikes.isOnHold == isKept && mikes.isBillable != isKept)
+        let day = eastern.startOfDay(for: crew.start) + 7_200
+        mikes.runDay = day
+        let own = try ownJob(crew) { $0.runDay = day }
+        #expect(try CrewTwoPeople.settle(in: context, calendar: eastern) && mikes.isOnHold)
+        if !saysItsDay { mikes.crewReviewRaw = "twoPeople" }
+        own.runDay = day - held.hours * 3_600
+        #expect(try CrewTwoPeople.settle(in: context, calendar: eastern) == !held.isKept)
+        #expect(mikes.isOnHold == held.isKept && mikes.isBillable != held.isKept)
+        #expect(try !CrewTwoPeople.settle(in: context, calendar: eastern))
+    }
+
+    /// The business does the place every day. Its job of the day both were
+    /// there is deleted: the hold goes, and is never about the day before.
+    @Test func workTheDayBeforeKeepsNoHold() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let context = crew.harness.context
+        let before = try ownJob(crew, day: -1), own = try ownJob(crew)
+        await crew.arrive([crew.report()])
+        let mikes = try helpers(crew, in: context)
+        try #require(mikes.isOnHold && CrewTwoPeople.others(of: mikes, in: context).map(\.id) == [own.id])
+        context.delete(own)
+        try context.save()
+        #expect(try !CrewTwoPeople.settle(isAllHere: false, in: context) && mikes.isOnHold)
+        #expect(mikes.holdText == "Mike's job won't be billed until you choose.")
+        #expect(CrewTwoPeople.others(of: mikes, in: context).isEmpty)
+        CrewTwoPeople.keep(in: context)
+        #expect(mikes.isBillable && mikes.crewReviewRaw.isEmpty && before.isBillable && before.crewReviewRaw.isEmpty)
+        #expect(offered(crew) == [100])
+        #expect(try !CrewTwoPeople.settle(in: context))
+    }
+
+    /// Held by Central's day for a job that is then deleted, on a device that
+    /// has it on one day with another: it is held for that one, all at once.
+    @Test func aHoldLetGoIsPlacedAgainByThisDay() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        await crew.arrive([crew.report()])
+        let eastern = try calendar("America/New_York"), central = try calendar("America/Chicago")
+        let context = crew.harness.context, mikes = try helpers(crew, in: context)
+        let midnight = eastern.startOfDay(for: crew.start)
+        mikes.runDay = midnight + 1_800
+        let late = try ownJob(crew) { $0.runDay = midnight - 1_800 }
+        let morning = try ownJob(crew) { $0.runDay = midnight + 36_000 }
+        #expect(try CrewTwoPeople.settle(in: context, calendar: central) && mikes.holdOffsets == [-21_600])
+        context.delete(late)
+        try context.save()
+        #expect(try CrewTwoPeople.settle(in: context, calendar: eastern))
+        #expect(mikes.isOnHold && mikes.holdOffsets == [-18_000])
+        for calendar in [eastern, central, eastern] {
+            #expect(try !CrewTwoPeople.settle(in: context, calendar: calendar))
+            #expect(CrewTwoPeople.others(of: mikes, in: context, calendar: calendar).map(\.id) == [morning.id])
+        }
+    }
+
+    /// Two copies of the held job, each held on a device in another time zone
+    /// beside another job: the hold stays while either is there, and is about
+    /// one of the two at a time, the same on every device.
+    @Test(arguments: [false, true])
+    func twoCopiesHeldByTwoDays(_ isMerged: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        await crew.arrive([crew.report()])
+        let eastern = try calendar("America/New_York"), central = try calendar("America/Chicago")
+        let context = crew.harness.context, mikes = try helpers(crew, in: context)
+        let midnight = eastern.startOfDay(for: crew.start)
+        mikes.runDay = midnight + 1_800
+        mikes.addReviews(["twoPeople", "utcOffset.-18000"])
+        mikes.holdBillingIfNeeded()
+        let copy = ServiceRecord(operatorID: "op", sourceKey: "", source: .route)
+        ServiceRecord.Fields(of: mikes).restore(to: copy)
+        (copy.createdAt, copy.crewReviewRaw) = (mikes.createdAt + 1, "twoPeople,utcOffset.-21600")
+        context.insert(copy)
+        let late = try ownJob(crew) { $0.runDay = midnight - 1_800 }
+        let morning = try ownJob(crew) { $0.runDay = midnight + 36_000 }
+        if isMerged {
+            #expect(ServiceLog.mergeDuplicates(in: context, now: copy.createdAt + 90_000) == 1)
+            #expect(mikes.crewReviewRaw == "twoPeople,utcOffset.-18000,utcOffset.-21600")
+        }
+        func expectHeld(beside own: ServiceRecord) throws {
+            for calendar in [eastern, central] {
+                #expect(try !CrewTwoPeople.settle(in: context, calendar: calendar))
+                #expect(mikes.isOnHold && CrewTwoPeople.others(of: mikes, in: context, calendar: calendar).map(\.id) == [own.id])
+            }
+        }
+        try expectHeld(beside: late)
+        context.delete(late)
+        try context.save()
+        try expectHeld(beside: morning)
+        context.delete(morning)
+        try context.save()
+        #expect(try CrewTwoPeople.settle(in: context, calendar: central))
+        #expect(mikes.isBillable && mikes.crewReviewRaw.isEmpty)
+    }
+
+    /// The day the clocks go back has 25 hours, and no one offset has all of
+    /// it. A hold is placed only with one that keeps it.
+    @Test(arguments: [(0.5, 11.0, true), (11, 0.5, true), (24.5, 11, true), (0.5, 24.5, false), (24.5, 0.5, false)])
+    func aDayOf25HoursIsSettledAtOnce(_ ownHour: Double, _ hour: Double, _ isHeld: Bool) async throws {
+        let crew = try await Crew(), eastern = try calendar("America/New_York"), central = try calendar("America/Chicago")
+        defer { crew.finish() }
+        await crew.arrive([crew.report()])
+        let context = crew.harness.context, mikes = try helpers(crew, in: context)
+        let day = try #require(eastern.date(from: DateComponents(year: 2026, month: 11, day: 1)))
+        try #require(eastern.isDate(day + 24.5 * 3_600, inSameDayAs: day))
+        mikes.runDay = day + hour * 3_600
+        try ownJob(crew) { $0.runDay = day + ownHour * 3_600 }
+        #expect(try CrewTwoPeople.settle(in: context, calendar: eastern) == isHeld)
+        for calendar in [eastern, central, eastern] {
+            #expect(try !CrewTwoPeople.settle(in: context, calendar: calendar) && mikes.isOnHold == isHeld)
+        }
     }
 
     /// An import from iCloud that worked is looked at after a moment, never as
@@ -476,7 +608,13 @@ struct CrewTwoPeopleTests {
                       ("answered.twoPeople", true, "twoPeople", false, "answered.twoPeople", true),
                       ("", true, "twoPeople", false, "twoPeople", false),
                       ("", false, "twoPeople", false, "", false),
-                      ("", true, "", false, "", true)])
+                      ("", true, "", false, "", true),
+                      ("", true, "answered.twoPeople,beside.RGFuYQ==", true, "answered.twoPeople,beside.RGFuYQ==", true),
+                      ("twoPeople,utcOffset.-18000", false, "answered.twoPeople,beside.RGFuYQ==", true,
+                       "answered.twoPeople,beside.RGFuYQ==,utcOffset.-18000", true),
+                      ("", true, "twoPeople,utcOffset.-18000", false, "twoPeople,utcOffset.-18000", false),
+                      ("twoPeople,utcOffset.-21600", false, "twoPeople,utcOffset.-18000", false,
+                       "twoPeople,utcOffset.-18000,utcOffset.-21600", false)])
     func aMergeOfOwnCopiesKeepsTheAnswer(_ raw: String, _ bills: Bool, _ copysRaw: String, _ copyBills: Bool,
                                          _ expected: String, _ isBilled: Bool) async throws {
         let crew = try await Crew()
@@ -513,7 +651,7 @@ struct CrewTwoPeopleTests {
     }
 
     /// Two copies of the held job, answered on one device: the answer is the
-    /// job's, before the merge and after.
+    /// job's, before the merge and after, and so is whom it names.
     @Test(arguments: [true, false], [true, false])
     func anAnswerReachesEveryCopy(_ bills: Bool, _ olderIsAnswered: Bool) async throws {
         let crew = try await Crew()
@@ -527,10 +665,14 @@ struct CrewTwoPeopleTests {
         context.insert(copy)
         let (answered, asked) = olderIsAnswered ? (job, copy) : (copy, job)
         answered.answerAll(bill: bills)
+        answered.nameAnswer(beside: "_dana")
+        let named = ServiceRecord.beside("_dana")
         try CrewTwoPeople.settle(in: context)
-        #expect(asked.isBillable == bills && asked.crewReviews.isEmpty)
+        #expect(asked.isBillable == bills && asked.crewReviews.isEmpty && asked.crewReviewRaw.contains(named))
+        #expect(asked.billedBeside == (bills ? [named] : []))
         (asked.isBillable, asked.crewReviewRaw) = (false, "twoPeople")
         #expect(ServiceLog.mergeDuplicates(in: context, now: copy.createdAt + 90_000) == 1)
         #expect(try helpers(crew, in: context).isBillable == bills && helpers(crew, in: context).crewReviews.isEmpty)
+        #expect(try helpers(crew, in: context).crewReviewRaw.contains(named))
     }
 }

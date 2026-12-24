@@ -101,10 +101,10 @@ extension ServiceRecord {
     func hasAnswered(_ reason: CrewReview) -> Bool { reviewValues.contains(reason.answered) }
 
     /// Whose job the owner said to bill this one beside (`performer`). Empty
-    /// for an answer that doesn't say, or that this one is no charge: it is
-    /// about everyone's.
+    /// for an answer that doesn't say, or that this one is no charge, whatever
+    /// else it is held for since: it is about everyone's.
     var billedBeside: Set<String> {
-        isBillable || hasOpenHold ? Set(reviewValues.filter { $0.hasPrefix("beside.") }) : []
+        isBillable || hasOpenHold && wasBillable ? Set(reviewValues.filter { $0.hasPrefix("beside.") }) : []
     }
 
     func nameAnswer(beside performer: String?) {
@@ -115,12 +115,29 @@ extension ServiceRecord {
     /// As kept in `crewReviewRaw`, where a name's comma would split it.
     static func beside(_ performer: String) -> String { "beside." + Data(performer.utf8).base64EncodedString() }
 
+    /// Where a hold for `twoPeople` was placed: the device's time zone, in
+    /// seconds from GMT, by which the two jobs are on one day
+    /// (`CrewTwoPeople`). Two if two devices each held a copy.
+    var holdOffsets: Set<Int> {
+        Set(reviewValues.compactMap { $0.hasPrefix(Self.holdOffsetPrefix) ? Int($0.dropFirst(Self.holdOffsetPrefix.count)) : nil })
+    }
+
+    private static let holdOffsetPrefix = "utcOffset."
+
+    /// As kept in `crewReviewRaw`.
+    static func holdOffset(_ seconds: Int) -> String { holdOffsetPrefix + String(seconds) }
+
     /// The reasons in `crewReviewRaw` that hold the job until they are answered.
     static func openHolds(_ raw: String) -> Set<CrewReview> {
         Set(raw.split(separator: ",").compactMap { CrewReview(rawValue: String($0)) }.filter(\.holdsBilling))
     }
 
     private var hasOpenHold: Bool { !Self.openHolds(crewReviewRaw).isEmpty }
+
+    /// Of a job on hold: whether it is billed once nothing holds it. One made
+    /// from a report says so (`billsOnceAnswered`). Any other is:
+    /// `CrewTwoPeople` holds none that wasn't.
+    private var wasBillable: Bool { takenIn.map { $0.billsOnceAnswered == true } ?? true }
 
     /// Off every bill until the owner has looked at it.
     var isOnHold: Bool { !isBillable && hasOpenHold }
@@ -163,13 +180,13 @@ extension ServiceRecord {
     }
 
     /// `reason` isn't there any more, and the owner never answered it: the job
-    /// is as billable as it was, once nothing else holds it. One made from a
-    /// report says whether it was (`billsOnceAnswered`). Any other was:
-    /// `CrewTwoPeople` holds none that wasn't.
+    /// is as billable as it was (`wasBillable`), once nothing else holds it.
     func dropHold(_ reason: CrewReview) {
         guard crewReviews.contains(reason) else { return }
-        reviewValues = reviewValues.filter { $0 != reason.rawValue }
-        if !isBillable, !hasOpenHold, takenIn.map({ $0.billsOnceAnswered == true }) ?? true { isBillable = true }
+        reviewValues = reviewValues.filter {
+            $0 != reason.rawValue && !(reason == .twoPeople && $0.hasPrefix(Self.holdOffsetPrefix))
+        }
+        if !isBillable, !hasOpenHold, wasBillable { isBillable = true }
     }
 
     func setBillsOnceAnswered(_ bills: Bool) {

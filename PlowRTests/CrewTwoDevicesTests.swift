@@ -187,6 +187,33 @@ struct CrewTwoDevicesTests {
         }
     }
 
+    /// The business's own job of the day before is near both helpers' jobs, and
+    /// each device held another of the two: only one stays held, the same one.
+    @Test func workTheDayBeforeHoldsNeitherOfTwo() async throws {
+        let (phone, tablet) = try await devices()
+        defer { phone.finish(); tablet.finish() }
+        let mikes = phone.report(), danas = phone.report(after: 60) { $0.memberName = "Dana" }, id = UUID()
+        for device in [phone, tablet] {
+            let own = record("own", key: "stop:own:s", run: "own", price: 60, at: -90_000, device)
+            (own.id, own.performedAt, own.runDay) = (id, device.start - 86_400, device.start - 90_000)
+            device.harness.context.insert(own)
+            try device.harness.context.save()
+            await device.arrive([device === phone ? mikes : danas], by: device === phone ? "_mike" : "_dana")
+            await device.arrive([device === phone ? danas : mikes], by: device === phone ? "_dana" : "_mike")
+        }
+        let onPhone = try phone.jobs(), onTablet = try tablet.jobs()
+        try #require(onPhone.filter(\.isOnHold).map(\.performedByName) == ["Dana"])
+        try #require(onTablet.filter(\.isOnHold).map(\.performedByName) == ["Mike"])
+        for context in [try join(phone, onTablet.filter { $0.id != id }), try join(tablet, onPhone.filter { $0.id != id })] {
+            CrewTwoPeople.keep(in: context)
+            let all = try jobs(context)
+            #expect(all.count == 5 && all.allSatisfy { $0.isOnHold == ($0.performedByName == "Dana") && $0.isBillable != $0.isOnHold })
+            let held = try #require(all.first { $0.isOnHold })
+            #expect(CrewTwoPeople.others(of: held, in: context).map(\.performedByName) == ["Mike"])
+            #expect(try !CrewTwoPeople.settle(in: context))
+        }
+    }
+
     /// The helper's job needs a price: the business's own isn't held up by it,
     /// and it is listed once the owner has said to bill it.
     @Test func anUnpricedJobHoldsUpNoOther() async throws {

@@ -545,10 +545,13 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   is held (`CrewTwoPeople`), worked out from the log at import and wherever
   `mergeDuplicates` runs, and let go the same way once no other job asks for
   it. Which one must come out the same on every device, so it goes only by what
-  syncs, and a hold is let go by how far apart the jobs are, never by the day: a
-  device in another time zone would hold it again. A helper's job with any `invoiceID` counts as billed there, its
-  invoice here or not. An answered hold is kept as `answered.<reason>` in
-  `crewReviewRaw`, never just removed, or the next pass would hold it again.
+  syncs. A device places a hold by its own calendar day and keeps its offset
+  from GMT with it (`utcOffset.<seconds>` in `crewReviewRaw`); every device then
+  goes by the day at that offset, for letting it go and for whose job it is
+  about, or two in different time zones would undo each other. A helper's job
+  with any `invoiceID` counts as billed there, its invoice here or not. An
+  answered hold is kept as `answered.<reason>` in `crewReviewRaw`, never just
+  removed, or the next pass would hold it again.
   New code that adds up or bills lines must not read a `needsPrice` line's $0
   as a price.
   A field added to a crew record goes in `CrewSchema` and
