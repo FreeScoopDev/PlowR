@@ -133,22 +133,37 @@ enum ClientStops {
     static func followRemoteChanges(of container: ModelContainer,
                                     center: NotificationCenter = .default,
                                     after delay: Duration = .seconds(1)) -> NSObjectProtocol {
-        let sweep = Sweep(container: container, delay: delay)
+        followRemoteChanges(with: Sweep(container: container, delay: delay), center: center)
+    }
+
+    @discardableResult
+    static func followRemoteChanges(with sweep: Sweep, center: NotificationCenter = .default) -> NSObjectProtocol {
         // Never making the poster wait (MainActorNotice).
-        return center.addObserver(forName: .NSPersistentStoreRemoteChange, object: nil, queue: nil) { _ in
+        center.addObserver(forName: .NSPersistentStoreRemoteChange, object: nil, queue: nil) { _ in
             MainActorNotice.run { sweep.schedule() }
         }
     }
 
     /// One `updateAll`, `delay` after the latest request.
-    private final class Sweep {
+    final class Sweep {
         let container: ModelContainer
         let delay: Duration
         private var pending: Task<Void, Never>?
 
-        init(container: ModelContainer, delay: Duration) {
+        init(container: ModelContainer, delay: Duration = .seconds(1)) {
             self.container = container
             self.delay = delay
+        }
+
+        /// Also after each import from iCloud that worked, once `first` has
+        /// run: `CrewTwoPeople` takes a hold off only after one, and the
+        /// notice of it can come after the last of its changes. Not at once:
+        /// the app's own context hasn't taken them all in yet.
+        func follow(_ watch: CloudImportWatch, first: @escaping () -> Void) {
+            watch.onImportSucceeded = { [self] in
+                first()
+                schedule()
+            }
         }
 
         func schedule() {
@@ -160,6 +175,8 @@ enum ClientStops {
                 // Another device's records of the same work have arrived, or
                 // the invoice of a visit copied into the log before it had.
                 ServiceLog.mergeDuplicates(in: container.mainContext)
+                // Two people's jobs at one place that two devices brought together.
+                CrewTwoPeople.keep(in: container.mainContext)
                 // A restored record that iCloud has now brought too.
                 BackupDuplicates.sweep(in: container.mainContext)
                 // A profile made on another device before this one's synced.

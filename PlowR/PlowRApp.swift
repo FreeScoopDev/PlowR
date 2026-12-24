@@ -80,13 +80,14 @@ struct PlowRApp: App {
     /// The launch work that reads or writes the store: run once, when it
     /// opens (at launch, or after Try Again), never while it can't.
     private static func startUp(with container: ModelContainer) {
+        let remoteChanges = ClientStops.Sweep(container: container)
         // Stops that fell behind their client, before the route in progress
         // is restored from them; then whenever iCloud brings changes. And
         // "Awaiting Response" is for documents sent now: texts set it before.
         // Not under tests, which bring their own store.
         if !Self.isRunningUnderTests {
             ClientStops.updateAll(in: container.mainContext)
-            ClientStops.followRemoteChanges(of: container)
+            ClientStops.followRemoteChanges(with: remoteChanges)
             // Parts of a payment recorded on two devices, now together.
             Payments.settleAll(in: container.mainContext)
             // Signed contracts keep their services' names (Contracts), once
@@ -99,6 +100,8 @@ struct PlowRApp: App {
             ClientRemoval.takeInactiveClientsOffRoutes(in: container.mainContext)
             // The Service Log: the same work recorded on two devices, merged.
             ServiceLog.mergeDuplicates(in: container.mainContext)
+            // Two people's jobs at one place that two devices brought together.
+            CrewTwoPeople.keep(in: container.mainContext)
             // A restored record iCloud brought too (only after a restore).
             BackupDuplicates.sweep(in: container.mainContext)
             // Other devices' restore markers as iCloud brings them (BackupMarkers).
@@ -141,7 +144,7 @@ struct PlowRApp: App {
             // Crew sharing follows the store like the calendar; with its
             // switch off (always, in a release build) it asks nothing.
             CrewSync.shared.configure(context: container.mainContext)
-            CloudImportWatch.shared.onImportSucceeded = { CrewSync.shared.ownImportSucceeded() }
+            remoteChanges.follow(.shared) { CrewSync.shared.ownImportSucceeded() }
         } else if !Self.isRunningUnderTests {
             // An offline demo launch keeps what is the app's own: job-site
             // areas and reminders.

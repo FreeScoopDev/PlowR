@@ -35,6 +35,14 @@ enum ServiceLog {
         a.createdAt != b.createdAt ? a.createdAt < b.createdAt : a.id.uuidString < b.id.uuidString
     }
 
+    /// `items` by the age of the oldest of each one's records, as `oldest`
+    /// tells age.
+    static func byAge<Item>(_ items: [Item], _ records: (Item) -> [ServiceRecord]) -> [Item] {
+        items.compactMap { item in oldest(records(item)).map { (item, $0) } }
+            .sorted { isOlder($0.1, than: $1.1) }
+            .map(\.0)
+    }
+
     /// A client's records, newest first.
     static func records(ofClient clientID: String, in context: ModelContext) -> [ServiceRecord] {
         let descriptor = FetchDescriptor<ServiceRecord>(
@@ -967,15 +975,37 @@ enum ServiceLog {
     /// services (`servicesLocked`) and whether it's billable stay as they
     /// are: they're what the bill says. Change the invoice instead. Never
     /// dated in the future.
+    ///
+    /// `opened`: the record as the page opened. A helper's job can change
+    /// under an open page: what came in meanwhile is taken in over the edits,
+    /// as if they had been made first, so neither is lost unsaid.
     static func update(_ record: ServiceRecord, lines: [ServiceRecord.Line], notes: String, performedAt: Date,
-                       minutes: Double, isBillable: Bool, now: Date = .now, in context: ModelContext) {
+                       minutes: Double, isBillable: Bool, opened: ServiceRecord.Fields? = nil, now: Date = .now,
+                       in context: ModelContext) {
+        let isInvoiced = invoice(of: record, in: context) != nil
+        let arrived = opened.flatMap { record.reportTakenIn(since: $0) }
+        let isTurnedOff = opened.map { $0.isBillable && !isBillable } ?? false
+        let isBillable = opened.map { record.isBillable(chosen: isBillable, opened: $0) } ?? isBillable
         record.notes = notes
         record.performedAt = min(performedAt, now)
         record.minutes = max(0, minutes)
         if !servicesLocked(record, in: context) { record.lines = lines }
         // As the owner set it, a helper's line with no price or not: that job
-        // isn't billed until it has one (`BillingStatus.needsPrice`).
-        if invoice(of: record, in: context) == nil { record.isBillable = isBillable }
+        // isn't billed until it has one (`BillingStatus.needsPrice`). Changed,
+        // it is their answer to whatever held it, and to whatever may.
+        if !isInvoiced {
+            if isBillable != record.isBillable {
+                let other = record.hasCrewData ? CrewTwoPeople.other(than: record, in: context) : nil
+                record.answerAll(bill: isBillable)
+                record.nameAnswer(beside: other)
+            } else if isTurnedOff {
+                // Put on hold meanwhile. A helper's job says itself that it
+                // isn't billed after that; the business's own has only the
+                // owner's answer to say it (`dropHold`).
+                if record.takenIn == nil { record.answerAll(bill: false) } else { record.setBillsOnceAnswered(false) }
+            }
+        }
+        if let arrived { record.takeWork(arrived.new, over: arrived.old, isBilled: !record.invoiceID.isEmpty) }
     }
 
     /// Deletes `record`, unless it's on an invoice: delete the invoice first,
@@ -1174,7 +1204,11 @@ enum ServiceLog {
             let copyInvoice = invoice(of: record, in: context)
             if let survivorInvoice, let copyInvoice, survivorInvoice.id != copyInvoice.id { continue }
             let linesBefore = survivor.lines
-            if survivorInvoice == nil, copyInvoice != nil {
+            // A helper's job on an invoice still on its way from iCloud: this
+            // copy may be the only one that says so.
+            let isBilledOnCopy = copyInvoice != nil || survivor.invoiceID.isEmpty && !record.invoiceID.isEmpty
+                && (survivor.hasCrewData || record.hasCrewData)
+            if survivorInvoice == nil, isBilledOnCopy {
                 survivor.invoiceID = record.invoiceID
                 // Billed lines win: the survivor must match the bill it takes.
                 // An invoice with no services on the copy (made ahead, for the
@@ -1211,8 +1245,9 @@ enum ServiceLog {
                 survivor.sourceKey = record.sourceKey
                 survivor.visitID = record.visitID
             }
+            // By the ID alone: the invoice itself may still be on its way.
             survivor.takeCrewWork(from: record, having: linesBefore,
-                                  isBilled: survivorInvoice != nil || copyInvoice != nil)
+                                  isBilled: !survivor.invoiceID.isEmpty || !record.invoiceID.isEmpty)
             for photo in photos(of: record, in: context) { photo.recordID = survivor.id.uuidString }
             context.delete(record)
             merged += 1

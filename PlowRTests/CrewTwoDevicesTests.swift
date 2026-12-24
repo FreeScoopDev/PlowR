@@ -19,9 +19,11 @@ struct CrewTwoDevicesTests {
     }
 
     /// iCloud brings what `other` has to `crew`.
-    private func join(_ crew: Crew, _ other: Crew) throws -> ModelContext {
+    private func join(_ crew: Crew, _ other: Crew) throws -> ModelContext { try join(crew, other.jobs()) }
+
+    private func join(_ crew: Crew, _ records: [ServiceRecord]) throws -> ModelContext {
         let context = crew.fresh()
-        for record in try other.jobs() {
+        for record in records {
             let copy = ServiceRecord(operatorID: "op", sourceKey: "", source: .route)
             copy.id = record.id
             ServiceRecord.Fields(of: record).restore(to: copy)
@@ -130,27 +132,106 @@ struct CrewTwoDevicesTests {
         return record
     }
 
-    /// The business's own priced job and a helper's, under one visit: each is
-    /// offered for its own price, and billing one leaves the other.
+    /// The business's own priced job and a helper's, under one visit, brought
+    /// together by iCloud: one is offered, the helper's waits for the owner,
+    /// and the visit stays with the business's.
     @Test func twoPeoplesJobsUnderOneVisitAreEachTheirOwn() async throws {
         let crew = try await Crew()
         defer { crew.finish() }
         let context = crew.fresh()
-        let own = record("own", run: "a", price: 60, at: 0, crew), mikes = record("mike", report: "m", run: "b", price: 40, at: 1, crew)
+        let own = record("own", run: "a", price: 60, at: 1, crew), mikes = record("mike", report: "m", run: "b", price: 40, at: 0, crew)
+        (mikes.performedByID, mikes.performedByName, mikes.stopID, mikes.visitID) = ("_mike", "Mike", "s", "v")
         [own, mikes].forEach { context.insert($0) }
         try context.save()
+        CrewTwoPeople.keep(in: context)
+        #expect(!context.hasChanges)
+        #expect(mikes.sourceKey == "stop:b:s" && mikes.visitID.isEmpty && own.sourceKey == "visit:v")
+        #expect(mikes.isOnHold && mikes.crewReviews == [.twoPeople] && own.isBillable && own.crewReviewRaw.isEmpty)
         let work = try #require(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context).first)
-        #expect(Set(work.records.map(\.clientName)) == ["own", "mike"] && work.total == 100)
-        let ownOnly = WorkBilling.ClientWork(client: try crew.client(), records: [own])
-        let invoice = try #require(WorkBilling.invoice(ownOnly, operatorID: "op", in: context))
+        #expect(work.records.map(\.clientName) == ["own"] && work.total == 60)
+        let invoice = try #require(WorkBilling.invoice(work, operatorID: "op", in: context))
         #expect(invoice.subtotal == 60 && own.invoiceID == invoice.id.uuidString && mikes.invoiceID.isEmpty)
-        #expect(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context).map(\.total) == [40])
+        #expect(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context).isEmpty)
+        // The merge leaves both, and undoes nothing.
+        #expect(ServiceLog.mergeDuplicates(in: context, now: crew.start + 200_000) == 0)
+        #expect(try !CrewTwoPeople.settle(in: context) && mikes.isOnHold)
+    }
 
-        // The helper's still needs a price: the business's own isn't held up.
-        own.invoiceID = ""
+    /// The two reports came in one order on one device and the other way round
+    /// on the other, so each held another job. Together, both hold the same one.
+    @Test(arguments: [false, true])
+    func twoDevicesHoldTheSameJob(_ tabletIsFirst: Bool) async throws {
+        let (phone, tablet) = try await devices()
+        defer { phone.finish(); tablet.finish() }
+        let mikes = phone.report(), danas = phone.report(after: 60) { $0.memberName = "Dana" }
+        for device in tabletIsFirst ? [tablet, phone] : [phone, tablet] {
+            let danaIsFirst = device === tablet
+            await device.arrive([danaIsFirst ? danas : mikes], by: danaIsFirst ? "_dana" : "_mike")
+            await device.arrive([danaIsFirst ? mikes : danas], by: danaIsFirst ? "_mike" : "_dana")
+        }
+        let onPhone = try phone.jobs(), onTablet = try tablet.jobs()
+        try #require(onPhone.filter(\.isOnHold).map(\.performedByName) == ["Dana"])
+        try #require(onTablet.filter(\.isOnHold).map(\.performedByName) == ["Mike"])
+
+        for context in [try join(phone, onTablet), try join(tablet, onPhone)] {
+            CrewTwoPeople.keep(in: context)
+            let held = tabletIsFirst ? "Mike" : "Dana"
+            let all = try jobs(context)
+            #expect(all.count == 4 && all.allSatisfy { $0.isOnHold == ($0.performedByName == held) })
+            #expect(all.allSatisfy { $0.isBillable != $0.isOnHold })
+            #expect(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context).map(\.total) == [40])
+            #expect(try !CrewTwoPeople.settle(in: context))
+            // The merge copies no hold onto the other.
+            #expect(ServiceLog.mergeDuplicates(in: context, now: .now + 90_000) == 2)
+            #expect(try jobs(context).filter(\.isOnHold).map(\.performedByName) == [held])
+        }
+    }
+
+    /// The business's own job of the day before is near both helpers' jobs, and
+    /// each device held another of the two: only one stays held, the same one.
+    @Test func workTheDayBeforeHoldsNeitherOfTwo() async throws {
+        let (phone, tablet) = try await devices()
+        defer { phone.finish(); tablet.finish() }
+        let mikes = phone.report(), danas = phone.report(after: 60) { $0.memberName = "Dana" }, id = UUID()
+        for device in [phone, tablet] {
+            let own = record("own", key: "stop:own:s", run: "own", price: 60, at: -90_000, device)
+            (own.id, own.performedAt, own.runDay) = (id, device.start - 86_400, device.start - 90_000)
+            device.harness.context.insert(own)
+            try device.harness.context.save()
+            await device.arrive([device === phone ? mikes : danas], by: device === phone ? "_mike" : "_dana")
+            await device.arrive([device === phone ? danas : mikes], by: device === phone ? "_dana" : "_mike")
+        }
+        let onPhone = try phone.jobs(), onTablet = try tablet.jobs()
+        try #require(onPhone.filter(\.isOnHold).map(\.performedByName) == ["Dana"])
+        try #require(onTablet.filter(\.isOnHold).map(\.performedByName) == ["Mike"])
+        for context in [try join(phone, onTablet.filter { $0.id != id }), try join(tablet, onPhone.filter { $0.id != id })] {
+            CrewTwoPeople.keep(in: context)
+            let all = try jobs(context)
+            #expect(all.count == 5 && all.allSatisfy { $0.isOnHold == ($0.performedByName == "Dana") && $0.isBillable != $0.isOnHold })
+            let held = try #require(all.first { $0.isOnHold })
+            #expect(CrewTwoPeople.others(of: held, in: context).map(\.performedByName) == ["Mike"])
+            #expect(try !CrewTwoPeople.settle(in: context))
+        }
+    }
+
+    /// The helper's job needs a price: the business's own isn't held up by it,
+    /// and it is listed once the owner has said to bill it.
+    @Test func anUnpricedJobHoldsUpNoOther() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let context = crew.fresh()
+        let own = record("own", run: "a", price: 60, at: 0, crew), mikes = record("mike", report: "m", run: "b", at: 1, crew)
+        (mikes.performedByID, mikes.performedByName, mikes.stopID) = ("_mike", "Mike", "s")
         mikes.lines = [ServiceRecord.Line(serviceID: "", name: "x", unitType: "flat", price: 0, needsPrice: true)]
-        #expect(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context).map(\.total) == [60])
-        #expect(WorkBilling.jobsAwaitingAPrice(in: nil, operatorID: "op", in: context).map(\.clientName) == ["mike"])
+        [own, mikes].forEach { context.insert($0) }
+        try context.save()
+        func offered() -> [Double] { WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context).map(\.total) }
+        func awaiting() -> [String] { WorkBilling.jobsAwaitingAPrice(in: nil, operatorID: "op", in: context).map(\.clientName) }
+        #expect(offered() == [60] && awaiting() == ["mike"])
+        CrewTwoPeople.keep(in: context)
+        #expect(mikes.isOnHold && offered() == [60] && awaiting().isEmpty)
+        #expect(CrewTwoPeople.answer(.billToo, for: mikes, in: context))
+        #expect(offered() == [60] && awaiting() == ["mike"])
     }
 
     /// Two reports are two jobs, whatever a third record shares with both.
@@ -206,7 +287,7 @@ struct CrewTwoDevicesTests {
 
     /// A service the report has and the folded job doesn't is listed and
     /// pointed out: it would be nowhere else.
-    @Test(arguments: ["billed copy", "later version", "both have it", "owner took it off"])
+    @Test(arguments: ["billed copy", "later version", "later, billed", "both have it", "owner took it off"])
     func aServiceLeftOutByTheFoldIsPointedOut(_ what: String) async throws {
         let crew = try await Crew()
         defer { crew.finish() }
@@ -223,7 +304,9 @@ struct CrewTwoDevicesTests {
             let invoice = ServiceLog.newDraftInvoice(for: try crew.client(), items: [], operatorID: "op", now: crew.start, in: context)
             (other.crewReportID, other.crewReportData, other.runID, other.invoiceID) = ("", Data(), "", invoice.id.uuidString)
             other.lines = [mowing]
-        case "later version":
+        case "later version", "later, billed":
+            // The later one added the salt: taken in, but never on a bill.
+            if what == "later, billed" { mikes.invoiceID = "x" }
             mikes.lines = [mowing]
             mikes.takenIn = CrewTakenIn(revision: 1, lines: [mowing])
             other.lines = [mowing, salt]
@@ -234,8 +317,8 @@ struct CrewTwoDevicesTests {
             other.lines = [mowing, salt]
         }
         let job = try fold(mikes, other, crew, context)
-        let isLeftOut = what == "billed copy" || what == "later version"
-        #expect(job.crewReportID == "m" && job.lines == (what == "both have it" ? [mowing, salt] : [mowing]))
+        let isLeftOut = what == "billed copy" || what == "later, billed"
+        #expect(job.crewReportID == "m" && job.lines == (["both have it", "later version"].contains(what) ? [mowing, salt] : [mowing]))
         #expect(job.takenIn?.notApplied == (isLeftOut ? [salt] : []) && job.crewReviews == (isLeftOut ? [.changed] : []))
     }
 

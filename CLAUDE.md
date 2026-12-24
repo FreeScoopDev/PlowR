@@ -537,8 +537,23 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   records are copies of one job is `ServiceLog.jobs`' rule alone: a shared
   source key or report, and never two people's. A visit already ticked off keeps its
   own lines, prices, and billing; a job with no services is as the business's
-  own, listed as needing them. New code that adds up or bills lines must not
-  read a `needsPrice` line's $0 as a price.
+  own, listed as needing them. A later version of a report changes only what the
+  helper changed and the owner hasn't (`CrewJobChange`), never a job on an
+  invoice; the rest is kept in `takenIn` and flagged. A job's page saves
+  through `ServiceLog.update` with the record as it `opened`, or it would put
+  the older version back. **Two people's jobs at one place on one day**: one
+  is held (`CrewTwoPeople`), worked out from the log at import and wherever
+  `mergeDuplicates` runs, and let go the same way once no other job asks for
+  it. Which one must come out the same on every device, so it goes only by what
+  syncs. A device places a hold by its own calendar day and keeps its offset
+  from GMT with it (`utcOffset.<seconds>` in `crewReviewRaw`); every device then
+  goes by the day at that offset, for letting it go and for whose job it is
+  about, or two in different time zones would undo each other. A helper's job
+  with any `invoiceID` counts as billed there, its invoice here or not. An
+  answered hold is kept as `answered.<reason>` in `crewReviewRaw`, never just
+  removed, or the next pass would hold it again.
+  New code that adds up or bills lines must not read a `needsPrice` line's $0
+  as a price.
   A field added to a crew record goes in `CrewSchema` and
   `cloudkit/crew-schema.ckdb` together. Every erase path removes the folder but
   a `leave-owed.json` still owed (a list; a leave marked as another
