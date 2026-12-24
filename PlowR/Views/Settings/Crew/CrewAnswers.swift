@@ -139,7 +139,7 @@ private struct CrewAnswers: ViewModifier {
                 }
                 Button("Cancel", role: .cancel) {}
             }
-            .alert(deleting.map(Self.question) ?? "", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+            .alert(deleting.map { Self.question($0) } ?? "", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                    presenting: deleting) { ask in
                 Button(ask.action == .dontAdd ? "Don't Add" : "Delete", role: .destructive) { remove(ask) }
                 Button("Cancel", role: .cancel) {}

@@ -127,12 +127,12 @@ enum CrewWork {
         let clientsAreHere: Bool
 
         @MainActor
-        init(in context: ModelContext, clientsAreHere: Bool = CrewTwoPeople.isAllHere) {
+        init(in context: ModelContext, clientsAreHere: Bool? = nil) {
             let all = (try? context.fetch(FetchDescriptor<Client>())) ?? []
             clients = Dictionary(all.map { ($0.id.uuidString, $0.name) }, uniquingKeysWith: { first, _ in first })
             invoiceIDs = ServiceLog.invoiceIDs(in: context)
             contracts = Contracts.all(in: context)
-            self.clientsAreHere = clientsAreHere
+            self.clientsAreHere = clientsAreHere ?? CrewTwoPeople.isAllHere
         }
     }
 
