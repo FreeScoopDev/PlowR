@@ -93,8 +93,8 @@ final class ServiceRecord {
         var name: String
         var unitType: String
         var price: Double
-        /// True for a service a helper recorded that has no price yet: a
-        /// report never carries one. Its `price` is 0 and means nothing. nil
+        /// True for a service a helper recorded that the catalog couldn't
+        /// price: the owner has to. Its `price` is 0 and means nothing. nil
         /// on every other line, and on every line from before crew jobs.
         var needsPrice: Bool?
         /// How many a helper entered, as typed ("3", "a few"). Also in `name`.

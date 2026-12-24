@@ -35,6 +35,11 @@ nonisolated struct StopRecording {
     /// Prices typed per service ID.
     var typedPrices: [String: String] = [:]
     var customItems: [CustomItem] = []
+    /// The record's own line of a ticked service, by service ID, when a
+    /// helper recorded it with an amount, or it has no price yet. Its name
+    /// ("Salt (3 bags)") and amount are kept, and one with no price stays
+    /// so until a price is typed: an empty field isn't the catalog's price.
+    var storedLines: [String: ServiceRecord.Line] = [:]
     /// Lines already recorded for services no longer in the active catalog
     /// (switched off or deleted): kept as they were, since the sheet can't
     /// show them as services to tick.
@@ -45,10 +50,30 @@ nonisolated struct StopRecording {
     /// custom items with a name and a price above zero.
     var invoiceLines: [InvoiceLines.Line] { invoiceLines(under: nil) }
 
+    /// How many lines here would be billed under `contract` and have no price
+    /// yet: with any, nothing here can go on an invoice.
+    func unpricedCount(under contract: Contract?) -> Int {
+        Contracts.charge(of: recordLines, under: contract).filter { $0.needsPrice == true }.count
+    }
+
+    /// A ticked service's line when it can't be worked out from the catalog
+    /// (`storedLines`): as it was, or at the price typed.
+    private func storedLine(for service: Service) -> ServiceRecord.Line? {
+        guard var line = storedLines[service.id] else { return nil }
+        let typed = (typedPrices[service.id] ?? "").trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty else { return line }
+        line.price = InvoiceLines.price(typed: typed, default: line.price)
+        line.needsPrice = nil
+        return line
+    }
+
     /// The invoice's lines under `contract` (Contracts.charge): services a
     /// season or monthly contract covers aren't on it; under a per-visit
-    /// one they're one line at its price. The rest as `invoiceLines`.
+    /// one they're one line at its price. The rest as `invoiceLines`. None
+    /// at all while one of them needs a price: an invoice made without it
+    /// would leave that work unbilled for good.
     func invoiceLines(under contract: Contract?) -> [InvoiceLines.Line] {
+        guard unpricedCount(under: contract) == 0 else { return [] }
         let covered = Set(contract?.serviceIDs ?? [])
         var lines: [InvoiceLines.Line] = []
         if let contract, contractCharge(under: contract) > 0 {
@@ -56,6 +81,11 @@ nonisolated struct StopRecording {
                                            unitType: "flat", unitPrice: contract.price, lineTotal: contract.price))
         }
         for service in services where selectedIDs.contains(service.id) && !covered.contains(service.id) {
+            if let stored = storedLine(for: service) {
+                lines.append(InvoiceLines.Line(serviceName: stored.name, zoneLabel: "", quantity: 1,
+                                               unitType: "flat", unitPrice: stored.price, lineTotal: stored.price))
+                continue
+            }
             lines += InvoiceLines.lines(serviceName: service.name, unitType: service.unitType,
                                         pricePerUnit: service.pricePerUnit, zones: zones,
                                         typedPrice: typedPrices[service.id])
@@ -88,6 +118,10 @@ nonisolated struct StopRecording {
     var recordLines: [ServiceRecord.Line] {
         var lines: [ServiceRecord.Line] = []
         for service in services where selectedIDs.contains(service.id) {
+            if let stored = storedLine(for: service) {
+                lines.append(stored)
+                continue
+            }
             let split = InvoiceLines.lines(serviceName: service.name, unitType: service.unitType,
                                            pricePerUnit: service.pricePerUnit, zones: zones,
                                            typedPrice: typedPrices[service.id])
@@ -107,7 +141,15 @@ nonisolated struct StopRecording {
         let shown = Dictionary(services.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var recording = StopRecording(services: services, zones: zones)
         for line in lines {
-            if line.needsPrice == true {
+            if line.needsPrice == true || line.quantity != nil, !recording.selectedIDs.contains(line.serviceID),
+               let service = shown[line.serviceID], service.unitType == line.unitType,
+               line.name == service.name || line.quantity != nil && line.name.hasPrefix(service.name + " (") {
+                // A helper's: the catalog's own row, ticked, never one beside
+                // it that is still to tick.
+                recording.selectedIDs.insert(line.serviceID)
+                recording.typedPrices[line.serviceID] = line.needsPrice == true ? "" : money(line.price)
+                recording.storedLines[line.serviceID] = line
+            } else if line.needsPrice == true {
                 // An empty price field, never $0.00: nobody has priced it.
                 recording.customItems.append(CustomItem(name: line.name, price: "", stored: line))
             } else if line.serviceID.isEmpty {

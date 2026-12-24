@@ -22,12 +22,16 @@ struct ServiceRecordDetailView: View {
     @State private var typedPrices: [String: String] = [:]
     @State private var customItems: [StopRecording.CustomItem] = []
     @State private var keptLines: [ServiceRecord.Line] = []
+    /// Ticked services as a helper recorded them (StopRecording.storedLines).
+    @State private var storedLines: [String: ServiceRecord.Line] = [:]
     /// The form as loaded, to tell whether anything changed.
     @State private var loaded: Snapshot?
     @State private var showingDeleteConfirm = false
     /// Looked up once, on opening, not on every keystroke.
     @State private var invoice: Proposal?
     @State private var locked = false
+    /// The contract covering the job: what it covers needs no price.
+    @State private var contract: Contract?
     @State private var photos: [StopPhoto] = []
     /// The minutes field as it opened: left alone, the exact recorded time is
     /// kept rather than the whole minutes shown.
@@ -66,7 +70,7 @@ struct ServiceRecordDetailView: View {
 
     private var recording: StopRecording {
         StopRecording(services: services, zones: zones, selectedIDs: selectedIDs, typedPrices: typedPrices,
-                      customItems: customItems, keptLines: keptLines)
+                      customItems: customItems, storedLines: storedLines, keptLines: keptLines)
     }
 
     private var hasChanges: Bool { loaded.map { $0 != snapshot } ?? false }
@@ -108,7 +112,9 @@ struct ServiceRecordDetailView: View {
                     } else if record.source == .beforeLog {
                         SectionNote("Completed before PlowR kept jobs, or on an older version of PlowR, so whether it was billed wasn't tracked. It's never counted as owed.")
                     } else if !isBillable {
-                        SectionNote("No charge: this work won't be billed.")
+                        SectionNote(verbatim: record.isOnHold ? record.holdText : "No charge: this work won't be billed.")
+                    } else if case let unpriced = recording.unpricedCount(under: contract), unpriced > 0 {
+                        SectionNote(verbatim: ServiceLog.needsPriceText(unpriced))
                     }
                     // A route stop's: what its minutes were counted from.
                     if let basis = ServiceLog.minutesBasisNote(of: record) {
@@ -121,7 +127,7 @@ struct ServiceRecordDetailView: View {
             ServiceLinesSections(
                 services: services, zones: zones, operatorID: operatorID,
                 selectedIDs: $selectedIDs, typedPrices: $typedPrices,
-                customItems: $customItems, keptLines: $keptLines, locked: locked,
+                customItems: $customItems, keptLines: $keptLines, storedLines: storedLines, locked: locked,
                 footer: locked ? "On an invoice, so these are fixed. To change them, edit the invoice." : nil)
 
             Section(title: "Notes") {
@@ -248,12 +254,14 @@ struct ServiceRecordDetailView: View {
         guard loaded == nil else { return }
         invoice = ServiceLog.invoice(of: record, in: modelContext)
         locked = ServiceLog.servicesLocked(record, in: modelContext)
+        contract = Contracts.contract(covering: record, among: Contracts.all(in: modelContext))
         loadPhotos()
         let form = StopRecording.loading(record.lines, services: services, zones: zones)
         selectedIDs = form.selectedIDs
         typedPrices = form.typedPrices
         customItems = form.customItems
         keptLines = form.keptLines
+        storedLines = form.storedLines
         loaded = snapshot
     }
 

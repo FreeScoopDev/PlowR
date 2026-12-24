@@ -529,9 +529,13 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   own import, one database context per report. It leaves the inbox only once
   its job is saved; one that can't be a job yet stays, and
   `CrewSync.heldReports` says why. A job knows its report (`crewReportID`), so
-  it is made once. A report carries no price, so its lines have `needsPrice`,
-  and a job that takes them can't be billed while one has none
-  (`ServiceRecord.holdBillingIfNeeded`). A visit already ticked off keeps its
+  it is made once. A report carries no price: its lines are priced from the
+  business's catalog as they come in (`InvoiceLines.recordedPrice`), and one
+  the catalog can't price has `needsPrice`. While such a line would be charged
+  a billable job's status is `needsPrice` and nothing invoices it (`isBillable` is the owner's word, or a hold's:
+  `holdBillingIfNeeded`). Ask `billingStatus` with the job's `charge`. Which
+  records are copies of one job is `ServiceLog.jobs`' rule alone: a shared
+  source key or report, and never two people's. A visit already ticked off keeps its
   own lines, prices, and billing; a job with no services is as the business's
   own, listed as needing them. New code that adds up or bills lines must not
   read a `needsPrice` line's $0 as a price.

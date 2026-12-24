@@ -71,7 +71,7 @@ struct ClientServiceHistoryView: View {
                         let charge = ServiceLog.charge(of: record, contracts: contracts)
                         let status = ServiceLog.billingStatus(
                             of: record, invoiced: invoiceIDs.contains(record.invoiceID),
-                            covered: !record.lines.isEmpty && charge.isEmpty)
+                            charge: charge)
                         NavigationLink {
                             ServiceRecordDetailView(record: record, client: client)
                         } label: {
@@ -137,9 +137,9 @@ struct ServiceRecordRow: View {
     }
 
     /// A job's value shows in grey when it isn't charged: not billable, or
-    /// covered by a contract (Service History and the Work Log).
+    /// covered by a contract, or not priced yet (Service History and the Work Log).
     static func valueIsGrey(_ record: ServiceRecord, status: ServiceLog.BillingStatus) -> Bool {
-        !(record.isBillable && status != .covered)
+        !(record.isBillable && status != .covered && status != .needsPrice)
     }
 
     /// What was done, as a list of the lines' names (Service History and
@@ -189,8 +189,10 @@ struct ServiceRecordStatusChip: View {
         let (text, tone): (String, PlowRColor.Status) = switch status {
         case .invoiced: ("Invoiced", .done)
         case .notTracked: ("Billing Not Tracked", .neutral)
+        case .onHold: ("On Hold", .owed)
         case .noCharge: ("No Charge", .neutral)
         case .covered: ("Covered by Contract", .scheduled)
+        case .needsPrice: ("Needs a Price", .owed)
         case .notBilled: ("Not Billed", .owed)
         }
         StatusChip(text, status: tone)

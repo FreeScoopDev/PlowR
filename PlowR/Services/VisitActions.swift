@@ -38,6 +38,8 @@ struct VisitActions: Equatable {
         var recordHasLines: Bool
         /// The record's billing (`ServiceLog.billingStatus`), nil without one.
         var recordBilling: ServiceLog.BillingStatus?
+        /// Why a helper's job on hold, or with no price yet, isn't billed.
+        var waitingReason: String?
         /// The invoice the visit's work is on: the visit's own
         /// (`ServiceLog.invoice(ofVisit:)`, which must exist), else the
         /// record's. Its number; nil when unbilled.
@@ -125,6 +127,7 @@ struct VisitActions: Equatable {
         guard facts.hasRecord else { return facts.clientIsComped ? compedReason(facts.clientName) : nil }
         if !facts.recordHasLines { return "No services recorded yet, so there's nothing to bill." }
         switch facts.recordBilling {
+        case .onHold, .needsPrice: return facts.waitingReason
         case .noCharge: return facts.clientIsComped ? compedReason(facts.clientName) : "This job is marked no charge."
         case .covered: return "A contract covers this job, so it isn't billed by the visit."
         case .notTracked: return "This job is from before PlowR kept jobs, so its billing isn't tracked."
@@ -164,10 +167,18 @@ extension VisitActions {
         let record = ServiceLog.record(forKey: ServiceLog.visitKey(visit.id), in: context)
         let invoice = ServiceLog.invoice(ofVisit: visit, in: context)
             ?? record.flatMap { ServiceLog.invoice(of: $0, in: context) }
+        let billing = record.map { ServiceLog.billingStatus(of: $0, in: context) }
+        let waitingReason: String? = switch (record, billing) {
+        case (let record?, .onHold): record.holdText
+        case (let record?, .needsPrice):
+            ServiceLog.needsPriceText(ServiceLog.charge(of: record, contracts: Contracts.all(in: context))
+                .filter { $0.needsPrice == true }.count)
+        default: nil
+        }
         return Facts(status: visit.status, hasClient: client != nil, clientName: client?.name ?? visit.clientName,
                      clientIsActive: client?.isActive ?? true, clientIsComped: client?.isComped ?? false,
                      hasRecord: record != nil, recordHasLines: !(record?.lines.isEmpty ?? true),
-                     recordBilling: record.map { ServiceLog.billingStatus(of: $0, in: context) },
+                     recordBilling: billing, waitingReason: waitingReason,
                      invoiceNumber: invoice?.invoiceNumber, canEdit: canEdit)
     }
 }

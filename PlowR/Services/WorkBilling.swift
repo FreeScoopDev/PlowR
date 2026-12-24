@@ -68,10 +68,12 @@ enum WorkBilling {
     /// an invoice, not from before the log). A job with no services has
     /// nothing to bill, and work whose client is gone has no one to bill.
     ///
-    /// The same job recorded on two devices before they synced (one source
-    /// key, two records, until ServiceLog.mergeDuplicates merges them a day
-    /// later) is one job: the oldest record stands for it, and if any copy is
-    /// already on an invoice the job is left out, so it's never billed twice.
+    /// The same job recorded on two devices before they synced (two records,
+    /// until ServiceLog.mergeDuplicates merges them a day later) is one job:
+    /// the oldest record stands for it, and if any copy is already on an
+    /// invoice, or on hold, the job is left out, so it's never billed twice.
+    /// Which records are copies is ServiceLog.jobs' rule, not the source key
+    /// alone: two people's jobs can share a visit's key, and each is its own.
     /// If the copies' services differ (the office ticked the visit off with
     /// its usual services, the crew recorded what was done), the job waits
     /// for the merge, which keeps the recorded ones: billing either copy now
@@ -92,9 +94,8 @@ enum WorkBilling {
             guard range?.contains(record.performedAt) ?? true else { return false }
             let charge = ServiceLog.charge(of: record, contracts: contracts)
             charges[record.id] = charge
-            let covered = !record.lines.isEmpty && charge.isEmpty
             return ServiceLog.billingStatus(of: record, invoiced: invoiceIDs.contains(record.invoiceID),
-                                            covered: covered) == .notBilled && !charge.isEmpty
+                                            charge: charge) == .notBilled && !charge.isEmpty
         }
         return Dictionary(grouping: toBill, by: \.clientID)
             .compactMap { clientID, records in
@@ -125,6 +126,27 @@ enum WorkBilling {
                     && ServiceLog.billingStatus(of: record, invoiced: invoiceIDs.contains(record.invoiceID),
                                                 covered: false) == .notBilled
                     && record.lines.isEmpty
+            }
+            .sorted { $0.performedAt < $1.performedAt }
+    }
+
+    /// Jobs done in `range` that can't be billed until a helper's service on
+    /// them has a price (`ServiceLog.BillingStatus.needsPrice`), oldest first.
+    /// Listed apart like `jobsNeedingServices`, by the same rule otherwise,
+    /// and in no total.
+    static func jobsAwaitingAPrice(in range: Range<Date>?, operatorID: String, clientID: String? = nil,
+                                   in context: ModelContext) -> [ServiceRecord] {
+        guard let all = try? context.fetch(FetchDescriptor<ServiceRecord>()),
+              let clients = try? context.fetch(FetchDescriptor<Client>()) else { return [] }
+        let invoiceIDs = ServiceLog.invoiceIDs(in: context)
+        let contracts = Contracts.all(in: context)
+        let onFile = Set(clients.map(\.id.uuidString))
+        let mine = all.filter { $0.operatorID == operatorID && (clientID == nil || $0.clientID == clientID) }
+        return oneRecordPerJob(mine, invoiceIDs: invoiceIDs)
+            .filter { record in
+                (range?.contains(record.performedAt) ?? true) && onFile.contains(record.clientID)
+                    && ServiceLog.billingStatus(of: record, invoiced: invoiceIDs.contains(record.invoiceID),
+                                                charge: ServiceLog.charge(of: record, contracts: contracts)) == .needsPrice
             }
             .sorted { $0.performedAt < $1.performedAt }
     }
@@ -211,14 +233,13 @@ enum WorkBilling {
             + (beforeTax ? " before tax" : "")
     }
 
-    /// One record per job: copies sharing a source key are one job, stood
-    /// for by the oldest. None of it if any copy is already invoiced, or if
+    /// One record per job: its copies (ServiceLog.jobs) are stood for by the
+    /// oldest. None of it if any copy is already invoiced or on hold, or if
     /// the copies' services differ (waiting for the merge).
     private static func oneRecordPerJob(_ records: [ServiceRecord], invoiceIDs: Set<String>) -> [ServiceRecord] {
-        Dictionary(grouping: records) { $0.sourceKey.isEmpty ? $0.id.uuidString : $0.sourceKey }
-            .values
+        ServiceLog.jobs(records)
             .compactMap { copies in
-                if copies.contains(where: { invoiceIDs.contains($0.invoiceID) }) { return nil }
+                if copies.contains(where: { invoiceIDs.contains($0.invoiceID) || $0.isOnHold }) { return nil }
                 // Compared as services, not as the saved JSON, whose key order varies.
                 if let first = copies.first?.lines, copies.contains(where: { $0.lines != first }) { return nil }
                 return ServiceLog.oldest(copies)
@@ -240,10 +261,9 @@ enum WorkBilling {
         // The records as they are now: one deleted since (here or on another
         // device) isn't among them, and isn't billed.
         let live = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let copiesByKey = Dictionary(grouping: all.filter { !$0.sourceKey.isEmpty }, by: \.sourceKey)
-        func copies(of record: ServiceRecord) -> [ServiceRecord] {
-            record.sourceKey.isEmpty ? [record] : copiesByKey[record.sourceKey] ?? [record]
-        }
+        let copiesByID = Dictionary(ServiceLog.jobs(all).flatMap { job in job.map { ($0.id, job) } },
+                                    uniquingKeysWith: { first, _ in first })
+        func copies(of record: ServiceRecord) -> [ServiceRecord] { copiesByID[record.id] ?? [record] }
         // What each charges now: a contract signed or cancelled since counts.
         let contracts = Contracts.all(in: context)
         let charges = Dictionary(uniqueKeysWithValues: work.records.compactMap { live[$0.id] }.map {
@@ -252,9 +272,9 @@ enum WorkBilling {
         let jobs = work.records.compactMap { live[$0.id] }.filter { record in
             // A contract signed since the list was made counts: covered now, left off.
             ServiceLog.billingStatus(of: record, invoiced: false,
-                                     covered: !record.lines.isEmpty && (charges[record.id] ?? []).isEmpty) == .notBilled
+                                     charge: charges[record.id] ?? []) == .notBilled
                 && !(charges[record.id] ?? []).isEmpty
-                && !copies(of: record).contains { invoiceIDs.contains($0.invoiceID) }
+                && !copies(of: record).contains { invoiceIDs.contains($0.invoiceID) || $0.isOnHold }
         }
         guard !jobs.isEmpty else { return nil }
 

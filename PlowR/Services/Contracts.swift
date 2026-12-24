@@ -487,7 +487,7 @@ enum Contracts {
     /// - Per visit: they're one line at the contract's price.
     /// Services it doesn't cover are extras, charged as recorded. With no
     /// contract, everything is charged as recorded.
-    static func charge(of lines: [ServiceRecord.Line], under contract: Contract?) -> [ServiceRecord.Line] {
+    nonisolated static func charge(of lines: [ServiceRecord.Line], under contract: Contract?) -> [ServiceRecord.Line] {
         guard let contract else { return lines }
         let covered = Set(contract.serviceIDs)
         let extras = lines.filter { $0.serviceID.isEmpty || !covered.contains($0.serviceID) }

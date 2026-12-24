@@ -58,6 +58,8 @@ struct StopServiceRecorderView: View {
     @State private var customItems: [StopRecording.CustomItem] = []
     /// Recorded services no longer in the active catalog (StopRecording.keptLines).
     @State private var keptLines: [ServiceRecord.Line] = []
+    /// Ticked services as a helper recorded them (StopRecording.storedLines).
+    @State private var storedLines: [String: ServiceRecord.Line] = [:]
 
     // Photos
     @State private var beforePickerItems: [PhotosPickerItem] = []
@@ -182,6 +184,7 @@ struct StopServiceRecorderView: View {
             selectedIDs: selectedServiceIDs,
             typedPrices: servicePriceOverrides,
             customItems: customItems,
+            storedLines: storedLines,
             keptLines: keptLines)
     }
 
@@ -289,7 +292,7 @@ struct StopServiceRecorderView: View {
                 ServiceLinesSections(
                     services: recording.services, zones: pricingZones, operatorID: operatorID,
                     selectedIDs: $selectedServiceIDs, typedPrices: $servicePriceOverrides,
-                    customItems: $customItems, keptLines: $keptLines, locked: servicesLocked,
+                    customItems: $customItems, keptLines: $keptLines, storedLines: storedLines, locked: servicesLocked,
                     footer: invoicedAs.map { number in
                         servicesLocked
                             ? "On invoice \(number), so these services are fixed. To change them, edit the invoice."
@@ -542,6 +545,7 @@ struct StopServiceRecorderView: View {
         servicePriceOverrides = loaded.typedPrices
         customItems = loaded.customItems
         keptLines = loaded.keptLines
+        storedLines = loaded.storedLines
     }
 
     /// A visit's record, as `loadRecord` loads a stop's. With none saved yet,
@@ -566,6 +570,7 @@ struct StopServiceRecorderView: View {
         servicePriceOverrides = loaded.typedPrices
         customItems = loaded.customItems
         keptLines = loaded.keptLines
+        storedLines = loaded.storedLines
     }
 
     private func save(invoice choice: StopRecordingSave.Invoice) {

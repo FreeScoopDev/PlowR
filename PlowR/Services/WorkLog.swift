@@ -137,7 +137,7 @@ enum WorkLog {
     static func status(of record: ServiceRecord, invoiceIDs: Set<String>,
                        contracts: [Contract]) -> ServiceLog.BillingStatus {
         ServiceLog.billingStatus(of: record, invoiced: invoiceIDs.contains(record.invoiceID),
-                                 covered: ServiceLog.isCovered(record, contracts: contracts))
+                                 charge: ServiceLog.charge(of: record, contracts: contracts))
     }
 
     /// A filtered list added up.

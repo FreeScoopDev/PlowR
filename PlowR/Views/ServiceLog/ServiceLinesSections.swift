@@ -14,6 +14,8 @@ struct ServiceLinesSections: View {
     @Binding var typedPrices: [String: String]
     @Binding var customItems: [StopRecording.CustomItem]
     @Binding var keptLines: [ServiceRecord.Line]
+    /// Ticked services shown as a helper recorded them (StopRecording.storedLines).
+    var storedLines: [String: ServiceRecord.Line] = [:]
     /// On an invoice with services: nothing here can change.
     var locked = false
     var footer: String?
@@ -21,7 +23,7 @@ struct ServiceLinesSections: View {
     /// The prices here that can't be read: the screen won't save until they're fixed.
     private var unreadable: [String] {
         StopRecording(services: services, zones: zones, selectedIDs: selectedIDs, typedPrices: typedPrices,
-                      customItems: customItems, keptLines: keptLines).unreadableFields(locked: locked)
+                      customItems: customItems, storedLines: storedLines, keptLines: keptLines).unreadableFields(locked: locked)
     }
 
     var body: some View {
@@ -133,7 +135,7 @@ struct ServiceLinesSections: View {
                     }
                 }
             )) {
-                Text(service.name)
+                Text(isOn ? storedLines[key]?.name ?? service.name : service.name)
             }
             .disabled(locked)
             if isOn {

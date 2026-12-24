@@ -49,6 +49,9 @@ enum CrewImportRules {
         return report.clientID.isEmpty && report.saysNothing ? .hold(.nothingEntered) : .makeJob
     }
 
+    /// The performer's name when nobody's is known.
+    static let unnamedHelper = "A helper"
+
     /// Who did it. The ID is iCloud's word for who made the record, and the
     /// report's `memberID` is never read. The name: as the share last had it
     /// for that ID, else what their phone wrote. Both empty for a record made
@@ -59,7 +62,7 @@ enum CrewImportRules {
         if id == CKCurrentUserDefaultName { return ("", "") }
         let known = (id.isEmpty ? nil : names[id]) ?? report.memberName
         let name = known.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (id, name.isEmpty ? "A helper" : name)
+        return (id, name.isEmpty ? unnamedHelper : name)
     }
 
     /// Someone else changed it after it was made. Every helper can write to
@@ -69,10 +72,13 @@ enum CrewImportRules {
         return maker != changer
     }
 
-    /// What was done, as lines with no price: a report never carries one, and
-    /// nothing a helper sends can set one. An amount is part of the name, as
-    /// typed, so it is seen wherever the line is.
-    static func lines(of report: CrewStopReport, catalog: [ServiceItem]) -> [ServiceRecord.Line] {
+    /// What was done, as lines at the business's own prices today, for the
+    /// place with `zones`: a report never carries a price, and nothing a
+    /// helper sends can set one. What the catalog can't price
+    /// (`InvoiceLines.recordedPrice`) needs one. An amount is part of the
+    /// name, as typed, so it is seen wherever the line is.
+    static func lines(of report: CrewStopReport, catalog: [ServiceItem], zones: [InvoiceLines.Zone],
+                      locale: Locale = .current) -> [ServiceRecord.Line] {
         let items = Dictionary(catalog.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
         func text(_ list: [String], _ index: Int) -> String {
             list.indices.contains(index) ? list[index].trimmingCharacters(in: .whitespacesAndNewlines) : ""
@@ -81,9 +87,13 @@ enum CrewImportRules {
             let item = items[id], amount = text(report.quantities, index)
             let name = [item?.name ?? "", text(report.serviceNames, index)].first { !$0.isEmpty }
                 ?? "A service no longer on your list"
-            return ServiceRecord.Line(serviceID: id, name: amount.isEmpty ? name : "\(name) (\(counted(amount, of: item)))",
-                                      unitType: item?.unitType ?? "flat", price: 0, needsPrice: true,
-                                      quantity: amount.isEmpty ? nil : amount)
+            let price = item.flatMap {
+                InvoiceLines.recordedPrice(unitType: $0.unitType, pricePerUnit: $0.pricePerUnit, zones: zones,
+                                           amount: DecimalText.number(amount, locale: locale))
+            }
+            let shown = amount.isEmpty ? name : "\(name) (\(counted(amount, of: item, locale: locale)))"
+            return ServiceRecord.Line(serviceID: id, name: shown, unitType: item?.unitType ?? "flat", price: price ?? 0,
+                                      needsPrice: price == nil ? true : nil, quantity: amount.isEmpty ? nil : amount)
         }
         let typed = report.customItemNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         return services + typed.map {
@@ -92,17 +102,25 @@ enum CrewImportRules {
     }
 
     /// "3 bags"; "a few", which isn't a number, as typed.
-    private static func counted(_ amount: String, of item: ServiceItem?) -> String {
-        guard let item, item.unitType == "perUnit", DecimalText.number(amount) != nil else { return amount }
+    private static func counted(_ amount: String, of item: ServiceItem?, locale: Locale) -> String {
+        guard let item, item.unitType == "perUnit", DecimalText.number(amount, locale: locale) != nil else { return amount }
         let unit = item.unitLabel.trimmingCharacters(in: .whitespaces)
         return "\(amount) \(unit.isEmpty ? "units" : unit)"
     }
 
+    /// Whether the client's totals already have work that finished at
+    /// `finishedAt`: another of the owner's devices took this report in, and
+    /// the client has come from it before the job has. Only that work can have
+    /// left this very moment as the last service.
+    static func isCounted(finishedAt: Date, lastServiceDate: Date?) -> Bool {
+        lastServiceDate.map { abs($0.timeIntervalSince(finishedAt)) < 0.01 } ?? false
+    }
+
     /// Those of `lines` that `job` doesn't show: a service it doesn't have, or
-    /// an amount, which a visit's usual services never have.
+    /// not with that amount (a visit's usual services never have one).
     static func missing(_ lines: [ServiceRecord.Line], from job: [ServiceRecord.Line]) -> [ServiceRecord.Line] {
         lines.filter { line in
-            !job.contains { line.serviceID.isEmpty ? $0.name == line.name : $0.serviceID == line.serviceID && line.quantity == nil }
+            !job.contains { line.serviceID.isEmpty ? $0.name == line.name : $0.serviceID == line.serviceID && $0.quantity == line.quantity }
         }
     }
 }
@@ -120,8 +138,9 @@ nonisolated extension CrewStopReport {
 /// often it arrives.
 ///
 /// Each report has a context of its own, so a save that fails is thrown away
-/// whole and never touches a form the owner has open. **Its services have no
-/// price yet, so a job with any isn't billable** (`holdBillingIfNeeded`).
+/// whole and never touches a form the owner has open. **Its services are priced
+/// from the business's catalog**, and one the catalog can't price keeps the job
+/// off every bill until the owner has (`ServiceLog.BillingStatus.needsPrice`).
 @MainActor
 struct CrewImporter {
     let container: ModelContainer
@@ -134,6 +153,8 @@ struct CrewImporter {
     /// The share's names by iCloud ID (`CrewSyncState.names`).
     var names: [String: String] = [:]
     var calendar: Calendar = .current
+    /// The owner's region, which an amount is read in.
+    var locale: Locale = .current
     var save: @MainActor (ModelContext) throws -> Void = { try $0.save() }
 
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
@@ -208,7 +229,10 @@ struct CrewImporter {
             job.notes += "\n" + report.notes
         }
 
-        let lines = CrewImportRules.lines(of: report, catalog: catalog)
+        // Measured where the work was: a place since removed has no area, and
+        // never the main one's.
+        let zones = client.map { Place.zones(of: $0, propertyID: report.propertyID) } ?? []
+        let lines = CrewImportRules.lines(of: report, catalog: catalog, zones: zones, locale: locale)
         var taken = CrewTakenIn(report, lines: lines)
         if job.lines.isEmpty {
             if !lines.isEmpty { job.lines = lines }
@@ -224,7 +248,7 @@ struct CrewImporter {
 
         // As the business's own Done (`BusinessRecorder`), but work can arrive
         // late: the last service is never moved back.
-        if let client {
+        if let client, !CrewImportRules.isCounted(finishedAt: finishedAt, lastServiceDate: client.lastServiceDate) {
             client.totalVisits += 1
             client.totalServiceMinutes += minutes
             client.lastServiceDate = max(client.lastServiceDate ?? .distantPast, finishedAt)

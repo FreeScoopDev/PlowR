@@ -227,11 +227,13 @@ enum CSVExport {
             .map { record -> [Cell] in
                 let number = numbers[record.invoiceID]
                 let status: String = switch ServiceLog.billingStatus(
-                    of: record, invoiced: number != nil, covered: ServiceLog.isCovered(record, contracts: contracts)) {
+                    of: record, invoiced: number != nil, charge: ServiceLog.charge(of: record, contracts: contracts)) {
                 case .invoiced: "Invoiced"
                 case .notTracked: "Billing Not Tracked"
+                case .onHold: "On hold"
                 case .noCharge: "No Charge"
                 case .covered: "Covered by Contract"
+                case .needsPrice: "Needs a price"
                 case .notBilled: "Not Billed"
                 }
                 let source: String = switch record.source {

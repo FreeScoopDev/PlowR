@@ -196,8 +196,8 @@ enum ProofOfService {
             let day = calendar.startOfDay(for: record.startedAt ?? record.performedAt)
             return Place.id(of: client, propertyID: record.propertyID) == placeID && day >= first && day <= last
         }
-        let records = Dictionary(grouping: inPeriod) { $0.sourceKey.isEmpty ? $0.id.uuidString : $0.sourceKey }
-            .values.compactMap { ServiceLog.oldest($0) }
+        let records = ServiceLog.jobs(inPeriod)
+            .compactMap { ServiceLog.oldest($0) }
             .sorted { ($0.startedAt ?? $0.performedAt) < ($1.startedAt ?? $1.performedAt) }
         let clientID = client.id.uuidString
         let photos = (try? context.fetch(FetchDescriptor<StopPhoto>(predicate: #Predicate { $0.clientID == clientID }))) ?? []
