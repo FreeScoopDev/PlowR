@@ -175,7 +175,7 @@ enum CrewPasses {
     }
 
     private static func hasHeard(_ job: ServiceRecord, of pass: CrewPass) -> Bool {
-        guard let taken = job.takenIn else { return true }
+        guard let taken = job.takenIn else { return false }
         if pass.revision > 0 { return taken.revision >= pass.revision }
         guard taken.passedAs == nil, let finishedAt = taken.finishedAt else { return true }
         return pass.time <= finishedAt || CrewJobChange.isSame(pass.time, finishedAt)
@@ -186,7 +186,7 @@ enum CrewPasses {
     private static func tell(_ jobs: [ServiceRecord], of pass: CrewPass) {
         let isBilled = jobs.contains { !$0.invoiceID.isEmpty }
         for job in jobs {
-            guard let old = job.takenIn else { continue }
+            let old = job.takenIn ?? .unknown
             switch pass {
             case .check(let check):
                 job.takePass(.belowTrigger, reason: "", note: check.note, revision: pass.revision, over: old)

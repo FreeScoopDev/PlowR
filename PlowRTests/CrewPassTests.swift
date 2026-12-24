@@ -396,6 +396,57 @@ struct CrewPassTests {
         #expect(try crew.job().crewReviews == [.undone] && crew.job().isOnHold == !isBilled && checks(crew).isEmpty)
     }
 
+    /// The same of a missed stop, with why; and with another device's copy of
+    /// the job on an invoice, neither copy is held.
+    @Test(arguments: [false, true])
+    func aJobTakesInAMissedStopFromAfterIt(_ hasInvoicedCopy: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let done = crew.report()
+        await crew.arrive([done])
+        let context = crew.fresh()
+        if hasInvoicedCopy {
+            let copy = ServiceRecord(operatorID: "op", sourceKey: "", source: .route)
+            ServiceRecord.Fields(of: try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first)).restore(to: copy)
+            copy.invoiceID = UUID().uuidString
+            context.insert(copy)
+        }
+        try insertMissedStop(of: done, revision: 2, crew, context)
+
+        CrewPasses.keep(in: crew.fresh())
+        let jobs = try crew.jobs()
+        #expect(try missed(crew).isEmpty && jobs.count == (hasInvoicedCopy ? 2 : 1))
+        for job in jobs {
+            #expect(job.takenIn?.passedAs == "cantService" && job.takenIn?.passNote == "Gate locked\nCalled them")
+            #expect(job.crewReviews == [.undone] && job.takenIn?.revision == 2)
+            #expect(job.isOnHold == !hasInvoicedCopy && job.isBillable == hasInvoicedCopy)
+        }
+    }
+
+    /// A job that lost what it had of its report can't say it has heard of the
+    /// pass, so it is held as for one it hasn't.
+    @Test func aJobThatLostWhatItHadIsHeldForAPass() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let done = crew.report()
+        await crew.arrive([done])
+        let context = crew.fresh()
+        try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first).crewReportData = Data("?".utf8)
+        try insertMissedStop(of: done, revision: 2, crew, context)
+        CrewPasses.keep(in: crew.fresh())
+        let job = try crew.job()
+        #expect(try missed(crew).isEmpty && job.isOnHold && job.crewReviews == [.undone])
+        #expect(job.takenIn?.passedAs == "cantService" && job.takenIn?.revision == 2 && job.lines.map(\.price) == [40])
+    }
+
+    private func insertMissedStop(of report: CrewStopReport, revision: Int, _ crew: Crew, _ context: ModelContext) throws {
+        let stop = MissedStop(operatorID: "op", clientID: crew.pat.id.uuidString, clientName: "Pat Doe", placeID: "", day: crew.start)
+        (stop.runID, stop.stopID, stop.performedByName) = (report.runID, report.stopID, "Mike")
+        (stop.reason, stop.note, stop.reportedAt, stop.crewReportRevision) = ("Gate locked", "Called them", crew.start + 900, revision)
+        context.insert(stop)
+        try context.save()
+    }
+
     // MARK: With their client
 
     @Test(arguments: [true, false])

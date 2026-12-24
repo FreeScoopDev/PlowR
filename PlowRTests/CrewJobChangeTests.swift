@@ -271,6 +271,72 @@ struct CrewJobChangeTests {
         #expect(job.isOnHold == (what == "other hand"))
     }
 
+    /// The job as another device has it: of version 3, done again, and never
+    /// of the pass before it.
+    private func doneAgainElsewhere(_ first: ServiceRecord.Fields, isOlder: Bool, _ context: ModelContext) throws -> ServiceRecord {
+        let copy = ServiceRecord(operatorID: "op", sourceKey: "", source: .route)
+        first.restore(to: copy)
+        copy.takenIn?.revision = 3
+        copy.createdAt += isOlder ? -5 : 5
+        context.insert(copy)
+        return copy
+    }
+
+    /// The same by a merge, whichever copy stays: what the owner said of the
+    /// pass, or before it, isn't undone by a copy that hadn't heard of it.
+    @Test(arguments: ["held", "no charge", "answered no", "answered yes", "off elsewhere"], [false, true])
+    func doneAgainInAMergeKeepsTheOwnersWord(_ what: String, _ laterStays: Bool) async throws {
+        let setup = try await setup(), crew = setup.crew
+        defer { crew.finish() }
+        let first = ServiceRecord.Fields(of: try crew.job())
+        if what == "no charge" { try edit(crew) { job, _ in job.isBillable = false } }
+        var pass = setup.report
+        (pass.revision, pass.outcome) = (2, .belowTrigger)
+        await crew.arrive([pass])
+        try edit(crew) { job, context in
+            if what == "answered no" { job.answerAll(bill: false) }
+            if what == "answered yes" { job.answerToBill(.undone) }
+            let copy = try doneAgainElsewhere(first, isOlder: laterStays, context)
+            if what == "off elsewhere" { copy.isBillable = false }
+        }
+        let context = crew.fresh()
+        #expect(ServiceLog.mergeDuplicates(in: context, now: .now + 90_000) == 1)
+        let job = try crew.job()
+        #expect(job.isBillable == ["held", "answered yes"].contains(what) && !job.isOnHold)
+        #expect(job.crewReviews == (what == "answered no" ? [.changed] : []) && !job.hasAnswered(.undone))
+        #expect(job.takenIn?.revision == 3 && job.takenIn?.passedAs == nil)
+    }
+
+    /// Held for a pass here, and done again on an invoice: once that is voided
+    /// the job is as billable as it was, not a No Charge nobody chose.
+    @Test(arguments: ["merge", "import"])
+    func aHeldJobDoneAgainOnAnInvoiceIsBillableAfterIt(_ how: String) async throws {
+        let setup = try await setup(), crew = setup.crew
+        defer { crew.finish() }
+        let first = ServiceRecord.Fields(of: try crew.job())
+        var next = setup.report
+        (next.revision, next.outcome) = (2, .belowTrigger)
+        await crew.arrive([next])
+        try #require(try crew.job().isOnHold)
+        let context = crew.fresh()
+        let invoice = ServiceLog.newDraftInvoice(for: try crew.client(), items: [], operatorID: "op", now: crew.start, in: context)
+        if how == "merge" {
+            try doneAgainElsewhere(first, isOlder: false, context).invoiceID = invoice.id.uuidString
+            try context.save()
+            #expect(ServiceLog.mergeDuplicates(in: context, now: .now + 90_000) == 1)
+        } else {
+            try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first).invoiceID = invoice.id.uuidString
+            try context.save()
+            (next.revision, next.outcome) = (3, .done)
+            await crew.arrive([next])
+        }
+        let after = crew.fresh()
+        let job = try #require(try after.fetch(FetchDescriptor<ServiceRecord>()).first)
+        #expect(job.invoiceID == invoice.id.uuidString && ServiceLog.billingStatus(of: job, in: after) == .invoiced)
+        ServiceLog.releaseBilling(of: try #require(ServiceLog.invoice(of: job, in: after)), in: after)
+        #expect(ServiceLog.billingStatus(of: job, in: after) == .notBilled && job.crewReviews.isEmpty)
+    }
+
     // MARK: Two copies, and an open page
 
     /// Both devices' copies are here: each takes the change by what it had,
