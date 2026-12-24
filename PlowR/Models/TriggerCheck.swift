@@ -27,6 +27,10 @@ final class TriggerCheck {
     var routeName: String = ""
     var arrivedAt: Date?
     var note: String = ""
+    /// The helper who checked, as on a job (`ServiceRecord.performedByID`).
+    /// Both empty: the business.
+    var performedByID: String = ""
+    var performedByName: String = ""
     var createdAt: Date = Date()
 
     init(operatorID: String, clientID: String, clientName: String, placeID: String, day: Date) {

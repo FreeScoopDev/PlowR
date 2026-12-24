@@ -9,6 +9,9 @@ final class StopPhoto {
     var routeID: String = ""       // for querying photos from a specific route
     var recordID: String = ""      // the Service Log record (ServiceRecord) it shows the work of
     var checkID: String = ""       // or the below-trigger check (TriggerCheck) it shows
+    /// The record name of the helper's report it came with; empty for the
+    /// business's own photo.
+    var crewReportID: String = ""
     var isBefore: Bool = true      // before or after service
     var caption: String = ""
     /// When it was saved in PlowR (despite the name: kept for older builds).
