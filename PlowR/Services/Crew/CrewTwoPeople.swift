@@ -166,10 +166,10 @@ enum CrewTwoPeople {
             // Until nothing changes: a job let go may have to wait for another,
             // and one that now waits may have been what another waited for. It
             // ends, as a job is only ever held for one before it, and stays
-            // so while that one is billed.
-            var before = -1
-            while before != changes {
-                before = changes
+            // so while that one is billed. The limit is so that a mistake here
+            // could never keep the app from opening.
+            for _ in 0...2 * jobs.count {
+                let before = changes
                 for together in togetherOnADay(jobs) where together.count > 1 {
                     for (job, offset) in try waiting(in: together, calendar: calendar, chargesNothing: chargesNothing) {
                         change(job.records) { hold(job, from: [offset]) }
@@ -184,6 +184,7 @@ enum CrewTwoPeople {
                         }
                     }
                 }
+                if changes == before { break }
             }
         }
         return changes > 0
