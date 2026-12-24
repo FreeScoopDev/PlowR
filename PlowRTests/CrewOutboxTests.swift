@@ -341,13 +341,32 @@ struct CrewOutboxTests {
         try h.confirm("report-r-sent")
         try h.confirm("report-r-owed")
         h.now += CrewOutbox.keepsSentWork
-        h.outbox.tidy()
+        h.outbox.tidy(afterRead: true)
         #expect(h.outbox.entries().count == 4)
         h.now += 1
+        // Not before iCloud was read: it may have lost what no receipt covers.
         h.outbox.tidy()
+        #expect(h.outbox.entries().count == 4)
+        h.outbox.tidy(afterRead: true)
         // A report stays while a photo of it is this phone's only copy.
         #expect(Set(h.outbox.entries().map(\.name)) == ["report-r-waiting", "report-r-owed", "photo-p"])
         #expect(h.exists(h.files.pictureFile(photoID: "p")))
+    }
+
+    /// The business has it: it goes with no read, and its photo with it.
+    @Test func whatAReceiptCoversGoesAfterAWeekWithNoRead() throws {
+        let h = Harness()
+        defer { h.finish() }
+        try h.outbox.save(h.report(), by: h.writer)
+        try h.outbox.add(h.photo(), picture: Data([9]), by: h.writer)
+        try h.confirm("report-r-s")
+        try h.confirm("photo-p")
+        h.now += CrewOutbox.keepsSentWork + 1
+        h.outbox.tidy()
+        #expect(h.outbox.entries().count == 2)
+        try h.outbox.markReceived(report: "report-r-s", as: h.writer)
+        h.outbox.tidy()
+        #expect(h.outbox.entries().isEmpty)
     }
 
     @Test func aSentPhotosPictureGoesWhenItsRunIsOver() throws {
@@ -419,18 +438,18 @@ struct CrewOutboxTests {
         try h.outbox.add(h.photo(), picture: Data([9]), by: h.writer)
         try h.confirm("report-r-s")
         h.now += CrewOutbox.keepsSentWork + 1
-        h.outbox.tidy()
+        h.outbox.tidy(afterRead: true)
         #expect(h.state("report-r-s") == .sent)
         // Not a picture that can be made smaller: given up at once.
         #expect(try !h.outbox.shrinkRefusedPhoto(named: "photo-p", as: h.writer))
-        h.outbox.tidy()
+        h.outbox.tidy(afterRead: true)
         // Not told yet: both stay, so the photo's row can name the client.
         #expect(h.outbox.entry(named: "report-r-s") != nil)
         h.outbox.noteToldNotSent(of: ["report-r-other"])
-        h.outbox.tidy()
+        h.outbox.tidy(afterRead: true)
         #expect(h.outbox.entry(named: "report-r-s") != nil)
         h.outbox.noteToldNotSent(of: ["report-r-s"])
-        h.outbox.tidy()
+        h.outbox.tidy(afterRead: true)
         #expect(h.outbox.entries().isEmpty)
         #expect(!h.exists(h.files.pictureFile(photoID: "p")))
     }

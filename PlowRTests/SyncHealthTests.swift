@@ -45,6 +45,34 @@ struct SyncHealthTests {
 
     // MARK: Recording
 
+    /// When the last upload that worked began, through a relaunch: a failed one
+    /// and a download say nothing of it.
+    @Test func theLastUploadsStartIsKept() throws {
+        let h = try Health()
+        #expect(h.health.lastExportStart == nil)
+        h.health.record(Self.export(1, ok: true))
+        h.health.record(Self.export(2, ok: false, Self.offline))
+        h.health.record(Self.importing(3, ok: true))
+        h.health.exportStarted(id: UUID(), at: Self.at(4))
+        #expect(h.health.lastExportStart == Self.at(1) - 5)
+        let relaunched = SyncHealth(defaults: h.defaults)
+        #expect(relaunched.lastExportStart == Self.at(1) - 5)
+        relaunched.forget()
+        #expect(relaunched.lastExportStart == nil && SyncHealth(defaults: h.defaults).lastExportStart == nil)
+    }
+
+    /// The latest start of the last upload that worked and those still running.
+    @Test func theLatestUploadsStartCountsThoseRunning() throws {
+        let h = try Health()
+        #expect(h.health.latestExportStart == nil)
+        h.health.exportStarted(id: UUID(), at: Self.at(1))
+        #expect(h.health.latestExportStart == Self.at(1))
+        h.health.record(Self.export(3, ok: true))
+        #expect(h.health.latestExportStart == Self.at(3) - 5)
+        h.health.exportStarted(id: UUID(), at: Self.at(4))
+        #expect(h.health.latestExportStart == Self.at(4) && h.health.lastExportStart == Self.at(3) - 5)
+    }
+
     @Test func theFirstFailureSetsFailingSinceALaterOneKeepsItASuccessClearsIt() throws {
         let h = try Health()
         h.health.record(Self.export(0, ok: true))

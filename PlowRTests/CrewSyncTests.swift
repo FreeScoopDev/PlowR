@@ -15,6 +15,8 @@ final class FakeCrewEngine: CrewEngine {
     var saves: [[String]] = []
     var deletes: [[String]] = []
     var deleteZoneCalls = 0
+    /// Runs as iCloud deletes the zone.
+    var onZoneDelete: (() -> Void)?
     var deleteZoneError: (any Error)?
     var stops = 0
     /// What iCloud answers a look with, and how often it was asked.
@@ -42,13 +44,17 @@ final class FakeCrewEngine: CrewEngine {
     /// What iCloud has of the records asked for by name; nil: it can't be asked.
     var answer: CrewRecordsAgain?
     var asked: [[String]] = []
+    /// Runs as it is asked.
+    var onFetch: (() -> Void)?
     func fetch(_ names: [String]) async throws -> CrewRecordsAgain {
         asked.append(names)
+        onFetch?()
         guard let answer else { throw CKError(.networkUnavailable) }
         return answer
     }
     func deleteZone() async throws {
         deleteZoneCalls += 1
+        onZoneDelete?()
         stoppedBeforeZoneDelete = stops > 0
         if let deleteZoneError { throw deleteZoneError }
     }
@@ -79,8 +85,16 @@ struct CrewSyncTests {
         var ownImportSucceeded = true
         /// Saves one report's job; a test makes it fail.
         var saveJob: @MainActor (ModelContext) throws -> Void = { try $0.save() }
+        var onZoneDelete: (() -> Void)?
+        /// When the last upload of the app's own records that worked began.
+        var uploadBegan: Date?
+        /// When one still running did.
+        var runningUploadBegan: Date?
         /// What time it is; nil: the real one.
         var now: Date?
+        /// How long this launch has lasted, whatever its clock says.
+        var elapsed: Duration = .zero
+        private let began = ContinuousClock.now
         /// A scheduled pass's wait: never over by itself in a test, unless
         /// a test opens a gate.
         var wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(600)) }
@@ -113,13 +127,17 @@ struct CrewSyncTests {
                 makeEngine: { [unowned self] in
                     let engine = FakeCrewEngine()
                     engine.look = look
+                    engine.onZoneDelete = onZoneDelete
                     engines.append(engine)
                     return engine
                 },
                 build: { [weak self] in self?.build ?? "" },
                 ownImportSucceeded: { [weak self] in self?.ownImportSucceeded ?? false },
+                uploadBegan: { [weak self] in self?.uploadBegan },
+                latestUploadBegan: { [weak self] in [self?.uploadBegan, self?.runningUploadBegan].compactMap { $0 }.max() },
                 saveJob: { [weak self] in try self?.saveJob($0) },
                 now: { [weak self] in self?.now ?? .now },
+                instant: { [weak self] in self.map { $0.began + $0.elapsed } ?? .now },
                 wait: wait)
             let sync = CrewSync(dependencies: dependencies)
             sync.configure(context: context, observingSaves: false)

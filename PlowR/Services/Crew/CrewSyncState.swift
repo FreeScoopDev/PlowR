@@ -53,6 +53,16 @@ nonisolated struct CrewSyncState: Codable, Equatable {
     /// What the owner is deleting, by name, until the records are seen not to
     /// have it (`CrewRemovals`).
     var removals: [String: CrewRemoval] = [:]
+    /// When what was made of a report, a photo, or a delete of either was last
+    /// saved here, or first seen here if another device saved it, by the
+    /// report's or photo's name (`CrewCleanup`).
+    var savedHere: [String: Date] = [:]
+    /// The crew's records, and receipts, being deleted from iCloud
+    /// (`CrewCleanup`): written down before the engine is told. Apart from
+    /// `pendingDeletes`, which are the business's own and are asked again.
+    var crewDeletes: Set<String> = []
+    /// What is still of use of the runs that have left iCloud, by run ID.
+    var runsGone: [String: CrewRunGone] = [:]
     /// iCloud has begun to hand over changes and hasn't come to the end: a
     /// report can be here before the receipt that says the owner deleted its
     /// job, which was written after it.
@@ -82,7 +92,26 @@ extension CrewSyncState {
         photosTaken = try container.decodeIfPresent(Set<String>.self, forKey: .photosTaken) ?? []
         receipts = try container.decodeIfPresent([String: CrewKeptReceipt].self, forKey: .receipts) ?? [:]
         removals = try container.decodeIfPresent([String: CrewRemoval].self, forKey: .removals) ?? [:]
+        savedHere = try container.decodeIfPresent([String: Date].self, forKey: .savedHere) ?? [:]
+        crewDeletes = try container.decodeIfPresent(Set<String>.self, forKey: .crewDeletes) ?? []
+        runsGone = try container.decodeIfPresent([String: CrewRunGone].self, forKey: .runsGone) ?? [:]
         isFetchPartial = try container.decodeIfPresent(Bool.self, forKey: .isFetchPartial) ?? false
+    }
+}
+
+/// What a report that comes after its run was deleted from iCloud needs of it:
+/// the day a stop counts for is its run's (`ServiceLog.matchDay`), and the route
+/// may be called something else by now, or be gone.
+nonisolated struct CrewRunGone: Codable, Equatable {
+    var startedAt: Date
+    var routeName: String
+    var goneAt: Date
+
+    /// A phone may be put away for the season with a job on it.
+    static let keptFor: TimeInterval = 365 * 86_400
+
+    func run(id: String) -> CrewRun {
+        CrewRun(runID: id, routeID: "", routeName: routeName, memberID: "", memberName: "", startedAt: startedAt, updatedAt: startedAt)
     }
 }
 

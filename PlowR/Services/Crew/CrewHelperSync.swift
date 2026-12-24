@@ -291,6 +291,11 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// about it. Once each time PlowR is opened: the answer won't change
     /// between two tries.
     @ObservationIgnored private var checkedForSave = false
+    /// Reports sent again since PlowR was opened, as they were gone from the zone,
+    /// by version: each once, or a zone that goes on losing one would be sent it
+    /// for ever. And those whose receipt was deleted, which the business had: they
+    /// aren't sent again (`CrewMembership.receiptsGone`).
+    @ObservationIgnored private var sentAgain: [String: Int] = [:]
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
 
     init(dependencies: Dependencies) {
@@ -729,6 +734,9 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         joined.memberName = membership?.memberName ?? ""
         joined.hasSentJobs = membership?.hasSentJobs ?? false
         joined.firstRouteSeen = membership?.firstRouteSeen ?? false
+        // The new read brings no deletion heard before.
+        joined.reportsGone = membership?.reportsGone ?? []
+        joined.receiptsGone = membership?.receiptsGone ?? [:]
         joined.startFullFetch()
         let hadLeft = membership?.zone != invite.zone
         if isCopyOld { removeOldCopy() }
@@ -1019,6 +1027,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     }
 
     private func markRead() {
+        guard sendGoneAgain() else { return }
         problem = nil
         noAccount = false
         change {
@@ -1034,6 +1043,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             $0.hasLeft = false
         }
         openRoutes()
+        outbox.tidy(afterRead: true)
     }
 
     // MARK: Events
@@ -1310,6 +1320,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// Before every delete, and Leave: one try at sending what waits, for no
     /// longer than any question to iCloud. Undo is over.
     func trySendingFirst() async {
+        if mayUseICloud { putGoneBack() }
         guard mayUseICloud, isWorkWaiting else { return }
         outbox.releaseHeld()
         _ = await sendNow()
@@ -1488,8 +1499,10 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             let wasHandedOver = handedOver.removeValue(forKey: record.name)
             // Before `confirm`, which may raise its number: no change made here.
             let atAnswer = outbox.entry(named: record.name)?.record.record
-            guard noted({ try outbox.confirm(record, systemFields: CrewCloudRecord.systemFields(of: ck), as: writer) }),
-                  outbox.toSend(named: record.name, as: writer) != nil else { continue }
+            guard noted({ try outbox.confirm(record, systemFields: CrewCloudRecord.systemFields(of: ck), as: writer) }) else { continue }
+            // Back in the zone since it was heard to be gone.
+            if membership?.reportsGone.contains(record.name) == true { change { $0.reportsGone.remove(record.name) } }
+            guard outbox.toSend(named: record.name, as: writer) != nil else { continue }
             // Changed here while it was on its way, or kept differently by
             // iCloud, which another try wouldn't change.
             if let wasHandedOver, wasHandedOver != atAnswer {
@@ -1594,8 +1607,11 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// iCloud's bookkeeping for this phone's own records. Another member's
     /// reports and photos aren't kept. If it can't be written, everything is
     /// read again at the next read, as for the copy (`write`).
+    /// Reports gone from the zone are seen to when the read ends (`sendGoneAgain`).
     private func keepCrewWork(_ records: [CKRecord], _ deleted: [String]) {
         guard let membership else { return }
+        // After the receipts that came with it, and if they couldn't be written too.
+        defer { noteGone(records, deleted, in: membership.zone) }
         do {
             var open: [String: CrewRun] = [:]
             var over = Set(deleted.filter { CrewRecordType.run.id(fromName: $0) != nil })
@@ -1624,11 +1640,79 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             }
             try dependencies.files.updateRuns(with: open, over: over)
         } catch {
-            fetchFailed = true
-            problem = .couldNotStore
-            restartOwed = true
-            Self.log.error("What a read said of the crew's work couldn't be kept")
+            crewWorkWasntKept()
         }
+    }
+
+    private func crewWorkWasntKept() {
+        fetchFailed = true
+        problem = .couldNotStore
+        restartOwed = true
+        Self.log.error("What a read said of the crew's work couldn't be kept")
+    }
+
+    /// Which of this phone's reports a read says are gone from the zone, for when
+    /// it ends, and which receipts. Saved here, before the engine's state that
+    /// comes after: iCloud tells of a deletion once, and PlowR may be ended.
+    private func noteGone(_ records: [CKRecord], _ deleted: [String], in zone: CrewZoneIdentity) {
+        guard var gone = membership?.reportsGone, var receipts = membership?.receiptsGone else { return }
+        for name in deleted where CrewRecordType.stopReport.id(fromName: name) != nil {
+            if outbox.mayBeLastCopy(report: name, in: zone) { gone.insert(name) }
+        }
+        gone.subtract(records.map(\.recordID.recordName))
+        for report in deleted.compactMap(CrewRecordType.receipt.id(fromName:)) {
+            // Not a change that hasn't gone: the business never had that.
+            guard let entry = outbox.entry(named: report), entry.zone == zone, entry.isConfirmed, !entry.isCovered,
+                  let version = entry.report?.revision else { continue }
+            receipts[report] = version
+            sentAgain[report] = version
+        }
+        guard gone != membership?.reportsGone || receipts != membership?.receiptsGone else { return }
+        change {
+            $0.reportsGone = gone
+            $0.receiptsGone = receipts
+        }
+    }
+
+    /// At the end of a read that went well: this phone's reports that are gone
+    /// from the zone, with nothing to say the business has them, are sent again
+    /// (`CrewOutbox.sendAgain`). After all the receipts, and deletions of
+    /// receipts, that came in that read. False if it couldn't be written.
+    private func sendGoneAgain() -> Bool {
+        guard let membership else { return false }
+        guard putGoneBack(isRead: true) == nil else {
+            crewWorkWasntKept()
+            return false
+        }
+        if !membership.receiptsGone.isEmpty { change { $0.receiptsGone = [:] } }
+        return true
+    }
+
+    /// The reports heard to be gone from the zone wait again, as work iCloud
+    /// doesn't have. Not `isRead`: before an ending, an Apple Account change, or
+    /// a last try at sending, with no good end of a read to go by. Then each may
+    /// be the last copy, whoever's it is and however often it was sent. Returns
+    /// what kept one from being written; that one is still in `reportsGone`.
+    @discardableResult
+    private func putGoneBack(isRead: Bool = false) -> (any Error)? {
+        guard let membership, !membership.reportsGone.isEmpty else { return nil }
+        var left = membership.reportsGone
+        var failure: (any Error)?
+        for name in left.sorted() {
+            let received = membership.receiptsGone[name]
+            do {
+                let version = try outbox.sendAgain(report: name, in: membership.zone, memberID: isRead ? membership.memberID : "",
+                                                   sentAgain: isRead ? [received, sentAgain[name]].compactMap { $0 }.max() : received)
+                if let version { sentAgain[name] = version }
+                left.remove(name)
+            } catch CrewOutboxRefusal.badName {
+                left.remove(name)
+            } catch {
+                failure = error
+            }
+        }
+        if left != membership.reportsGone { change { $0.reportsGone = left } }
+        return failure
     }
 
     /// The crew's runs still going, as last read, without this phone's own.
@@ -1647,6 +1731,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         accountChangedWithLeavesOwed()
         guard let membership = activeMembership else { return }
         stopEngine()
+        putGoneBack()
         // First, as a change to a job that was sent makes it one to send.
         keepOpenWork()
         let isNamed = keepNames(isClosing: true)
@@ -1934,13 +2019,15 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// in progress, then the store, then `ended.json`, then the work iCloud
     /// confirmed, then the membership, then the role. Work it hasn't
     /// confirmed stays (`CrewHelperFiles.wipeCopy`). If the
-    /// files can't be removed, or what that work is told by can't be written,
-    /// the membership stays, marked as over (`endingPending`): the copy stays
+    /// files can't be removed, or what that work is told by can't be written, or a
+    /// report heard to be gone from iCloud can't be put with it, the membership stays, marked as over (`endingPending`): the copy stays
     /// shut, and the rest is tried again (`finishEnding`).
     @discardableResult
     private func end(_ reason: EndReason) -> Bool {
         guard let membership else { return true }
         stopEngine()
+        // Or the wipe would take them as work iCloud has.
+        let goneFailure = putGoneBack()
         // What the last try had to say, if it got as far as that.
         let earlier = membership.endingPending == nil ? [] : dependencies.files.readEnding()?.lost ?? []
         outbox.keepOpenChange()
@@ -1958,6 +2045,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
                             lost: (needsWho ? earlier.mayBeAnothers : earlier) + lost,
                             mayBeAnothers: membership.mayEndAsAnothers(reason))
         do {
+            if let goneFailure { throw goneFailure }
             guard isNamed else { throw namesFailure ?? CocoaError(.fileWriteUnknown) }
             try dependencies.files.wipeCopy(saying: ending)
         } catch {

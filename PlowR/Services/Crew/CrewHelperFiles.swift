@@ -76,6 +76,14 @@ nonisolated struct CrewMembership: Codable, Equatable {
     var endingPending: CrewEnding.Reason?
     /// A job of theirs reached the business.
     var hasSentJobs = false
+    /// This phone's sent reports that iCloud said were deleted from the zone, with
+    /// no receipt here for them, by record name, until a read ends well and says
+    /// which to send again (`CrewHelperSync.sendGoneAgain`). Kept, because the
+    /// engine tells of a deletion once; a fetch from nothing tells of none.
+    var reportsGone: Set<String> = []
+    /// Reports whose receipt was deleted, by name, as heard in the same read, and
+    /// the version sent then: the business had it, so it isn't sent again.
+    var receiptsGone: [String: Int] = [:]
 
     init(zone: CrewZoneIdentity, joinedAt: Date) {
         self.zone = zone
@@ -106,11 +114,14 @@ nonisolated struct CrewMembership: Codable, Equatable {
     /// company name, and the "account changed" mark are kept. Who the person
     /// is belongs to the old account, and is asked again. Held stops,
     /// a fetch in progress, and the engine's state carry clients' details
-    /// or the old account's place, and go.
+    /// or the old account's place, and go. Reports heard to be gone from the zone
+    /// wait again before this; the names of any that couldn't be written stay.
     func signedOut() -> CrewMembership {
         var kept = CrewMembership(zone: zone, joinedAt: joinedAt)
         kept.companyName = companyName
         kept.accountChanged = true
+        kept.reportsGone = reportsGone
+        kept.receiptsGone = receiptsGone
         return kept
     }
 
@@ -159,6 +170,8 @@ extension CrewMembership {
         firstRouteSeen = try container.decodeIfPresent(Bool.self, forKey: .firstRouteSeen) ?? false
         endingPending = try container.decodeIfPresent(CrewEnding.Reason.self, forKey: .endingPending)
         hasSentJobs = try container.decodeIfPresent(Bool.self, forKey: .hasSentJobs) ?? false
+        reportsGone = try container.decodeIfPresent(Set<String>.self, forKey: .reportsGone) ?? []
+        receiptsGone = try container.decodeIfPresent([String: Int].self, forKey: .receiptsGone) ?? [:]
     }
 }
 
