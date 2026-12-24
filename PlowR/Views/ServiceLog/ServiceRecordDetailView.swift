@@ -32,6 +32,8 @@ struct ServiceRecordDetailView: View {
     /// Looked up once, on opening, not on every keystroke.
     @State private var invoice: Proposal?
     @State private var locked = false
+    /// Why the job is on hold: it reads the client's other jobs.
+    @State private var holdText = ""
     /// The contract covering the job: what it covers needs no price.
     @State private var contract: Contract?
     @State private var photos: [StopPhoto] = []
@@ -114,7 +116,7 @@ struct ServiceRecordDetailView: View {
                     } else if record.source == .beforeLog {
                         SectionNote("Completed before PlowR kept jobs, or on an older version of PlowR, so whether it was billed wasn't tracked. It's never counted as owed.")
                     } else if !isBillable {
-                        SectionNote(verbatim: record.isOnHold ? record.holdText : "No charge: this work won't be billed.")
+                        SectionNote(verbatim: record.isOnHold ? holdText : "No charge: this work won't be billed.")
                     } else if case let unpriced = recording.unpricedCount(under: contract), unpriced > 0 {
                         SectionNote(verbatim: ServiceLog.needsPriceText(unpriced))
                     }
@@ -189,6 +191,8 @@ struct ServiceRecordDetailView: View {
             Text("It's taken off the client's jobs. Its photos stay in the client's gallery.")
         }
         .onAppear(perform: load)
+        // Put on hold, or answered elsewhere, while the page is open.
+        .onChange(of: record.crewReviewRaw) { loadHoldText() }
         // A photo deleted (held back for its Undo) leaves; undone, it's back.
         .onChange(of: undoCenter.pendingDeletions) { loadPhotos() }
     }
@@ -251,12 +255,15 @@ struct ServiceRecordDetailView: View {
         photos = ServiceLog.photos(of: record, in: modelContext).filter { !undoCenter.isPendingDeletion($0) }
     }
 
+    private func loadHoldText() { holdText = record.isOnHold ? record.holdText : "" }
+
     /// The services as the record has them (StopRecording.loading), once.
     private func load() {
         guard loaded == nil else { return }
         invoice = ServiceLog.invoice(of: record, in: modelContext)
         locked = ServiceLog.servicesLocked(record, in: modelContext)
         contract = Contracts.contract(covering: record, among: Contracts.all(in: modelContext))
+        loadHoldText()
         loadPhotos()
         let form = StopRecording.loading(record.lines, services: services, zones: zones)
         selectedIDs = form.selectedIDs

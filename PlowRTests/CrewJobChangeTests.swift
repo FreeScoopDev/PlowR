@@ -233,15 +233,32 @@ struct CrewJobChangeTests {
     /// Done again never turns billing on for a job the owner had as no charge,
     /// or one held for something else. One they took off the bill for the pass
     /// is pointed out.
-    @Test(arguments: ["no charge", "other hand", "answered no", "answered yes"])
+    @Test(arguments: ["no charge", "other hand", "answered no", "answered yes", "turned off", "turned off late"])
     func doneAgainKeepsTheOwnersWord(_ what: String) async throws {
         let setup = try await setup(), crew = setup.crew
         defer { crew.finish() }
         if what == "no charge" { try edit(crew) { job, _ in job.isBillable = false } }
+        func save(_ job: ServiceRecord, isBillable: Bool, opened: ServiceRecord.Fields, _ context: ModelContext) {
+            ServiceLog.update(job, lines: job.lines, notes: job.notes, performedAt: job.performedAt, minutes: job.minutes,
+                              isBillable: isBillable, opened: opened, now: crew.start + 90_000, in: context)
+        }
+        // Held once and billable again, then turned off on its page.
+        if what == "turned off" {
+            try edit(crew) { job, context in
+                job.addReviews(["otherHand"])
+                job.holdBillingIfNeeded()
+                job.answerToBill(.otherHand)
+                try #require(job.isBillable && job.takenIn?.billsOnceAnswered == true)
+                save(job, isBillable: false, opened: ServiceRecord.Fields(of: job), context)
+            }
+        }
+        let opened = ServiceRecord.Fields(of: try crew.job())
         var pass = setup.report
         (pass.revision, pass.outcome) = (2, .belowTrigger)
         await crew.arrive([pass], changedBy: what == "other hand" ? "_dana" : nil)
-        try edit(crew) { job, _ in
+        try edit(crew) { job, context in
+            // The page was open since before the pass.
+            if what == "turned off late" { save(job, isBillable: false, opened: opened, context) }
             if what == "answered no" { job.answerAll(bill: false) }
             if what == "answered yes" { job.answerToBill(.undone) }
         }
@@ -332,6 +349,23 @@ struct CrewJobChangeTests {
         #expect(job.notes == "Mine" && job.minutes == 5)
     }
 
+    /// The same on a job whose invoice hasn't come from iCloud yet: saving the
+    /// page doesn't bring the change onto it.
+    @Test func anOpenPageDoesntChangeABilledJob() async throws {
+        let setup = try await setup(), crew = setup.crew
+        defer { crew.finish() }
+        let opened = ServiceRecord.Fields(of: try edit(crew) { job, _ in job.invoiceID = UUID().uuidString })
+        let lines = try crew.job().lines
+        await crew.arrive([second(setup)])
+        try edit(crew) { job, context in
+            ServiceLog.update(job, lines: lines, notes: "Ice", performedAt: opened.performedAt, minutes: opened.minutes,
+                              isBillable: true, opened: opened, now: crew.start + 90_000, in: context)
+        }
+        let job = try crew.job()
+        #expect(job.lines == lines && job.minutes == 10 && job.crewReviews == [.changed])
+        #expect(job.takenIn?.notApplied.map(\.name) == ["Salt (5 bags)", "Raked"] && job.takenIn?.timesNotApplied == true)
+    }
+
     /// Put on hold while the page was open: saving something else, or turning
     /// billing on before the reason could be seen, doesn't take it off.
     @Test(arguments: [true, false])
@@ -345,6 +379,23 @@ struct CrewJobChangeTests {
         ServiceLog.update(job, lines: job.lines, notes: "Typed", performedAt: job.performedAt, minutes: 10, isBillable: true,
                           opened: opened, now: crew.start + 90_000, in: try #require(job.modelContext))
         #expect(job.isOnHold && job.notes == "Typed")
+    }
+
+    /// What came while the page was open holds nothing: turning billing on
+    /// counts, and answers the hold that could be seen.
+    @Test(arguments: [false, true])
+    func turningBillingOnCountsBesideAChange(_ wasHeld: Bool) async throws {
+        let setup = try await setup(), crew = setup.crew
+        defer { crew.finish() }
+        let job = try edit(crew) { job, _ in
+            job.isBillable = false
+            if wasHeld { job.addReviews(["undone"]) }
+        }
+        let opened = ServiceRecord.Fields(of: job)
+        job.addReviews(["changed", "clock"])
+        ServiceLog.update(job, lines: job.lines, notes: "Ice", performedAt: job.performedAt, minutes: 10, isBillable: true,
+                          opened: opened, now: crew.start + 90_000, in: try #require(job.modelContext))
+        #expect(job.isBillable && !job.isOnHold && job.crewReviews == [.changed, .clock])
     }
 
     /// Opened on a visit ticked off, before the first version came.

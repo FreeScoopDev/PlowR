@@ -283,6 +283,16 @@ struct CrewTwoPeopleTests {
         #expect(jobs.allSatisfy { $0.isBillable && $0.crewReviewRaw.isEmpty } && offered(crew) == [120])
     }
 
+    /// The job's page works its text out when it opens, not at every keystroke:
+    /// it reads the client's other jobs.
+    @Test func theJobsPageReadsTheHoldOnce() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "PlowR/Views/ServiceLog/ServiceRecordDetailView.swift")
+        let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: .newlines)
+        let reads = lines.filter { $0.contains("record.holdText") }
+        #expect(reads.count == 1 && reads.allSatisfy { $0.contains("func loadHoldText()") })
+    }
+
     // MARK: The owner's answer
 
     @Test(arguments: CrewTwoPeople.Answer.allCases)

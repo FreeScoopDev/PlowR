@@ -984,19 +984,23 @@ enum ServiceLog {
                        in context: ModelContext) {
         let isInvoiced = invoice(of: record, in: context) != nil
         let arrived = opened.flatMap { record.reportTakenIn(since: $0) }
+        let isTurnedOff = opened.map { $0.isBillable && !isBillable } ?? false
         let isBillable = opened.map { record.isBillable(chosen: isBillable, opened: $0) } ?? isBillable
         record.notes = notes
         record.performedAt = min(performedAt, now)
         record.minutes = max(0, minutes)
         if !servicesLocked(record, in: context) { record.lines = lines }
         // As the owner set it, a helper's line with no price or not: that job
-        // isn't billed until it has one (`BillingStatus.needsPrice`). Turned
-        // on, it is their answer to whatever held it.
+        // isn't billed until it has one (`BillingStatus.needsPrice`). Changed,
+        // it is their answer to whatever held it, and to whatever may.
         if !isInvoiced {
-            if isBillable && !record.isBillable { record.answerAll(bill: true) }
-            record.isBillable = isBillable
+            if isBillable != record.isBillable {
+                record.answerAll(bill: isBillable)
+            } else if isTurnedOff {
+                record.setBillsOnceAnswered(false)   // put on hold meanwhile
+            }
         }
-        if let arrived { record.takeWork(arrived.new, over: arrived.old, isBilled: isInvoiced) }
+        if let arrived { record.takeWork(arrived.new, over: arrived.old, isBilled: !record.invoiceID.isEmpty) }
     }
 
     /// Deletes `record`, unless it's on an invoice: delete the invoice first,

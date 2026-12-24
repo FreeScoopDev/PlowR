@@ -31,7 +31,7 @@ nonisolated struct CrewTakenIn: Codable, Equatable {
     var passedAs: String?
     var passNote: String?
     /// Whether the job goes on a bill once nothing holds it: it was billable
-    /// when it was put on hold.
+    /// when it was put on hold, or what the owner has said since.
     var billsOnceAnswered: Bool?
 }
 
@@ -100,7 +100,12 @@ extension ServiceRecord {
 
     func hasAnswered(_ reason: CrewReview) -> Bool { reviewValues.contains(reason.answered) }
 
-    private var hasOpenHold: Bool { crewReviews.contains { $0.holdsBilling } }
+    /// The reasons in `crewReviewRaw` that hold the job until they are answered.
+    static func openHolds(_ raw: String) -> Set<CrewReview> {
+        Set(raw.split(separator: ",").compactMap { CrewReview(rawValue: String($0)) }.filter(\.holdsBilling))
+    }
+
+    private var hasOpenHold: Bool { !Self.openHolds(crewReviewRaw).isEmpty }
 
     /// Off every bill until the owner has looked at it.
     var isOnHold: Bool { !isBillable && hasOpenHold }
@@ -152,7 +157,7 @@ extension ServiceRecord {
         if !isBillable, !hasOpenHold, takenIn.map({ $0.billsOnceAnswered == true }) ?? true { isBillable = true }
     }
 
-    private func setBillsOnceAnswered(_ bills: Bool) {
+    func setBillsOnceAnswered(_ bills: Bool) {
         guard var taken = takenIn, taken.billsOnceAnswered != bills else { return }
         taken.billsOnceAnswered = bills
         takenIn = taken

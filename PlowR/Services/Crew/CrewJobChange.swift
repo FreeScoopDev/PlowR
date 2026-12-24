@@ -122,7 +122,8 @@ extension ServiceRecord {
         taken.notRemoved = kept.isEmpty ? nil : kept
         taken.timesNotApplied = refusedTimes || old.timesNotApplied == true ? true : nil
         taken.keepsVisitsLines = keepsVisitsLines
-        taken.billsOnceAnswered = next.billsOnceAnswered ?? old.billsOnceAnswered
+        // The job's own first: the owner may have just said.
+        taken.billsOnceAnswered = takenIn?.billsOnceAnswered ?? next.billsOnceAnswered ?? old.billsOnceAnswered
         takenIn = taken
         if !result.refused.isEmpty || !result.kept.isEmpty || refusedTimes { addReviews([CrewReview.changed.rawValue]) }
     }
@@ -157,10 +158,11 @@ extension ServiceRecord {
     /// Whether the job is billable once the page is saved, given its switch.
     /// One the owner didn't touch leaves the job as it is now, which may have
     /// been put on hold meanwhile. One turned on answers only what they could
-    /// see when the page opened.
+    /// see when the page opened: not a hold that came since.
     func isBillable(chosen: Bool, opened: Fields) -> Bool {
         if crewReportID.isEmpty && crewReviewRaw.isEmpty { return chosen }
-        if chosen == opened.isBillable || chosen && crewReviewRaw != opened.crewReviewRaw { return isBillable }
+        let hasUnseenHold = !Self.openHolds(crewReviewRaw).isSubset(of: Self.openHolds(opened.crewReviewRaw))
+        if chosen == opened.isBillable || chosen && hasUnseenHold { return isBillable }
         return chosen
     }
 }

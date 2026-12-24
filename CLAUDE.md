@@ -543,9 +543,13 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   through `ServiceLog.update` with the record as it `opened`, or it would put
   the older version back. **Two people's jobs at one place on one day**: one
   is held (`CrewTwoPeople`), worked out from the log at import and wherever
-  `mergeDuplicates` runs. An answered hold is kept as `answered.<reason>` in
-  `crewReviewRaw`, never just removed, or the next pass would hold it again. New code that adds up or bills lines must not
-  read a `needsPrice` line's $0 as a price.
+  `mergeDuplicates` runs, and let go the same way once no other job asks for
+  it. Which one must come out the same on every device, so it goes only by what
+  syncs. A helper's job with any `invoiceID` counts as billed there, its
+  invoice here or not. An answered hold is kept as `answered.<reason>` in
+  `crewReviewRaw`, never just removed, or the next pass would hold it again.
+  New code that adds up or bills lines must not read a `needsPrice` line's $0
+  as a price.
   A field added to a crew record goes in `CrewSchema` and
   `cloudkit/crew-schema.ckdb` together. Every erase path removes the folder but
   a `leave-owed.json` still owed (a list; a leave marked as another
