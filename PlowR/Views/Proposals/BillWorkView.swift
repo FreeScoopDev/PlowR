@@ -22,6 +22,8 @@ struct BillWorkView: View {
     @State private var outcome: WorkBilling.Outcome?
     /// Jobs done with no services recorded: listed apart, never billed.
     @State private var needsServices: [ServiceRecord] = []
+    /// Jobs with a helper's service that has no price yet: listed apart too.
+    @State private var needsPrice: [ServiceRecord] = []
     @Query private var allProfiles: [BusinessProfile]
     @Query private var allClients: [Client]
 
@@ -30,6 +32,8 @@ struct BillWorkView: View {
                                          clientID: onlyClient?.id.uuidString, in: modelContext)
         needsServices = WorkBilling.jobsNeedingServices(in: period.range(now: .now), operatorID: authManager.userID,
                                                         clientID: onlyClient?.id.uuidString, in: modelContext)
+        needsPrice = WorkBilling.jobsAwaitingAPrice(in: period.range(now: .now), operatorID: authManager.userID,
+                                                    clientID: onlyClient?.id.uuidString, in: modelContext)
     }
 
     /// Any of the chosen clients' invoices will charge tax.
@@ -38,24 +42,43 @@ struct BillWorkView: View {
         return WorkBilling.chargesTax(chosen, defaultTaxRate: profile?.defaultTaxRate)
     }
 
+    /// A job in a section of its own: opens it.
+    private func jobRow(_ record: ServiceRecord) -> some View {
+        NavigationLink {
+            ServiceRecordDetailView(record: record,
+                                    client: allClients.first { $0.id.uuidString == record.clientID })
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(allClients.first { $0.id.uuidString == record.clientID }?.name ?? "Job")
+                    .font(.subheadline.weight(.semibold))
+                Text(WorkBilling.day(record.performedAt, now: .now))
+                    .font(.caption)
+                    .foregroundStyle(PlowRColor.inkSecondary)
+            }
+        }
+    }
+
+    /// Jobs a helper's service on which has no price: each opens the job, to
+    /// set it.
+    @ViewBuilder private var needsPriceSection: some View {
+        if !needsPrice.isEmpty {
+            Section {
+                ForEach(needsPrice) { jobRow($0) }
+            } header: {
+                Text(needsPrice.count == 1 ? "1 Job Needs a Price" : "\(needsPrice.count) Jobs Need a Price")
+                    .foregroundStyle(PlowRColor.Status.owed.text)
+            } footer: {
+                SectionNote("Open each to set its price. They aren't in the total.")
+            }
+            .listRowBackground(PlowRColor.surface)
+        }
+    }
+
     /// "N jobs need services": each opens the job, to record what was done.
     @ViewBuilder private var needsServicesSection: some View {
         if !needsServices.isEmpty {
             Section {
-                ForEach(needsServices) { record in
-                    NavigationLink {
-                        ServiceRecordDetailView(record: record,
-                                                client: allClients.first { $0.id.uuidString == record.clientID })
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(allClients.first { $0.id.uuidString == record.clientID }?.name ?? "Job")
-                                .font(.subheadline.weight(.semibold))
-                            Text(WorkBilling.day(record.performedAt, now: .now))
-                                .font(.caption)
-                                .foregroundStyle(PlowRColor.inkSecondary)
-                        }
-                    }
-                }
+                ForEach(needsServices) { jobRow($0) }
             } header: {
                 Text(needsServices.count == 1 ? "1 Job Needs Services" : "\(needsServices.count) Jobs Need Services")
                     .foregroundStyle(PlowRColor.Status.owed.text)
@@ -96,6 +119,7 @@ struct BillWorkView: View {
                         Text("No work in this period is waiting to be billed. Jobs come from completed stops and visits, and from Log Work.")
                     }
                     .listRowBackground(Color.clear)   // the empty state sits on the page
+                    needsPriceSection
                     needsServicesSection
                 } else {
                     Section {
@@ -106,6 +130,7 @@ struct BillWorkView: View {
                         SectionNote("One draft invoice per client ticked, a line per service done with its day. Check and send them from Documents.")
                     }
                     .listRowBackground(PlowRColor.surface)
+                    needsPriceSection
                     needsServicesSection
                 }
             }

@@ -392,25 +392,41 @@ enum ServiceLog {
 
     /// Where a job stands with billing: the one status Service History shows.
     enum BillingStatus: Equatable {
-        case invoiced, notTracked, noCharge, covered, notBilled
+        case invoiced, notTracked, onHold, noCharge, covered, needsPrice, notBilled
     }
 
     /// On an invoice; else from before the log (never counted as owed); else
-    /// no charge; else covered by a contract (nothing of it charged by the
-    /// visit); else not billed yet.
+    /// waiting for the owner to look at a helper's job; else no charge; else
+    /// covered by a contract (nothing of it charged by the visit); else with a
+    /// helper's service that would be charged and has no price; else not
+    /// billed yet.
     static func billingStatus(of record: ServiceRecord, in context: ModelContext) -> BillingStatus {
         billingStatus(of: record, invoiced: invoice(of: record, in: context) != nil,
-                      covered: isCovered(record, contracts: Contracts.all(in: context)))
+                      charge: charge(of: record, contracts: Contracts.all(in: context)))
     }
 
-    /// The rule itself, given whether the record's invoice exists and whether
-    /// a contract covers all of it: for checking many records against one
-    /// lookup of the invoices (`invoiceIDs`) and contracts.
+    /// The rule itself, given whether the record's invoice exists and what it
+    /// charges (`charge(of:contracts:)`): for checking many records against
+    /// one lookup of the invoices (`invoiceIDs`) and contracts.
+    static func billingStatus(of record: ServiceRecord, invoiced: Bool, charge: [ServiceRecord.Line]) -> BillingStatus {
+        let status = billingStatus(of: record, invoiced: invoiced, covered: !record.lines.isEmpty && charge.isEmpty)
+        return status == .notBilled && charge.contains { $0.needsPrice == true } ? .needsPrice : status
+    }
+
+    /// The same before any price is looked at, given whether a contract covers
+    /// all of it. Anything that bills or shows a job's lines asks with its
+    /// `charge` instead.
     static func billingStatus(of record: ServiceRecord, invoiced: Bool, covered: Bool) -> BillingStatus {
         if invoiced { return .invoiced }
         if record.source == .beforeLog { return .notTracked }
-        if !record.isBillable { return .noCharge }
+        if !record.isBillable { return record.isOnHold ? .onHold : .noCharge }
         return covered ? .covered : .notBilled
+    }
+
+    /// "1 service needs a price before this job can be billed."
+    static func needsPriceText(_ count: Int) -> String {
+        count == 1 ? "1 service needs a price before this job can be billed."
+            : "\(count) services need a price before this job can be billed."
     }
 
     /// What a job charges (Contracts.charge): its services as recorded,
@@ -957,8 +973,9 @@ enum ServiceLog {
         record.performedAt = min(performedAt, now)
         record.minutes = max(0, minutes)
         if !servicesLocked(record, in: context) { record.lines = lines }
-        // Not while a helper's line has no price: it would be billed at $0.
-        if invoice(of: record, in: context) == nil { record.isBillable = isBillable && !record.hasUnpricedLines }
+        // As the owner set it, a helper's line with no price or not: that job
+        // isn't billed until it has one (`BillingStatus.needsPrice`).
+        if invoice(of: record, in: context) == nil { record.isBillable = isBillable }
     }
 
     /// Deletes `record`, unless it's on an invoice: delete the invoice first,
@@ -1141,23 +1158,22 @@ enum ServiceLog {
     /// A copy is merged only once it's `mergeAfter` old, and never when both
     /// are on different invoices: that double bill is real and stays in
     /// sight. (Work logged by hand has a key of its own each time, so it
-    /// never merges.) Two people's jobs under one visit's key, which two
-    /// devices can make, aren't copies and are never merged (`isSameWork`).
+    /// never merges.) Which records are copies: `jobs(_:)`.
     /// Saves only if anything merged; returns how many went.
     @discardableResult
     static func mergeDuplicates(in context: ModelContext, now: Date = .now) -> Int {
         guard let all = try? context.fetch(FetchDescriptor<ServiceRecord>()) else { return 0 }
-        var survivors: [String: [ServiceRecord]] = [:]
+        let pairs = jobs(all).filter { $0.count > 1 }.flatMap { copies in
+            let sorted = copies.sorted { isOlder($0, than: $1) }
+            return sorted.dropFirst().map { (survivor: sorted[0], record: $0) }
+        }
         var merged = 0
-        for record in all.sorted(by: { isOlder($0, than: $1) }) where !record.sourceKey.isEmpty {
-            guard let survivor = survivors[record.sourceKey]?.first(where: { isSameWork($0, record) }) else {
-                survivors[record.sourceKey, default: []].append(record)
-                continue
-            }
+        for (survivor, record) in pairs {
             guard now.timeIntervalSince(record.createdAt) >= mergeAfter else { continue }
             let survivorInvoice = invoice(of: survivor, in: context)
             let copyInvoice = invoice(of: record, in: context)
             if let survivorInvoice, let copyInvoice, survivorInvoice.id != copyInvoice.id { continue }
+            let linesBefore = survivor.lines
             if survivorInvoice == nil, copyInvoice != nil {
                 survivor.invoiceID = record.invoiceID
                 // Billed lines win: the survivor must match the bill it takes.
@@ -1189,13 +1205,54 @@ enum ServiceLog {
                 survivor.routeID = record.routeID
                 survivor.routeName = record.routeName
             }
-            survivor.takeCrewWork(from: record)
+            // One device had the day's visit and the other didn't: the job is
+            // that visit's, so ticking it off later finds it.
+            if survivor.visitID.isEmpty, !record.visitID.isEmpty, survivor.sourceKey != record.sourceKey {
+                survivor.sourceKey = record.sourceKey
+                survivor.visitID = record.visitID
+            }
+            survivor.takeCrewWork(from: record, having: linesBefore,
+                                  isBilled: survivorInvoice != nil || copyInvoice != nil)
             for photo in photos(of: record, in: context) { photo.recordID = survivor.id.uuidString }
             context.delete(record)
             merged += 1
         }
         if merged > 0 { try? context.save() }
         return merged
+    }
+
+    /// `records` as jobs, each with every copy there is of it: the one rule
+    /// for what counts as one job, asked by billing, the merge, and the Service
+    /// Report. Copies share a source key, or are of one helper's report: of two
+    /// devices that took it in, one may have had the day's visit and the other
+    /// not, so their keys differ. Records that can't be one job
+    /// (`isSameWork`) are never put together, whatever they share. In order
+    /// of age, so every device comes to the same answer.
+    static func jobs(_ records: [ServiceRecord]) -> [[ServiceRecord]] {
+        // No helper's work: the key alone says it.
+        guard records.contains(where: { !$0.crewReportID.isEmpty }) else {
+            return Array(Dictionary(grouping: records) { $0.sourceKey.isEmpty ? $0.id.uuidString : $0.sourceKey }.values)
+        }
+        func links(_ record: ServiceRecord) -> [String] {
+            // The report first: it says for certain which job this is.
+            [record.crewReportID.isEmpty ? "" : "report:" + record.crewReportID, record.sourceKey].filter { !$0.isEmpty }
+        }
+        var jobs: [[ServiceRecord]] = []
+        var linked: [String: Set<Int>] = [:]
+        for record in records.sorted(by: { isOlder($0, than: $1) }) {
+            var job = [record]
+            for index in links(record).flatMap({ (linked[$0] ?? []).sorted() }) {
+                let other = jobs[index]
+                guard other.allSatisfy({ one in job.allSatisfy { isSameWork(one, $0) } }) else { continue }
+                job = other + job
+                jobs[index] = []
+            }
+            for link in Set(job.flatMap(links)) {
+                linked[link] = (linked[link] ?? []).filter { !jobs[$0].isEmpty }.union([jobs.count])
+            }
+            jobs.append(job)
+        }
+        return jobs.filter { !$0.isEmpty }
     }
 
     /// Whether two records under one key can be copies of one job. Jobs from

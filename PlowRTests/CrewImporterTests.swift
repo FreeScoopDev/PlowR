@@ -151,27 +151,6 @@ struct CrewImporterTests {
         #expect(crew.harness.saved().inbox.count == 1)
     }
 
-    /// No price came with it, and none is made up: it can't be billed, and
-    /// isn't in anything that adds up what is owed.
-    @Test func aJobWithNoPricesIsNeverBilled() async throws {
-        let crew = try await Crew()
-        defer { crew.finish() }
-        let contract = Contract(name: "Season", startDate: crew.start - 86_400, endDate: crew.start + 86_400, operatorID: "op")
-        contract.clientID = crew.pat.id.uuidString
-        contract.pricingRaw = "perVisit"
-        contract.price = 75
-        contract.serviceIDs = [crew.mowing.id.uuidString]
-        contract.signedAt = crew.start - 86_400
-        crew.harness.context.insert(contract)
-        try crew.harness.context.save()
-        await crew.arrive([crew.report(), crew.report(after: 20) { $0.completedServiceIDs = []; $0.customItemNames = ["Raked"] }])
-        let context = crew.fresh()
-        #expect(try crew.jobs().allSatisfy { !$0.isBillable && $0.hasUnpricedLines && $0.lines.allSatisfy { $0.price == 0 } })
-        #expect(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context).isEmpty)
-        #expect(WorkBilling.summary(operatorID: "op", in: context) == WorkBilling.Summary())
-        for job in try crew.jobs() { #expect(ServiceLog.billingStatus(of: job, in: context) == .noCharge) }
-    }
-
     /// Done with nothing recorded, as on the business's own route: billable
     /// once services are added, and listed for that. Not for a comped client.
     @Test(arguments: [false, true])
@@ -191,44 +170,46 @@ struct CrewImporterTests {
     @Test func savingTheJobsPageLosesNoLine() async throws {
         let crew = try await Crew()
         defer { crew.finish() }
+        crew.mowing.unitType = "perUnit"
+        try crew.harness.context.save()
         await crew.arrive([crew.report {
-            $0.quantities = ["2"]
+            $0.quantities = ["a few"]
             $0.customItemNames = ["Raked", "Hauled"]
         }])
         let lines = try crew.job().lines
         let services = ServiceLog.activeServices([crew.mowing], operatorID: "op")
         var page = StopRecording.loading(lines, services: services, zones: [])
         #expect(page.recordLines == lines && page.invoiceLines.isEmpty && page.unreadableFields().isEmpty)
-        page.customItems[0].price = "80"
-        page.customItems[1].price = "0"
+        page.typedPrices[crew.mowing.id.uuidString] = "80"
+        page.customItems[0].price = "0"
         let priced = page.recordLines
         #expect(priced.map(\.price) == [80, 0, 0] && priced.map(\.needsPrice) == [nil, nil, true])
-        #expect(priced.map(\.name) == ["Mowing (2)", "Raked", "Hauled"] && priced[0].serviceID == crew.mowing.id.uuidString)
-        #expect(page.invoiceLines.map(\.lineTotal) == [80])
+        #expect(priced.map(\.name) == ["Mowing (a few)", "Raked", "Hauled"] && priced[0].serviceID == crew.mowing.id.uuidString)
+        #expect(page.invoiceLines.isEmpty)   // one has no price yet
         // Opened and saved again, and again: the $0 one is still there.
         var again = priced
         for _ in 1...2 {
             let reopened = StopRecording.loading(again, services: services, zones: [])
-            #expect(reopened.invoiceLines.map(\.lineTotal) == [80] && reopened.unreadableFields().isEmpty)
+            #expect(reopened.invoiceLines.isEmpty && reopened.unreadableFields().isEmpty)
             again = reopened.recordLines
             #expect(again == priced)
         }
-        // Bill for This Work turned on: only once every line has its price.
+        // Billed only once every line has its price.
         let context = crew.fresh()
         let job = try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first)
         ServiceLog.update(job, lines: priced, notes: "", performedAt: job.performedAt, minutes: 10, isBillable: true, in: context)
-        #expect(job.lines == priced && !job.isBillable)
+        #expect(job.lines == priced && ServiceLog.billingStatus(of: job, in: context) == .needsPrice)
         var full = page
-        full.customItems[2].price = "15"
+        full.customItems[1].price = "15"
         ServiceLog.update(job, lines: full.recordLines, notes: "", performedAt: job.performedAt, minutes: 10,
                           isBillable: true, in: context)
-        #expect(job.isBillable && ServiceLog.total(of: job) == 95)
+        #expect(ServiceLog.billingStatus(of: job, in: context) == .notBilled && ServiceLog.total(of: job) == 95)
         // A contract that covers the service covers it here too.
         let contract = Contract(name: "Season", startDate: crew.start, endDate: crew.start, operatorID: "op")
         contract.serviceIDs = [crew.mowing.id.uuidString]
         contract.pricingRaw = "perVisit"
         contract.price = 75
-        #expect(page.invoiceLines(under: contract).map(\.lineTotal) == [75] && page.contractCharge(under: contract) == 75)
+        #expect(full.invoiceLines(under: contract).map(\.lineTotal) == [75, 15] && full.contractCharge(under: contract) == 75)
     }
 
     /// Arriving again, on a phone that remembers and on one whose crew state
@@ -419,7 +400,9 @@ struct CrewImporterTests {
         let job = try #require(try crew.jobs().first { $0.clientID == gone })
         #expect(job.clientName == "Pat's old name" && job.propertyAddress == "9 Side Street" && job.propertyID == gone)
         #expect(crew.reportsHere.isEmpty)
-        #expect(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: crew.fresh()).isEmpty)
+        // Nobody to bill it to: only the other job is offered.
+        let work = WorkBilling.unbilledWork(in: nil, operatorID: "op", in: crew.fresh())
+        #expect(work.flatMap(\.records).map(\.clientID) == [crew.pat.id.uuidString])
         #expect(WorkBilling.jobsNeedingServices(in: nil, operatorID: "op", in: crew.fresh()).isEmpty)
     }
 
@@ -509,6 +492,40 @@ struct CrewImporterTests {
         #expect(crew.holds.isEmpty && crew.reportsHere.isEmpty)
         #expect(try crew.job().routeName == "Monday")
         #expect(try crew.job().runDay == nil)
+    }
+
+    /// A failed fetch is forgotten with the zone it was of: after another
+    /// business, another account, or a zone made anew, a fetch that ends
+    /// without a word of the zone ends the wait.
+    @Test(arguments: ["other business", "signed out", "zone deleted", "erased"])
+    func aFailedFetchIsForgottenWithItsZone(_ what: String) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        await crew.arrive([], run: false, failed: true)
+        switch what {
+        case "other business":
+            crew.sync.operatorID = "someone else"
+            crew.sync.operatorID = "op"
+            await crew.sync.publishNow()
+        case "signed out":
+            crew.sync.handle(.signedOut)
+            await crew.sync.publishNow()
+        case "zone deleted":
+            crew.sync.handle(.zoneDeleted(zoneName: CrewSync.zoneName))
+            await crew.sync.startSharing()
+        default:
+            try crew.sync.eraseLocalState()
+            await crew.sync.startSharing()
+        }
+        crew.sync.handle(.zoneSaved(zoneName: CrewSync.zoneName))
+        try #require(crew.sync.knowsZone)
+        crew.sync.handle(.willFetch)
+        crew.sync.handle(.fetched(records: [CrewCloudRecord.ckRecord(from: crew.report().record, zoneID: CrewCloudRecordTests.zone)],
+                                  deletions: []))
+        crew.sync.handle(.didFetch)
+        await crew.sync.publishNow()
+        #expect(crew.holds.isEmpty && crew.reportsHere.isEmpty)
+        #expect(try crew.job().routeName == "Monday" && crew.job().runDay == nil)
     }
 
     /// A report an older PlowR couldn't read, fetched again by name after an
@@ -771,8 +788,8 @@ struct CrewImporterTests {
         ticked.createdAt = crew.start
         ticked.lines = [ServiceRecord.Line(serviceID: "a", name: "Mowing", unitType: "flat", price: 40)]
         let older = crewJob("mike", revision: 1, run: "a", at: crew.start + 1)
-        older.lines = [ServiceRecord.Line(serviceID: "a", name: "Mowing", unitType: "flat", price: 0, needsPrice: true)]
-        older.isBillable = false
+        older.lines = [ServiceRecord.Line(serviceID: "a", name: "Mowing", unitType: "flat", price: 0, needsPrice: true),
+                       ServiceRecord.Line(serviceID: "", name: "Raked", unitType: "flat", price: 0, needsPrice: true)]
         let newer = crewJob("mike", revision: 2, run: "a", at: crew.start + 2)
         newer.crewReviewRaw = "changed,fromLater"
         [ticked, older, newer].forEach { context.insert($0) }
@@ -781,7 +798,9 @@ struct CrewImporterTests {
         let job = try crew.job()
         #expect(job.id == ticked.id && job.crewReportID == "mike" && job.performedByName == "mike" && job.takenIn?.revision == 2)
         #expect(job.crewReviewRaw == "changed,fromLater")
-        // The unpriced line is what was done, and is never billed at $0.
-        #expect(job.hasUnpricedLines && !job.isBillable)
+        // The helper's services are what was done, one at the price it was
+        // ticked off at. The other is never billed at $0.
+        #expect(job.lines.map(\.price) == [40, 0] && job.lines.map(\.needsPrice) == [nil, true])
+        #expect(ServiceLog.billingStatus(of: job, in: context) == .needsPrice)
     }
 }

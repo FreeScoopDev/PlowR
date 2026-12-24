@@ -41,8 +41,14 @@ extension ServiceRecord {
 
     var crewReviews: Set<CrewReview> { Set(reviewValues.compactMap { CrewReview(rawValue: $0) }) }
 
-    /// A helper's line with no price yet.
-    var hasUnpricedLines: Bool { lines.contains { $0.needsPrice == true } }
+    /// Off every bill until the owner has looked at it.
+    var isOnHold: Bool { !isBillable && crewReviews.contains { $0.holdsBilling } }
+
+    /// Why it is on hold, for the owner.
+    var holdText: String {
+        "This job was recorded by \(performedByName.isEmpty ? "you" : performedByName) and changed from someone else's phone. "
+            + "Check it before you bill it."
+    }
 
     /// Adds `reasons` to what the owner has to look at.
     func addReviews(_ reasons: [String]) {
@@ -50,25 +56,61 @@ extension ServiceRecord {
         if crewReviewRaw != all { crewReviewRaw = all }
     }
 
-    /// Off every bill while it is held, or while a line has no price: a $0
-    /// line must never be billed as if it had been priced. Never turned back
-    /// on here.
+    /// Off every bill while the owner has something to look at first. Never
+    /// turned back on here. A line with no price doesn't come into it: that
+    /// job is as billable as the client, once it has one
+    /// (`ServiceLog.BillingStatus.needsPrice`).
     func holdBillingIfNeeded() {
-        if isBillable && (hasUnpricedLines || crewReviews.contains { $0.holdsBilling }) { isBillable = false }
+        if isBillable && crewReviews.contains(where: { $0.holdsBilling }) { isBillable = false }
     }
 
     /// A copy of the same job is being merged into this one
     /// (`ServiceLog.mergeDuplicates`): what the later version of the report
-    /// said stands, and so does anything either copy is held for.
-    func takeCrewWork(from copy: ServiceRecord) {
-        guard !copy.crewReportID.isEmpty else { return }
-        if crewReportID.isEmpty || (copy.takenIn?.revision ?? 0) > (takenIn?.revision ?? 0) {
+    /// said stands, and so does anything either copy is held for. `before`:
+    /// this job's lines until the merge chose between the two copies'.
+    func takeCrewWork(from copy: ServiceRecord, having before: [Line], isBilled: Bool) {
+        guard !crewReportID.isEmpty || !copy.crewReportID.isEmpty else { return }
+        let takesReport = !copy.crewReportID.isEmpty
+            && (crewReportID.isEmpty || (copy.takenIn?.revision ?? 0) > (takenIn?.revision ?? 0))
+        if takesReport {
             performedByID = copy.performedByID
             performedByName = copy.performedByName
             crewReportID = copy.crewReportID
             crewReportData = copy.crewReportData
         }
         addReviews(copy.reviewValues)
+        if !isBilled { takePrices(from: before + copy.lines) }
+        pointOutMissingWork(lackedAlready: takesReport ? copy.lines : before)
         holdBillingIfNeeded()
+    }
+
+    /// A line with no price here takes the one the other copy has for it.
+    private func takePrices(from known: [Line]) {
+        guard lines.contains(where: { $0.needsPrice == true }) else { return }
+        lines = lines.map { line in
+            guard line.needsPrice == true, let priced = known.first(where: {
+                $0.needsPrice != true && $0.price > 0 && $0.quantity == line.quantity && $0.serviceID == line.serviceID
+                    && (!line.serviceID.isEmpty || $0.name == line.name)
+            }) else { return line }
+            var line = line
+            (line.price, line.needsPrice) = (priced.price, nil)
+            return line
+        }
+    }
+
+    /// Work the report has and the job doesn't, now that one copy's lines
+    /// stand for both, is listed (`notApplied`) and pointed out: it would be
+    /// nowhere else. `lackedAlready`: the lines of the copy the report came
+    /// with. What those didn't have either, the owner took off, or it is
+    /// listed already.
+    private func pointOutMissingWork(lackedAlready had: [Line]) {
+        guard var taken = takenIn else { return }
+        let old = CrewImportRules.missing(taken.lines, from: had)
+        let missing = CrewImportRules.missing(taken.lines, from: lines)
+            .filter { taken.notApplied.contains($0) || !old.contains($0) }
+        guard missing != taken.notApplied else { return }
+        if missing.contains(where: { !taken.notApplied.contains($0) }) { addReviews([CrewReview.changed.rawValue]) }
+        taken.notApplied = missing
+        takenIn = taken
     }
 }

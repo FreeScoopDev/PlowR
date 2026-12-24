@@ -85,6 +85,23 @@ nonisolated enum InvoiceLines {
         unitType == "perSqFt" && totalArea(zones) <= 0
     }
 
+    /// The price of a service as a helper recorded it, with the `amount` they
+    /// entered (nil: none that can be read): a service priced by the unit is
+    /// charged that many times, any other once, as `propertyPrice`. nil when
+    /// there is no price to give (no measured area, no amount above zero, or a
+    /// figure that isn't a real one), and the owner has to enter it.
+    static func recordedPrice(unitType: String, pricePerUnit: Double, zones: [Zone], amount: Double?) -> Double? {
+        if needsPrice(unitType: unitType, zones: zones) { return nil }
+        var units = 1.0
+        if unitType == "perUnit" {
+            guard let amount, amount > 0 else { return nil }
+            units = amount
+        }
+        let price = propertyPrice(unitType: unitType, pricePerUnit: pricePerUnit, zones: zones, multiplier: units)
+        // A price that came out as nothing (too small, or absurd) isn't one.
+        return price == 0 && pricePerUnit != 0 ? nil : price
+    }
+
     /// The price field's text as money, or `defaultPrice` when the field is
     /// empty, unreadable or not a real amount: an untouched field means the
     /// default, never the per-square-foot rate. A decimal comma ("12,50") is
