@@ -259,7 +259,7 @@ struct CrewImporter {
             client.totalServiceMinutes += minutes
             client.lastServiceDate = max(client.lastServiceDate ?? .distantPast, finishedAt)
         }
-        try CrewTwoPeople.settle(clientID: work.clientID, in: context, calendar: calendar)
+        try CrewTwoPeople.settle(clientID: work.clientID, isAllHere: clientsAreHere, in: context, calendar: calendar)
         return nil
     }
 
@@ -270,9 +270,9 @@ struct CrewImporter {
                         in context: ModelContext) throws -> CrewReportHold? {
         let client = try client(of: report, in: context)
         if client == nil && !report.clientID.isEmpty && !clientsAreHere { return .waitingForClient }
-        let invoiceIDs = Set(try context.fetch(FetchDescriptor<Proposal>()).filter(\.isInvoice).map(\.id.uuidString))
-        // One that isn't here may still be on its way.
-        let isBilled = jobs.contains { !$0.invoiceID.isEmpty && (invoiceIDs.contains($0.invoiceID) || !clientsAreHere) }
+        // Even one that isn't here, which may be on its way: an invoice
+        // deleted or voided takes its ID off its jobs.
+        let isBilled = jobs.contains { !$0.invoiceID.isEmpty }
         let next = CrewTakenIn(report, lines: try lines(of: report, for: client, in: context))
         for job in jobs where (job.takenIn?.revision ?? -1) < report.revision {
             if job.crewReportID.isEmpty { sign(job, with: report, from: origin) }
@@ -291,7 +291,7 @@ struct CrewImporter {
             pointOut(origin, finishedAt: isNewTime ? report.finishedAt : nil, on: job)
             if !isBilled { job.holdBillingIfNeeded() }
         }
-        try CrewTwoPeople.settle(clientID: report.clientID, in: context, calendar: calendar)
+        try CrewTwoPeople.settle(clientID: report.clientID, isAllHere: clientsAreHere, in: context, calendar: calendar)
         return nil
     }
 

@@ -143,7 +143,11 @@ struct PlowRApp: App {
             // Crew sharing follows the store like the calendar; with its
             // switch off (always, in a release build) it asks nothing.
             CrewSync.shared.configure(context: container.mainContext)
-            CloudImportWatch.shared.onImportSucceeded = { CrewSync.shared.ownImportSucceeded() }
+            CloudImportWatch.shared.onImportSucceeded = {
+                CrewSync.shared.ownImportSucceeded()
+                // A hold may be taken off only once this has happened.
+                CrewTwoPeople.keep(in: container.mainContext)
+            }
         } else if !Self.isRunningUnderTests {
             // An offline demo launch keeps what is the app's own: job-site
             // areas and reminders.

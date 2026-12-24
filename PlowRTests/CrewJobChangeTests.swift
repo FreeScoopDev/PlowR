@@ -167,14 +167,23 @@ struct CrewJobChangeTests {
         }
     }
 
-    /// Billed on an invoice another device made, which isn't here yet.
-    @Test func anInvoiceStillOnItsWayCounts() async throws {
+    /// Billed on an invoice another device made, which isn't here yet, before
+    /// this launch's first import from iCloud and after. Nor is it held.
+    @Test(arguments: [false, true])
+    func anInvoiceStillOnItsWayCounts(_ importSucceeded: Bool) async throws {
         let setup = try await setup(), crew = setup.crew
         defer { crew.finish() }
         try edit(crew) { job, _ in job.invoiceID = UUID().uuidString }
-        crew.harness.ownImportSucceeded = false
+        crew.harness.ownImportSucceeded = importSucceeded
         await crew.arrive([second(setup)])
         #expect(try crew.job().lines.map(\.price) == [40, 30] && crew.job().crewReviews == [.changed])
+        await crew.arrive([crew.report(after: 60) { $0.memberName = "Dana" }], by: "_dana")
+        try edit(crew) { job, context in
+            job.createdAt = .now + 60   // the later one, but on a bill
+            try context.fetch(FetchDescriptor<ServiceRecord>()).filter { $0.performedByName == "Dana" }.forEach { $0.crewReviewRaw = ""; $0.isBillable = true }
+            CrewTwoPeople.keep(in: context)
+        }
+        #expect(try crew.jobs().map(\.isOnHold) == [false, true])
     }
 
     /// A visit ticked off before the report: its services are the business's,

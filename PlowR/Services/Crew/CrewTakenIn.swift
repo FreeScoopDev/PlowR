@@ -130,13 +130,26 @@ extension ServiceRecord {
     }
 
     /// Off every bill while the owner has something to look at first. Turned
-    /// back on only by their answer, or by the helper's (`isDoneAgain`). A line
-    /// with no price doesn't come into it: that job is as billable as the
-    /// client, once it has one (`ServiceLog.BillingStatus.needsPrice`).
-    func holdBillingIfNeeded() {
-        guard isBillable && hasOpenHold else { return }
+    /// back on only by their answer, by the helper's (`isDoneAgain`), or once
+    /// the reason is gone (`dropHold`). A line with no price doesn't come into
+    /// it: that job is as billable as the client, once it has one
+    /// (`ServiceLog.BillingStatus.needsPrice`). True if it was put on hold now.
+    @discardableResult
+    func holdBillingIfNeeded() -> Bool {
+        guard isBillable && hasOpenHold else { return false }
         isBillable = false
         setBillsOnceAnswered(true)
+        return true
+    }
+
+    /// `reason` isn't there any more, and the owner never answered it: the job
+    /// is as billable as it was, once nothing else holds it. One made from a
+    /// report says whether it was (`billsOnceAnswered`). Any other was:
+    /// `CrewTwoPeople` holds none that wasn't.
+    func dropHold(_ reason: CrewReview) {
+        guard crewReviews.contains(reason) else { return }
+        reviewValues = reviewValues.filter { $0 != reason.rawValue }
+        if !isBillable, !hasOpenHold, takenIn.map({ $0.billsOnceAnswered == true }) ?? true { isBillable = true }
     }
 
     private func setBillsOnceAnswered(_ bills: Bool) {

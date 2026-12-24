@@ -19,9 +19,11 @@ struct CrewTwoDevicesTests {
     }
 
     /// iCloud brings what `other` has to `crew`.
-    private func join(_ crew: Crew, _ other: Crew) throws -> ModelContext {
+    private func join(_ crew: Crew, _ other: Crew) throws -> ModelContext { try join(crew, other.jobs()) }
+
+    private func join(_ crew: Crew, _ records: [ServiceRecord]) throws -> ModelContext {
         let context = crew.fresh()
-        for record in try other.jobs() {
+        for record in records {
             let copy = ServiceRecord(operatorID: "op", sourceKey: "", source: .route)
             copy.id = record.id
             ServiceRecord.Fields(of: record).restore(to: copy)
@@ -153,6 +155,56 @@ struct CrewTwoDevicesTests {
         // The merge leaves both, and undoes nothing.
         #expect(ServiceLog.mergeDuplicates(in: context, now: crew.start + 200_000) == 0)
         #expect(try !CrewTwoPeople.settle(in: context) && mikes.isOnHold)
+    }
+
+    /// The two reports came in one order on one device and the other way round
+    /// on the other, so each held another job. Together, both hold the same one.
+    @Test(arguments: [false, true])
+    func twoDevicesHoldTheSameJob(_ tabletIsFirst: Bool) async throws {
+        let (phone, tablet) = try await devices()
+        defer { phone.finish(); tablet.finish() }
+        let mikes = phone.report(), danas = phone.report(after: 60) { $0.memberName = "Dana" }
+        for device in tabletIsFirst ? [tablet, phone] : [phone, tablet] {
+            let danaIsFirst = device === tablet
+            await device.arrive([danaIsFirst ? danas : mikes], by: danaIsFirst ? "_dana" : "_mike")
+            await device.arrive([danaIsFirst ? mikes : danas], by: danaIsFirst ? "_mike" : "_dana")
+        }
+        let onPhone = try phone.jobs(), onTablet = try tablet.jobs()
+        try #require(onPhone.filter(\.isOnHold).map(\.performedByName) == ["Dana"])
+        try #require(onTablet.filter(\.isOnHold).map(\.performedByName) == ["Mike"])
+
+        for context in [try join(phone, onTablet), try join(tablet, onPhone)] {
+            CrewTwoPeople.keep(in: context)
+            let held = tabletIsFirst ? "Mike" : "Dana"
+            let all = try jobs(context)
+            #expect(all.count == 4 && all.allSatisfy { $0.isOnHold == ($0.performedByName == held) })
+            #expect(all.allSatisfy { $0.isBillable != $0.isOnHold })
+            #expect(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context).map(\.total) == [40])
+            #expect(try !CrewTwoPeople.settle(in: context))
+            // The merge copies no hold onto the other.
+            #expect(ServiceLog.mergeDuplicates(in: context, now: .now + 90_000) == 2)
+            #expect(try jobs(context).filter(\.isOnHold).map(\.performedByName) == [held])
+        }
+    }
+
+    /// The helper's job needs a price: the business's own isn't held up by it,
+    /// and it is listed once the owner has said to bill it.
+    @Test func anUnpricedJobHoldsUpNoOther() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let context = crew.fresh()
+        let own = record("own", run: "a", price: 60, at: 0, crew), mikes = record("mike", report: "m", run: "b", at: 1, crew)
+        (mikes.performedByID, mikes.performedByName, mikes.stopID) = ("_mike", "Mike", "s")
+        mikes.lines = [ServiceRecord.Line(serviceID: "", name: "x", unitType: "flat", price: 0, needsPrice: true)]
+        [own, mikes].forEach { context.insert($0) }
+        try context.save()
+        func offered() -> [Double] { WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context).map(\.total) }
+        func awaiting() -> [String] { WorkBilling.jobsAwaitingAPrice(in: nil, operatorID: "op", in: context).map(\.clientName) }
+        #expect(offered() == [60] && awaiting() == ["mike"])
+        CrewTwoPeople.keep(in: context)
+        #expect(mikes.isOnHold && offered() == [60] && awaiting().isEmpty)
+        #expect(CrewTwoPeople.answer(.billToo, for: mikes, in: context))
+        #expect(offered() == [60] && awaiting() == ["mike"])
     }
 
     /// Two reports are two jobs, whatever a third record shares with both.

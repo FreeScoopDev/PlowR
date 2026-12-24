@@ -130,6 +130,94 @@ struct CrewTwoPeopleTests {
         #expect(!CrewTwoPeople.answer(.billInstead, for: own, in: crew.harness.context) && own.isOnHold)
     }
 
+    /// The invoice gone, the one that was asked about still waits, and the
+    /// other isn't held too. Answered, neither is asked about.
+    @Test(arguments: [false, true])
+    func anInvoiceDeletedHoldsNoSecondJob(_ isAnswered: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        await crew.arrive([crew.report()])
+        let own = try ownJob(crew), context = crew.harness.context
+        let mikes = try helpers(crew, in: context)
+        let invoice = ServiceLog.newDraftInvoice(for: crew.pat, items: [], operatorID: "op", now: crew.start, in: context)
+        mikes.invoiceID = invoice.id.uuidString
+        CrewTwoPeople.keep(in: context)
+        try #require(own.isOnHold)
+        if isAnswered { #expect(CrewTwoPeople.answer(.billToo, for: own, in: context)) }
+        ServiceLog.delete(invoice, in: context)
+        try context.save()
+        CrewTwoPeople.keep(in: context)
+        #expect(mikes.isBillable && mikes.crewReviewRaw.isEmpty && own.isOnHold == !isAnswered)
+        #expect(offered(crew) == [isAnswered ? 100 : 40])
+        #expect(try !CrewTwoPeople.settle(in: context))
+    }
+
+    /// Bill This Job Too, then an invoice of the helper's alone: the
+    /// business's own isn't asked about after all.
+    @Test func anAnswerIsForBothJobs() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let own = try ownJob(crew)
+        await crew.arrive([crew.report()])
+        let context = crew.harness.context, mikes = try helpers(crew, in: context)
+        try #require(CrewTwoPeople.answer(.billToo, for: mikes, in: context))
+        let listed = WorkBilling.ClientWork(client: crew.pat, records: [mikes])
+        try #require(WorkBilling.invoice(listed, operatorID: "op", in: context) != nil)
+        try context.save()
+        #expect(try !CrewTwoPeople.settle(in: context))
+        #expect(own.isBillable && own.crewReviewRaw.isEmpty && offered(crew) == [60])
+        // Someone the answer wasn't about is still asked about.
+        await crew.arrive([crew.report(after: 60) { $0.memberName = "Dana" }], by: "_dana")
+        #expect(try crew.jobs().filter(\.isOnHold).map(\.performedByName) == ["Dana"])
+    }
+
+    /// The job it was held beside is deleted: billable again, if it was. Not
+    /// while iCloud may still be bringing the other.
+    @Test(arguments: ["the helper's", "their own", "no charge"])
+    func aHoldGoesWithTheOtherJob(_ held: String) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let context = crew.harness.context
+        await crew.arrive([crew.report()])
+        let mikes = try helpers(crew, in: context)
+        if held == "no charge" {
+            mikes.isBillable = false
+            mikes.addReviews(["undone"])
+        }
+        if held == "their own" { mikes.invoiceID = "x" }
+        let own = try ownJob(crew)
+        CrewTwoPeople.keep(in: context)
+        let (waits, other) = held == "their own" ? (own, mikes) : (mikes, own)
+        try #require(waits.isOnHold && waits.crewReviews.contains(.twoPeople) && !other.isOnHold)
+        other.invoiceID = ""
+        #expect(ServiceLog.deleteRecord(other, in: context))
+        try context.save()
+        #expect(try !CrewTwoPeople.settle(isAllHere: false, in: context))
+        CrewTwoPeople.keep(in: context)
+        #expect(!context.hasChanges && !waits.crewReviews.contains(.twoPeople))
+        #expect(waits.isBillable == (held != "no charge") && waits.isOnHold == (held == "no charge"))
+        #expect(offered(crew) == ["the helper's": [40], "their own": [60]][held, default: []])
+    }
+
+    /// The business's own job was no charge on one of its two copies: it
+    /// stays so when the hold goes.
+    @Test func aCopyThatWasNoChargeStaysSo() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let context = crew.harness.context
+        await crew.arrive([crew.report()])
+        let mikes = try helpers(crew, in: context)
+        mikes.invoiceID = "x"
+        let own = try ownJob(crew) { $0.sourceKey = "stop:own" }
+        let copy = try ownJob(crew) { ($0.sourceKey, $0.isBillable) = ("stop:own", false) }
+        CrewTwoPeople.keep(in: context)
+        try #require(own.isOnHold)
+        context.delete(mikes)
+        try context.save()
+        CrewTwoPeople.keep(in: context)
+        #expect(own.isBillable && !copy.isBillable && copy.crewReviewRaw.isEmpty)
+    }
+
     // MARK: Found together
 
     /// Each device made its own job and hadn't heard of the other's. The
@@ -174,6 +262,16 @@ struct CrewTwoPeopleTests {
         #expect(try CrewTwoPeople.settle(in: context))
         #expect(jobs.map(\.visitID) == ["v", ""] && jobs[1].sourceKey == "stop:\(jobs[1].runID):\(jobs[1].stopID)")
         #expect(jobs.allSatisfy { $0.isBillable && !$0.crewReviews.contains(.twoPeople) })
+    }
+
+    /// Years of one client's work: only jobs of one place and day are compared.
+    @Test func onlyJobsOfOneDayAreCompared() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let jobs = try [0, 1, 2, 2.01, 3].map { day in
+            CrewTwoPeople.Job([try ownJob(crew, day: day)], calendar: .current)
+        } + [CrewTwoPeople.Job([try ownJob(crew, day: 1) { $0.propertyID = "rental" }], calendar: .current)]
+        #expect(CrewTwoPeople.togetherOnADay(jobs).map(\.count).sorted() == [1, 1, 1, 1, 2])
     }
 
     /// A log with no helper's work is left exactly as it is.
