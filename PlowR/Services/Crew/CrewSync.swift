@@ -169,9 +169,14 @@ final class CrewSync: CrewEngineHandler {
     @ObservationIgnored private var importIsDue = true
     /// The engine is bringing changes: a report may be here before its run.
     @ObservationIgnored private var isFetching = false
-    /// The crew zone's last fetch since this business signed in brought all
-    /// there was. After one that failed, a run may still be on its way.
+    /// A fetch has ended since this business signed in, and the crew zone's
+    /// last result wasn't a failure: all there was is here. A fetch that finds
+    /// nothing new in the zone may end without a result for it.
     @ObservationIgnored private var hasFetched = false
+    /// The crew zone's last result was a failure: a run may still be on its
+    /// way. Kept until the zone's next result, not just to the next fetch,
+    /// which may end without reaching the zone.
+    @ObservationIgnored private var zoneFetchFailed = false
     @ObservationIgnored private var holds: [String: CrewReportHold] = [:]
     /// Why the owner's last setup failed, said until they try again.
     @ObservationIgnored private var setupFailure: Problem?
@@ -577,6 +582,7 @@ final class CrewSync: CrewEngineHandler {
         state.unread = [:]
         state.setupRequested = false
         zoneSaveQueued = false
+        zoneFetchFailed = false
         sendProblem = nil
     }
 
@@ -641,6 +647,7 @@ final class CrewSync: CrewEngineHandler {
         readsAgain = true
         importIsDue = true
         hasFetched = false
+        zoneFetchFailed = false
         holds = [:]
         state = operatorID.isEmpty ? CrewSyncState() : dependencies.files.load(for: operatorID)
         scheduleSync()
@@ -676,6 +683,7 @@ final class CrewSync: CrewEngineHandler {
             removeInboxPhotos()
             stopEngine(.problem(.notSignedIn))
             sendProblem = nil
+            zoneFetchFailed = false
             look = .notYet
             if case .switchedAccounts = event { scheduleSync() }
         case .zoneDeleted(let zoneName):
@@ -724,12 +732,15 @@ final class CrewSync: CrewEngineHandler {
             return
         case .didFetch:
             isFetching = false
+            hasFetched = !zoneFetchFailed
             guard !state.inbox.isEmpty else { return }
             importIsDue = true
             scheduleSync()
             return
         case .zoneFetchEnded(let zoneName, let failed):
-            if zoneName == Self.zoneName { hasFetched = !failed }
+            guard zoneName == Self.zoneName else { return }
+            zoneFetchFailed = failed
+            if failed { hasFetched = false }
             return
         }
         // The zone is there (its save confirmed, or a record of it given
@@ -1095,6 +1106,7 @@ extension CrewSync: CrewErasing {
         turnOff()
         state = CrewSyncState()
         holds = [:]
+        zoneFetchFailed = false
         sendProblem = nil
         look = .notYet
         try dependencies.files.eraseAll()

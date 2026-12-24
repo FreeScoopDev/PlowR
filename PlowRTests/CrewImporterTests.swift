@@ -482,10 +482,33 @@ struct CrewImporterTests {
         crew.sync.appBecameActive()
         await crew.sync.publishNow()
         #expect(crew.holds == [.waitingForRun])
+        // Nor does a fetch that ends without reaching it.
+        crew.sync.handle(.willFetch)
+        crew.sync.handle(.didFetch)
+        await crew.sync.publishNow()
+        #expect(crew.holds == [.waitingForRun])
 
         await crew.arrive([])
         #expect(try crew.job().routeName == "Monday early" && crew.reportsHere.isEmpty)
         #expect(try crew.job().runDay == crew.start - 3_600)
+    }
+
+    /// After a launch, a fetch with nothing new in the zone may end without a
+    /// word of the zone: the wait is over all the same.
+    @Test func aFetchWithNothingNewEndsTheWait() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        await crew.arrive([crew.report()], run: false, failed: true)
+        await crew.relaunch()
+        #expect(crew.holds == [.waitingForRun] && crew.reportsHere.count == 1)
+        #expect(try crew.jobs().isEmpty)
+
+        crew.sync.handle(.willFetch)
+        crew.sync.handle(.didFetch)
+        await crew.sync.publishNow()
+        #expect(crew.holds.isEmpty && crew.reportsHere.isEmpty)
+        #expect(try crew.job().routeName == "Monday")
+        #expect(try crew.job().runDay == nil)
     }
 
     /// A report an older PlowR couldn't read, fetched again by name after an
