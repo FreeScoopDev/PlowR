@@ -1,0 +1,19 @@
+### Internal
+- Crew sharing (in no release build yet): Crew Work, in Settings > Crew, shows what
+  helpers did in the last 30 days, and Needs a Look above it: each job that needs the
+  owner, why, and the buttons that settle it. Home says how many jobs need a look.
+  Until now a held job said so only on its own page, and work that wasn't in the
+  records couldn't be seen at all.
+- A job from a stop with no client can be given one: Choose Client prices it for that
+  place, puts it on their page and in their totals, and it can be billed.
+- Photos that came without a job can be saved to a client's gallery, or deleted.
+- A job's page says who did it, and shows what the helper changed after the owner did.
+- A job with a service that has no price, or one on hold, says so everywhere a job's
+  billing shows, is in Not Billed, and counts in no total: its $0 was never a price.
+- One copy of a job priced and the other not yet, on two devices, no longer keeps it
+  off the bill until they are merged.
+- Record Services keeps what a helper changed while its form was open, and points it out.
+- A job on hold for another at the same place that day stays on hold when the clocks
+  change.
+- The owner's jobs export has a Done By column once a helper has done a job. Nothing a
+  client gets has a helper's name.
