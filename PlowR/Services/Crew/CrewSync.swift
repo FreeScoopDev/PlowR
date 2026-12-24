@@ -120,6 +120,8 @@ final class CrewSync: CrewEngineHandler {
         var now: () -> Date = { .now }
         /// Goes on while the phone sleeps, and never back, whatever its clock is set to.
         var instant: () -> ContinuousClock.Instant = { .now }
+        /// With nothing heard from iCloud for this long, Stop Sharing's fetch has failed.
+        var quiet: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(60)) }
         /// How long a scheduled pass waits for things to settle.
         var wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(2)) }
     }
@@ -130,6 +132,9 @@ final class CrewSync: CrewEngineHandler {
     /// deletion: the people invited may have changed, so the Crew screen
     /// reads the share again. The record itself is never kept here.
     private(set) var shareRevision = 0
+
+    /// Stop Sharing is taking in what crew sent, before anything is stopped.
+    private(set) var isSavingWork = false
 
     /// The signed-in business. Nothing is published while it's empty.
     @ObservationIgnored var operatorID = "" {
@@ -160,6 +165,10 @@ final class CrewSync: CrewEngineHandler {
     @ObservationIgnored private var zoneSaveFailedThisSend = false
     @ObservationIgnored private var passRunning = false
     @ObservationIgnored private var passAgain = false
+    /// Who waits for the passes running now to be over (`passToItsEnd`).
+    @ObservationIgnored private var passWaiters: [CheckedContinuation<Void, Never>] = []
+    /// How many events the engine has handed over: a fetch that goes on is heard.
+    @ObservationIgnored private var eventCount = 0
     /// Erased (Delete Account & Data): nothing more until the next launch or
     /// the switch is turned on again, so a save during the erase can't bring
     /// the zone back.
@@ -350,17 +359,38 @@ final class CrewSync: CrewEngineHandler {
         await publishNow()
     }
 
-    /// Stop Sharing, after the owner confirmed it (`CrewModel.confirm`):
+    /// What came of Stop Sharing.
+    enum StopOutcome: Equatable {
+        case stopped
+        /// Nothing was stopped: iCloud has these, by record name, and they can't be
+        /// saved to the business's records. The owner is asked.
+        case wouldLose(Set<String>)
+        /// The zone went meanwhile, or is another's: nothing was deleted.
+        case nothingToStop
+    }
+
+    /// iCloud couldn't be asked what crew sent, or not all of it came.
+    struct CouldNotCheck: Error {}
+
+    /// Stop Sharing, after the owner confirmed it (`CrewModel.confirm`): first
+    /// takes in what iCloud has of the crew's work, and stops nothing if that
+    /// failed, or if something would be lost that isn't in `accepted`, what the
+    /// owner was told of and answered Stop Anyway to. Then it
     /// deletes the zone in iCloud, which takes the routes off every
     /// helper's phone and ends the share. This device then forgets the zone
     /// and is "not set up", as if it had never shared; the owner's other
     /// devices hear of the deletion and say "turned off elsewhere". What
-    /// helpers already sent is kept. Throws when iCloud didn't confirm the
-    /// delete: nothing is forgotten then, and sharing carries on.
-    func stopSharing() async throws {
-        guard isAvailable, !dependencies.skipsCloudKit(), !operatorID.isEmpty, !stopping else { return }
+    /// helpers already sent is kept. Throws when iCloud couldn't be asked, or didn't
+    /// confirm the delete: nothing is forgotten then, and sharing carries on.
+    @discardableResult
+    func stopSharing(losing accepted: Set<String> = []) async throws -> StopOutcome {
+        guard isAvailable, !dependencies.skipsCloudKit(), !operatorID.isEmpty, !stopping, !isSavingWork else { return .nothingToStop }
         // Or the file, read only after, would say the zone is still there.
         readStateIfOwed()
+        guard try await saveWork() else { return .nothingToStop }
+        // Nothing is waited for from here to `stopping`: no more can come in unseen.
+        let left = workNotSaved
+        guard left.isSubset(of: accepted) else { return .wouldLose(left) }
         pending?.cancel()
         stopping = true
         defer { stopping = false }
@@ -386,6 +416,81 @@ final class CrewSync: CrewEngineHandler {
         look = .noZone
         saveState()
         status = .notSetUp
+        return .stopped
+    }
+
+    /// Fetches all that iCloud has of the crew's work now, and makes jobs of it.
+    /// False: this business has no zone any more, and nothing is to be deleted.
+    /// Throws when not everything could be fetched.
+    private func saveWork() async throws -> Bool {
+        isSavingWork = true
+        defer { isSavingWork = false }
+        let business = operatorID
+        // As it would be soon anyway: the import waits for what isn't.
+        try? context?.save()
+        readsAgain = true
+        // Again when a picture was fetched again, or more came meanwhile.
+        for _ in 0..<3 {
+            // The first starts the engine, if nothing has yet.
+            await passToItsEnd()
+            if business == operatorID, knowsZone, !erased {
+                guard engineStarted, let engine, await isAnswered({ (try? await engine.fetchNow()) != nil }) else { throw CouldNotCheck() }
+            }
+            importIsDue = true
+            await passToItsEnd()
+            guard business == operatorID, knowsZone, !erased else { return false }
+            if let readingAgain { _ = await isAnswered { await readingAgain.value; return true } }
+            if !importIsDue, !isFetching { break }
+        }
+        guard business == operatorID, knowsZone, !erased else { return false }
+        guard engineStarted, !isFetching, !zoneFetchFailed, !state.isFetchPartial else { throw CouldNotCheck() }
+        return true
+    }
+
+    /// A pass that begins now or later, and its import, over.
+    private func passToItsEnd() async {
+        guard passRunning else { return await publishNow() }
+        passAgain = true
+        await withCheckedContinuation { passWaiters.append($0) }
+    }
+
+    /// `ask`'s answer; false once iCloud has been silent for too long
+    /// (`Dependencies.quiet`): the owner is waiting for it.
+    private func isAnswered(_ ask: @escaping @MainActor () async -> Bool) async -> Bool {
+        let once = CrewOnce()
+        return await withCheckedContinuation { continuation in
+            let watch = Task { [weak self, quiet = dependencies.quiet] in
+                var heard: Int?
+                repeat {
+                    heard = self?.eventCount
+                    await quiet()
+                } while !Task.isCancelled && heard != self?.eventCount
+                if !Task.isCancelled, once.take() { continuation.resume(returning: false) }
+            }
+            Task {
+                let answer = await ask()
+                watch.cancel()
+                if once.take() { continuation.resume(returning: answer) }
+            }
+        }
+    }
+
+    /// What iCloud has of the crew's work that isn't in the business's records, by
+    /// record name: what an import left here, what couldn't be read, and what the
+    /// business is said to have and can't be found. Not a stop with nothing entered,
+    /// or work that has just gone in on another of the business's devices.
+    private var workNotSaved: Set<String> {
+        var names = Set(state.unread.values.filter { $0.type != CrewRecordType.photo.rawValue }.map(\.name))
+        for (name, item) in state.inbox {
+            switch CrewRecordType(rawValue: item.stored.type) {
+            case .photo: names.insert(name)
+            case .stopReport where holds[name] != .nothingEntered && holds[name] != .receivedElsewhere: names.insert(name)
+            default: break
+            }
+        }
+        let photos = state.unread.values.filter { $0.type == CrewRecordType.photo.rawValue }.map(\.name)
+        names.formUnion(context.map { CrewPhotos.notIn($0, of: photos) } ?? photos)
+        return names.union(missingReports)
     }
 
     // MARK: Running
@@ -438,7 +543,12 @@ final class CrewSync: CrewEngineHandler {
             return
         }
         passRunning = true
-        defer { passRunning = false }
+        defer {
+            passRunning = false
+            let waiters = passWaiters
+            passWaiters = []
+            for waiter in waiters { waiter.resume() }
+        }
         repeat {
             passAgain = false
             readStateIfOwed()
@@ -828,6 +938,7 @@ final class CrewSync: CrewEngineHandler {
     }
 
     func handle(_ event: CrewEngineEvent) {
+        eventCount += 1
         // Whatever was on its way when it was erased isn't written down again.
         guard !erased else { return }
         if readStateIfOwed() {

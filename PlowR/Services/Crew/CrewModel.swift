@@ -30,6 +30,8 @@ nonisolated enum CrewConfirmation: Equatable, Identifiable {
     case removeMember(CrewMember)
     /// `helperCount` nil: the list couldn't be read, so it isn't said.
     case stopSharing(helperCount: Int?)
+    /// Of what helpers sent, these, by record name, can't be saved first.
+    case stopSharingAnyway(losing: Set<String>)
     case unshareRoute(id: UUID, name: String)
     case removeOldItems(count: Int)
 
@@ -37,6 +39,7 @@ nonisolated enum CrewConfirmation: Equatable, Identifiable {
         switch self {
         case .removeMember(let member): "remove-\(member.id)"
         case .stopSharing: "stop"
+        case .stopSharingAnyway: "stop-anyway"
         case .unshareRoute(let id, _): "unshare-\(id.uuidString)"
         case .removeOldItems: "old"
         }
@@ -48,6 +51,8 @@ nonisolated enum CrewConfirmation: Equatable, Identifiable {
             member.hasJoined ? "Remove \(member.name)?" : "Cancel the invitation to \(member.name)?"
         case .stopSharing:
             "Stop sharing with your crew?"
+        case .stopSharingAnyway(let names):
+            "\(names.count) \(names.count == 1 ? "item" : "items") can't be saved to your records"
         case .unshareRoute(_, let name):
             "Stop sharing \(name)?"
         case .removeOldItems(let count):
@@ -64,6 +69,8 @@ nonisolated enum CrewConfirmation: Equatable, Identifiable {
                 : "Their link stops working."
         case .stopSharing(let helperCount):
             "\(Self.stopSharingOpening(helperCount)) Your own routes, clients, and records are not affected. To share again you invite each helper again."
+        case .stopSharingAnyway(let names):
+            "Stopping now deletes \(names.count == 1 ? "it" : "them") from iCloud."
         case .unshareRoute:
             "It comes off your helpers' phones. A helper running it now has their run ended."
         case .removeOldItems(let count):
@@ -76,14 +83,16 @@ nonisolated enum CrewConfirmation: Equatable, Identifiable {
         switch self {
         case .removeMember(let member): member.hasJoined ? "Remove \(member.name)" : "Cancel Invitation"
         case .stopSharing: "Stop Sharing"
+        case .stopSharingAnyway: "Stop Anyway"
         case .unshareRoute: "Stop Sharing This Route"
         case .removeOldItems: "Remove"
         }
     }
 
     /// The other button: "Cancel", except where the action is itself called
-    /// Cancel Invitation.
+    /// Cancel Invitation, or was already under way.
     var keepButton: String {
+        if case .stopSharingAnyway = self { return "Keep Sharing" }
         if case .removeMember(let member) = self, !member.hasJoined { return "Keep Invitation" }
         return "Cancel"
     }
@@ -118,6 +127,7 @@ enum CrewCopy {
     static let helpersUnread = "Couldn't check who is invited. Check your connection, then open this screen again."
     static let helpersTitleUnknown = "Helpers"
     static let gettingReady = "Getting ready…"
+    static let savingWork = "Saving your crew's work…"
 
     static func otherBusiness(companyName: String) -> String {
         let name = companyName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -232,6 +242,9 @@ final class CrewModel {
     private(set) var isWorking = false
     /// Something failed: said once, in an alert.
     var problem: String?
+    /// Stop Sharing stopped nothing yet: something would be lost, and this asks.
+    /// Kept while the screen is away, and good for no more than it names.
+    var question: CrewConfirmation?
     /// The share is ready for the system's sharing sheet.
     var invitation: CrewInvitation?
 
@@ -270,6 +283,11 @@ final class CrewModel {
 
     // MARK: What the screens read
 
+    /// What the owner is waiting for, said over the screen.
+    var progress: String? {
+        isGettingReady ? CrewCopy.gettingReady : sync.isSavingWork ? CrewCopy.savingWork : nil
+    }
+
     /// Crew sharing exists in this build and may use iCloud in this
     /// launch: never in a release build, under tests, or in the offline
     /// demo, whatever crew state a file on this device holds.
@@ -289,6 +307,7 @@ final class CrewModel {
             members = []
             membersKnown = false
             membersReadFailed = false
+            question = nil
         } else if !knewZone, !membersKnown, !isReadingMembers {
             readOnZoneKnown = Task { await refreshMembers() }
         }
@@ -464,6 +483,8 @@ final class CrewModel {
             await remove(member)
         case .stopSharing:
             await stopSharing()
+        case .stopSharingAnyway(let names):
+            await stopSharing(losing: names)
         case .unshareRoute(let id, _):
             guard let route, route.id == id else { return }
             setShared(false, on: route)
@@ -495,11 +516,16 @@ final class CrewModel {
         }
     }
 
-    private func stopSharing() async {
+    /// What helpers sent is taken in first. If something can't be, or more than
+    /// the owner has said may go, nothing is stopped and they are asked.
+    private func stopSharing(losing accepted: Set<String> = []) async {
         isWorking = true
         defer { isWorking = false }
+        question = nil
         do {
-            try await sync.stopSharing()
+            if case .wouldLose(let names) = try await sync.stopSharing(losing: accepted) {
+                question = .stopSharingAnyway(losing: names)
+            }
         } catch {
             problem = CrewCopy.couldNotStop
         }

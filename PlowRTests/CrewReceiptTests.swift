@@ -925,7 +925,7 @@ struct CrewReceiptTests {
         try await crew.sync.stopSharing()
         #expect(crew.sync.status == .notSetUp && !crew.sync.knowsZone && !crew.harness.saved().zoneSaved)
         await crew.sync.publishNow()
-        #expect(crew.sync.status == .notSetUp && crew.harness.engine?.startedWith.isEmpty == true)
+        #expect(crew.sync.status == .notSetUp && crew.harness.engine?.startedWith.count == 1)
         #expect(crew.harness.engine?.deleteZoneCalls == 1)
     }
 

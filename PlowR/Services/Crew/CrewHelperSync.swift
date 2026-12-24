@@ -2250,7 +2250,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
 
 /// True the first time only.
 @MainActor
-private final class CrewOnce {
+final class CrewOnce {
     private var taken = false
 
     func take() -> Bool {

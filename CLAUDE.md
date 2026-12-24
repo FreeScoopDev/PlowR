@@ -441,9 +441,12 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   asks (`askTo…`, `unshare`), shows the `CrewConfirmation` it gets back,
   and only `CrewModel.confirm` acts. A new action that takes crew data off
   another device needs its own confirmation case, and a test that the ask
-  alone does nothing. Who is invited comes from the zone's share
+  alone does nothing. **Stop Sharing fetches and imports first**
+  (`CrewSync.saveWork`): a fetch that fails or is cut short stops nothing, and
+  what can't be saved (`workNotSaved`) is counted and asked about
+  (`stopSharingAnyway`, good only for the records it names). Who is invited comes from the zone's share
   (`CrewShares` over `CrewShareStore`; tests and the sample launch use
-  fakes). Debug: `-PlowRDemoCrew on` (or `new`, `nohelpers`, `full`, `six`,
+  fakes). Debug: `-PlowRDemoCrew on` (or `new`, `nohelpers`, `unsaved`, `full`, `six`,
   `elsewhere`, `other`, `syncoff`, `signedout`) beside `-PlowRDemo YES
   -PlowRDemoOffline YES -crewSyncDebugOn YES` shows the Crew screen from
   sample data with no iCloud (`CrewDemo`).

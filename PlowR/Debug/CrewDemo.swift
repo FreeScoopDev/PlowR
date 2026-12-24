@@ -10,13 +10,14 @@ import Foundation
 /// reaches the crew container. Debug builds only.
 ///
 /// States: `new` (not set up), `nohelpers` (sharing on, nobody invited), `on` (two helpers, three old shared items),
+/// `unsaved` (as `on`, and Stop Sharing finds two things it can't save),
 /// `full` (five helpers), `six` (over the limit), `elsewhere` (turned off
 /// on another device), `other` (the zone holds another business), `syncoff`,
 /// and `signedout`. Without `-PlowRDemoPro YES`, `on` shows as paused.
 @MainActor
 final class CrewDemo {
     enum State: String {
-        case new, nohelpers, on, full, six, elsewhere, other, syncoff, signedout
+        case new, nohelpers, on, unsaved, full, six, elsewhere, other, syncoff, signedout
     }
 
     /// The launch's sample crew, or nil for an ordinary launch.
@@ -39,8 +40,14 @@ final class CrewDemo {
         shareStore = DemoCrewShareStore(participants: Self.people(for: state))
         var saved = CrewSyncState()
         switch state {
-        case .nohelpers, .on, .full, .six:
+        case .nohelpers, .on, .unsaved, .full, .six:
             saved.zoneSaved = true
+            if state == .unsaved {
+                for name in ["report-demo-1", "photo-demo-1"] {
+                    let type: CrewRecordType = name.hasPrefix("photo") ? .photo : .stopReport
+                    saved.unread[name] = CrewUnreadRecord(type: type.rawValue, name: name, reason: .newerFormat, build: "")
+                }
+            }
             if state == .on {
                 for name in ["route-old-1", "stop-old-1", "stop-old-2"] { saved.serverFields[name] = Data() }
             }
@@ -74,7 +81,7 @@ final class CrewDemo {
         ]
         switch state {
         case .nohelpers: return [owner]
-        case .on: return [owner] + helpers.prefix(2)
+        case .on, .unsaved: return [owner] + helpers.prefix(2)
         case .full: return [owner] + helpers.prefix(5)
         case .six: return [owner] + helpers
         case .new, .elsewhere, .other, .syncoff, .signedout: return []
@@ -82,7 +89,7 @@ final class CrewDemo {
     }
 }
 
-/// Answers as iCloud would, at once and always yes.
+/// Answers as iCloud would, always yes, and at once but for a fetch.
 @MainActor
 private final class DemoCrewEngine: CrewEngine {
     private let state: CrewDemo.State
@@ -120,6 +127,13 @@ private final class DemoCrewEngine: CrewEngine {
     }
 
     func fetch(_ names: [String]) async throws -> CrewRecordsAgain { CrewRecordsAgain() }
+
+    /// The one that takes a moment, so what is said meanwhile can be seen.
+    func fetchNow() async throws {
+        handler?.handle(.willFetch)
+        try await Task.sleep(for: .seconds(2))
+        handler?.handle(.didFetch)
+    }
 
     func deleteZone() async throws {}
 

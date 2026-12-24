@@ -26,6 +26,9 @@ protocol CrewEngine: AnyObject {
     /// Fetches these records now, whatever the engine has fetched before.
     /// Throws when iCloud couldn't be asked.
     func fetch(_ names: [String]) async throws -> CrewRecordsAgain
+    /// Fetches everything new in the zone now, and returns once `handler` has had
+    /// it all. Throws when iCloud couldn't be asked, or was cut short.
+    func fetchNow() async throws
     /// Deletes the zone now, waiting for iCloud's answer. A zone that isn't
     /// there (or that the user already deleted) is no failure.
     func deleteZone() async throws
@@ -207,6 +210,11 @@ final class CloudCrewEngine: CrewEngine, CKSyncEngineDelegate {
             }
         }
         return answer
+    }
+
+    func fetchNow() async throws {
+        guard let engine else { throw CKError(.networkUnavailable) }
+        try await engine.fetchChanges(CKSyncEngine.FetchChangesOptions(scope: .zoneIDs([zoneID])))
     }
 
     func deleteZone() async throws {

@@ -881,12 +881,20 @@ struct CrewCleanupTests {
     @Test func stopSharingReadsTheStateAgainAtTheEnd() async throws {
         let crew = try await Crew()
         defer { crew.finish() }
-        let file = crew.harness.files.stateFile(for: "op")
+        let file = crew.harness.files.stateFile(for: "op"), folder = crew.harness.files.folder(for: "op")
         await crew.arrive([crew.report()])
+        // Nor can it be set aside, so it is still the state once it can be read.
         try lock(file, 0o000)
+        try lock(folder, 0o500)
+        defer { try? lock(folder, 0o700) }
         crew.sync = crew.harness.makeSync()
-        crew.harness.onZoneDelete = { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
-        try await crew.sync.stopSharing()
+        crew.harness.look = .zone(business: nil)
+        crew.harness.onZoneDelete = {
+            for (url, permissions) in [(folder, 0o700), (file, 0o600)] {
+                try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
+            }
+        }
+        #expect(try await crew.sync.stopSharing() == .stopped)
         #expect(crew.sync.status == .notSetUp && !crew.sync.knowsZone && !crew.harness.saved().zoneSaved)
         await crew.sync.publishNow()
         #expect(crew.sync.status == .notSetUp)
