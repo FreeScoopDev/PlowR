@@ -2,23 +2,29 @@ import SwiftUI
 
 /// Settings → Help → Help Guide: every topic of the guide, by section. The
 /// copy is the bundled `HelpGuide.json`, the same file the website's page
-/// is made from, so it needs no network.
+/// is made from, so it needs no network. Crew mode's Settings opens it with
+/// the helper's topics alone (`HelpGuide.forHelper`).
 struct HelpGuideView: View {
-    var guide: HelpGuide = .shared
+    var guide: HelpGuide = .forBusiness
+    /// False for a helper: the opening line and the web page are about
+    /// running a business.
+    var showsBusinessLinks = true
 
     var body: some View {
         List {
-            Section {
-                Text(HelpText.attributed(guide.lede))
-                    .foregroundStyle(PlowRColor.inkSecondary)
+            if showsBusinessLinks {
+                Section {
+                    Text(HelpText.attributed(guide.lede))
+                        .foregroundStyle(PlowRColor.inkSecondary)
+                }
+                .listRowBackground(PlowRColor.surface)
             }
-            .listRowBackground(PlowRColor.surface)
 
             ForEach(guide.sections) { section in
                 Section {
                     ForEach(section.topics) { topic in
                         NavigationLink {
-                            HelpTopicView(topic: topic, guide: guide)
+                            HelpTopicView(topic: topic, guide: guide, showsWebLink: showsBusinessLinks)
                         } label: {
                             HelpTopicRow(topic: topic)
                         }
@@ -36,14 +42,16 @@ struct HelpGuideView: View {
             }
             .listRowBackground(PlowRColor.surface)
 
-            Section {
-                Link(destination: guide.web) {
-                    Label("Help on the Web", systemImage: "safari")
+            if showsBusinessLinks {
+                Section {
+                    Link(destination: guide.web) {
+                        Label("Help on the Web", systemImage: "safari")
+                    }
+                } footer: {
+                    SectionNote("The same guide on getplowr.app, with screenshots.")
                 }
-            } footer: {
-                SectionNote("The same guide on getplowr.app, with screenshots.")
+                .listRowBackground(PlowRColor.surface)
             }
-            .listRowBackground(PlowRColor.surface)
         }
         .plowRGrouped()
         .navigationTitle("Help Guide")
@@ -76,7 +84,8 @@ struct HelpTopicRow: View {
 /// One topic: its steps, note and bullets, and a link to it on the website.
 struct HelpTopicView: View {
     let topic: HelpTopic
-    var guide: HelpGuide = .shared
+    var guide: HelpGuide = .forBusiness
+    var showsWebLink = true
 
     var body: some View {
         List {
@@ -127,12 +136,14 @@ struct HelpTopicView: View {
                 .listRowBackground(PlowRColor.surface)
             }
 
-            Section {
-                Link(destination: guide.webURL(for: topic)) {
-                    Label("View on the Web", systemImage: "safari")
+            if showsWebLink {
+                Section {
+                    Link(destination: guide.webURL(for: topic)) {
+                        Label("View on the Web", systemImage: "safari")
+                    }
                 }
+                .listRowBackground(PlowRColor.surface)
             }
-            .listRowBackground(PlowRColor.surface)
         }
         .plowRGrouped()
         .navigationTitle(topic.title)
@@ -143,7 +154,7 @@ struct HelpTopicView: View {
 /// What a screen's Help item opens: that screen's topics, then the whole guide.
 struct HelpTopicsSheet: View {
     let screen: HelpScreen
-    var guide: HelpGuide = .shared
+    var guide: HelpGuide = .forBusiness
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {

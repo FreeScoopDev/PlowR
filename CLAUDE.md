@@ -723,8 +723,12 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   on the App Store, not `main`: `scripts/help_guide.py` makes
   `docs/help.html` from `scripts/help_guide_published.json`, a copy of the
   JSON as the newest release shipped (its `version` key). **The release PR
-  moves the pin:** copy `HelpGuide.json` over it, set `version`, run the
-  script. `HelpGuideTests` fails until `version` is the newest `## [x.y.z]`
+  moves the pin:** `python3 scripts/help_guide_pin.py <x.y.z>`, then run the
+  script. Help about crew sharing is marked in the JSON (`needsCrew`, an
+  answer's `withCrew` form, `audience: crew` for a helper's own topics):
+  the app shows it only as `HelpGuide.shown(to:)` allows, and the pin leaves
+  it out until the release that has crew sharing, which adds `--crew`.
+  `HelpGuideTests` fails until `version` is the newest `## [x.y.z]`
   in `CHANGELOG.md`, and checks the hashes the page records. Between
   releases, edit the copy only to fix what the live version's page says
   wrong. Never edit the page. Both files are held to the service-language

@@ -151,6 +151,15 @@ struct CrewOwnerScreenTests {
         #expect(CrewCopy.helpersTitle(count: 5) == "Helpers (5 of 5)")
     }
 
+    /// Said while anyone is Invited, and only then.
+    @Test func theInvitedLineShowsOnlyWhenSomeoneIsInvited() {
+        #expect(CrewCopy.invitedNote([]) == nil)
+        #expect(CrewCopy.invitedNote(CrewMembers.list(from: [owner, sam])) == nil)
+        let line = "People under Invited can join with their link until you remove them. They count toward your 5."
+        #expect(CrewCopy.invitedNote(CrewMembers.list(from: [owner, invited])) == line)
+        #expect(CrewCopy.invitedNote(CrewMembers.list(from: [owner, sam, invited])) == line)
+    }
+
     /// The system's sheet can add a sixth: it is said, and nobody is removed.
     @Test func sixHelpersAreSaidAndNobodyIsRemoved() async throws {
         let harness = try Harness()

@@ -155,6 +155,13 @@ enum CrewCopy {
         return "You have \(memberCount) helpers. PlowR Pro includes \(limit). Remove \(memberCount - limit) to invite more."
     }
 
+    /// Under the Helpers list while anyone on it is Invited: their link stays
+    /// good, and they count, until the owner takes them off.
+    static func invitedNote(_ members: [CrewMember]) -> String? {
+        guard members.contains(where: { !$0.hasJoined }) else { return nil }
+        return "People under Invited can join with their link until you remove them. They count toward your \(Access.crewLimit)."
+    }
+
     static func oldItems(count: Int) -> String {
         "Shared items no longer in your routes: \(count)"
     }

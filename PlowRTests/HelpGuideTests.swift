@@ -103,7 +103,7 @@ struct HelpGuideTests {
         let changelog = try #require(String(data: repoFile("CHANGELOG.md"), encoding: .utf8))
         let page = try #require(String(data: repoFile("docs/help.html"), encoding: .utf8))
         #expect(Self.publishedIsNewestRelease(published: try repoFile(Self.publishedPath), page: page, changelog: changelog),
-                "Copy PlowR/Help/HelpGuide.json to \(Self.publishedPath), set its version to \(Self.newestRelease(in: changelog) ?? "?"), then run python3 scripts/help_guide.py")
+                "Run python3 scripts/help_guide_pin.py \(Self.newestRelease(in: changelog) ?? "?") (with --crew if that release has crew sharing), then python3 scripts/help_guide.py")
     }
 
     /// The check above can fail: a release cut without moving the pin is caught.
@@ -310,5 +310,151 @@ struct HelpGuideTests {
         let guide = try repoGuide()
         let topic = try #require(guide.topic("create-route"))
         #expect(guide.webURL(for: topic).absoluteString == "https://getplowr.app/help.html#create-route")
+    }
+
+    // MARK: Crew sharing
+
+    /// Every string of a topic the app shows.
+    private static func copy(of topic: HelpTopic) -> [String] {
+        [topic.title, topic.summary, topic.lead, topic.note].compactMap { $0 } + topic.steps + topic.bullets
+            + topic.tips.flatMap { [$0.title, $0.message] }
+    }
+
+    private static func copy(of guide: HelpGuide) -> [String] {
+        [guide.title, guide.lede] + guide.sections.flatMap { [$0.title, $0.intro, $0.outro].compactMap { $0 } }
+            + guide.topics.flatMap(copy(of:))
+    }
+
+    private static func mentionsCrew(_ text: String) -> Bool {
+        text.localizedCaseInsensitiveContains("crew") || text.localizedCaseInsensitiveContains("helper")
+    }
+
+    /// The answers that change once crew sharing is available, as they read
+    /// until then: a summary, or the note for set-up-business.
+    private static let answersBeforeCrew = [
+        ("pro-ends", "Nothing is deleted. With 10 or fewer active clients you're back on the free tier. With more, PlowR is read only: you can still view, export and record payments, and subscribing again unlocks everything."),
+        ("delete-data", "**Settings → Delete Account & Data**, at the bottom. Its screen says what each choice does: **Export My Data First** keeps spreadsheets; **Back Up to a File First** makes the one file PlowR can load back; **Remove from This Device** takes PlowR's data off this device only and turns iCloud sync off here; **Delete Everything** removes it from this device, iCloud and your other devices. Remove and Delete Everything each ask once more before they run. Removing or deleting your data doesn't cancel PlowR Pro: do that in **Settings → PlowR Pro → Manage Subscription**."),
+        ("find-in-settings", "Tap the gear at the top of any tab. **Your Business** has your profile, service catalog, payment methods and Request Link; **Tools** has Import from Spreadsheet, Export Data, Back Up to a File and Restore from a File, followed by **Calendar** and **Data & Backup** (iCloud) in their own sections; then **Help**, **Account** and **Legal**. **Delete Account & Data** is last, on its own."),
+        ("set-up-business", "PlowR is free for up to 10 active clients and one route, for as long as you like. PlowR Pro adds unlimited clients and routes, Service Reports, storm tools, client import and a Request Link. Items marked [PRO] need it."),
+    ]
+
+    private static func answer(_ id: String, in guide: HelpGuide) -> String? {
+        let topic = guide.topic(id)
+        return id == "set-up-business" ? topic?.note : topic?.summary
+    }
+
+    @Test func aTopicIsForTheBusinessUnlessItSaysOtherwise() throws {
+        func topic(_ more: String) throws -> HelpTopic {
+            try JSONDecoder().decode(HelpTopic.self, from: Data(
+                "{\"id\": \"a\", \"title\": \"A\", \"summary\": \"One.\", \"note\": \"N.\", \"screens\": []\(more)}".utf8))
+        }
+        let plain = try topic("")
+        #expect(plain.audience == .business && !plain.needsCrew && plain.withCrew == nil)
+        for reader in [HelpReader.business(crewAvailable: false), .business(crewAvailable: true)] {
+            #expect(plain.shown(to: reader) == plain)
+        }
+        #expect(plain.shown(to: .helper) == nil)
+
+        let helpers = try topic(", \"audience\": \"crew\"")
+        #expect(helpers.audience == .crew)
+        #expect(helpers.shown(to: .helper) == helpers)
+        #expect(helpers.shown(to: .business(crewAvailable: true)) == nil)
+
+        let owners = try topic(", \"needsCrew\": true")
+        #expect(owners.shown(to: .business(crewAvailable: false)) == nil)
+        #expect(owners.shown(to: .business(crewAvailable: true)) == owners)
+        #expect(owners.shown(to: .helper) == nil)
+
+        // Only the field given changes.
+        let edited = try topic(", \"withCrew\": {\"summary\": \"Two.\"}")
+        #expect(edited.shown(to: .business(crewAvailable: false))?.summary == "One.")
+        #expect(edited.shown(to: .business(crewAvailable: true))?.summary == "Two.")
+        #expect(edited.shown(to: .business(crewAvailable: true))?.note == "N.")
+
+        #expect(throws: DecodingError.self) { try topic(", \"audience\": \"helpers\"") }
+    }
+
+    @Test func withCrewOffNothingMentionsIt() throws {
+        let whole = try repoGuide()
+        let guide = whole.shown(to: .business(crewAvailable: false))
+        #expect(Self.copy(of: guide).filter(Self.mentionsCrew) == [])
+        // The check can fail: the whole guide does mention it.
+        #expect(Self.copy(of: whole).contains(where: Self.mentionsCrew))
+        // Only what is marked is left out, and in the same order.
+        #expect(guide.topics.map(\.id) == whole.topics.filter { !$0.needsCrew && $0.audience == .business }.map(\.id))
+        #expect(guide.sections.map(\.id) == ["start", "clients", "routes", "run", "money", "tips", "faq", "new"])
+        #expect(Self.answersBeforeCrew.count == 4)
+        for (id, text) in Self.answersBeforeCrew {
+            #expect(Self.answer(id, in: guide) == text, "\(id)")
+        }
+    }
+
+    @Test func withCrewOnTheOwnerSeesIt() throws {
+        let whole = try repoGuide()
+        let guide = whole.shown(to: .business(crewAvailable: true))
+        #expect(guide.sections.map(\.id) == ["start", "clients", "routes", "run", "money", "crew", "tips", "faq", "new"])
+        #expect(guide.sections.first { $0.id == "crew" }?.topics.map(\.id) == [
+            "crew-invite", "crew-what-helpers-see", "crew-shared-routes", "crew-who-is-running", "crew-work",
+            "crew-remove-helper", "crew-stop-sharing",
+        ])
+        let questions = guide.sections.first { $0.id == "faq" }?.topics.map(\.id) ?? []
+        #expect(questions.contains("crew-helpers-pay") && questions.contains("crew-helpers-prices"))
+        #expect(guide.topics.allSatisfy { $0.audience == .business })
+        // The crew forms, and no others.
+        #expect(Set(whole.topics.filter { $0.withCrew != nil }.map(\.id)) == Set(Self.answersBeforeCrew.map(\.0)))
+        for (id, before) in Self.answersBeforeCrew {
+            let now = try #require(Self.answer(id, in: guide))
+            #expect(now != before && Self.mentionsCrew(now), "\(id)")
+        }
+    }
+
+    /// The app's own two ways in: the bundled guide through the same rule.
+    @MainActor @Test func theAppsGuidesFollowTheReader() {
+        let business = HelpGuide.shared.shown(to: .business(crewAvailable: CrewFeature.isAvailable))
+        #expect(HelpGuide.forBusiness.topics == business.topics)
+        #expect(HelpGuide.forHelper.sections.map(\.id) == ["on-a-crew"])
+    }
+
+    @Test func aHelperSeesOnlyHelperTopics() throws {
+        let whole = try repoGuide()
+        let guide = whole.shown(to: .helper)
+        #expect(guide.sections.map(\.id) == ["on-a-crew"])
+        #expect(guide.topics.map(\.id) == [
+            "on-crew-join", "on-crew-run", "on-crew-sent-work", "on-crew-switch", "on-crew-leave", "on-crew-messages",
+        ])
+        // Nothing about money, and nothing a helper would have to buy. The
+        // opening line and title are the whole guide's: not shown to a helper.
+        for text in guide.topics.flatMap(Self.copy(of:)) {
+            #expect(!text.localizedCaseInsensitiveContains("invoice") && !text.localizedCaseInsensitiveContains("price"), "\(text)")
+        }
+        #expect(guide.topics.allSatisfy { !$0.pro })
+        // No screen's Help item is a helper's, so none can list these to a business.
+        #expect(guide.topics.allSatisfy { $0.screens.isEmpty })
+    }
+
+    /// A screen that takes the whole guide would show crew topics to everyone.
+    @Test func noViewShowsTheWholeGuide() throws {
+        let views = Self.root.appendingPathComponent("PlowR/Views")
+        let files = try #require(FileManager.default.enumerator(at: views, includingPropertiesForKeys: nil))
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        #expect(!files.isEmpty)
+        for file in files {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            // Its web address is the same for every reader.
+            let rest = source.replacingOccurrences(of: "HelpGuide.shared.web", with: "")
+            #expect(!rest.contains("HelpGuide.shared") && !rest.contains("HelpGuide = .shared") && !rest.contains("guide: .shared"),
+                    "\(file.lastPathComponent): use HelpGuide.forBusiness or .forHelper")
+        }
+    }
+
+    /// The website's copy is made by scripts/help_guide_pin.py, which settles
+    /// the marks. help_guide.py doesn't read them, so a plain copy of the
+    /// JSON would put crew sharing on the website early.
+    @Test func thePublishedCopyHasNoCrewMarks() throws {
+        for topic in Self.topics(of: try rawGuide(Self.publishedPath)) {
+            for mark in ["audience", "needsCrew", "withCrew"] {
+                #expect(topic[mark] == nil, "\(topic["id"] ?? ""): make the copy with scripts/help_guide_pin.py")
+            }
+        }
     }
 }

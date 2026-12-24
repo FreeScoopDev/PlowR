@@ -14,12 +14,14 @@ nonisolated struct HelpGuide: Decodable, Sendable {
     let lede: String
     /// The guide on getplowr.app.
     let web: URL
-    let sections: [HelpSection]
+    private(set) var sections: [HelpSection]
 
     static let resourceName = "HelpGuide"
 
-    /// The bundled guide. A guide that can't be read shows as empty (and is
-    /// logged); HelpGuideTests fails before such a build ships.
+    /// The bundled guide, whole: every topic for every reader. A screen
+    /// shows `forBusiness` or `forHelper` instead. A guide that can't be read
+    /// shows as empty (and is logged); HelpGuideTests fails before such a
+    /// build ships.
     static let shared: HelpGuide = {
         do {
             return try load(from: .main)
@@ -40,6 +42,25 @@ nonisolated struct HelpGuide: Decodable, Sendable {
         return try JSONDecoder().decode(HelpGuide.self, from: Data(contentsOf: url))
     }
 
+    /// The guide as a business reads it in this build.
+    @MainActor static var forBusiness: HelpGuide {
+        shared.shown(to: .business(crewAvailable: CrewFeature.isAvailable))
+    }
+
+    /// The guide as a helper reads it in crew mode.
+    static var forHelper: HelpGuide { shared.shown(to: .helper) }
+
+    /// Only what this reader should see. A section left with no topics goes.
+    func shown(to reader: HelpReader) -> HelpGuide {
+        var guide = self
+        guide.sections = sections.compactMap { section in
+            var section = section
+            section.topics = section.topics.compactMap { $0.shown(to: reader) }
+            return section.topics.isEmpty ? nil : section
+        }
+        return guide
+    }
+
     var topics: [HelpTopic] { sections.flatMap(\.topics) }
 
     /// What a screen's Help item lists, in the guide's order.
@@ -57,6 +78,19 @@ nonisolated struct HelpGuide: Decodable, Sendable {
     }
 }
 
+/// Whom a topic is written for: the business (the default), or a helper
+/// running its routes in crew mode.
+nonisolated enum HelpAudience: String, Decodable, Sendable {
+    case business, crew
+}
+
+/// Who has the guide open.
+nonisolated enum HelpReader: Equatable, Sendable {
+    /// Crew sharing is mentioned only when this build has it (`CrewFeature`).
+    case business(crewAvailable: Bool)
+    case helper
+}
+
 /// How the website lays a section out; the app shows every topic the same way.
 nonisolated enum HelpStyle: String, Decodable, Sendable {
     case cards, tips, faq, release
@@ -68,14 +102,14 @@ nonisolated struct HelpSection: Decodable, Identifiable, Sendable {
     let style: HelpStyle
     let intro: String?
     let outro: String?
-    let topics: [HelpTopic]
+    fileprivate(set) var topics: [HelpTopic]
 }
 
 nonisolated struct HelpTopic: Decodable, Identifiable, Hashable, Sendable {
     let id: String
     let title: String
     /// One line, for lists; the whole answer for a FAQ or quick tip.
-    let summary: String
+    private(set) var summary: String
     /// Where in the app its Help item lists it.
     let screens: [HelpScreen]
     let pro: Bool
@@ -84,13 +118,34 @@ nonisolated struct HelpTopic: Decodable, Identifiable, Hashable, Sendable {
     let snowOnly: Bool
     let lead: String?
     let steps: [String]
-    let note: String?
+    private(set) var note: String?
     let bullets: [String]
     /// The tips (from 1.8) that point at this topic.
     let tips: [HelpTip]
+    let audience: HelpAudience
+    /// About crew sharing, so hidden from a business while it isn't available.
+    let needsCrew: Bool
+    /// What this answer says instead once crew sharing is available.
+    let withCrew: HelpCrewForm?
+
+    /// The topic as this reader sees it; nil if it isn't for them.
+    func shown(to reader: HelpReader) -> HelpTopic? {
+        switch reader {
+        case .helper:
+            return audience == .crew ? self : nil
+        case .business(let crewAvailable):
+            guard audience == .business, crewAvailable || !needsCrew else { return nil }
+            guard crewAvailable, let withCrew else { return self }
+            var topic = self
+            topic.summary = withCrew.summary ?? summary
+            topic.note = withCrew.note ?? note
+            return topic
+        }
+    }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, summary, screens, pro, snowOnly, lead, steps, note, bullets, tips
+        case audience, needsCrew, withCrew
     }
 
     init(from decoder: Decoder) throws {
@@ -106,7 +161,17 @@ nonisolated struct HelpTopic: Decodable, Identifiable, Hashable, Sendable {
         note = try c.decodeIfPresent(String.self, forKey: .note)
         bullets = try c.decodeIfPresent([String].self, forKey: .bullets) ?? []
         tips = try c.decodeIfPresent([HelpTip].self, forKey: .tips) ?? []
+        audience = try c.decodeIfPresent(HelpAudience.self, forKey: .audience) ?? .business
+        needsCrew = try c.decodeIfPresent(Bool.self, forKey: .needsCrew) ?? false
+        withCrew = try c.decodeIfPresent(HelpCrewForm.self, forKey: .withCrew)
     }
+}
+
+/// The text of a topic that differs once crew sharing is available; a field
+/// left out stays as it is.
+nonisolated struct HelpCrewForm: Decodable, Hashable, Sendable {
+    let summary: String?
+    let note: String?
 }
 
 /// A tip's copy: a title of five words at most and one short sentence.
