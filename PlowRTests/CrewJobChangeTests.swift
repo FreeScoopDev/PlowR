@@ -307,6 +307,33 @@ struct CrewJobChangeTests {
         #expect(job.takenIn?.revision == 3 && job.takenIn?.passedAs == nil)
     }
 
+    /// The one done again is on an invoice: the owner had said not to bill it,
+    /// so the job says that it changed, whichever copy stays. The bill is as it was.
+    @Test(arguments: ["answered no", "answered yes"], [false, true])
+    func doneAgainOnAnInvoiceInAMergeTellsTheOwner(_ what: String, _ laterStays: Bool) async throws {
+        let setup = try await setup(), crew = setup.crew
+        defer { crew.finish() }
+        let first = ServiceRecord.Fields(of: try crew.job())
+        var pass = setup.report
+        (pass.revision, pass.outcome) = (2, .belowTrigger)
+        await crew.arrive([pass])
+        let context = crew.fresh()
+        let invoice = ServiceLog.newDraftInvoice(for: try crew.client(), items: [], operatorID: "op", now: crew.start, in: context)
+        let mine = try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first)
+        if what == "answered no" { mine.answerAll(bill: false) } else { mine.answerToBill(.undone) }
+        let copy = try doneAgainElsewhere(first, isOlder: laterStays, context)
+        copy.invoiceID = invoice.id.uuidString
+        let lines = copy.lines
+        try context.save()
+        #expect(ServiceLog.mergeDuplicates(in: context, now: .now + 90_000) == 1)
+        let after = crew.fresh()
+        let job = try #require(try after.fetch(FetchDescriptor<ServiceRecord>()).first)
+        #expect(job.crewReviews == (what == "answered no" ? [.changed] : []) && !job.hasAnswered(.undone))
+        #expect(job.takenIn?.billsOnceAnswered == (what == "answered yes") && job.isBillable == (laterStays || what == "answered yes"))
+        #expect(job.lines == lines && job.invoiceID == invoice.id.uuidString)
+        #expect(ServiceLog.billingStatus(of: job, in: after) == .invoiced)
+    }
+
     /// Held for a pass here, and done again on an invoice: once that is voided
     /// the job is as billable as it was, not a No Charge nobody chose.
     @Test(arguments: ["merge", "import"])

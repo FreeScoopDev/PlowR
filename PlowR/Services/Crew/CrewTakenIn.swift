@@ -267,8 +267,11 @@ extension ServiceRecord {
         reviewValues = Array(all)
         guard passBefore.isEmpty else {
             setBillsOnceAnswered(bills)
+            // Their answer goes with the pass, so they are told, also on an
+            // invoice, where nothing else shows that it was ever given.
+            if !bills && passBefore.contains(CrewReview.undone.answered) { addReviews([CrewReview.changed.rawValue]) }
             if !bills && !isBilled { isBillable = false }
-            return billAgain(bills, wasAnswered: passBefore.contains(CrewReview.undone.answered))
+            return billAgain(bills, wasAnswered: false)
         }
         if takesAnswer, !isBilled, !hasOpenHold, isBillable != copy.isBillable { isBillable = copy.isBillable }
     }
