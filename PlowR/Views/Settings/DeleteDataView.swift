@@ -164,9 +164,10 @@ struct DeleteDataView: View {
     /// Remove from This Device: nothing in iCloud is touched (AccountEraser,
     /// DeviceSync). Finished at the next launch.
     private func removeFromThisDevice() {
-        guard CrewFeature.isAvailable, CrewHelperSync.shared.isWorkWaiting else { return removeNow() }
+        guard CrewFeature.isAvailable else { return removeNow() }
         isSending = true
         Task {
+            // Returns at once with nothing to send.
             await CrewHelperSync.shared.trySendingFirst()
             isSending = false
             removeNow()

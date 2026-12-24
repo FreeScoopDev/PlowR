@@ -1280,17 +1280,28 @@ final class CrewOutbox {
 
     /// iCloud no longer has the report `name`, sent from here, and no receipt says
     /// the business took this version in: this phone's copy may be the last. It
-    /// waits again, as one never sent. Returns its version; nil if it stays as it
-    /// is. `sentAgain`: the version sent again before, which isn't twice.
-    func sendAgain(report name: String, in zone: CrewZoneIdentity, memberID: String, sentAgain: Int?) throws -> Int? {
+    /// waits again, as one never sent, under who recorded it: only they can send it
+    /// (`isBy`). `received`: the version whose receipt was deleted. `sentAgain`: the
+    /// one sent again already, which isn't twice.
+    func sendAgain(report name: String, in zone: CrewZoneIdentity, received: Int?, sentAgain: Int?) throws -> SendAgain {
         guard var entry = try files.readWork(named: name), let report = entry.report, entry.zone == zone,
-              memberID.isEmpty || entry.memberID == memberID, entry.isConfirmed, !entry.isCovered,
-              report.revision > sentAgain ?? -1 else { return nil }
+              entry.isConfirmed, !entry.isCovered, report.revision > received ?? -1 else { return .notNeeded }
+        guard report.revision > sentAgain ?? -1 else { return .notYet }
         entry.state = .waiting
         (entry.systemFields, entry.sentAt, entry.problem) = (nil, nil, nil)
         entry.isRenumbered = false
         try write(entry)
-        return report.revision
+        return .waits(revision: report.revision)
+    }
+
+    /// What became of a report that is gone from the zone.
+    enum SendAgain: Equatable {
+        /// It waits again, this version of it.
+        case waits(revision: Int)
+        /// The business had it, or it isn't one that was sent.
+        case notNeeded
+        /// It may be the last copy, and has been sent again already.
+        case notYet
     }
 
     /// iCloud didn't take it: it waits, and says why.
@@ -1399,8 +1410,9 @@ final class CrewOutbox {
     /// can't, and then with those), and the pictures of sent photos whose
     /// run has ended. Nothing else unconfirmed is touched. What no receipt
     /// covers goes only `afterRead`, a read that ended well: until then iCloud
-    /// may have lost it, and this phone's copy be the last (`sendAgain`).
-    func tidy(afterRead: Bool = false) {
+    /// may have lost it, and this phone's copy be the last (`sendAgain`). `gone`:
+    /// reports it is known to have lost, which stay until that is settled.
+    func tidy(afterRead: Bool = false, gone: Set<String> = []) {
         let time = now()
         let all = files.readWork()
         guard !all.isEmpty else { return }
@@ -1409,6 +1421,7 @@ final class CrewOutbox {
         for entry in all where !entry.needsSending {
             let report = entry.photo.flatMap { byName[$0.reportID] } ?? entry
             if let sentAt = entry.sentAt, time.timeIntervalSince(sentAt) > Self.keepsSentWork, afterRead || report.isCovered,
+               !gone.contains(report.name),
                photos[entry.name, default: []].allSatisfy({ $0.isGivenUp && $0.isToldNotSent }) {
                 for photo in photos[entry.name, default: []] { try? files.removeWork(named: photo.name) }
                 try? files.removeWork(named: entry.name)

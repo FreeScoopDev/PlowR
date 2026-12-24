@@ -170,6 +170,15 @@ struct CrewWorkAtRisk: Equatable {
     /// Entered in Record Job on a run still going, or saved.
     var entered: [CrewLostWork.Stop] = []
 
+    /// One more job, said with the others of that crew and person.
+    mutating func addJob(companyName: String, whose: CrewUnsentWork.Whose) {
+        if let index = jobs.firstIndex(where: { $0.companyName == companyName && $0.whose == whose }) {
+            jobs[index].count += 1
+        } else {
+            jobs.append(.init(companyName: companyName, count: 1, whose: whose))
+        }
+    }
+
     /// One sentence each, for a screen that deletes them.
     var deleteLines: [String] {
         var lines = jobs.map { jobs in
