@@ -151,6 +151,23 @@ enum WorkBilling {
             .sorted { $0.performedAt < $1.performedAt }
     }
 
+    /// Jobs done in `range` that wait for the owner to say whether to bill them
+    /// (`ServiceRecord.isOnHold`), oldest first. Listed apart, and in no total.
+    static func jobsOnHold(in range: Range<Date>?, operatorID: String, clientID: String? = nil,
+                           in context: ModelContext) -> [ServiceRecord] {
+        guard let all = try? context.fetch(FetchDescriptor<ServiceRecord>(predicate: #Predicate {
+            $0.operatorID == operatorID && $0.crewReviewRaw != "" && !$0.isBillable
+        })), !all.isEmpty, let clients = try? context.fetch(FetchDescriptor<Client>()) else { return [] }
+        let invoiceIDs = ServiceLog.invoiceIDs(in: context)
+        let onFile = Set(clients.map(\.id.uuidString))
+        return ServiceLog.jobs(all.filter { clientID == nil || $0.clientID == clientID })
+            .compactMap { copies in
+                copies.contains { invoiceIDs.contains($0.invoiceID) } ? nil : ServiceLog.oldest(copies.filter(\.isOnHold))
+            }
+            .filter { (range?.contains($0.performedAt) ?? true) && onFile.contains($0.clientID) }
+            .sorted { $0.performedAt < $1.performedAt }
+    }
+
     /// Whether any of `works`' invoices will charge sales tax: each starts
     /// at the business's rate unless its client is tax exempt
     /// (ServiceLog.newDraftInvoice). The bulk button then says its total is
@@ -235,15 +252,31 @@ enum WorkBilling {
 
     /// One record per job: its copies (ServiceLog.jobs) are stood for by the
     /// oldest. None of it if any copy is already invoiced or on hold, or if
-    /// the copies' services differ (waiting for the merge).
+    /// the copies' services differ (waiting for the merge). One whose services
+    /// the owner has priced stands for a copy that lacks only the prices, as it
+    /// will once they are merged.
     private static func oneRecordPerJob(_ records: [ServiceRecord], invoiceIDs: Set<String>) -> [ServiceRecord] {
         ServiceLog.jobs(records)
             .compactMap { copies in
                 if copies.contains(where: { invoiceIDs.contains($0.invoiceID) || $0.isOnHold }) { return nil }
                 // Compared as services, not as the saved JSON, whose key order varies.
-                if let first = copies.first?.lines, copies.contains(where: { $0.lines != first }) { return nil }
-                return ServiceLog.oldest(copies)
+                let lines = copies.map(\.lines)
+                if let first = lines.first, lines.allSatisfy({ $0 == first }) { return ServiceLog.oldest(copies) }
+                let priced = zip(copies, lines).filter { !$1.contains { $0.needsPrice == true } }
+                guard let said = priced.first?.1, priced.allSatisfy({ $0.1 == said }),
+                      lines.allSatisfy({ lacksOnlyPrices($0, of: said) }) else { return nil }
+                return ServiceLog.oldest(priced.map(\.0))
             }
+    }
+
+    /// Whether `lines` are `priced` in all but the price of those that have none.
+    private static func lacksOnlyPrices(_ lines: [ServiceRecord.Line], of priced: [ServiceRecord.Line]) -> Bool {
+        guard lines.count == priced.count else { return false }
+        return zip(lines, priced).allSatisfy { (line: ServiceRecord.Line, other: ServiceRecord.Line) -> Bool in
+            if line == other { return true }
+            guard line.needsPrice == true, line.serviceID == other.serviceID, line.quantity == other.quantity else { return false }
+            return !line.serviceID.isEmpty || line.name == other.name
+        }
     }
 
     /// A draft invoice for `work` (ServiceLog.newDraftInvoice): a line per

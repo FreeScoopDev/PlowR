@@ -52,10 +52,12 @@ enum StopRecordingSave {
 
     /// Saves `recording` and `notes` for `stop`, with `photos` and the
     /// `invoice` asked for (billed under `contract`, as Bill Unbilled Work
-    /// would). `save` is the context's save; tests pass one that fails.
+    /// would). `opened`: the record as the sheet opened, which a helper's report
+    /// may have changed since. `save` is the context's save; tests pass one that fails.
     static func save(_ recording: StopRecording, notes: String, photos: [Photo], invoice choice: Invoice,
                      contract: Contract?, for stop: RouteStop, of client: Client, run: UUID, operatorID: String,
-                     startedAt: Date, runDay: Date?, line: String = notSavedLine, in context: ModelContext,
+                     startedAt: Date, runDay: Date?, opened: ServiceLog.Opened? = nil, line: String = notSavedLine,
+                     in context: ModelContext,
                      save: (ModelContext) throws -> Void = { try $0.save() }) -> Outcome {
         var attempt = StopRecordingAttempt(stop, of: client, run: run, startedAt: startedAt,
                                            runDay: runDay, in: context)
@@ -73,6 +75,7 @@ enum StopRecordingSave {
             attempt.invoice = proposal
             if choice == .sent { DocumentSent.markSent(proposal, in: context) }
         }
+        if let opened { ServiceLog.takeInReport(on: record, since: opened) }
         // Saved before it says done. On a failure what this attempt wrote is
         // taken back, so trying again, or leaving, doesn't keep it.
         let failure = SaveOrAlert.attempt(line: line, save: { try save(context) },
@@ -103,7 +106,7 @@ enum StopRecordingSave {
     /// tests pass one that fails.
     static func saveVisit(_ recording: StopRecording, notes: String, photos: [Photo], invoice choice: Invoice,
                           contract: Contract?, for visit: ScheduledVisit, of client: Client, operatorID: String,
-                          now: Date = .now, in context: ModelContext,
+                          opened: ServiceLog.Opened? = nil, now: Date = .now, in context: ModelContext,
                           save: (ModelContext) throws -> Void = { try $0.save() }) -> VisitOutcome {
         var attempt = VisitRecordingAttempt(visit, of: client, in: context)
         let record = ServiceLog.saveVisitRecording(recording, notes: notes, for: visit, client: client,
@@ -124,6 +127,7 @@ enum StopRecordingSave {
                 nothingToBill = true
             }
         }
+        if let opened { ServiceLog.takeInReport(on: record, since: opened) }
         let failure = SaveOrAlert.attempt(line: notSavedLine, save: { try save(context) },
                                           undo: { attempt.undo(in: context) })
         return VisitOutcome(record: record, invoice: made, nothingToBill: nothingToBill,

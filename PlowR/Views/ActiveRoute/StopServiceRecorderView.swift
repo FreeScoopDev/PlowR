@@ -43,6 +43,9 @@ struct StopServiceRecorderView: View {
     /// When the stop was started, if it's the current one: which day's
     /// visit it is doesn't change if the sheet is saved after midnight.
     @State private var stopStartedAt: Date
+    /// The record as the sheet opened: a helper's report can change it, or make
+    /// it, while the sheet is up.
+    @State private var opened: ServiceLog.Opened?
     /// The day the stop's run belongs to (ActiveRouteStore.runDay): which
     /// day's visit its work is (ServiceLog.matchDay). nil for a visit.
     @State private var runDay: Date?
@@ -523,6 +526,7 @@ struct StopServiceRecorderView: View {
     private func loadRecord() {
         defer { if saved == nil { saved = snapshot } }
         guard saved == nil, let client else { return }
+        opened = .notThere
         if let visit {
             loadVisitRecord(visit, client: client)
             return
@@ -533,6 +537,7 @@ struct StopServiceRecorderView: View {
         guard let record = ServiceLog.existingRecordForStop(stop, of: client, run: runID, startedAt: stopStartedAt,
                                                             runDay: runDay, in: modelContext)
         else { return }
+        opened = ServiceLog.Opened(record)
         hadRecord = true
         servicesLocked = ServiceLog.servicesLocked(record, in: modelContext)
         if notes.isEmpty { notes = record.notes }
@@ -558,6 +563,7 @@ struct StopServiceRecorderView: View {
         visitWorkBillable = ServiceLog.isVisitWorkBillable(visit, client: client, in: modelContext)
         let loaded: StopRecording
         if let record {
+            opened = ServiceLog.Opened(record)
             hadRecord = true
             servicesLocked = ServiceLog.servicesLocked(record, in: modelContext)
             notes = record.notes
@@ -586,7 +592,7 @@ struct StopServiceRecorderView: View {
         let outcome = StopRecordingSave.save(recording, notes: notes, photos: sheetPhotos, invoice: choice,
                                              contract: coveringContract(client), for: stop, of: client, run: runID,
                                              operatorID: operatorID, startedAt: stopStartedAt,
-                                             runDay: runDay, in: modelContext)
+                                             runDay: runDay, opened: opened, in: modelContext)
         if let failure = outcome.failure {
             saveFailure = failure
             return
@@ -617,7 +623,7 @@ struct StopServiceRecorderView: View {
         let contract = choice == .none ? nil : coveringContract(client)
         let saved = StopRecordingSave.saveVisit(recording, notes: notes, photos: sheetPhotos, invoice: choice,
                                                 contract: contract, for: visit, of: client, operatorID: operatorID,
-                                                in: modelContext)
+                                                opened: opened, in: modelContext)
         if let failure = saved.failure {
             saveFailure = failure
             return

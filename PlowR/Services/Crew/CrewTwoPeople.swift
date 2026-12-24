@@ -11,8 +11,8 @@ import SwiftData
 /// the other (`keep(in:)`, wherever `ServiceLog.mergeDuplicates` runs). A hold
 /// goes the same way once nothing asks for it: the other job was deleted, or
 /// two devices each held one of the two. What day it is depends on the
-/// device's time zone, so a hold keeps the one it was placed in
-/// (`ServiceRecord.holdOffsets`), and every device goes by that day from then
+/// device's time zone, so a hold keeps the day it was placed by, from when to
+/// when (`ServiceRecord.holdDays`), and every device goes by that one from then
 /// on. A log with no helper's work is never looked at.
 enum CrewTwoPeople {
     /// One job, with every copy there is of it (`ServiceLog.jobs`).
@@ -50,29 +50,15 @@ enum CrewTwoPeople {
             billedBeside = records.reduce(into: []) { $0.formUnion($1.billedBeside) }
         }
 
-        /// Where the hold was placed (`ServiceRecord.holdOffsets`): more than
+        /// The day the hold was placed by (`ServiceRecord.holdDays`): more than
         /// one if two devices each placed it. None if it isn't held.
-        var holdOffsets: Set<Int> { isHeld ? records.reduce(into: []) { $0.formUnion($1.holdOffsets) } : [] }
-
-        /// Whether the two are on one day `offset` seconds from GMT.
-        func isOnOneDay(with other: Job, at offset: Int) -> Bool {
-            func day(_ job: Job) -> Double { ((job.time.timeIntervalSince1970 + Double(offset)) / 86_400).rounded(.down) }
-            return day(self) == day(other)
-        }
+        var holdDays: Set<CrewHoldDay> { isHeld ? records.reduce(into: []) { $0.formUnion($1.holdDays) } : [] }
 
         /// Whether this one, held, is on one day with `other`, by the day it
         /// was held by. One that doesn't say goes by this device's.
         func isHeldOnTheDay(of other: Job) -> Bool {
-            let offsets = holdOffsets
-            return offsets.isEmpty ? moment == other.moment : offsets.contains { isOnOneDay(with: other, at: $0) }
-        }
-
-        /// What a hold beside `other`, on the same day here, keeps: this job's
-        /// offset, or on the day the clocks change the other's, if only that
-        /// puts both on one day. Nil if neither does (the first and the last
-        /// hour of a day of 25): a hold nothing would keep isn't placed.
-        func offset(beside other: Job, calendar: Calendar) -> Int? {
-            [time, other.time].map { calendar.timeZone.secondsFromGMT(for: $0) }.first { isOnOneDay(with: other, at: $0) }
+            let days = holdDays
+            return days.isEmpty ? moment == other.moment : days.contains { $0.has(time, and: other.time) }
         }
 
         /// Whether the owner has to choose between this one, which is billed, and `other`,
@@ -95,7 +81,7 @@ enum CrewTwoPeople {
         if (try? settle(isAllHere: isAllHere, in: context, calendar: calendar)) == true { try? context.save() }
     }
 
-    private static var isAllHere: Bool {
+    static var isAllHere: Bool {
         isAllHere(syncs: !PlowRApp.skipsCloudKit && PlowRApp.isCloudKitAvailable && !PlowRApp.isSyncTurnedOff,
                   importSucceeded: CloudImportWatch.shared.importSucceeded)
     }
@@ -171,14 +157,14 @@ enum CrewTwoPeople {
             for _ in 0...2 * jobs.count {
                 let before = changes
                 for together in togetherOnADay(jobs) where together.count > 1 {
-                    for (job, offset) in try waiting(in: together, calendar: calendar, chargesNothing: chargesNothing) {
-                        change(job.records) { hold(job, from: [offset]) }
+                    for job in try waiting(in: together, chargesNothing: chargesNothing) {
+                        change(job.records) { hold(job, by: [CrewHoldDay(of: job.time, calendar: calendar)]) }
                     }
                 }
                 for there in Dictionary(grouping: jobs, by: \.moment.place).values {
                     for (job, waits) in held(in: there) {
                         if waits {
-                            change(job.records) { hold(job, from: job.holdOffsets) }
+                            change(job.records) { hold(job, by: job.holdDays) }
                         } else if isAllHere {
                             change(job.records) { job.records.forEach { $0.dropHold(.twoPeople) } }
                         }
@@ -215,16 +201,13 @@ enum CrewTwoPeople {
     /// aren't held yet: those with another person's before them that doesn't,
     /// unless the owner has answered for either of the two. One held already
     /// makes no other wait, so the other isn't held too when an invoice goes
-    /// or a job comes in. Nor does one answered for, which goes first. With
-    /// each, the offset its hold keeps.
-    private static func waiting(in jobs: [Job], calendar: Calendar,
-                                chargesNothing: (ServiceRecord) throws -> Bool) rethrows -> [(job: Job, offset: Int)] {
-        var billed: [Job] = [], waiting: [(job: Job, offset: Int)] = []
+    /// or a job comes in. Nor does one answered for, which goes first.
+    private static func waiting(in jobs: [Job], chargesNothing: (ServiceRecord) throws -> Bool) rethrows -> [Job] {
+        var billed: [Job] = [], waiting: [Job] = []
         for job in jobs.filter(\.isAnswered) + jobs.filter({ !$0.isAnswered && !$0.isAsked }) {
-            if !job.isInvoiced, !job.isAnswered,
-               let offset = billed.lazy.filter({ $0.asks(beside: job) }).compactMap({ job.offset(beside: $0, calendar: calendar) }).first,
+            if !job.isInvoiced, !job.isAnswered, billed.contains(where: { $0.asks(beside: job) }),
                try !job.records.allSatisfy(chargesNothing) {
-                waiting.append((job, offset))
+                waiting.append(job)
             } else {
                 billed.append(job)
             }
@@ -269,10 +252,10 @@ enum CrewTwoPeople {
     /// A record that isn't of a report can't say whether it was billable
     /// before (`CrewTakenIn.billsOnceAnswered`), so only one that is gets
     /// held: being held says that it was (`ServiceRecord.dropHold`).
-    private static func hold(_ job: Job, from offsets: Set<Int>) {
+    private static func hold(_ job: Job, by days: Set<CrewHoldDay>) {
         for record in job.records where record.takenIn != nil || record.isBillable {
             if !record.crewReviews.contains(.twoPeople) {
-                record.addReviews([CrewReview.twoPeople.rawValue] + offsets.map(ServiceRecord.holdOffset))
+                record.addReviews([CrewReview.twoPeople.rawValue] + days.map(\.stored))
             }
             record.holdBillingIfNeeded()
         }
@@ -287,8 +270,8 @@ enum CrewTwoPeople {
     }
 
     /// Those on the same day: for a held job the day it was held by, so every
-    /// device names the same one. Held by two, it is about the day of the
-    /// lower offset that has any, never about jobs of both.
+    /// device names the same one. Held by two, it is about the first of them
+    /// that has any, never about jobs of both.
     private static func jobs(besides record: ServiceRecord, in context: ModelContext, calendar: Calendar) -> [Job] {
         guard !record.clientID.isEmpty else { return [] }
         let all = ServiceLog.jobs(ServiceLog.records(ofClient: record.clientID, in: context))
@@ -297,9 +280,9 @@ enum CrewTwoPeople {
         let theirs = all.filter { job in job.contains { $0.source != .beforeLog } }
             .map { Job($0, calendar: calendar) }
             .filter { $0.who != mine.who && $0.moment.place == mine.moment.place }
-        let offsets = mine.holdOffsets.sorted()
-        let found = offsets.isEmpty ? theirs.filter { $0.moment == mine.moment }
-            : offsets.lazy.map { offset in theirs.filter { mine.isOnOneDay(with: $0, at: offset) } }.first { !$0.isEmpty } ?? []
+        let days = mine.holdDays.sorted()
+        let found = days.isEmpty ? theirs.filter { $0.moment == mine.moment }
+            : days.lazy.map { day in theirs.filter { day.has(mine.time, and: $0.time) } }.first { !$0.isEmpty } ?? []
         let inOrder = ServiceLog.byAge(found, \.records)
         return inOrder.filter { $0.who.isEmpty } + inOrder.filter { !$0.who.isEmpty }
     }
@@ -343,7 +326,7 @@ enum CrewTwoPeople {
     }
 
     /// "You and Mike both recorded Pat Smith on Dec 22. Mike's job won't be
-    /// billed until you choose."
+    /// billed until you choose." And "Yours is on invoice 1042.", if it is.
     static func text(for record: ServiceRecord, now: Date = .now) -> String {
         let choose = record.performer.isEmpty ? "Your job won't be billed until you choose."
             : "\(record.performedByName)'s job won't be billed until you choose."
@@ -352,6 +335,16 @@ enum CrewTwoPeople {
         let second = first === other ? record : other
         let day = WorkBilling.day(first.runDay ?? first.startedAt ?? first.performedAt, now: now)
         return "\(first.performer.isEmpty ? "You" : first.performedByName) and \(second.performerNameInside) both recorded "
-            + "\(record.clientName) on \(day). \(choose)"
+            + "\(record.clientName) on \(day). \(choose)" + invoicedLine(for: record, in: context)
+    }
+
+    /// Of the job `text` names, or of any other there that day.
+    private static func invoicedLine(for record: ServiceRecord, in context: ModelContext) -> String {
+        for job in jobs(besides: record, in: context, calendar: .current) {
+            guard let invoice = job.records.lazy.compactMap({ ServiceLog.invoice(of: $0, in: context) }).first else { continue }
+            let whose = job.who.isEmpty ? "Yours" : "\(job.records.first { !$0.performedByName.isEmpty }?.performedByName ?? "")'s"
+            return " \(whose) is on invoice \(invoice.invoiceNumber)."
+        }
+        return ""
     }
 }

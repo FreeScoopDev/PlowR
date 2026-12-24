@@ -216,18 +216,21 @@ enum CSVExport {
         return receipt.payment?.note ?? "Marked paid with no payment recorded"
     }
 
-    /// Every job in the Service Log, oldest first, one row per job.
+    /// Every job in the Service Log, oldest first, one row per job. With any
+    /// helper's among them, a column says who did each: empty for the business's
+    /// own. The file is the owner's, and goes to no client.
     static func serviceHistory(_ records: [ServiceRecord], operatorID: String, in context: ModelContext) -> String {
         let invoices = (try? context.fetch(FetchDescriptor<Proposal>())) ?? []
         let numbers = Dictionary(invoices.filter(\.isInvoice).map { ($0.id.uuidString, $0.invoiceNumber) },
                                  uniquingKeysWith: { first, _ in first })
         let contracts = Contracts.all(in: context)
-        let rows = records.filter { $0.operatorID == operatorID }
-            .sorted { $0.performedAt < $1.performedAt }
+        let mine = records.filter { $0.operatorID == operatorID }
+        let hasHelpers = mine.contains { !$0.performedByName.isEmpty }
+        let rows = mine.sorted { $0.performedAt < $1.performedAt }
             .map { record -> [Cell] in
                 let number = numbers[record.invoiceID]
-                let status: String = switch ServiceLog.billingStatus(
-                    of: record, invoiced: number != nil, charge: ServiceLog.charge(of: record, contracts: contracts)) {
+                let charge = ServiceLog.charge(of: record, contracts: contracts)
+                let status: String = switch ServiceLog.billingStatus(of: record, invoiced: number != nil, charge: charge) {
                 case .invoiced: "Invoiced"
                 case .notTracked: "Billing Not Tracked"
                 case .onHold: "On hold"
@@ -246,15 +249,16 @@ enum CSVExport {
                         .plain(source), .text(record.routeName),
                         .text(record.lines.map(\.name).joined(separator: "; ")),
                         .plain(record.minutes >= 1 ? "\(Int(record.minutes.rounded()))" : ""),
-                        money(ServiceLog.total(of: record)),
-                        money(InvoiceLines.roundedToCent(ServiceLog.charge(of: record, contracts: contracts)
-                            .reduce(0) { $0 + $1.price })),
+                        // Empty while a service has no price: 0 would be one.
+                        ServiceLog.knownTotal(of: record.lines).map { money($0) } ?? .plain(""),
+                        ServiceLog.knownTotal(of: charge).map { money($0) } ?? .plain(""),
                         .plain(status), .text(number ?? ""), .text(record.notes)]
+                    + (hasHelpers ? [.text(record.performedByName)] : [])
             }
         // Total is what the work came to; Charged, what it bills (under a
         // contract: its price, or nothing for work it covers).
         return document(header: ["Date", "Client", "Address", "Recorded From", "Route", "Services", "Minutes",
-                                 "Total", "Charged", "Billing", "Invoice", "Notes"], rows: rows)
+                                 "Total", "Charged", "Billing", "Invoice", "Notes"] + (hasHelpers ? ["Done By"] : []), rows: rows)
     }
 
     /// Every proposal (not yet an invoice), oldest first: what was quoted.

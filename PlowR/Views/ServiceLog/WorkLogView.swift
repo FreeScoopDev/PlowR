@@ -104,11 +104,12 @@ private struct WorkLogList: View {
                 } header: {
                     SectionTitle(LocalizedStringKey(period.title))
                 } footer: {
-                    SectionNote("At the prices recorded with each job, before discounts, tax and contracts.")
+                    SectionNote(verbatim: "At the prices recorded with each job, before discounts, tax and contracts."
+                        + (totals.unpricedNote.map { " " + $0 } ?? ""))
                 }
                 .listRowBackground(PlowRColor.surface)
                 ForEach(WorkLog.days(shown), id: \.day) { group in
-                    Section(title: Self.dayTitle(group.day, now: now)) {
+                    Section(title: WorkLog.dayTitle(group.day, now: now)) {
                         ForEach(group.records) { record in
                             NavigationLink {
                                 ServiceRecordDetailView(record: record, client: clientsByID[record.clientID])
@@ -116,7 +117,7 @@ private struct WorkLogList: View {
                                 WorkLogRow(record: record,
                                            status: WorkLog.status(of: record, invoiceIDs: invoiceIDs,
                                                                   contracts: contracts),
-                                           value: WorkLog.value(of: record, service: service))
+                                           value: WorkLog.shownValue(of: record, service: service))
                             }
                         }
                     }
@@ -173,18 +174,6 @@ private struct WorkLogList: View {
         .accessibilityLabel("Filter Jobs")
         .accessibilityValue(isFiltered ? "On" : "Off")
     }
-
-    /// "Today", "Yesterday", else "Monday, Nov 23", with the year when it
-    /// isn't this year.
-    static func dayTitle(_ day: Date, now: Date = .now, calendar: Calendar = .current) -> String {
-        if calendar.isDate(day, inSameDayAs: now) { return "Today" }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
-           calendar.isDate(day, inSameDayAs: yesterday) { return "Yesterday" }
-        if calendar.isDate(day, equalTo: now, toGranularity: .year) {
-            return day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
-        }
-        return day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day().year())
-    }
 }
 
 /// One job in the Work Log: who, what was done, its recorded value
@@ -193,7 +182,8 @@ private struct WorkLogList: View {
 private struct WorkLogRow: View {
     let record: ServiceRecord
     let status: ServiceLog.BillingStatus
-    let value: Double
+    /// nil: a service on it has no price yet.
+    let value: Double?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -202,10 +192,12 @@ private struct WorkLogRow: View {
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                 Spacer()
-                Text(Money.text(value))
-                    .font(.subheadline)
-                    .foregroundStyle(ServiceRecordRow.valueIsGrey(record, status: status)
-                                     ? PlowRColor.inkSecondary : Color.primary)
+                if let value {
+                    Text(Money.text(value))
+                        .font(.subheadline)
+                        .foregroundStyle(ServiceRecordRow.valueIsGrey(record, status: status)
+                                         ? PlowRColor.inkSecondary : Color.primary)
+                }
             }
             Text(ServiceRecordRow.servicesSummary(of: record))
                 .font(.caption)

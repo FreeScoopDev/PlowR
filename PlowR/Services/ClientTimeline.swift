@@ -28,8 +28,9 @@ enum ClientTimeline {
             let names = record.lines.map(\.name)
             events.append(Event(id: "job-\(record.id)", date: record.performedAt, kind: .job(recordID: record.id),
                                 title: names.isEmpty ? "Job" : OneTapServices.englishList(names),
-                                detail: record.routeName.isEmpty ? "" : "On \(record.routeName)",
-                                amount: ServiceLog.total(of: record)))
+                                detail: [record.doneByText, record.routeName.isEmpty ? nil : "On \(record.routeName)"]
+                                    .compactMap { $0 }.joined(separator: " · "),
+                                amount: ServiceLog.knownTotal(of: record.lines)))
         }
 
         // Stops a helper passed. The business's own checks are on the contract's page.

@@ -460,6 +460,13 @@ enum ServiceLog {
         return DocumentDraft.clientDiscount(subtotal: discountable, percent: percent)
     }
 
+    /// What `lines` come to, for a row or a file. nil while a helper's service
+    /// among them has no price: the $0 it is kept at isn't one, and the rest
+    /// alone isn't the job's.
+    static func knownTotal(of lines: [ServiceRecord.Line]) -> Double? {
+        lines.contains { $0.needsPrice == true } ? nil : InvoiceLines.roundedToCent(lines.reduce(0) { $0 + $1.price })
+    }
+
     /// A job with services, none of them charged by the visit: a season or
     /// monthly contract covers all of it.
     static func isCovered(_ record: ServiceRecord, contracts: [Contract]) -> Bool {
@@ -638,6 +645,31 @@ enum ServiceLog {
         let lines = recording.recordLines
         if record.lines != lines { record.lines = lines }
         return true
+    }
+
+    /// The record behind an open Record Services, as the sheet opened.
+    enum Opened {
+        case notThere
+        case was(ServiceRecord.Fields)
+
+        init(_ record: ServiceRecord?) { self = record.map { .was(ServiceRecord.Fields(of: $0)) } ?? .notThere }
+    }
+
+    /// What came in of a helper's report since Record Services opened is taken
+    /// in over what the sheet saved, as `update` does for the job's page, so
+    /// neither is lost unsaid. After the sheet's invoice is made: the services
+    /// of a job on one stay, and what the helper has besides is pointed out.
+    static func takeInReport(on record: ServiceRecord, since opened: Opened) {
+        let versions: (old: CrewTakenIn, new: CrewTakenIn)?
+        switch opened {
+        case .was(let fields): versions = record.reportTakenIn(since: fields)
+        case .notThere:
+            versions = record.crewReportID.isEmpty ? nil : record.takenIn.map {
+                (CrewTakenIn(revision: -1, startedAt: $0.startedAt, finishedAt: $0.finishedAt, minutes: $0.minutes), $0)
+            }
+        }
+        guard let versions else { return }
+        record.takeWork(versions.new, over: versions.old, isBilled: !record.invoiceID.isEmpty)
     }
 
     /// Record Services' invoice for `record`: `recording`'s lines under

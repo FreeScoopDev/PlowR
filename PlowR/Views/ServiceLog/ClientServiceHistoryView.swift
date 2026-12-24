@@ -29,6 +29,15 @@ struct ClientServiceHistoryView: View {
                                  in: modelContext).first?.total ?? 0
     }
 
+    /// This client's jobs that Bill Unbilled Work lists apart, to be priced or
+    /// decided on first: with nothing else to bill, the way in to them.
+    private var waitsOnOwner: Bool {
+        guard records.contains(where: \.hasCrewData) else { return false }
+        let id = client.id.uuidString
+        return !WorkBilling.jobsAwaitingAPrice(in: nil, operatorID: client.operatorID, clientID: id, in: modelContext).isEmpty
+            || !WorkBilling.jobsOnHold(in: nil, operatorID: client.operatorID, clientID: id, in: modelContext).isEmpty
+    }
+
     var body: some View {
         List {
             if records.isEmpty {
@@ -49,7 +58,7 @@ struct ClientServiceHistoryView: View {
                         Text(Money.text(unbilled))
                             .foregroundStyle(unbilled > 0 ? PlowRColor.Status.owed.text : PlowRColor.inkSecondary)
                     }
-                    if unbilled > 0 {
+                    if unbilled > 0 || waitsOnOwner {
                         Button {
                             showingBillWork = true
                         } label: {
@@ -76,7 +85,7 @@ struct ClientServiceHistoryView: View {
                             ServiceRecordDetailView(record: record, client: client)
                         } label: {
                             ServiceRecordRow(record: record, status: status,
-                                             charged: InvoiceLines.roundedToCent(charge.reduce(0) { $0 + $1.price }))
+                                             charged: ServiceLog.knownTotal(of: status == .covered ? record.lines : charge))
                         }
                     }
                 }
@@ -114,8 +123,9 @@ struct ClientServiceHistoryView: View {
 struct ServiceRecordRow: View {
     let record: ServiceRecord
     let status: ServiceLog.BillingStatus
-    /// What it charges (ServiceLog.charge).
-    let charged: Double
+    /// What it charges (ServiceLog.charge), or for covered work came to. nil: a
+    /// service on it has no price yet.
+    let charged: Double?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -123,9 +133,11 @@ struct ServiceRecordRow: View {
                 Text(record.performedAt, format: .dateTime.month(.abbreviated).day().year())
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(Money.text(status == .covered ? ServiceLog.total(of: record) : charged))
-                    .font(.subheadline)
-                    .foregroundStyle(Self.valueIsGrey(record, status: status) ? PlowRColor.inkSecondary : Color.primary)
+                if let charged {
+                    Text(Money.text(charged))
+                        .font(.subheadline)
+                        .foregroundStyle(Self.valueIsGrey(record, status: status) ? PlowRColor.inkSecondary : Color.primary)
+                }
             }
             Text(Self.servicesSummary(of: record))
                 .font(.caption)
@@ -157,6 +169,11 @@ struct ServiceRecordRowDetails: View {
     let status: ServiceLog.BillingStatus
 
     var body: some View {
+        if let doneBy = record.doneByText {
+            Text(doneBy)
+                .font(.caption)
+                .foregroundStyle(PlowRColor.inkSecondary)
+        }
         HStack(spacing: 8) {
             ServiceRecordStatusChip(status: status)
             if record.minutes >= 1 {
