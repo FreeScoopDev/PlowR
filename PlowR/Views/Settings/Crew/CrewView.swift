@@ -51,8 +51,8 @@ struct CrewView: View {
         .navigationTitle("Crew")
         .navigationBarTitleDisplayMode(.inline)
         .overlay {
-            if model.isGettingReady {
-                ProgressView(CrewCopy.gettingReady)
+            if let progress = model.progress {
+                ProgressView(progress)
                     .padding(PlowRLayout.space6)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
@@ -85,6 +85,9 @@ struct CrewView: View {
         })
         .sheet(isPresented: $showingPaywall) { ProPaywallView() }
         .crewConfirmation($confirmation) { confirmed in
+            await model.confirm(confirmed)
+        }
+        .crewConfirmation($model.question) { confirmed in
             await model.confirm(confirmed)
         }
         .alert("Crew", isPresented: Binding(

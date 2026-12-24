@@ -30,12 +30,20 @@ final class FakeCrewEngine: CrewEngine {
 
     /// As iCloud's own check: asked from a cancelled task it fails, which
     /// reads as no account.
-    func accountStatus() async -> CrewAccountStatus { Task.isCancelled ? .unavailable : account }
+    func accountStatus() async -> CrewAccountStatus {
+        await onAccountStatus?()
+        return Task.isCancelled ? .unavailable : account
+    }
+    /// Runs as it is asked.
+    var onAccountStatus: (() async -> Void)?
     func lookForZone() async -> CrewZoneLook {
         looks += 1
         return look
     }
-    func start(state: Data?, handler: any CrewEngineHandler) { startedWith.append(state) }
+    func start(state: Data?, handler: any CrewEngineHandler) {
+        startedWith.append(state)
+        self.handler = handler
+    }
     func queueZoneSave() { zoneSaves += 1 }
     func queue(saves: [String], deletes: [String]) {
         if !saves.isEmpty { self.saves.append(saves) }
@@ -52,13 +60,35 @@ final class FakeCrewEngine: CrewEngine {
         guard let answer else { throw CKError(.networkUnavailable) }
         return answer
     }
+    /// What a fetch of everything brings, between its beginning and its end.
+    var onFetchNow: (() async -> Void)?
+    var fetchNowError: (any Error)?
+    var fetchesNow = 0
+    /// A fetch cancelled by `stop` may have been over by then: it fails otherwise.
+    var stoppedFetchEndsWell = false
+    private weak var handler: (any CrewEngineHandler)?
+    func fetchNow() async throws {
+        guard handler != nil else { throw CKError(.networkUnavailable) }
+        fetchesNow += 1
+        let stopsBefore = stops
+        handler?.handle(.willFetch)
+        await onFetchNow?()
+        // It is over, whether or not iCloud answered.
+        handler?.handle(.didFetch)
+        if stops != stopsBefore, !stoppedFetchEndsWell { throw CKError(.operationCancelled) }
+        if let fetchNowError { throw fetchNowError }
+    }
     func deleteZone() async throws {
         deleteZoneCalls += 1
         onZoneDelete?()
         stoppedBeforeZoneDelete = stops > 0
         if let deleteZoneError { throw deleteZoneError }
     }
-    func stop() { stops += 1 }
+    /// As the app's: no event comes after it, and a fetch still going on is cancelled.
+    func stop() {
+        stops += 1
+        handler = nil
+    }
 }
 
 /// Crew sharing's sync on the business's side (`CrewSync`), driven entirely
@@ -86,6 +116,10 @@ struct CrewSyncTests {
         /// Saves one report's job; a test makes it fail.
         var saveJob: @MainActor (ModelContext) throws -> Void = { try $0.save() }
         var onZoneDelete: (() -> Void)?
+        /// Sets up an engine as it is made.
+        var prepareEngine: ((FakeCrewEngine) -> Void)?
+        /// iCloud has said nothing for a while; a test says how long that is.
+        var quiet: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(600)) }
         /// When the last upload of the app's own records that worked began.
         var uploadBegan: Date?
         /// When one still running did.
@@ -128,6 +162,7 @@ struct CrewSyncTests {
                     let engine = FakeCrewEngine()
                     engine.look = look
                     engine.onZoneDelete = onZoneDelete
+                    prepareEngine?(engine)
                     engines.append(engine)
                     return engine
                 },
@@ -138,6 +173,7 @@ struct CrewSyncTests {
                 saveJob: { [weak self] in try self?.saveJob($0) },
                 now: { [weak self] in self?.now ?? .now },
                 instant: { [weak self] in self.map { $0.began + $0.elapsed } ?? .now },
+                quiet: { [weak self] in await self?.quiet() },
                 wait: wait)
             let sync = CrewSync(dependencies: dependencies)
             sync.configure(context: context, observingSaves: false)

@@ -29,6 +29,7 @@ struct CrewHelperSendTests {
 
         var engine: FakeCrewHelperEngine { harness.engine }
         var outbox: CrewOutbox { sync.outbox }
+        var company: String { sync.activeMembership?.companyName ?? "" }
 
         init(memberID: String = "_me", _ prepare: (CrewHelperSyncTests.Harness) -> Void = { _ in },
              change: (inout CrewMembership) -> Void = { _ in }) async throws {
@@ -991,10 +992,6 @@ struct CrewHelperSendTests {
         let phone = try await Phone()
         defer { phone.finish() }
         let name = "report-r-s"
-        func readGone(_ phone: Phone) {
-            phone.engine.handler?.handle(Sync.fetched([], deleted: [name, "report-../x", "report-r-other"]))
-            phone.engine.handler?.handle(Sync.ended)
-        }
         phone.engine.sends = .saves
         var report = phone.report()
         report.revision = 2
@@ -1009,13 +1006,20 @@ struct CrewHelperSendTests {
         await Self.until("it is queued by itself") { phone.engine.queued == [name] }
         #expect(await phone.sync.sendNow() == .allSent)
         #expect(phone.state(name) == .sent && timesSent() == 2 && phone.outbox.entry(named: name)?.report?.revision == version)
-        // Gone again with nothing said: not in this launch.
-        readGone(phone)
+        // Gone again with nothing said: not in this launch, and it isn't forgotten.
+        phone.engine.handler?.handle(Sync.fetched([], deleted: [name, "report-../x", "report-r-other"]))
+        phone.engine.handler?.handle(Sync.ended)
         await Self.settle()
-        #expect(phone.state(name) == .sent && phone.engine.queued.isEmpty)
+        #expect(phone.state(name) == .sent && phone.engine.queued.isEmpty && phone.sync.membership?.reportsGone == [name])
+        // Nor tidied, however long PlowR stays open.
+        phone.harness.now += 8 * 24 * 60 * 60
+        phone.engine.handler?.handle(Sync.ended)
+        #expect(phone.state(name) == .sent)
+        // iCloud doesn't tell of it twice: a read that ends well is enough.
+        phone.engine.fetches = [.events([Sync.ended]), .events([])]
         await phone.relaunch()
-        readGone(phone)
-        await Self.until("it is queued after a relaunch") { phone.engine.queued == [name] }
+        await Self.until("it goes after a relaunch") { timesSent() == 3 }
+        #expect(phone.sync.membership?.reportsGone == [])
     }
 
     /// The business has it, said before or in the same read: that is how a
@@ -1111,6 +1115,23 @@ struct CrewHelperSendTests {
         // The other one's receipt wasn't said to be gone.
         await Self.until("the other is queued") { phone.engine.queued == ["report-r-t"] }
         #expect(phone.state(name) == .sent)
+    }
+
+    /// The receipt's going was said in one read, and the report's in the next: the
+    /// business had it all the same, and nothing is left to decide.
+    @Test func aReportGoneAReadAfterItsReceiptStays() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        let name = "report-r-s"
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        for gone in ["receipt-" + name, name] {
+            phone.engine.handler?.handle(Sync.fetched([], deleted: [gone]))
+            phone.engine.handler?.handle(Sync.ended)
+        }
+        await Self.settle()
+        #expect(phone.state(name) == .sent && phone.engine.queued.isEmpty && phone.sync.membership?.reportsGone == [])
     }
 
     /// A change the business never had goes, whatever became of the receipt for
@@ -1318,16 +1339,84 @@ struct CrewHelperSendTests {
         await Self.until("it is sent again") { phone.engine.sentNames.joined().filter { $0 == name }.count == 2 }
     }
 
-    /// Another person's, recorded on this phone before: it isn't this one's to send.
-    @Test func anothersReportGoneStaysAsItIs() async throws {
+    /// Another person's, recorded on this phone before: it isn't this one's to send,
+    /// and may be the last copy. It is asked about, as theirs.
+    @Test func anothersReportGoneIsAskedAboutAndNotSent() async throws {
         let phone = try await Phone()
         defer { phone.finish() }
         let you = CrewWriter(zone: Self.zone, memberID: "_you", memberName: "Pat")
         try phone.outbox.save(phone.report(member: "_you"), by: you)
         try phone.outbox.confirm(phone.report(member: "_you").record, systemFields: Data([1]), as: you)
+        phone.engine.sends = .saves
         phone.engine.handler?.handle(Sync.fetched([], deleted: ["report-r-s"]))
+        #expect(phone.sync.workAtRisk.jobs == [.init(companyName: phone.company, count: 1, whose: .another)])
         phone.engine.handler?.handle(Sync.ended)
-        #expect(phone.state("report-r-s") == .sent)
+        #expect(phone.outbox.entry(named: "report-r-s")?.memberID == "_you" && phone.status("report-r-s") == .notSent)
+        #expect(phone.sync.unsent.map(\.whose) == [.another] && phone.sync.unsent.map(\.jobs) == [1])
+        #expect(phone.sync.workAtRisk.jobs == [.init(companyName: phone.company, count: 1, whose: .another)])
+        _ = await phone.sync.sendNow()
+        #expect(!phone.engine.everQueued.contains("report-r-s") && phone.engine.sentNames.joined().isEmpty)
+    }
+
+    /// Heard to be gone, and no read has ended since: a delete would take what may be
+    /// the last copy, so its screen counts it. Not one the business had.
+    @Test func aReportGoneAndUndecidedIsAtRisk() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        try phone.outbox.save(phone.report("t"), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        #expect(phone.sync.workAtRisk == CrewWorkAtRisk())
+        phone.engine.handler?.handle(Sync.fetched([], deleted: ["report-r-s", "report-r-t", "receipt-report-r-t"]))
+        #expect(phone.sync.membership?.reportsGone.count == 2)
+        #expect(phone.sync.workAtRisk == CrewWorkAtRisk(jobs: [.init(companyName: phone.company, count: 1)]))
+        // Asking changed nothing.
+        #expect(phone.state("report-r-s") == .sent && !phone.sync.isWorkWaiting)
+        // The last try before a delete sends it.
+        await phone.sync.trySendingFirst()
+        #expect(phone.engine.sentNames.joined().filter { $0 == "report-r-s" }.count == 2)
+        #expect(phone.sync.workAtRisk == CrewWorkAtRisk())
+    }
+
+    /// The Apple Account goes: what was heard is settled then, and not kept.
+    @Test func nothingIsLeftGoneOnceTheAccountHasGone() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        phone.engine.handler?.handle(Sync.fetched([], deleted: ["report-r-s"]))
+        phone.engine.identity = nil
+        phone.engine.handler?.handle(.signedOut)
+        #expect(phone.sync.membership?.accountChanged == true && phone.sync.membership?.reportsGone == [])
+        #expect(phone.state("report-r-s") == .waiting)
+    }
+
+    /// Another Apple Account, and the phone still full through a whole read as the
+    /// next person: it is named once there is room.
+    @Test func anothersReportGoneOnAFullPhoneIsNamedOnceThereIsRoom() async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        let name = "report-r-s"
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        phone.engine.handler?.handle(Sync.fetched([], deleted: [name]))
+        phone.isFull = true
+        phone.engine.identity = CrewHelperIdentity(memberID: "_you", memberName: "Robin")
+        phone.engine.fetches = [.events(Sync.fullRead() + [Sync.ended]), .events(Sync.fullRead() + [Sync.ended])]
+        phone.engine.handler?.handle(.switchedAccounts)
+        await phone.sync.refresh()
+        await phone.sync.refresh()
+        #expect(phone.state(name) == .sent && phone.sync.membership?.reportsGone == [name])
+        phone.isFull = false
+        phone.engine.fetches = [.events(Sync.fullRead() + [Sync.ended])]
+        phone.sync.appBecameActive()
+        await phone.sync.refresh()
+        await Self.until("asked about") { phone.sync.unsent.map(\.whose) == [.another] }
+        #expect(phone.outbox.entry(named: name)?.memberID == "_me" && phone.status(name) == .notSent)
+        #expect(phone.engine.sentNames.joined().filter { $0 == name }.count == 1)
     }
 
     /// The first read brings the receipts before iCloud has said who this is.

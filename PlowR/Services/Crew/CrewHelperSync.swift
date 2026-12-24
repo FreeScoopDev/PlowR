@@ -293,9 +293,11 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     @ObservationIgnored private var checkedForSave = false
     /// Reports sent again since PlowR was opened, as they were gone from the zone,
     /// by version: each once, or a zone that goes on losing one would be sent it
-    /// for ever. And those whose receipt was deleted, which the business had: they
-    /// aren't sent again (`CrewMembership.receiptsGone`).
+    /// for ever. One lost again stays in `CrewMembership.reportsGone`.
     @ObservationIgnored private var sentAgain: [String: Int] = [:]
+    /// Those whose receipt was deleted since PlowR was opened, by version: the
+    /// business had them, so they aren't sent again (`CrewMembership.receiptsGone`).
+    @ObservationIgnored private var receiptsHeardGone: [String: Int] = [:]
     private static let log = Logger(subsystem: "Scoops.PlowR", category: "Crew")
 
     init(dependencies: Dependencies) {
@@ -1043,7 +1045,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             $0.hasLeft = false
         }
         openRoutes()
-        outbox.tidy(afterRead: true)
+        outbox.tidy(afterRead: true, gone: membership?.reportsGone ?? [])
     }
 
     // MARK: Events
@@ -1305,6 +1307,14 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         }
         // Those that can't go any more too, by crew.
         let names = knownNames
+        for entry in goneAndUndecided {
+            // One that can't be read just now may be anyone's.
+            var whose = CrewUnsentWork.Whose.unknown
+            if let entry, !needsWho {
+                whose = CrewUnsentWork.whose(entry, on: membership, names: names.first { $0.zone == entry.zone }) ?? .theirs
+            }
+            risk.addJob(companyName: company.isEmpty ? self.membership?.companyName ?? "" : company, whose: whose)
+        }
         var zones: [CrewZoneIdentity] = []
         for entry in outbox.entries() where !zones.contains(entry.zone) { zones.append(entry.zone) }
         for zone in zones {
@@ -1315,6 +1325,17 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         }
         risk.entered = outbox.enteredNow()
         return risk
+    }
+
+    /// Sent reports heard to be gone from iCloud, and not yet put back to waiting:
+    /// each may be the last copy (`putGoneBack`, which writes, and this is read by
+    /// screens).
+    private var goneAndUndecided: [CrewOutboxEntry?] {
+        guard let membership else { return [] }
+        return membership.reportsGone.sorted().filter { outbox.mayBeLastCopy(report: $0, in: membership.zone) }
+            .map { (name: $0, entry: outbox.entry(named: $0)) }
+            .filter { ($0.entry?.report?.revision ?? 0) > membership.receiptsGone[$0.name] ?? -1 }
+            .map(\.entry)
     }
 
     /// Before every delete, and Leave: one try at sending what waits, for no
@@ -1665,7 +1686,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             guard let entry = outbox.entry(named: report), entry.zone == zone, entry.isConfirmed, !entry.isCovered,
                   let version = entry.report?.revision else { continue }
             receipts[report] = version
-            sentAgain[report] = version
+            receiptsHeardGone[report] = version
         }
         guard gone != membership?.reportsGone || receipts != membership?.receiptsGone else { return }
         change {
@@ -1691,7 +1712,8 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// The reports heard to be gone from the zone wait again, as work iCloud
     /// doesn't have. Not `isRead`: before an ending, an Apple Account change, or
     /// a last try at sending, with no good end of a read to go by. Then each may
-    /// be the last copy, whoever's it is and however often it was sent. Returns
+    /// be the last copy, however often it was sent. Another person's waits as
+    /// theirs: it is asked about, never sent from here. Returns
     /// what kept one from being written; that one is still in `reportsGone`.
     @discardableResult
     private func putGoneBack(isRead: Bool = false) -> (any Error)? {
@@ -1699,12 +1721,17 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         var left = membership.reportsGone
         var failure: (any Error)?
         for name in left.sorted() {
-            let received = membership.receiptsGone[name]
+            let received = [membership.receiptsGone[name], isRead ? receiptsHeardGone[name] : nil].compactMap { $0 }.max()
             do {
-                let version = try outbox.sendAgain(report: name, in: membership.zone, memberID: isRead ? membership.memberID : "",
-                                                   sentAgain: isRead ? [received, sentAgain[name]].compactMap { $0 }.max() : received)
-                if let version { sentAgain[name] = version }
-                left.remove(name)
+                switch try outbox.sendAgain(report: name, in: membership.zone, received: received,
+                                            sentAgain: isRead ? sentAgain[name] : nil) {
+                case .waits(let revision):
+                    sentAgain[name] = revision
+                    left.remove(name)
+                case .notNeeded: left.remove(name)
+                // For the next launch, or an ending: nothing would tell of it again.
+                case .notYet: break
+                }
             } catch CrewOutboxRefusal.badName {
                 left.remove(name)
             } catch {
@@ -1729,9 +1756,11 @@ final class CrewHelperSync: CrewHelperEngineHandler {
     /// zone, the company's name, and the mark stay.
     private func accountWentAway(signedOut: Bool) {
         accountChangedWithLeavesOwed()
-        guard let membership = activeMembership else { return }
+        guard activeMembership != nil else { return }
         stopEngine()
         putGoneBack()
+        // As that left it, or the names it has settled would be kept.
+        guard let membership else { return }
         // First, as a change to a job that was sent makes it one to send.
         keepOpenWork()
         let isNamed = keepNames(isClosing: true)
@@ -2221,7 +2250,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
 
 /// True the first time only.
 @MainActor
-private final class CrewOnce {
+final class CrewOnce {
     private var taken = false
 
     func take() -> Bool {
