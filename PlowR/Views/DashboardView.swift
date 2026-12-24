@@ -77,6 +77,8 @@ struct DashboardView: View {
     @State private var pickingClientFor: ClientShortcut?
     /// The client picked, and what for: Log Work or the invoice builder.
     @State private var clientShortcut: ClientShortcut.Target?
+    /// Helpers' jobs that need a look (Needs You): none with crew sharing off.
+    @State private var crewJobs = 0
     /// All work not billed yet (Needs You), nil until worked out (.unbilledWorkSummary).
     @State private var unbilledWork: WorkBilling.Summary?
 
@@ -159,6 +161,7 @@ struct DashboardView: View {
             paymentsDue: (due.count, ContractInstallments.amountDue(due, defaultTaxRate: profile?.defaultTaxRate)),
             unbilled: unbilledWork,
             readyToSend: (drafts.count, Payments.balance(of: drafts)),
+            crewJobs: crewJobs,
             followUps: pipeline.filter(\.needsFollowUp).count,
             billedTwice: billedTwice.count,
             revisedTwice: revisedTwice.count,
@@ -226,6 +229,10 @@ struct DashboardView: View {
         .onChange(of: access.plan, initial: true) { _, plan in ProStatusBanner.reopenOnSubscribe(plan) }
         .onChange(of: scenePhase) { _, phase in if phase == .active { now = .now } }
         .unbilledWorkSummary($unbilledWork)
+        .followsCrewWork {
+            crewJobs = CrewWork.jobCount(CrewWork.needsALook(operatorID: authManager.userID, waiting: CrewSync.shared.waitingWork,
+                                                             in: modelContext))
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
             now = .now
         }
@@ -714,6 +721,11 @@ struct DashboardView: View {
         case .readyToSend:
             NavigationLink { ProposalListView(initialFilter: .draft) } label: {
                 attentionContent(item, symbol: PlowRSymbol.document.name, status: nil)
+            }
+            .buttonStyle(.plain)
+        case .crewWork:
+            NavigationLink { CrewWorkView() } label: {
+                attentionContent(item, symbol: PlowRSymbol.client.name, status: .owed)
             }
             .buttonStyle(.plain)
         case .followUps:

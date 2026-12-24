@@ -52,7 +52,7 @@ enum DashboardToday {
                           paymentsDue: (count: Int, amount: Double),
                           unbilled: WorkBilling.Summary? = nil,
                           readyToSend: (count: Int, amount: Double),
-                          followUps: Int, billedTwice: Int, revisedTwice: Int, overpaid: Int) -> [DashboardAttention] {
+                          crewJobs: Int = 0, followUps: Int, billedTwice: Int, revisedTwice: Int, overpaid: Int) -> [DashboardAttention] {
         let all = [
             DashboardAttention(kind: .overdue, count: overdue.count, amount: overdue.amount),
             DashboardAttention(kind: .paymentsDue, count: paymentsDue.count, amount: paymentsDue.amount),
@@ -60,6 +60,7 @@ enum DashboardToday {
             DashboardAttention(kind: .unbilledWork, count: unbilled?.hasWork == true ? unbilled?.clients ?? 0 : 0,
                                amount: unbilled?.amount, unbilled: unbilled),
             DashboardAttention(kind: .readyToSend, count: readyToSend.count, amount: readyToSend.amount),
+            DashboardAttention(kind: .crewWork, count: crewJobs, amount: nil),
             DashboardAttention(kind: .followUps, count: followUps, amount: nil),
             DashboardAttention(kind: .billedTwice, count: billedTwice, amount: nil),
             DashboardAttention(kind: .revisedTwice, count: revisedTwice, amount: nil),
@@ -73,9 +74,10 @@ enum DashboardToday {
 struct DashboardAttention: Identifiable, Equatable {
     enum Kind: Int, CaseIterable {
         // In the order shown: money late first, then money to bill, then
+        // helpers' jobs to look at, which may be too, then
         // money to chase, then records to check. Work not billed yet is
         // money to bill too, after the contract payments due.
-        case overdue, paymentsDue, unbilledWork, readyToSend, followUps, billedTwice, revisedTwice, overpaid
+        case overdue, paymentsDue, unbilledWork, readyToSend, crewWork, followUps, billedTwice, revisedTwice, overpaid
     }
     let kind: Kind
     let count: Int
@@ -93,6 +95,7 @@ struct DashboardAttention: Identifiable, Equatable {
             Money.text(amount ?? 0) + " not billed · " + (count == 1 ? "1 client" : "\(count) clients")
                 + (unbilled?.beforeTax == true ? " · before tax" : "")
         case .readyToSend: count == 1 ? "1 invoice ready to send" : "\(count) invoices ready to send"
+        case .crewWork: count == 1 ? "1 crew job needs a look" : "\(count) crew jobs need a look"
         case .followUps: count == 1 ? "1 quote to follow up" : "\(count) quotes to follow up"
         case .billedTwice: count == 1 ? "1 contract payment billed twice" : "\(count) contract payments billed twice"
         case .revisedTwice: count == 1 ? "1 invoice revised twice" : "\(count) invoices revised twice"

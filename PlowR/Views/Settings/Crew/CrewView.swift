@@ -18,6 +18,9 @@ struct CrewView: View {
     @State private var showingPaywall = false
     @State private var confirmation: CrewConfirmation?
     @Bindable private var model = CrewModel.shared
+    /// The number in Crew Work that needs a look; nil: the row isn't shown.
+    @State private var needsALook: Int?
+    @Environment(\.modelContext) private var modelContext
 
     private var routes: [PlowRoute] {
         allRoutes.filter { $0.operatorID == authManager.userID }
@@ -29,6 +32,7 @@ struct CrewView: View {
 
     var body: some View {
         List {
+            crewWorkSection
             switch model.screenState(access: access) {
             case .notSetUp:
                 startSection(CrewCopy.intro)
@@ -59,6 +63,11 @@ struct CrewView: View {
         }
         .disabled(model.isGettingReady || model.isWorking)
         .task { await model.appeared() }
+        .followsCrewWork {
+            guard model.knowsZone || CrewWork.hasAny(operatorID: authManager.userID, in: modelContext) else { return needsALook = nil }
+            needsALook = CrewWork.needsALook(operatorID: authManager.userID, waiting: model.sync.waitingWork, in: modelContext)
+                .count(where: \.asks)
+        }
         // Crew sync doesn't publish what it knows of the zone: read it again
         // whenever its status moves, and the list whenever the share did.
         .onChange(of: model.sync.status) { model.refresh() }
@@ -96,6 +105,21 @@ struct CrewView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.problem ?? "")
+        }
+    }
+
+    /// Whatever sharing is doing: work that came in stays the business's.
+    @ViewBuilder private var crewWorkSection: some View {
+        if let needsALook {
+            Section {
+                NavigationLink { CrewWorkView() } label: {
+                    Label("Crew Work", systemImage: PlowRSymbol.workLog.name)
+                        .labelStyle(.settingsLink)
+                }
+                .badge(needsALook)
+                .accessibilityValue(needsALook == 0 ? "" : needsALook == 1 ? "1 needs a look" : "\(needsALook) need a look")
+            }
+            .listRowBackground(PlowRColor.surface)
         }
     }
 

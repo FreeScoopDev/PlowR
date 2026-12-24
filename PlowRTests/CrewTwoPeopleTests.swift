@@ -559,10 +559,11 @@ struct CrewTwoPeopleTests {
         // Again when it is put on hold or taken off, whichever of the two
         // values it goes by comes first.
         for value in ["crewReviewRaw", "isOnHold"] {
-            #expect(lines.contains { $0.contains(".onChange(of: record.\(value)) { loadHoldText() }") })
+            #expect(lines.contains { $0.contains(".onChange(of: record.\(value)) { loadReasons() }") })
         }
-        let reads = lines.filter { $0.contains("record.holdText") }
-        #expect(reads.count == 1 && reads.allSatisfy { $0.contains("func loadHoldText()") })
+        let reads = lines.filter { $0.contains("CrewWork.reasons(for: record") }
+        #expect(reads.count == 1 && !lines.contains { $0.contains("record.holdText") })
+        #expect(lines.contains { $0.contains("private func loadReasons()") })
     }
 
     // MARK: The owner's answer
