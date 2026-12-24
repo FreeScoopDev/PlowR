@@ -1017,6 +1017,7 @@ enum ServiceLog {
     @discardableResult
     static func deleteRecord(_ record: ServiceRecord, in context: ModelContext, evenIfInvoiced: Bool = false) -> Bool {
         guard evenIfInvoiced || invoice(of: record, in: context) == nil else { return false }
+        CrewRemovals.note(record, in: context)
         for photo in photos(of: record, in: context) { photo.recordID = "" }
         context.delete(record)
         return true

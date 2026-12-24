@@ -107,12 +107,23 @@ enum ClientRemoval {
                 visit.isRecurring = false
             }
         }
+        // Read before the deletes, and told of once.
+        var removals: [CrewRemoval] = []
         if !keepingRecords {
             for document in documents(of: id, in: context) { context.delete(document) }
-            for record in ServiceLog.records(ofClient: id, in: context) { context.delete(record) }
+            for record in ServiceLog.records(ofClient: id, in: context) {
+                removals += CrewRemovals.removals(of: record)
+                context.delete(record)
+            }
             // Days below the contract's trigger are records too.
-            for check in TriggerChecks.of(clientID: id, in: context) { context.delete(check) }
-            for missed in CrewPasses.missedStops(ofClient: id, in: context) { context.delete(missed) }
+            for check in TriggerChecks.of(clientID: id, in: context) {
+                removals += CrewRemovals.removals(of: check)
+                context.delete(check)
+            }
+            for missed in CrewPasses.missedStops(ofClient: id, in: context) {
+                removals += CrewRemovals.removals(of: missed)
+                context.delete(missed)
+            }
             // Their client credit is a record too (credit used on their
             // invoices went with those, by cascade).
             for credit in ClientCredits.rows(clientID: id, in: context) { context.delete(credit) }
@@ -123,7 +134,9 @@ enum ClientRemoval {
         for contract in client.contracts ?? [] where !keepingRecords || contract.signedAt == nil {
             context.delete(contract)
         }
-        for photo in photos(of: id, in: context) { context.delete(photo) }
+        let theirPhotos = photos(of: id, in: context)
+        CrewRemovals.tell(removals + CrewRemovals.removals(of: theirPhotos), in: context)
+        for photo in theirPhotos { context.delete(photo) }
         // The texts sent them are a log of the client, not the business's
         // records: they go with the client, as photos do.
         for text in TextLog.texts(ofClient: id, in: context) { context.delete(text) }

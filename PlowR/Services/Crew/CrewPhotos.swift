@@ -48,10 +48,15 @@ nonisolated struct CrewHeldPhoto: Equatable {
 struct CrewPhotoImporter {
     let container: ModelContainer
     let operatorID: String
+    /// Whose gallery a photo goes to if the owner deleted what its report made.
+    var clientOfDeleted: [String: String] = [:]
     var save: @MainActor (ModelContext) throws -> Void = { try $0.save() }
 
     enum Place: Equatable {
         case alreadyIn, noReport, found
+        /// The owner deleted its job: it goes to the client's gallery, as the
+        /// photos that were with that job did.
+        case gallery
     }
 
     func place(of photo: CrewPhoto, id: UUID) throws -> Place {
@@ -65,11 +70,12 @@ struct CrewPhotoImporter {
         let context = ModelContext(container)
         context.autosaveEnabled = false
         let (place, successor) = try find(photo, id: id, in: context)
-        guard let successor else { return place }
+        guard place == .found || place == .gallery else { return place }
         let (clientID, routeID) = switch successor {
         case .job(let job): (job.clientID, job.routeID)
         case .pass(.check(let check)): (check.clientID, "")
         case .pass(.missed(let missed)): (missed.clientID, missed.routeID)
+        case nil: (clientOfDeleted[photo.reportID] ?? "", "")
         }
         let stored = StopPhoto(operatorID: operatorID, clientID: clientID, routeID: routeID, isBefore: photo.isBefore, imageData: picture)
         stored.id = id
@@ -79,7 +85,7 @@ struct CrewPhotoImporter {
                                            isShown: photo.capturedAt == nil)
         stored.capturedAt = photo.capturedAt
         stored.captureSourceRaw = photo.captureSource
-        successor.take(stored, of: photo.reportID)
+        successor?.take(stored, of: photo.reportID)
         context.insert(stored)
         try save(context)
         return place
@@ -87,8 +93,11 @@ struct CrewPhotoImporter {
 
     private func find(_ photo: CrewPhoto, id: UUID, in context: ModelContext) throws -> (place: Place, successor: CrewPasses.Successor?) {
         guard try context.fetchCount(FetchDescriptor<StopPhoto>(predicate: #Predicate { $0.id == id })) == 0 else { return (.alreadyIn, nil) }
-        let successor = try CrewPhotos.home(ofReport: photo.reportID, in: context)
-        return (successor == nil ? .noReport : .found, successor)
+        if let successor = try CrewPhotos.home(ofReport: photo.reportID, in: context) { return (.found, successor) }
+        // Not of a client who is gone too: listed, like any photo with no job.
+        guard let clientID = clientOfDeleted[photo.reportID].flatMap({ UUID(uuidString: $0) }),
+              try context.fetchCount(FetchDescriptor<Client>(predicate: #Predicate { $0.id == clientID })) > 0 else { return (.noReport, nil) }
+        return (.gallery, nil)
     }
 
     /// A picture as it is stored: no larger than the business's own, and with

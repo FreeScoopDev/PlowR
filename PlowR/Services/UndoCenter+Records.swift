@@ -37,6 +37,7 @@ extension UndoCenter {
               pending: [photo.persistentModelID],
               commit: { [weak self] in
                   guard let context = self?.context, !photo.isGone else { return }
+                  CrewRemovals.note([photo], in: context)
                   context.delete(photo)
                   try? context.save()
               },

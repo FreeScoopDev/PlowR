@@ -47,6 +47,16 @@ nonisolated struct CrewSyncState: Codable, Equatable {
     /// The photos taken into the records here, by name, until iCloud's copy is
     /// gone: one the owner has deleted since doesn't come back with it.
     var photosTaken: Set<String> = []
+    /// What the business has answered to each report, and which photos the
+    /// owner has deleted, by the report's or photo's name. Never in `sent`.
+    var receipts: [String: CrewKeptReceipt] = [:]
+    /// What the owner is deleting, by name, until the records are seen not to
+    /// have it (`CrewRemovals`).
+    var removals: [String: CrewRemoval] = [:]
+    /// iCloud has begun to hand over changes and hasn't come to the end: a
+    /// report can be here before the receipt that says the owner deleted its
+    /// job, which was written after it.
+    var isFetchPartial = false
 
     /// The records last sent, as crew records.
     var sentRecords: [CrewRecord] { sent.values.map(\.record) }
@@ -70,6 +80,9 @@ extension CrewSyncState {
         names = try container.decodeIfPresent([String: String].self, forKey: .names) ?? [:]
         importFailures = try container.decodeIfPresent([String: Int].self, forKey: .importFailures) ?? [:]
         photosTaken = try container.decodeIfPresent(Set<String>.self, forKey: .photosTaken) ?? []
+        receipts = try container.decodeIfPresent([String: CrewKeptReceipt].self, forKey: .receipts) ?? [:]
+        removals = try container.decodeIfPresent([String: CrewRemoval].self, forKey: .removals) ?? [:]
+        isFetchPartial = try container.decodeIfPresent(Bool.self, forKey: .isFetchPartial) ?? false
     }
 }
 
@@ -233,16 +246,19 @@ nonisolated struct CrewSyncFiles {
     /// be read (the engine then fetches everything again, which is safe).
     func load(for operatorID: String) -> CrewSyncState { read(for: operatorID).state }
 
-    /// As `load`, and whether the state is fresh because the file is there
-    /// and can't be read: damaged, or written by a newer PlowR.
-    func read(for operatorID: String) -> (state: CrewSyncState, isUnreadable: Bool) {
+    enum Found { case state, nothing, unreadable }
+
+    /// As `load`, with whether a file is there and can't be read (damaged, or
+    /// written by a newer PlowR), now or before a new one took its place; and
+    /// what was found this time.
+    func read(for operatorID: String) -> (state: CrewSyncState, isUnreadable: Bool, found: Found) {
         do {
             let data = try Data(contentsOf: stateFile(for: operatorID))
-            return (try JSONDecoder().decode(CrewSyncState.self, from: data), false)
+            return (try JSONDecoder().decode(CrewSyncState.self, from: data), !statesSetAside(for: operatorID).isEmpty, .state)
         } catch CocoaError.fileReadNoSuchFile {
-            return (CrewSyncState(), false)
+            return (CrewSyncState(), !statesSetAside(for: operatorID).isEmpty, .nothing)
         } catch {
-            return (CrewSyncState(), true)
+            return (CrewSyncState(), true, .unreadable)
         }
     }
 
@@ -251,6 +267,33 @@ nonisolated struct CrewSyncFiles {
         let data = try JSONEncoder().encode(state)
         try data.write(to: stateFile(for: operatorID),
                        options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    /// Moves a state that can't be read out of the way of a new one, beside it:
+    /// it may be all that names the pictures here.
+    func setStateAside(for operatorID: String) throws {
+        let file = stateFile(for: operatorID)
+        guard fileManager.fileExists(atPath: file.path) else { return }
+        let aside = folder(for: operatorID).appending(path: Self.asidePrefix + UUID().uuidString + ".json")
+        try fileManager.moveItem(at: file, to: aside)
+    }
+
+    private static let asidePrefix = "state-unreadable-"
+
+    private func statesSetAside(for operatorID: String) -> [String] {
+        ((try? fileManager.contentsOfDirectory(atPath: folder(for: operatorID).path)) ?? []).filter { $0.hasPrefix(Self.asidePrefix) }
+    }
+
+    /// Those that can be read by now.
+    func readStatesSetAside(for operatorID: String) -> [CrewSyncState] {
+        statesSetAside(for: operatorID).compactMap { name in
+            (try? Data(contentsOf: folder(for: operatorID).appending(path: name))).flatMap { try? JSONDecoder().decode(CrewSyncState.self, from: $0) }
+        }
+    }
+
+    /// Everything it named has come again.
+    func removeStatesSetAside(for operatorID: String) {
+        for name in statesSetAside(for: operatorID) { try? fileManager.removeItem(at: folder(for: operatorID).appending(path: name)) }
     }
 
     /// Keeps a fetched photo's picture (iCloud's file goes when the fetch

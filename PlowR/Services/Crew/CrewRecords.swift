@@ -210,7 +210,8 @@ nonisolated struct CrewService: CrewRecordValue {
 nonisolated struct CrewReceipt: CrewRecordValue {
     static let recordType = CrewRecordType.receipt
 
-    /// The record name of the `CrewStopReport` it answers.
+    /// The record name of the `CrewStopReport` it answers, or of a `CrewPhoto`
+    /// the owner has deleted.
     var reportID: String
     var importedAt: Date
     var serviceRecordID: String

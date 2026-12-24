@@ -528,7 +528,18 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   `CrewSync` at launch, on return to the app, and after a fetch or the app's
   own import, one database context per report. It leaves the inbox only once
   its job is saved; one that can't be a job yet stays, and
-  `CrewSync.heldReports` says why. A job knows its report (`crewReportID`), so
+  `CrewSync.heldReports` says why. **Its receipt is written only then**, from what
+  is read back from the records (`CrewKeptReceipt`, in `CrewSyncState.receipts`,
+  never in `sent`, or publishing would delete it). One counts only if the
+  business's own account wrote it last. A receipt with nothing here to show for
+  it means another device has the job, or the owner deleted it (`problem` is
+  `removed`): neither is made again unless the owner asks
+  (`CrewSync.missingReports`, `addToLog`, `dontAdd`; no screen has them yet), nor is
+  anything made while a fetch is cut short, whose receipts come last. So **new code
+  in which the owner deletes a job, check, missed stop, or photo calls
+  `CrewRemovals.note`** (many at once: `tell`, once), or a helper's comes back; a merge must not. A deleted
+  photo has a receipt too, under its own name. Nothing deletes a helper's records
+  from the zone yet. A job knows its report (`crewReportID`), so
   it is made once. A report carries no price: its lines are priced from the
   business's catalog as they come in (`InvoiceLines.recordedPrice`), and one
   the catalog can't price has `needsPrice`. While such a line would be charged
@@ -555,7 +566,7 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   **A helper's photo** goes with what was made of its report, whenever it comes
   (`CrewPhotoImporter`, after the reports, one save each), and waits in the inbox
   while there is nothing (`CrewSync.heldPhotos`). It is known by its own ID
-  (`StopPhoto.id`), and `CrewSyncState.photosTaken` keeps one the owner deleted
+  (`StopPhoto.id`), and `CrewSyncState.photosTaken` keeps one taken in here
   from coming back. `CrewPhotos.settle` keeps one of two devices' copies, told
   apart only by `takenAt`, whose place in its minute (its second, when that is the
   time shown) each device picks (`signed`): never delete a copy by anything a

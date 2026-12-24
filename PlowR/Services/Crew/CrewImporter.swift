@@ -11,6 +11,9 @@ nonisolated enum CrewReportHold: Equatable {
     case waitingForClient
     /// Its run isn't here, and this fetch may still bring it.
     case waitingForRun
+    /// The fetch that brought it was cut short, and may still bring the receipt
+    /// that says the owner deleted what was made of it.
+    case waitingForReceipt
     /// It doesn't say which run and stop it is of, or when: no job can be
     /// made from it without guessing.
     case unusable
@@ -21,6 +24,11 @@ nonisolated enum CrewReportHold: Equatable {
     case passed
     /// What it makes couldn't be saved.
     case notSaved
+    /// The business has it, says its receipt, and it isn't here: on its way from
+    /// another of their devices, or lost. Never made again unless the owner asks.
+    case receivedElsewhere
+    /// The owner deleted what was made of it, and the helper has changed it since.
+    case changedAfterDelete
 }
 
 nonisolated struct CrewHeldReport: Equatable {
@@ -46,11 +54,26 @@ enum CrewImportRules {
         case hold(CrewReportHold)
     }
 
+    /// What its receipt says of a report.
+    enum Receipt: Equatable {
+        /// There is none, or the owner has asked for the report all the same.
+        case none
+        /// The business has it.
+        case taken
+        /// The owner deleted what was made of it, up to this version.
+        case removed(Int)
+    }
+
     /// `jobRevision`: the version its job was made from, the earliest of its
     /// copies'; nil with no job. `passRevision`: the latest its check or missed
     /// stop was made from; 0 with none, or one that doesn't say. This report
     /// may have waited here while another device took a later version in.
-    static func decide(_ report: CrewStopReport, jobRevision: Int?, passRevision: Int = 0) -> Decision {
+    /// A receipt with neither (`hasPass`) is for something that isn't here.
+    static func decide(_ report: CrewStopReport, jobRevision: Int?, passRevision: Int = 0, hasPass: Bool = false,
+                       receipt: Receipt = .none) -> Decision {
+        // Before a job that is here: its delete may not have come yet.
+        if case .removed(let revision) = receipt { return report.revision > revision ? .hold(.changedAfterDelete) : .alreadyIn }
+        if receipt == .taken, jobRevision == nil, !hasPass { return .hold(.receivedElsewhere) }
         if let jobRevision { return report.revision > jobRevision ? .changeJob : .alreadyIn }
         if report.revision < passRevision { return .alreadyIn }
         guard report.outcome == .done else { return report.clientID.isEmpty ? .hold(.passed) : .makePass }
@@ -171,6 +194,10 @@ struct CrewImporter {
     /// The share's names by iCloud ID (`CrewSyncState.names`).
     var names: [String: String] = [:]
     var calendar: Calendar = .current
+    /// What the report's receipt says (`CrewSyncState.receiptState`).
+    var receipt = CrewImportRules.Receipt.none
+    /// iCloud has handed over all it had: a report with no receipt has none.
+    var receiptsAreHere = true
     /// The owner's region, which an amount is read in.
     var locale: Locale = .current
     var save: @MainActor (ModelContext) throws -> Void = { try $0.save() }
@@ -190,7 +217,8 @@ struct CrewImporter {
             // Of two devices' copies, the one that is furthest behind.
             let revision = jobs.compactMap { $0.takenIn?.revision }.min() ?? (jobs.isEmpty ? nil : unsaid)
             let passes = jobs.isEmpty ? try passes(of: report, in: context) : []
-            switch CrewImportRules.decide(report, jobRevision: revision, passRevision: passes.map(\.revision).max() ?? 0) {
+            switch CrewImportRules.decide(report, jobRevision: revision, passRevision: passes.map(\.revision).max() ?? 0,
+                                          hasPass: !passes.isEmpty, receipt: receipt) {
             case .hold(let hold):
                 return hold
             case .alreadyIn:
@@ -200,6 +228,8 @@ struct CrewImporter {
                 job.takenIn = CrewTakenIn(report, lines: job.lines)
             case .changeJob:
                 if let hold = try change(jobs, to: report, origin: item.origin, in: context) { return hold }
+            case .makeJob where !receiptsAreHere, .makePass where !receiptsAreHere:
+                return run == nil && !runsAreHere ? .waitingForRun : .waitingForReceipt
             case .makeJob:
                 if let hold = try makeJob(from: report, origin: item.origin, run: run, in: context) { return hold }
             case .makePass:
@@ -210,6 +240,18 @@ struct CrewImporter {
         } catch {
             Self.log.error("A helper's report couldn't be saved: \(error.localizedDescription, privacy: .public)")
             return .notSaved
+        }
+    }
+
+    /// What the records, as saved, have of the report: its job's ID, or "" for
+    /// a passed stop's check or missed stop. nil: nothing.
+    func recordID(ofReport name: String) throws -> String? {
+        let context = ModelContext(container)
+        context.autosaveEnabled = false
+        return switch try CrewPhotos.home(ofReport: name, in: context) {
+        case .job(let job): job.id.uuidString
+        case .pass: ""
+        case nil: nil
         }
     }
 

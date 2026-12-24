@@ -79,6 +79,8 @@ struct CrewSyncTests {
         var ownImportSucceeded = true
         /// Saves one report's job; a test makes it fail.
         var saveJob: @MainActor (ModelContext) throws -> Void = { try $0.save() }
+        /// What time it is; nil: the real one.
+        var now: Date?
         /// A scheduled pass's wait: never over by itself in a test, unless
         /// a test opens a gate.
         var wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(600)) }
@@ -117,6 +119,7 @@ struct CrewSyncTests {
                 build: { [weak self] in self?.build ?? "" },
                 ownImportSucceeded: { [weak self] in self?.ownImportSucceeded ?? false },
                 saveJob: { [weak self] in try self?.saveJob($0) },
+                now: { [weak self] in self?.now ?? .now },
                 wait: wait)
             let sync = CrewSync(dependencies: dependencies)
             sync.configure(context: context, observingSaves: false)
