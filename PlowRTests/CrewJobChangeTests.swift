@@ -256,13 +256,17 @@ struct CrewJobChangeTests {
 
     // MARK: Two copies, and an open page
 
-    /// Both devices' copies are here: each takes the change by what it had.
-    @Test func everyCopyTakesTheChange() async throws {
+    /// Both devices' copies are here: each takes the change by what it had,
+    /// also when the other has it already.
+    @Test(arguments: [false, true])
+    func everyCopyTakesTheChange(_ oneHasIt: Bool) async throws {
         let setup = try await setup(), crew = setup.crew
         defer { crew.finish() }
-        try edit(crew) { job, context in
+        let first = ServiceRecord.Fields(of: try crew.job())
+        if oneHasIt { await crew.arrive([second(setup)]) }
+        try edit(crew) { _, context in
             let copy = ServiceRecord(operatorID: "op", sourceKey: "", source: .route)
-            ServiceRecord.Fields(of: job).restore(to: copy)
+            first.restore(to: copy)
             context.insert(copy)
         }
         await crew.arrive([second(setup)])
@@ -270,19 +274,36 @@ struct CrewJobChangeTests {
         #expect(jobs.count == 2 && jobs.allSatisfy { $0.lines.map(\.price) == [40, 50, 0] && $0.takenIn?.revision == 2 })
     }
 
-    /// The later version took a service off, and the copy that stays has it.
-    @Test func aMergeNamesWhatWasTakenOff() async throws {
+    /// The copy that stays has the earlier version: the merge brings it the
+    /// later one as an import would, never over the owner's price or a bill.
+    @Test(arguments: ["untouched", "priced", "invoiced"])
+    func aMergeTakesInTheLaterVersion(_ what: String) async throws {
         let setup = try await setup(), crew = setup.crew
         defer { crew.finish() }
         let context = crew.fresh()
         let job = try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first), had = try #require(job.takenIn)
         let copy = ServiceRecord(operatorID: "op", sourceKey: "", source: .route)
         ServiceRecord.Fields(of: job).restore(to: copy)
-        (copy.createdAt, copy.lines) = (job.createdAt + 1, [had.lines[0]])
-        copy.takenIn = CrewTakenIn(revision: 2, lines: [had.lines[0]], notes: "Ice")
+        // The salt taken off, and other notes and times.
+        var taken = had
+        (taken.revision, taken.lines, taken.notes) = (2, [had.lines[0]], "Ice by the door")
+        (taken.finishedAt, taken.minutes) = (crew.start + 660, 11)
+        copy.takeWork(taken, over: had, isBilled: false)
+        (copy.createdAt, copy.leftAt) = (job.createdAt + 1, crew.start + 700)
         context.insert(copy)
+        if what == "priced" { job.lines[1].price = 45 }
+        // The invoice itself hasn't come from iCloud yet.
+        if what == "invoiced" { job.invoiceID = UUID().uuidString }
+        let before = job.lines
         #expect(ServiceLog.mergeDuplicates(in: context, now: copy.createdAt + 90_000) == 1)
-        #expect(job.lines == had.lines && job.takenIn?.notRemoved == [had.lines[1]] && job.crewReviews == [.changed])
+
+        let keepsSalt = what != "untouched", isBilled = what == "invoiced"
+        #expect(job.lines == (keepsSalt ? before : [had.lines[0]]) && job.isBillable)
+        #expect(job.takenIn?.revision == 2 && job.takenIn?.notRemoved == (keepsSalt ? [before[1]] : nil))
+        #expect(job.crewReviews == (keepsSalt ? [.changed] : []))
+        #expect(job.notes == "Ice by the door" && job.leftAt == crew.start + 700)
+        #expect(job.minutes == (isBilled ? 10 : 11) && job.performedAt == crew.start + (isBilled ? 600 : 660))
+        #expect(job.takenIn?.timesNotApplied == (isBilled ? true : nil))
     }
 
     /// The owner had the job's page open as a version came in. Saved, what

@@ -260,7 +260,7 @@ struct CrewTwoDevicesTests {
 
     /// A service the report has and the folded job doesn't is listed and
     /// pointed out: it would be nowhere else.
-    @Test(arguments: ["billed copy", "later version", "both have it", "owner took it off"])
+    @Test(arguments: ["billed copy", "later version", "later, billed", "both have it", "owner took it off"])
     func aServiceLeftOutByTheFoldIsPointedOut(_ what: String) async throws {
         let crew = try await Crew()
         defer { crew.finish() }
@@ -277,7 +277,9 @@ struct CrewTwoDevicesTests {
             let invoice = ServiceLog.newDraftInvoice(for: try crew.client(), items: [], operatorID: "op", now: crew.start, in: context)
             (other.crewReportID, other.crewReportData, other.runID, other.invoiceID) = ("", Data(), "", invoice.id.uuidString)
             other.lines = [mowing]
-        case "later version":
+        case "later version", "later, billed":
+            // The later one added the salt: taken in, but never on a bill.
+            if what == "later, billed" { mikes.invoiceID = "x" }
             mikes.lines = [mowing]
             mikes.takenIn = CrewTakenIn(revision: 1, lines: [mowing])
             other.lines = [mowing, salt]
@@ -288,8 +290,8 @@ struct CrewTwoDevicesTests {
             other.lines = [mowing, salt]
         }
         let job = try fold(mikes, other, crew, context)
-        let isLeftOut = what == "billed copy" || what == "later version"
-        #expect(job.crewReportID == "m" && job.lines == (what == "both have it" ? [mowing, salt] : [mowing]))
+        let isLeftOut = what == "billed copy" || what == "later, billed"
+        #expect(job.crewReportID == "m" && job.lines == (["both have it", "later version"].contains(what) ? [mowing, salt] : [mowing]))
         #expect(job.takenIn?.notApplied == (isLeftOut ? [salt] : []) && job.crewReviews == (isLeftOut ? [.changed] : []))
     }
 

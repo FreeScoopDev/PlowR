@@ -1232,8 +1232,9 @@ enum ServiceLog {
                 survivor.sourceKey = record.sourceKey
                 survivor.visitID = record.visitID
             }
+            // By the ID alone: the invoice itself may still be on its way.
             survivor.takeCrewWork(from: record, having: linesBefore,
-                                  isBilled: survivorInvoice != nil || copyInvoice != nil)
+                                  isBilled: !survivor.invoiceID.isEmpty || !record.invoiceID.isEmpty)
             for photo in photos(of: record, in: context) { photo.recordID = survivor.id.uuidString }
             context.delete(record)
             merged += 1

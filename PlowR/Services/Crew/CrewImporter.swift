@@ -42,7 +42,8 @@ enum CrewImportRules {
         case hold(CrewReportHold)
     }
 
-    /// `jobRevision`: the version its job was made from; nil with no job.
+    /// `jobRevision`: the version its job was made from, the earliest of its
+    /// copies'; nil with no job.
     static func decide(_ report: CrewStopReport, jobRevision: Int?) -> Decision {
         if let jobRevision { return report.revision > jobRevision ? .changeJob : .alreadyIn }
         guard report.outcome == .done else { return .hold(.passed) }
@@ -177,7 +178,8 @@ struct CrewImporter {
             // A job that doesn't say has this version, unless this one isn't
             // of a job at all.
             let unsaid = report.outcome == .done ? report.revision : report.revision - 1
-            let revision = jobs.compactMap { $0.takenIn?.revision }.max() ?? (jobs.isEmpty ? nil : unsaid)
+            // Of two devices' copies, the one that is furthest behind.
+            let revision = jobs.compactMap { $0.takenIn?.revision }.min() ?? (jobs.isEmpty ? nil : unsaid)
             switch CrewImportRules.decide(report, jobRevision: revision) {
             case .hold(let hold):
                 return hold

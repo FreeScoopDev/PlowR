@@ -226,20 +226,40 @@ extension ServiceRecord {
     /// this job's lines until the merge chose between the two copies'.
     func takeCrewWork(from copy: ServiceRecord, having before: [Line], isBilled: Bool) {
         guard !crewReportID.isEmpty || !copy.crewReportID.isEmpty else { return }
-        let had = takenIn
+        let had = takenIn, isOfAReport = !crewReportID.isEmpty, hasCopysLines = lines != before
         let takesReport = !copy.crewReportID.isEmpty
-            && (crewReportID.isEmpty || (copy.takenIn?.revision ?? 0) > (had?.revision ?? 0))
+            && (!isOfAReport || (copy.takenIn?.revision ?? 0) > (had?.revision ?? 0))
         if takesReport {
             performedByID = copy.performedByID
             performedByName = copy.performedByName
             crewReportID = copy.crewReportID
-            crewReportData = copy.crewReportData
+            if isOfAReport {
+                takeLaterVersion(from: copy, over: had, hasCopysLines: hasCopysLines, isBilled: isBilled)
+            } else {
+                crewReportData = copy.crewReportData
+            }
         }
         takeReviews(from: copy, mineIs: had?.revision ?? 0, isBilled: isBilled)
         if !isBilled { takePrices(from: before + copy.lines) }
-        pointOutMissingWork(lackedAlready: takesReport ? copy.lines : before)
-        if takesReport, let had { pointOutTakenOff(since: had) }
+        pointOutMissingWork(lackedAlready: takesReport && (!isOfAReport || hasCopysLines) ? copy.lines : before)
         if !isBilled { holdBillingIfNeeded() }
+    }
+
+    /// The copy is of a later version of the report, which this job never
+    /// took: it does so now, by the rules of an import (`CrewImporter`).
+    /// `hasCopysLines`: the merge chose the copy's services, which have taken
+    /// it already, and what is left is the notes and the times.
+    private func takeLaterVersion(from copy: ServiceRecord, over had: CrewTakenIn?, hasCopysLines: Bool, isBilled: Bool) {
+        guard var next = copy.takenIn else { return }
+        var old = had ?? CrewTakenIn(revision: 0, keepsVisitsLines: true)
+        if hasCopysLines {
+            (old.lines, old.notApplied, old.notRemoved) = (next.lines, next.notApplied, next.notRemoved)
+        } else {
+            next.keepsVisitsLines = nil   // whose services these are, this job knows
+        }
+        takeWork(next, over: old, isBilled: isBilled)
+        if let left = copy.leftAt { leftAt = left }
+        if let arrived = copy.arrivedAt, !isBilled || arrivedAt == nil { arrivedAt = arrived }
     }
 
     /// A line with no price here takes the one the other copy has for it.
@@ -256,22 +276,11 @@ extension ServiceRecord {
         }
     }
 
-    /// A service the later version took off that this copy still has.
-    private func pointOutTakenOff(since had: CrewTakenIn) {
-        guard var taken = takenIn else { return }
-        let off = CrewImportRules.missing(had.lines, from: taken.lines)
-        let kept = lines.filter { off.contains($0) }
-        guard !kept.isEmpty else { return }
-        taken.notRemoved = kept
-        takenIn = taken
-        addReviews([CrewReview.changed.rawValue])
-    }
-
     /// Work the report has and the job doesn't, now that one copy's lines
     /// stand for both, is listed (`notApplied`) and pointed out: it would be
-    /// nowhere else. `lackedAlready`: the lines of the copy the report came
-    /// with. What those didn't have either, the owner took off, or it is
-    /// listed already.
+    /// nowhere else. `lackedAlready`: the lines of the copy the report is as
+    /// taken into. What those didn't have either, the owner took off, or it
+    /// is listed already.
     private func pointOutMissingWork(lackedAlready had: [Line]) {
         guard var taken = takenIn else { return }
         let old = CrewImportRules.missing(taken.lines, from: had)
