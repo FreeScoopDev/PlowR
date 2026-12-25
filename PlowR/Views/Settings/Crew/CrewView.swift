@@ -245,6 +245,10 @@ struct CrewView: View {
             SectionTitle(verbatim: model.membersKnown || !model.members.isEmpty
                 ? CrewCopy.helpersTitle(count: model.members.count)
                 : CrewCopy.helpersTitleUnknown)
+        } footer: {
+            if let note = CrewCopy.invitedNote(model.members) {
+                SectionNote(verbatim: note)
+            }
         }
         .listRowBackground(PlowRColor.surface)
 

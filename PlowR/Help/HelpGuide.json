@@ -30,7 +30,8 @@
             "Every step after the first has **Back**, and nothing you entered is lost going back. **Skip** moves on without saving that step; what you typed stays, so go **Back** and tap **Continue** if you change your mind.",
             "On Home, the **Get Started** card walks you through your first client, route and invoice. Hid it too soon? **Settings → Show Get Started** brings it back."
           ],
-          "note": "PlowR is free for up to 10 active clients and one route, for as long as you like. PlowR Pro adds unlimited clients and routes, Service Reports, storm tools, client import and a Request Link. Items marked [PRO] need it."
+          "note": "PlowR is free for up to 10 active clients and one route, for as long as you like. PlowR Pro adds unlimited clients and routes, Service Reports, storm tools, client import and a Request Link. Items marked [PRO] need it.",
+          "withCrew": { "note": "PlowR is free for up to 10 active clients and one route, for as long as you like. PlowR Pro adds unlimited clients and routes, Service Reports, storm tools, client import, a Request Link, and crew sharing. Items marked [PRO] need it." }
         },
         {
           "id": "sample-data",
@@ -428,6 +429,216 @@
       ]
     },
     {
+      "id": "crew",
+      "title": "Working with a crew",
+      "nav": "Working with a crew",
+      "style": "cards",
+      "intro": "Share your routes with up to 5 helpers. Each one runs them on their own iPhone, and the work they record comes back to you to bill.",
+      "topics": [
+        {
+          "id": "crew-invite",
+          "title": "Invite a helper",
+          "summary": "Send an invitation, and your shared routes show up on their iPhone.",
+          "screens": ["settings"],
+          "needsCrew": true,
+          "pro": true,
+          "steps": [
+            "Open **Settings → Your Business → Crew** and tap **Invite a Helper**.",
+            "Read **What Helpers See**, then tap **Continue**. Sharing starts here, so you need a connection.",
+            "Apple's sharing sheet opens. Choose the person and send the invitation. Use the phone number or email they have on their Apple Account.",
+            "They tap the link on their iPhone, with PlowR installed, and join. On your **Crew** screen they go from Invited to Joined."
+          ],
+          "note": "PlowR Pro includes 5 helpers, and people who are invited but haven't joined count too. Helpers don't pay and don't need PlowR Pro. The photos they take use your iCloud storage."
+        },
+        {
+          "id": "crew-what-helpers-see",
+          "title": "What helpers see, and what they never see",
+          "summary": "Stops, addresses, phone numbers, and notes, but no prices, invoices, or payments.",
+          "screens": ["settings"],
+          "needsCrew": true,
+          "pro": true,
+          "steps": [
+            "Helpers see the routes you share and their stops, with each client's name, address, and phone number.",
+            "They see everything typed into a stop's notes: **Stop Notes**, **Route Notes** (a gate code, say), and the **Equipment** notes. If you typed a price or anything private into a note, they see that too.",
+            "They see the names of your services, and your business's name and phone number.",
+            "They never see prices, invoices, payments, quotes, contracts, or reports with money, or clients who aren't on a shared route."
+          ],
+          "note": "Invite only people you trust with your clients' details. To read this again, tap **What Helpers See** on the **Crew** screen."
+        },
+        {
+          "id": "crew-shared-routes",
+          "title": "Choose which routes are shared",
+          "summary": "Every route is shared unless you switch it off.",
+          "screens": ["settings", "routeDetail"],
+          "needsCrew": true,
+          "pro": true,
+          "steps": [
+            "On the **Crew** screen, find **Shared Routes** and switch a route on or off. The route's own page has the same switch, **Shared with Crew**.",
+            "If anyone is invited or has joined, PlowR asks before it takes a route back. Tap **Stop Sharing This Route**, and it comes off your helpers' phones.",
+            "Change a shared route's stops, order, notes, or services as you always do. Your helpers get the change when their phones next connect."
+          ],
+          "note": "A shared route goes to every helper: you can't share one with just one person. New routes are shared too, so switch off any you want to keep to yourself. Switching off a route a helper is running ends their run. Deleting a shared route takes it off their phones as well."
+        },
+        {
+          "id": "crew-who-is-running",
+          "title": "See who is on a route",
+          "summary": "A helper's place on a route shows in Routes, and PlowR asks before two of you run the same one.",
+          "screens": ["routes", "routeDetail"],
+          "needsCrew": true,
+          "pro": true,
+          "steps": [
+            "In **Routes** and on the route's page, a line shows who is running it and where they are, like \"Mike · stop 4 of 12\". If the news isn't recent, it says what time it's from.",
+            "After they end the route, the line shows how many stops were done, for the rest of that day.",
+            "On the **Crew** screen, each helper's name has the route they're running now, or their last run.",
+            "Start a route a helper is already running, and PlowR says who is on it and asks first. Tap **Start Anyway** to run it too, or **Cancel** to leave it to them."
+          ],
+          "note": "The line shows which stop they're at, not where their phone is on a map. It moves on when their phone has a connection. If two of you record the same stop, PlowR keeps both jobs and asks which to bill."
+        },
+        {
+          "id": "crew-work",
+          "title": "Review and bill your helpers' work",
+          "summary": "Jobs come in priced from your Service Catalog, and PlowR asks about any that need you.",
+          "screens": ["settings", "home", "documents"],
+          "needsCrew": true,
+          "pro": true,
+          "steps": [
+            "A helper's finished stops join your other jobs, at your prices. Open one, and **Details** says who did it, like \"Done by Mike\". That's for you: it isn't on anything your client gets.",
+            "For everything your crew did in the last 30 days, open **Settings → Your Business → Crew → Crew Work**. Stops they couldn't service are there too, with the reason. Those aren't billed.",
+            "When something needs you, Home's **Needs You** says how many crew jobs need a look. Tap it, and they're under **Needs a Look**.",
+            "A job needs a price? Tap **Open Job**, set the price, and save. This happens when a helper typed in something that isn't in your catalog, or a square-foot service has no measured area.",
+            "Two people recorded the same client on the same day? Choose **Bill This Job Too**, **Don't Bill This Job**, or **Bill This One Instead**, when it's offered. The job in question isn't billed until you choose.",
+            "A stop isn't linked to a client? Tap **Choose Client** so the job can be billed.",
+            "Then bill as usual with **Bill Unbilled Work**. Jobs that need a price or are on hold are listed apart there, and are in no total until you've dealt with them."
+          ],
+          "note": "If a helper changes a job after you edited it, your version is kept, and you can see what they changed. An invoice you've already made is never changed."
+        },
+        {
+          "id": "crew-remove-helper",
+          "title": "Remove a helper or cancel an invitation",
+          "summary": "Take someone off your crew, and your routes come off their phone.",
+          "screens": ["settings"],
+          "needsCrew": true,
+          "pro": true,
+          "steps": [
+            "On the **Crew** screen, tap the person's name.",
+            "If they've joined, confirm that you want to remove them. Your routes come off their phone the next time it connects to the internet. A phone that stays offline keeps its copy until then.",
+            "If they haven't joined, tap **Cancel Invitation**. Their link stops working."
+          ],
+          "note": "Work they already sent stays in your records. Work they haven't sent stays on their phone and won't reach you, so ask them to connect and send it first. A helper who leaves by themselves shows as Invited again: they still count toward your 5 helpers, and the same link lets them back in. To close that door, cancel their invitation."
+        },
+        {
+          "id": "crew-stop-sharing",
+          "title": "Stop sharing with your crew",
+          "summary": "Ends sharing for everyone at once, and leaves your own records alone.",
+          "screens": ["settings"],
+          "needsCrew": true,
+          "pro": true,
+          "steps": [
+            "On the **Crew** screen, tap **Stop Sharing** at the bottom, and confirm.",
+            "PlowR first saves the work your helpers have sent. If something can't be saved, it says how many items, and you choose **Keep Sharing** or **Stop Anyway**. Stop Anyway deletes them.",
+            "Your routes come off your helpers' phones, and the shared copy is deleted from iCloud."
+          ],
+          "note": "Your own routes, clients, and records aren't affected. Without a connection, nothing is stopped, and PlowR says so. To share again, you invite each helper again. Only want to take back one route? Switch it off under **Shared Routes** instead."
+        }
+      ]
+    },
+    {
+      "id": "on-a-crew",
+      "title": "On a crew",
+      "nav": "On a crew",
+      "style": "cards",
+      "intro": "For helpers: run a business's routes on your own iPhone. It's free, and you don't need PlowR Pro.",
+      "topics": [
+        {
+          "id": "on-crew-join",
+          "title": "Join a crew",
+          "summary": "Tap the invite link you were sent, and the business's routes show up in PlowR.",
+          "screens": [],
+          "audience": "crew",
+          "steps": [
+            "Install PlowR, and sign in to iCloud on your iPhone with your own Apple Account.",
+            "Tap the invite link. PlowR shows who invited you, what you'll see, and what you won't.",
+            "Tap **Join**. If you already use PlowR for your own business, choose **Join and Switch to Crew** or **Join and Stay in My Business** instead.",
+            "The routes they share are in **Routes**. Tap one to see its stops, and tap a stop for its address, phone number, notes, and services."
+          ],
+          "note": "The business sees your name as it is on your Apple Account. If the invite doesn't work, it may have been sent to a different Apple Account, or been cancelled: ask them to invite you again. You can be on one crew at a time."
+        },
+        {
+          "id": "on-crew-run",
+          "title": "Run a route",
+          "summary": "Work through the stops, record what you did, and the business gets it.",
+          "screens": [],
+          "audience": "crew",
+          "steps": [
+            "Open a route and tap **Start Route**. The first time, PlowR explains what the business sees, then asks about your location. If someone is already running the route, PlowR says who. **Run It Too** starts it for you as well.",
+            "At each stop, **Open in Maps**, **Call**, and **Message** are at hand.",
+            "Did what's listed? Tap the **Done** button. When the stop has services, the button names them, and one tap records them. Tapped it by mistake? Tap **Undo**.",
+            "Did something else, or want to add more? Tap **Record Job** first. Tick the services, add anything that isn't listed under **Something Else**, write **Notes**, and add up to 6 photos. Tap **Save**, then **Done** to finish the stop.",
+            "Couldn't do a stop? Tap **More** (⋯), then **Can't Service**, and pick a reason. **Below Trigger** is for a stop you checked that didn't need service that day.",
+            "After the last stop, tap **End Route**. To stop early, it's under **More**. A job you entered at a stop you didn't finish isn't sent."
+          ],
+          "note": "The business sees the stops you finish, your notes and photos, the times, and which stop you're on. With location allowed, it also gets the times you reach and leave each job. Your location itself isn't sent, and the photos don't carry it."
+        },
+        {
+          "id": "on-crew-sent-work",
+          "title": "Check that your work was sent",
+          "summary": "Jobs are saved on your phone first, and sent when you have a connection.",
+          "screens": [],
+          "audience": "crew",
+          "steps": [
+            "No signal? Keep working. Everything you record is saved on your phone, and PlowR sends it when it can.",
+            "At the end of a route, PlowR shows each stop and whether its job was sent. Tap a finished stop there to change its job, until the business has it. After that, call the office.",
+            "Later, open **Sent Work** at the bottom of **Routes**. It has the last week's jobs, and any still waiting.",
+            "Each job says Waiting to send, Sent, or Received by the business. Received means it's in their records.",
+            "Something still waiting? Check your connection and tap **Send Now**."
+          ],
+          "note": "If PlowR says the business's iCloud storage is full, let them know. Your jobs stay safe on your phone until there's space."
+        },
+        {
+          "id": "on-crew-switch",
+          "title": "Switch between the crew and your own business",
+          "summary": "Use PlowR for both, one at a time. Their data stays separate.",
+          "screens": [],
+          "audience": "crew",
+          "steps": [
+            "From the crew, open **Settings** and tap **Switch to My Business**. If you haven't set up a business, it says **Use PlowR for My Own Business**.",
+            "To go back, open **Settings** in your business. Under **Account**, tap the row with the crew's name, like \"Northside's Crew Routes\".",
+            "Finish or end your route before you switch, either way."
+          ],
+          "note": "While you're looking at the crew's routes, your own reminders, Siri shortcuts, and weather alerts are paused. They come back when you switch back."
+        },
+        {
+          "id": "on-crew-leave",
+          "title": "Leave a crew or delete your data",
+          "summary": "Leave at any time. Jobs you already sent stay with the business.",
+          "screens": [],
+          "audience": "crew",
+          "steps": [
+            "End your route if one is running. Then open **Settings** and tap **Leave Crew**. You need a connection.",
+            "Jobs not sent yet? PlowR says so. Tap **Try Sending Again**, or **Leave Anyway** to leave without sending them.",
+            "Their routes come off your phone. Changed your mind? The same invite link lets you back in until the business removes you.",
+            "To delete your data as well, tap **Delete Account & Data** in **Settings**, then **Leave Crew & Delete**. That takes you off the crew, and deletes their routes and any jobs you haven't sent."
+          ],
+          "note": "Jobs you already sent stay with the business, with your name on them. If you have your own business in PlowR, neither of these deletes it."
+        },
+        {
+          "id": "on-crew-messages",
+          "title": "What crew messages mean",
+          "summary": "Removed, Pro has ended, or a newer PlowR is needed: what happened, and what to do.",
+          "screens": [],
+          "audience": "crew",
+          "steps": [
+            "You're no longer on the crew: The business removed you or stopped sharing, and their routes are off your phone. Jobs you sent stay with them. For jobs that weren't sent, tap **Share a Summary** to send the business a copy yourself, **Delete Them**, or **Later**.",
+            "The business's PlowR Pro has ended: You can still see the routes, but you can't start one. A route you're running can be finished, and your jobs are still sent. You can start routes again once they renew.",
+            "**Update PlowR**: The business uses a newer PlowR than yours. Tap **Open the App Store**, update, and open PlowR again.",
+            "A route is no longer shared with you: The business took it back. If you were running it, your run has ended, and the jobs at stops you finished are still sent.",
+            "**Couldn't check for changes**: PlowR shows the routes as they were at the time it says. Check your connection."
+          ],
+          "note": "Questions about a route or a job? In **Settings**, **Call the Office** rings the business, if they've added a phone number."
+        }
+      ]
+    },
+    {
       "id": "tips",
       "title": "Quick tips",
       "nav": "Quick tips",
@@ -554,7 +765,22 @@
           "id": "pro-ends",
           "title": "What happens if my Pro subscription ends?",
           "summary": "Nothing is deleted. With 10 or fewer active clients you're back on the free tier. With more, PlowR is read only: you can still view, export and record payments, and subscribing again unlocks everything.",
+          "withCrew": { "summary": "Nothing is deleted. With 10 or fewer active clients you're back on the free tier. With more, PlowR is read only: you can still view, export and record payments, and subscribing again unlocks everything. If you share routes with a crew, sharing pauses: helpers can still see your routes but can't start one. A route they're already running can be finished, and work they did still comes in. You can still remove a helper or stop sharing. Subscribe again, and your crew picks up where it left off." },
           "screens": ["settings"]
+        },
+        {
+          "id": "crew-helpers-pay",
+          "title": "Do helpers need to pay?",
+          "summary": "No. PlowR is free for a helper on your crew, and they don't need PlowR Pro. You do: sharing routes is part of PlowR Pro, with up to 5 helpers. Each helper needs their own iPhone and their own Apple Account.",
+          "screens": ["settings"],
+          "needsCrew": true
+        },
+        {
+          "id": "crew-helpers-prices",
+          "title": "Can helpers see my prices?",
+          "summary": "No. Helpers never see prices, invoices, payments, quotes, or contracts, and the work they send you has no prices on it: PlowR adds yours when it comes in. The one thing to watch is notes. Helpers can read a stop's notes, so don't put a price in **Stop Notes**, **Route Notes**, or the **Equipment** notes.",
+          "screens": ["settings", "routeDetail"],
+          "needsCrew": true
         },
         {
           "id": "payment-problem",
@@ -636,6 +862,7 @@
           "id": "find-in-settings",
           "title": "Where is everything in Settings?",
           "summary": "Tap the gear at the top of any tab. **Your Business** has your profile, service catalog, payment methods and Request Link; **Tools** has Import from Spreadsheet, Export Data, Back Up to a File and Restore from a File, followed by **Calendar** and **Data & Backup** (iCloud) in their own sections; then **Help**, **Account** and **Legal**. **Delete Account & Data** is last, on its own.",
+          "withCrew": { "summary": "Tap the gear at the top of any tab. **Your Business** has your profile, service catalog, payment methods, Request Link, and Crew; **Tools** has Import from Spreadsheet, Export Data, Back Up to a File and Restore from a File, followed by **Calendar** and **Data & Backup** (iCloud) in their own sections; then **Help**, **Account** and **Legal**. **Delete Account & Data** is last, on its own." },
           "screens": ["settings"]
         },
         {
@@ -648,6 +875,7 @@
           "id": "delete-data",
           "title": "How do I delete my data?",
           "summary": "**Settings → Delete Account & Data**, at the bottom. Its screen says what each choice does: **Export My Data First** keeps spreadsheets; **Back Up to a File First** makes the one file PlowR can load back; **Remove from This Device** takes PlowR's data off this device only and turns iCloud sync off here; **Delete Everything** removes it from this device, iCloud and your other devices. Remove and Delete Everything each ask once more before they run. Removing or deleting your data doesn't cancel PlowR Pro: do that in **Settings → PlowR Pro → Manage Subscription**.",
+          "withCrew": { "summary": "**Settings → Delete Account & Data**, at the bottom. Its screen says what each choice does: **Export My Data First** keeps spreadsheets; **Back Up to a File First** makes the one file PlowR can load back; **Remove from This Device** takes PlowR's data off this device only and turns iCloud sync off here; **Delete Everything** removes it from this device, iCloud and your other devices. If you share routes with a crew, Delete Everything ends that too, and your routes come off every helper's phone. If you're on someone else's crew, it also takes you off it. Remove and Delete Everything each ask once more before they run. Removing or deleting your data doesn't cancel PlowR Pro: do that in **Settings → PlowR Pro → Manage Subscription**." },
           "screens": ["settings"]
         },
         {

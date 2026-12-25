@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// Crew mode's Settings: the crew, switching to the phone's own business,
-/// Leave Crew, Contact Support, the helper's Delete Account & Data, and
-/// Legal. No PlowR Pro, Business Profile, Tools, Data & Backup, or Help
-/// Guide (helpers' Help topics come later).
+/// Leave Crew, the helper's own Help Guide, Contact Support, the helper's
+/// Delete Account & Data, and Legal. No PlowR Pro, Business Profile, Tools,
+/// or Data & Backup.
 struct CrewSettingsTab: View {
     let sync: CrewHelperSync
     @Environment(AuthManager.self) private var authManager
@@ -78,6 +78,12 @@ struct CrewSettingsTab: View {
                 .listRowBackground(PlowRColor.surface)
 
                 Section(title: "Help") {
+                    NavigationLink {
+                        HelpGuideView(guide: .forHelper, showsBusinessLinks: false)
+                    } label: {
+                        Label("Help Guide", systemImage: PlowRSymbol.help.name)
+                            .labelStyle(.settingsLink)
+                    }
                     Button {
                         if let url = URL(string: "mailto:\(CheckPlowR.supportAddress)?subject=PlowR%20Support") {
                             openURL(url)
