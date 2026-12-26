@@ -636,6 +636,15 @@ struct CrewReceiptTests {
         }
     }
 
+    /// iCloud may give a date back a millisecond low: it is still the same receipt.
+    @Test func itsOwnReceiptHeardBackIsNotWrittenAgain() throws {
+        let mine = made(.unreadable, 2)
+        for offset in [-0.001, 0, 0.001] {
+            let heard = try heard(made(.unreadable, 2, at: offset), over: mine)
+            #expect(!heard.isWaiting && heard.receipt.revision == 2 && heard.receipt.isUnreadable, "\(offset)")
+        }
+    }
+
     // MARK: Received, and not here
 
     /// Listed three days on, if the business's records have come since, and

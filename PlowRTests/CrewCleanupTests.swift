@@ -108,6 +108,26 @@ struct CrewCleanupTests {
         #expect(try crew.jobs().isEmpty)
     }
 
+    /// iCloud has a version that reads, which this device hasn't fetched: nobody
+    /// dismissed that one.
+    @Test func aVersionThatReadsOutlivesADismissal() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report()
+        var broken = report.record
+        broken.fields["outcome"] = nil
+        crew.harness.now = crew.start
+        await fetch(crew, bringing: [fromHelper(broken, at: crew.start)])
+        crew.sync.dismiss(report: report.recordName)
+        iCloudSaves(crew)
+        crew.harness.uploadBegan = crew.start + 60
+        crew.harness.now = crew.start + 7 * Self.day + 600
+        try await cleanUp(crew, iCloudHas: [fromHelper(report.record, at: crew.start)])
+        #expect(deleted(crew).isEmpty)
+        try await cleanUp(crew, iCloudHas: [fromHelper(broken, at: crew.start)])
+        #expect(deleted(crew) == [report.recordName])
+    }
+
     /// The same of a change to a job the owner deleted. Of one that is here, the
     /// change was never taken in, so it stays.
     @Test(arguments: [false, true])

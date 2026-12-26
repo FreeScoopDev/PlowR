@@ -562,7 +562,8 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   anything made while a fetch is cut short, whose receipts come last. A report that
   can't be read is listed too, and Dismiss (`CrewSync.dismiss`) writes `problem`
   `unreadable`: as `removed`, but its helper never reads "received". Any
-  other receipt beats it, whatever the revisions (`CrewReceipt.combined`). A broken
+  other receipt beats it, whatever the revisions (`CrewReceipt.combined`). It answers
+  only for versions that can't be read, never for one that can. A broken
   later version of a report the business has is dismissed on this device alone
   (`CrewUnreadRecord.isDismissed`), and nothing is written to iCloud. So **new code
   in which the owner deletes a job, check, missed stop, or photo calls

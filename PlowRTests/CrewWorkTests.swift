@@ -1106,6 +1106,54 @@ struct CrewWorkTests {
         #expect(try phone.jobs().map(\.minutes) == (isDeleted ? [] : [20]) && tablet.jobs().isEmpty)
     }
 
+    /// The phone holds a version that reads, or hasn't fetched it yet, when it hears
+    /// that the tablet dismissed a later one that doesn't: the one that reads still
+    /// waits for what it waited for, and is then a job on both.
+    @Test(arguments: [true, false], [1, 2])
+    func aDismissalDoesNotAnswerForAVersionThatReads(_ isHereFirst: Bool, _ revision: Int) async throws {
+        let phone = try await Crew(), tablet = try await Crew()
+        defer { phone.finish(); tablet.finish() }
+        phone.harness.ownImportSucceeded = false
+        let report = phone.report { ($0.clientID, $0.revision) = (UUID().uuidString, revision) }, name = report.recordName
+        if isHereFirst {
+            await phone.arrive([report])
+            await arriveBroken(report, 2, phone)
+        }
+        await arriveBroken(report, 2, tablet)
+        tablet.sync.dismiss(report: name)
+        phone.sync.handle(.fetched(records: [CrewReceiptTests.fromOwner(try receipt(report, tablet))], deletions: []))
+        #expect(try receipt(report, phone).isUnreadable)
+        await phone.arrive(isHereFirst ? [] : [report])
+        await phone.relaunch()
+        await phone.arrive([])
+        #expect(try phone.holds == [.waitingForClient] && phone.reportsHere.count == 1 && phone.jobs().isEmpty)
+
+        phone.harness.ownImportSucceeded = true
+        phone.sync.ownImportSucceeded()
+        await phone.sync.publishNow()
+        // Its job, which asks whose it is, and no row for a report.
+        #expect(try phone.job().takenIn?.revision == revision && phone.holds.isEmpty)
+        #expect(looks(phone).flatMap(\.reasons).map(\.kind) == [.noClient])
+        let taken = try receipt(report, phone)
+        #expect(taken.problem.isEmpty && taken.revision == revision && phone.harness.saved().receipts[name]?.isWaiting == true)
+        tablet.sync.handle(.fetched(records: [CrewReceiptTests.fromOwner(taken)], deletions: []))
+        #expect(try receipt(report, tablet) == taken && tablet.harness.saved().receipts[name]?.isWaiting == false)
+    }
+
+    /// One that reads was asked about, and declined: it isn't asked about again.
+    @Test func whatIsNotAddedAfterADismissalStaysAway() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report { $0.revision = 2 }
+        await arriveBroken(report, 1, crew)
+        crew.sync.dismiss(report: report.recordName)
+        await crew.arrive([report])
+        #expect(looks(crew).flatMap(\.reasons).map(\.kind) == [.changedAfterDismiss])
+        crew.sync.dontAdd(report: report.recordName)
+        await crew.arrive([report])
+        #expect(try looks(crew).isEmpty && crew.jobs().isEmpty && crew.reportsHere.isEmpty)
+    }
+
     /// The job itself comes to a device that dismissed a version of it, before its
     /// receipt does: what the helper changes next is a change to the job.
     @Test func aJobThatIsHereIsNeverADismissedReport() async throws {

@@ -1546,11 +1546,13 @@ final class CrewSync: CrewEngineHandler {
     }
 
     /// Don't Add: it is as if its job had been deleted, this version of it too.
+    /// Also of one dismissed before: this version was read, and "couldn't be read"
+    /// doesn't answer for it.
     func dontAdd(report name: String) {
         guard let kept = state.receipts[name] else { return }
         let report = state.inbox[name].flatMap { try? CrewStopReport(record: $0.record) }
         state.noteRemoved(CrewRemoval(name: name, operatorID: operatorID, revision: report?.revision ?? kept.revision,
-                                      clientID: report?.clientID ?? ""), isUnreadable: kept.isUnreadable, at: dependencies.now())
+                                      clientID: report?.clientID ?? ""), at: dependencies.now())
         noteSavedHere(name)
         state.inbox[name] = nil
         state.importFailures[name] = nil
@@ -1628,13 +1630,6 @@ final class CrewSync: CrewEngineHandler {
         case .pass: return false
         case nil: return state.receipts[name]?.namesJob == true && !missingReports.contains(name)
         }
-    }
-
-    /// What an import is told: one that couldn't be read says nothing against
-    /// what is in the records.
-    private func receiptState(of name: String) -> CrewImportRules.Receipt {
-        if askedFor.contains(name) { return .none }
-        return isDismissed(report: name) && home(ofReport: name) != nil ? .taken : state.receiptState(of: name)
     }
 
     /// A version after the first of a report that no receipt here tells of: the
@@ -1893,7 +1888,7 @@ final class CrewSync: CrewEngineHandler {
                                         clientsAreHere: dependencies.ownImportSucceeded(),
                                         // No zone: nothing more is coming.
                                         runsAreHere: hasFetched || !knowsZone,
-                                        names: state.names, receipt: receiptState(of: name),
+                                        names: state.names, receipt: askedFor.contains(name) ? .none : state.receiptState(of: name),
                                         receiptsAreHere: !state.isFetchPartial || askedFor.contains(name),
                                         save: dependencies.saveJob)
             let report = try? CrewStopReport(record: item.record)

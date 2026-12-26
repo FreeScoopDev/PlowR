@@ -62,6 +62,9 @@ enum CrewImportRules {
         case taken
         /// The owner deleted what was made of it, up to this version.
         case removed(Int)
+        /// The owner dismissed it as one that couldn't be read, up to this version.
+        /// It says nothing of a version that can be.
+        case unreadable(Int)
     }
 
     /// `jobRevision`: the version its job was made from, the earliest of its
@@ -73,6 +76,8 @@ enum CrewImportRules {
                        receipt: Receipt = .none) -> Decision {
         // Before a job that is here: its delete may not have come yet.
         if case .removed(let revision) = receipt { return report.revision > revision ? .hold(.changedAfterDelete) : .alreadyIn }
+        // Asked first: the owner may have added the job.
+        if case .unreadable(let revision) = receipt, report.revision > revision, jobRevision == nil, !hasPass { return .hold(.changedAfterDelete) }
         if receipt == .taken, jobRevision == nil, !hasPass { return .hold(.receivedElsewhere) }
         if let jobRevision { return report.revision > jobRevision ? .changeJob : .alreadyIn }
         if report.revision < passRevision { return .alreadyIn }
@@ -214,9 +219,9 @@ struct CrewImporter {
     func take(_ item: CrewInboxRecord, run: CrewRun?) -> CrewReportHold? {
         guard let report = try? CrewStopReport(record: item.record) else {
             // Dismissed by the owner, here or on another of their devices.
-            if case .removed(let revision) = receipt, item.record.whole("revision") ?? 0 <= revision { return nil }
-            return .unusable
+            return isDismissed(item.record.whole("revision") ?? 0) ? nil : .unusable
         }
+        if case .unreadable = receipt, CrewImportRules.isUnusable(report) { return isDismissed(report.revision) ? nil : .unusable }
         // Nor can one that changed since be added, so that isn't asked.
         if case .removed(let revision) = receipt, report.revision > revision, CrewImportRules.isUnusable(report) { return .unusable }
         let context = ModelContext(container)
@@ -252,6 +257,14 @@ struct CrewImporter {
         } catch {
             Self.log.error("A helper's report couldn't be saved: \(error.localizedDescription, privacy: .public)")
             return .notSaved
+        }
+    }
+
+    /// Whether the receipt answers for version `revision`, which can't be read.
+    private func isDismissed(_ revision: Int) -> Bool {
+        switch receipt {
+        case .removed(let last), .unreadable(let last): revision <= last
+        case .none, .taken: false
         }
     }
 

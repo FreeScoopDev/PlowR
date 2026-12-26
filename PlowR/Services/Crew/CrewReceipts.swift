@@ -163,6 +163,7 @@ nonisolated extension CrewSyncState {
     /// What an import is told of the receipt of the report named `name`.
     func receiptState(of name: String) -> CrewImportRules.Receipt {
         guard let kept = receipts[name] else { return .none }
+        if kept.isUnreadable { return .unreadable(kept.revision) }
         return kept.isRemoved ? .removed(kept.revision) : .taken
     }
 
@@ -220,9 +221,10 @@ nonisolated extension CrewSyncState {
         ours.systemFields = systemFields
         ours.isConfirmed = nil
         if isOwners, let mine = ours.value, let both = CrewReceipt.combined(mine, theirs) {
-            // Ours goes back on top, or theirs is taken and nothing is sent.
-            let isTheirs = both == theirs
-            ours.receipt = CrewStoredRecord(both.record)
+            // Ours goes back on top, or theirs is taken and nothing is sent. It may be
+            // ours, as iCloud gives it back.
+            let isTheirs = both.record.matchesServerCopy(theirs.record)
+            ours.receipt = CrewStoredRecord((isTheirs ? theirs : both).record)
             ours.isWaiting = !isTheirs
             ours.isConfirmed = isTheirs ? true : nil
             if isTheirs { ours.isAskedFor = nil }
