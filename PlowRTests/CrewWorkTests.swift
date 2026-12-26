@@ -1109,6 +1109,23 @@ struct CrewWorkTests {
         #expect(looks(crew).flatMap(\.reasons).map(\.actions) == [[.dontAdd]])
         await crew.arrive([crew.report(stop: UUID(uuidString: report.stopID) ?? UUID()) { $0.revision = 3 }])
         #expect(looks(crew).flatMap(\.reasons).map(\.actions) == [[.addToLog, .dontAdd]])
+        #expect(await crew.sync.addToLog(report: name))
+        #expect(try crew.jobs().map(\.crewReportID) == [name] && crew.job().takenIn?.revision == 3 && looks(crew).isEmpty)
+    }
+
+    /// A later version, and nothing here tells of the first: another device may
+    /// have made it a job.
+    @Test(arguments: [1, 2], [true, false])
+    func aLaterVersionWithNoReceiptSaysToCheckJobsFirst(_ revision: Int, _ parses: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        hearMike(crew)
+        let report = crew.report { ($0.revision, $0.startedAt, $0.finishedAt) = (revision, nil, nil) }
+        if parses { await crew.arrive([report]) } else { await arriveBroken(report, revision, crew) }
+        let early = "Ask Mike what they did, and add the job yourself."
+        let later = "Check Jobs first: an earlier version may be on another of your devices. "
+            + "Then ask Mike what they did, and add the job if it's missing."
+        #expect(looks(crew).flatMap(\.reasons).map(\.text) == ["This report couldn't be read. " + (revision == 1 ? early : later)])
     }
 
     /// Of a job the owner deleted, a change that can't be read leaves it deleted.
@@ -1163,6 +1180,10 @@ struct CrewWorkTests {
             let waiting = CrewWaitingWork(reports: [.init(id: "r", standing: .unreadable, performer: performer)])
             #expect(CrewWork.needsALook(operatorID: "op", waiting: waiting, in: crew.fresh()).flatMap(\.reasons).map(\.text)
                 == ["This report couldn't be read. Ask your helper what they did, and add the job yourself."])
+            let later = CrewWaitingWork(reports: [.init(id: "r", standing: .unreadable, performer: performer, mayBeElsewhere: true)])
+            #expect(CrewWork.needsALook(operatorID: "op", waiting: later, in: crew.fresh()).flatMap(\.reasons).map(\.text)
+                == ["This report couldn't be read. Check Jobs first: an earlier version may be on another of your devices. "
+                    + "Then ask your helper what they did, and add the job if it's missing."])
             let change = CrewWaitingWork(reports: [.init(id: "r", standing: .changeUnreadable, performer: performer)])
             #expect(CrewWork.needsALook(operatorID: "op", waiting: change, in: crew.fresh()).flatMap(\.reasons).map(\.text)
                 == ["Your helper changed this job, but the change couldn't be read. Your job hasn't changed. Ask them what changed."])

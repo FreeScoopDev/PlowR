@@ -243,8 +243,11 @@ enum CrewWork {
                 let who = report.performer.isEmpty ? CrewImportRules.unnamedHelper : report.performer
                 reason = .init(kind: .changedAfterDismiss, text: "\(who) changed a report you dismissed.", actions: [.addToLog, .dontAdd])
             case .unreadable:
-                reason = .init(kind: .unreadable, text: "This report couldn't be read. Ask \(isNamed ? report.performer : "your helper") "
-                    + "what they did, and add the job yourself.", actions: [.dismiss])
+                let who = isNamed ? report.performer : "your helper"
+                reason = .init(kind: .unreadable, text: "This report couldn't be read. " + (report.mayBeElsewhere
+                    ? "Check Jobs first: an earlier version may be on another of your devices. Then ask \(who) what they did, "
+                        + "and add the job if it's missing."
+                    : "Ask \(who) what they did, and add the job yourself."), actions: [.dismiss])
             case .changeUnreadable:
                 reason = .init(kind: .changeUnreadable, text: "\(isNamed ? report.performer : "Your helper") changed this job, "
                     + "but the change couldn't be read. Your job hasn't changed. "

@@ -66,19 +66,44 @@ nonisolated extension CrewReceipt {
     /// its helper reads "received", and a later version changes it as any would.
     static let changeUnreadable = "changeUnreadable"
 
-    /// `job` names the job, and `broken` is of a later version that a device
-    /// without that job couldn't read. nil: they aren't those two.
-    fileprivate init?(broken: CrewReceipt?, job: CrewReceipt?) {
-        guard let broken, let job, broken.isUnreadable, !job.isRemoved, !job.serviceRecordID.isEmpty,
-              job.revision <= broken.revision else { return nil }
-        self = job
-        (problem, revision) = (Self.changeUnreadable, broken.revision)
-        importedAt = max(job.importedAt, broken.importedAt) + 0.001
+    /// Two devices' receipts of one report, at least one of them for a version
+    /// that couldn't be read: what both say together, in either order. nil:
+    /// neither is, and `CrewSyncState.hear` goes by which is later. A delete
+    /// stands. A job taken in from a later version stands, and one from an
+    /// earlier version too, with the change noted: unless `jobStands` is false,
+    /// as when it is in no records here.
+    static func combined(_ one: CrewReceipt, _ other: CrewReceipt, jobStands: Bool) -> CrewReceipt? {
+        let pair = [one, other]
+        guard pair.contains(where: \.isBroken) else { return nil }
+        let revision = max(one.revision, other.revision)
+        // The later of two alike, so that both devices keep the same one.
+        func last(_ fits: (CrewReceipt) -> Bool) -> CrewReceipt? {
+            pair.filter(fits).max { ($0.revision, $0.importedAt, $0.serviceRecordID) < ($1.revision, $1.importedAt, $1.serviceRecordID) }
+        }
+        let nothing = last(\.isUnreadable), change = last { $0.problem == changeUnreadable }
+        let taken = last { !$0.isRemoved && !$0.isBroken }
+        var result: CrewReceipt
+        if let deleted = last({ $0.problem == removed }) {
+            result = deleted
+        } else if let taken, taken.revision == revision, pair.allSatisfy({ $0 == taken || $0.revision < revision }) {
+            return taken
+        } else if let nothing, !jobStands {
+            result = nothing
+        } else if let named = change ?? taken, !named.serviceRecordID.isEmpty {
+            result = named
+            result.problem = changeUnreadable
+        } else {
+            result = nothing ?? one
+        }
+        result.revision = revision
+        if !pair.contains(result) { result.importedAt = max(one.importedAt, other.importedAt) + 0.001 }
+        return result
     }
 
     /// Nothing is to be made of it, or not any more.
     var isRemoved: Bool { problem == Self.removed || isUnreadable }
     var isUnreadable: Bool { problem == Self.unreadable }
+    private var isBroken: Bool { isUnreadable || problem == Self.changeUnreadable }
 }
 
 /// Something a helper sent that the owner has deleted, or is about to.
@@ -214,9 +239,9 @@ nonisolated extension CrewSyncState {
     /// sent. And only one the business's own account wrote last counts: every
     /// helper can write to the zone, and a receipt they wrote would hide a job.
     /// One that doesn't is written again from what is here, if `mayRewrite`.
-    /// Where one says a version couldn't be read and the other names the job,
-    /// each device knew half of it (`changeUnreadable`).
-    mutating func hear(_ theirs: CrewReceipt, systemFields: Data, isOwners: Bool, mayRewrite: Bool) {
+    /// Of a version that couldn't be read, each device may know half
+    /// (`CrewReceipt.combined`). `jobIsHere`: in this device's records.
+    mutating func hear(_ theirs: CrewReceipt, systemFields: Data, isOwners: Bool, mayRewrite: Bool, jobIsHere: @autoclosure () -> Bool) {
         guard var ours = receipts[theirs.reportID] else {
             if isOwners { receipts[theirs.reportID] = CrewKeptReceipt(fromICloud: theirs, systemFields: systemFields) }
             return
@@ -225,9 +250,15 @@ nonisolated extension CrewSyncState {
         let isSameAnswer = theirs.isRemoved ? ours.isAskedFor != true : !ours.isRemoved
         ours.systemFields = systemFields
         ours.isConfirmed = nil
-        if isOwners, let both = CrewReceipt(broken: ours.value, job: theirs) ?? CrewReceipt(broken: theirs, job: ours.value) {
+        // Once ours has been sent, whoever wrote theirs had seen it: a receipt alone
+        // no longer shows that anyone has the job.
+        if isOwners, let mine = ours.value, let both = CrewReceipt.combined(mine, theirs, jobStands: isUnsent || jobIsHere()) {
+            // Ours goes on top, but not again to say that a job isn't here: another
+            // device may have it, and each would write over the other for good.
+            ours.isWaiting = both != theirs && (isUnsent || !both.isUnreadable)
+            ours.isConfirmed = both == theirs ? true : nil
             ours.receipt = CrewStoredRecord(both.record)
-            ours.isWaiting = true
+            ours.isAskedFor = nil
         } else if isOwners, !isUnsent || theirs.revision > ours.revision || theirs.revision == ours.revision && isSameAnswer {
             ours.receipt = CrewStoredRecord(theirs.record)
             ours.isWaiting = false

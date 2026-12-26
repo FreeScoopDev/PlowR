@@ -32,6 +32,8 @@ struct CrewWaitingWork: Equatable {
         var clientID = ""
         var at: Date?
         var minutes = 0
+        /// Of one that can't be read: another device may have an earlier version.
+        var mayBeElsewhere = false
         /// Whether Add to Jobs can work.
         var canBeAdded = true
         var outcome = CrewStopReport.Outcome.done
@@ -72,6 +74,7 @@ extension CrewSync {
             (made.at, made.minutes) = (report.finishedAt, max(0, report.minutes))
             if standing == .unreadable {
                 made.at = report.finishedAt ?? report.leftAt ?? report.startedAt ?? report.arrivedAt ?? origin(of: name)?.savedAt
+                made.mayBeElsewhere = mayBeAJobElsewhere(report: name, revision: report.revision)
             }
             (made.outcome, made.reason) = (report.outcome, report.cantServiceReason)
             return made
@@ -106,7 +109,8 @@ extension CrewSync {
         waiting.reports += broken.map {
             CrewWaitingWork.Report(id: $0.name, standing: jobID(ofReport: $0.name) == nil ? .unreadable : .changeUnreadable,
                                    performer: $0.origin?.createdBy.flatMap { nameOnShare($0) } ?? "",
-                                   clientID: clientID(ofReceipt: $0.name) ?? "", at: $0.origin?.savedAt)
+                                   clientID: clientID(ofReceipt: $0.name) ?? "", at: $0.origin?.savedAt,
+                                   mayBeElsewhere: mayBeAJobElsewhere(report: $0.name, revision: $0.revision))
         }
         let photos = heldPhotos, now = now
         waiting.photos = Dictionary(grouping: photos.filter { $0.hasNoJob(at: now) }, by: \.report).map { report, photos in

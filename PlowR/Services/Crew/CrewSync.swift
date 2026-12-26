@@ -1422,7 +1422,8 @@ final class CrewSync: CrewEngineHandler {
         }
         let report = receipt.reportID
         state.hear(receipt, systemFields: CrewCloudRecord.systemFields(of: ck), isOwners: isOwners,
-                   mayRewrite: !isOwners && state.receipts[report] != nil && receiptsRewritten.insert(report).inserted)
+                   mayRewrite: !isOwners && state.receipts[report] != nil && receiptsRewritten.insert(report).inserted,
+                   jobIsHere: isJobHere(ofReport: report))
         // One still waiting is read from here when it goes.
         if state.receipts[report]?.isWaiting != true { receiptsQueued.remove(report) }
         // A photo that couldn't be read, and that another device's owner deleted.
@@ -1443,7 +1444,8 @@ final class CrewSync: CrewEngineHandler {
             let isOwners = CrewRecordOrigin(server).changedBy == CKCurrentUserDefaultName
             let systemFields = CrewCloudRecord.systemFields(of: server)
             if let theirs = try? CrewReceipt(record: record), theirs.reportID == report {
-                state.hear(theirs, systemFields: systemFields, isOwners: isOwners, mayRewrite: true)
+                state.hear(theirs, systemFields: systemFields, isOwners: isOwners, mayRewrite: true,
+                           jobIsHere: isJobHere(ofReport: report))
             } else if isOwners, (try? record.format()).map({ $0 > CrewFormat.current }) ?? true {
                 // The business's own, from a newer PlowR: not written over.
                 receiptsRefused.insert(report)
@@ -1620,6 +1622,16 @@ final class CrewSync: CrewEngineHandler {
             guard let job = kept?.jobID, !job.isEmpty, !missingReports.contains(name) else { return nil }
             return job
         }
+    }
+
+    private func isJobHere(ofReport name: String) -> Bool {
+        if case .job = context.flatMap({ try? CrewPhotos.home(ofReport: name, in: $0) }) { true } else { false }
+    }
+
+    /// A version after the first of a report that no receipt here tells of: the
+    /// device that took the first in may not have been heard yet.
+    func mayBeAJobElsewhere(report name: String, revision: Int?) -> Bool {
+        state.receipts[name] == nil && revision ?? 0 >= 2
     }
 
     /// Whether iCloud may have no receipts here yet for the reports that came:

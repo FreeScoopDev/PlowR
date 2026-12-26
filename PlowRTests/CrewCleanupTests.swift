@@ -108,13 +108,20 @@ struct CrewCleanupTests {
         #expect(try crew.jobs().isEmpty)
     }
 
-    /// The same of a change to a job that is here.
-    @Test func aChangeThatCanNotBeReadGoesAfterAWeekToo() async throws {
+    /// The same of a change to a job that is here, or that the owner deleted.
+    @Test(arguments: [false, true])
+    func aChangeThatCanNotBeReadGoesAfterAWeekToo(_ isDeleted: Bool) async throws {
         let crew = try await Crew()
         defer { crew.finish() }
         let report = crew.report()
         crew.harness.now = crew.start
         await crew.arrive([report])
+        if isDeleted {
+            let context = crew.fresh()
+            ServiceLog.deleteRecord(try #require(try context.fetch(FetchDescriptor<ServiceRecord>()).first), in: context)
+            try context.save()
+            await crew.sync.publishNow()
+        }
         var record = report.record
         record.fields["outcome"] = nil
         record.fields["revision"] = .whole(2)
@@ -124,7 +131,7 @@ struct CrewCleanupTests {
         crew.harness.uploadBegan = crew.start + 60
         crew.harness.now = crew.start + 7 * Self.day + 600
         try await cleanUp(crew, iCloudHas: [fromHelper(record, at: crew.start)])
-        #expect(try deleted(crew) == [report.recordName] && crew.jobs().count == 1)
+        #expect(try deleted(crew) == [report.recordName] && crew.jobs().count == (isDeleted ? 0 : 1))
     }
 
     /// Everything but one of the conditions: the report stays.
