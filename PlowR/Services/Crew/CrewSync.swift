@@ -1550,6 +1550,11 @@ final class CrewSync: CrewEngineHandler {
     /// doesn't answer for it.
     func dontAdd(report name: String) {
         guard let kept = state.receipts[name] else { return }
+        // Its job has come since it was asked: this is a change to that.
+        guard !kept.isUnreadable || home(ofReport: name) == nil else {
+            importIsDue = true
+            return scheduleSync()
+        }
         let report = state.inbox[name].flatMap { try? CrewStopReport(record: $0.record) }
         state.noteRemoved(CrewRemoval(name: name, operatorID: operatorID, revision: report?.revision ?? kept.revision,
                                       clientID: report?.clientID ?? ""), at: dependencies.now())

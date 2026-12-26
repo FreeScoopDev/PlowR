@@ -221,7 +221,6 @@ struct CrewImporter {
             // Dismissed by the owner, here or on another of their devices.
             return isDismissed(item.record.whole("revision") ?? 0) ? nil : .unusable
         }
-        if case .unreadable = receipt, CrewImportRules.isUnusable(report) { return isDismissed(report.revision) ? nil : .unusable }
         // Nor can one that changed since be added, so that isn't asked.
         if case .removed(let revision) = receipt, report.revision > revision, CrewImportRules.isUnusable(report) { return .unusable }
         let context = ModelContext(container)
@@ -234,6 +233,11 @@ struct CrewImporter {
             // Of two devices' copies, the one that is furthest behind.
             let revision = jobs.compactMap { $0.takenIn?.revision }.min() ?? (jobs.isEmpty ? nil : unsaid)
             let passes = jobs.isEmpty ? try passes(of: report, in: context) : []
+            if case .unreadable = receipt, CrewImportRules.isUnusable(report) {
+                if jobs.isEmpty && passes.isEmpty { return isDismissed(report.revision) ? nil : .unusable }
+                // A change to what is here, and not one to take in.
+                if report.revision > revision ?? passes.map(\.revision).max() ?? 0 { return .unusable }
+            }
             switch CrewImportRules.decide(report, jobRevision: revision, passRevision: passes.map(\.revision).max() ?? 0,
                                           hasPass: !passes.isEmpty, receipt: receipt) {
             case .hold(let hold):

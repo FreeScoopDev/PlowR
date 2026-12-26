@@ -1152,10 +1152,63 @@ struct CrewWorkTests {
         crew.sync.dontAdd(report: report.recordName)
         await crew.arrive([report])
         #expect(try looks(crew).isEmpty && crew.jobs().isEmpty && crew.reportsHere.isEmpty)
+        #expect(try receipt(report, crew).problem == CrewReceipt.removed && receipt(report, crew).revision == 2)
+        var next = report
+        next.revision = 3
+        await crew.arrive([next])
+        #expect(looks(crew).flatMap(\.reasons).map(\.text) == ["Mike changed a job you deleted."])
+    }
+
+    /// Its job came from another device while it was asked about: Don't Add says
+    /// nothing of that job, and the version is a change to it.
+    @Test func dontAddLeavesAJobThatHasCome() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let first = crew.report()
+        var report = first
+        (report.revision, report.minutes) = (3, 20)
+        await arriveBroken(first, 2, crew)
+        crew.sync.dismiss(report: first.recordName)
+        await crew.arrive([report])
+        try #require(crew.holds == [.changedAfterDelete])
+        let context = crew.fresh(), job = ServiceRecord(operatorID: "op", sourceKey: "a", source: .route)
+        (job.crewReportID, job.takenIn) = (first.recordName, CrewTakenIn(first, lines: []))
+        context.insert(job)
+        try context.save()
+        let before = try receipt(report, crew)
+        crew.sync.dontAdd(report: first.recordName)
+        #expect(try receipt(report, crew) == before)
+        await crew.sync.publishNow()
+        #expect(try crew.holds.isEmpty && crew.job().takenIn?.revision == 3)
+        #expect(try receipt(report, crew).problem.isEmpty && receipt(report, crew).revision == 3)
     }
 
     /// The job itself comes to a device that dismissed a version of it, before its
-    /// receipt does: what the helper changes next is a change to the job.
+    /// receipt does: what the helper changes next is a change to the job. One with
+    /// no times isn't taken in, and only this device notes that it was dismissed.
+    @Test(arguments: [2, 3])
+    func aChangeWithNoTimesIsNotTakenIn(_ revision: Int) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report(), name = report.recordName
+        await crew.arrive([report])
+        let other = CrewReceipt(reportID: name, importedAt: crew.start, serviceRecordID: "", problem: CrewReceipt.unreadable, revision: 2)
+        var state = crew.harness.saved()
+        state.receipts[name] = CrewKeptReceipt(fromICloud: other, systemFields: Data([1]))
+        try crew.harness.files.save(state, for: "op")
+        await crew.relaunch()
+        var broken = report
+        (broken.revision, broken.finishedAt) = (revision, nil)
+        await crew.arrive([broken])
+        #expect(looks(crew).flatMap(\.reasons).map(\.kind) == [.changeUnreadable])
+        crew.sync.dismiss(report: name)
+        await crew.relaunch()
+        await crew.arrive([broken])
+        #expect(try looks(crew).isEmpty && crew.job().takenIn?.revision == 1)
+        #expect(try receipt(report, crew) == other)
+    }
+
+    /// The same of a change that can't be read at all, and one that can.
     @Test func aJobThatIsHereIsNeverADismissedReport() async throws {
         let crew = try await Crew()
         defer { crew.finish() }

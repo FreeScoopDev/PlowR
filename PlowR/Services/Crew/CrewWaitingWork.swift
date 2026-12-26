@@ -72,7 +72,7 @@ extension CrewSync {
             made.performer = performerName(ofReport: report)
             (made.clientName, made.clientID) = (report.clientName.isEmpty ? report.address : report.clientName, report.clientID)
             (made.at, made.minutes) = (report.finishedAt, max(0, report.minutes))
-            if standing == .unreadable {
+            if standing == .unreadable || standing == .changeUnreadable {
                 made.at = report.finishedAt ?? report.leftAt ?? report.startedAt ?? report.arrivedAt ?? origin(of: name)?.savedAt
                 made.mayBeElsewhere = mayBeAJobElsewhere(report: name, revision: report.revision)
             }
@@ -100,7 +100,8 @@ extension CrewSync {
         } + held.compactMap {
             switch $0.hold {
             case .changedAfterDelete: report($0.name, isDismissed(report: $0.name) ? .changedAfterDismiss : .changedAfterDelete)
-            case .unusable: brokenNames.contains($0.name) || mayLackReceipts ? nil : report($0.name, .unreadable)
+            case .unusable: brokenNames.contains($0.name) || mayLackReceipts ? nil
+                : report($0.name, hasJob(report: $0.name) ? .changeUnreadable : .unreadable)
             case .passed, .nothingEntered: report($0.name, .listed)
             default: nil
             }
