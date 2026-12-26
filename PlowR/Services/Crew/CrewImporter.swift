@@ -62,6 +62,9 @@ enum CrewImportRules {
         case taken
         /// The owner deleted what was made of it, up to this version.
         case removed(Int)
+        /// The owner dismissed it as one that couldn't be read, up to this version.
+        /// It says nothing of a version that can be.
+        case unreadable(Int)
     }
 
     /// `jobRevision`: the version its job was made from, the earliest of its
@@ -73,11 +76,19 @@ enum CrewImportRules {
                        receipt: Receipt = .none) -> Decision {
         // Before a job that is here: its delete may not have come yet.
         if case .removed(let revision) = receipt { return report.revision > revision ? .hold(.changedAfterDelete) : .alreadyIn }
+        // Asked first: the owner may have added the job.
+        if case .unreadable(let revision) = receipt, report.revision > revision, jobRevision == nil, !hasPass { return .hold(.changedAfterDelete) }
         if receipt == .taken, jobRevision == nil, !hasPass { return .hold(.receivedElsewhere) }
         if let jobRevision { return report.revision > jobRevision ? .changeJob : .alreadyIn }
         if report.revision < passRevision { return .alreadyIn }
         guard report.outcome == .done else { return report.clientID.isEmpty ? .hold(.passed) : .makePass }
         return report.clientID.isEmpty && report.saysNothing ? .hold(.nothingEntered) : .makeJob
+    }
+
+    /// Nothing can be made of it: it doesn't say which stop, or when.
+    static func isUnusable(_ report: CrewStopReport) -> Bool {
+        UUID(uuidString: report.runID) == nil || UUID(uuidString: report.stopID) == nil || report.finishedAt == nil
+            || report.outcome == .done && report.startedAt == nil
     }
 
     /// The performer's name when nobody's is known.
@@ -206,7 +217,12 @@ struct CrewImporter {
 
     /// nil: what it makes is in the records, saved, and the report isn't needed here any more.
     func take(_ item: CrewInboxRecord, run: CrewRun?) -> CrewReportHold? {
-        guard let report = try? CrewStopReport(record: item.record) else { return .unusable }
+        guard let report = try? CrewStopReport(record: item.record) else {
+            // Dismissed by the owner, here or on another of their devices.
+            return isDismissed(item.record.whole("revision") ?? 0) ? nil : .unusable
+        }
+        // Nor can one that changed since be added, so that isn't asked.
+        if case .removed(let revision) = receipt, report.revision > revision, CrewImportRules.isUnusable(report) { return .unusable }
         let context = ModelContext(container)
         context.autosaveEnabled = false
         do {
@@ -217,6 +233,11 @@ struct CrewImporter {
             // Of two devices' copies, the one that is furthest behind.
             let revision = jobs.compactMap { $0.takenIn?.revision }.min() ?? (jobs.isEmpty ? nil : unsaid)
             let passes = jobs.isEmpty ? try passes(of: report, in: context) : []
+            if case .unreadable = receipt, CrewImportRules.isUnusable(report) {
+                if jobs.isEmpty && passes.isEmpty { return isDismissed(report.revision) ? nil : .unusable }
+                // A change to what is here, and not one to take in.
+                if report.revision > revision ?? passes.map(\.revision).max() ?? 0 { return .unusable }
+            }
             switch CrewImportRules.decide(report, jobRevision: revision, passRevision: passes.map(\.revision).max() ?? 0,
                                           hasPass: !passes.isEmpty, receipt: receipt) {
             case .hold(let hold):
@@ -240,6 +261,14 @@ struct CrewImporter {
         } catch {
             Self.log.error("A helper's report couldn't be saved: \(error.localizedDescription, privacy: .public)")
             return .notSaved
+        }
+    }
+
+    /// Whether the receipt answers for version `revision`, which can't be read.
+    private func isDismissed(_ revision: Int) -> Bool {
+        switch receipt {
+        case .removed(let last), .unreadable(let last): revision <= last
+        case .none, .taken: false
         }
     }
 

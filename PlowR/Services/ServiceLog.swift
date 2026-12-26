@@ -1283,7 +1283,8 @@ enum ServiceLog {
     /// services it billed; the services a route recorded, over a visit's
     /// expected ones (or over a visit record's services edited by hand: the
     /// merge can't tell those apart); notes; the route's times and GPS
-    /// arrival and departure. Their photos
+    /// arrival and departure; the client the owner chose on one of them, if it
+    /// has none (never over one it has). Their photos
     /// move to it.
     /// A copy is merged only once it's `mergeAfter` old, and never when both
     /// are on different invoices: that double bill is real and stays in
@@ -1346,10 +1347,17 @@ enum ServiceLog {
                 survivor.visitID = record.visitID
             }
             // By the ID alone: the invoice itself may still be on its way.
-            survivor.takeCrewWork(from: record, having: linesBefore,
-                                  isBilled: !survivor.invoiceID.isEmpty || !record.invoiceID.isEmpty)
+            let isBilled = !survivor.invoiceID.isEmpty || !record.invoiceID.isEmpty
+            let takesClient = survivor.clientID.isEmpty && !record.clientID.isEmpty
+            survivor.takeCrewWork(from: record, having: linesBefore, isBilled: isBilled)
+            if takesClient { survivor.takeClient(from: record, isBilled: isBilled) }
             for photo in photos(of: record, in: context) { photo.recordID = survivor.id.uuidString }
             context.delete(record)
+            // Their visit was taken where they were chosen, and came with its ID above.
+            // Never here: every device merges, and each would add the next of a series.
+            if takesClient {
+                for photo in photos(of: survivor, in: context) where photo.clientID != survivor.clientID { photo.clientID = survivor.clientID }
+            }
             merged += 1
         }
         if merged > 0 { try? context.save() }

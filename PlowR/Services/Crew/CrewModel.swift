@@ -193,6 +193,7 @@ enum CrewCopy {
     static let couldNotInvite = "PlowR couldn't prepare the invitation. Check your connection, then try again."
     static let couldNotRemove = "PlowR couldn't reach iCloud, so nobody was removed. Check your connection, then try again."
     static let couldNotStop = "PlowR couldn't reach iCloud, so sharing was not stopped. Check your connection, then try again."
+    static let accountChanged = "Your Apple Account changed, so nothing was stopped. Try again."
     static let stillArriving = "Helpers' work is still arriving. Try again in a minute."
 
     /// The share's title, as the invitation shows it.
@@ -567,6 +568,8 @@ final class CrewModel {
             }
         } catch CrewSync.CouldNotCheck.stillArriving {
             problem = CrewCopy.stillArriving
+        } catch CrewSync.CouldNotCheck.accountChanged {
+            problem = CrewCopy.accountChanged
         } catch {
             problem = CrewCopy.couldNotStop
         }

@@ -585,6 +585,66 @@ struct CrewReceiptTests {
         #expect(try crew.jobs().isEmpty && kept(name, crew)?.isRemoved == true)
     }
 
+    // MARK: Two receipts of one report
+
+    private enum Kind: String, CaseIterable { case taken, passed, older, removed, unreadable }
+
+    private func made(_ kind: Kind, _ revision: Int, at offset: TimeInterval = 0, job: String = "a") -> CrewReceipt {
+        let problem = switch kind {
+        case .taken, .passed: ""
+        case .older: "changed after invoicing"
+        case .removed: CrewReceipt.removed
+        case .unreadable: CrewReceipt.unreadable
+        }
+        return CrewReceipt(reportID: "report-r-s", importedAt: Date(timeIntervalSince1970: 1_800_000_000 + offset),
+                           serviceRecordID: [.taken, .older].contains(kind) ? job : "", problem: problem, revision: revision)
+    }
+
+    /// What `mine`, sent before, and `theirs` come to on a device.
+    private func heard(_ theirs: CrewReceipt, over mine: CrewReceipt) throws -> (receipt: CrewReceipt, isWaiting: Bool) {
+        var state = CrewSyncState()
+        for receipt in [mine, theirs] { state.hear(receipt, systemFields: Data([1]), isOwners: true, mayRewrite: false) }
+        let kept = try #require(state.receipts["report-r-s"])
+        return (try CrewReceipt(record: kept.receipt.record), kept.isWaiting)
+    }
+
+    /// "Couldn't be read" gives way to anything else, at any revision and in either
+    /// order. Of two, the higher revision. Without one, the one sent later stands.
+    @Test func oneThatCouldNotBeReadGivesWay() throws {
+        for kind in Kind.allCases {
+            for revision in 1...3 {
+                for offset in [-60.0, 0, 60] {
+                    let one = made(kind, revision, at: offset), unreadable = made(.unreadable, 2)
+                    let what: Comment = "\(kind.rawValue) \(revision), at \(offset)"
+                    let isLater = (revision, offset) > (2, 0)
+                    let winner = kind != .unreadable || isLater ? one : unreadable
+                    #expect(CrewReceipt.combined(one, unreadable) == winner, what)
+                    #expect(CrewReceipt.combined(unreadable, one) == winner, what)
+                    // The device that lost never writes; the other does, if iCloud has the wrong one.
+                    let lost = try heard(winner, over: winner == one ? unreadable : one)
+                    #expect(lost.receipt == winner && !lost.isWaiting, what)
+                    let won = try heard(winner == one ? unreadable : one, over: winner)
+                    #expect(won.receipt == winner && won.isWaiting == (one != unreadable), what)
+                    // Neither: whichever iCloud has by now.
+                    for other in Kind.allCases where kind != .unreadable && other != .unreadable {
+                        let theirs = made(other, 2, job: "b")
+                        #expect(CrewReceipt.combined(one, theirs) == nil && CrewReceipt.combined(theirs, one) == nil, what)
+                        #expect(try heard(theirs, over: one).receipt == theirs, what)
+                    }
+                }
+            }
+        }
+    }
+
+    /// iCloud may give a date back a millisecond low: it is still the same receipt.
+    @Test func itsOwnReceiptHeardBackIsNotWrittenAgain() throws {
+        let mine = made(.unreadable, 2)
+        for offset in [-0.001, 0, 0.001] {
+            let heard = try heard(made(.unreadable, 2, at: offset), over: mine)
+            #expect(!heard.isWaiting && heard.receipt.revision == 2 && heard.receipt.isUnreadable, "\(offset)")
+        }
+    }
+
     // MARK: Received, and not here
 
     /// Listed three days on, if the business's records have come since, and

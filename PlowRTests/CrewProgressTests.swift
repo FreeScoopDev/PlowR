@@ -110,6 +110,10 @@ struct CrewProgressTests {
         #expect(CrewProgress.title([one, mike]) == "Mike and a helper are running this route")
         #expect(CrewProgress.title([one, mike, two, pat]) == "Mike, Pat, and 2 helpers are running this route")
         #expect(CrewProgress.title([mike, pat]) == "Mike and Pat are running this route")
+        // Nor are two of them told of as if they were one.
+        let both = CrewProgress.startMessage([one, mike, two], at: now)
+        #expect(both.components(separatedBy: "A helper started ").count == 2, "\(both)")
+        #expect(both.components(separatedBy: "Another helper started ").count == 2, "\(both)")
     }
 
     @Test func aHelpersLineSaysTheirRunOrTheirLast() {
@@ -127,6 +131,9 @@ struct CrewProgressTests {
         #expect(line([], kept: last("Hillside", 3), job: last("Renamed", 3)) == "Last run: Hillside, \(day(3))")
         #expect(line([], job: last("", 3)) == "Last run: \(day(3))")
         #expect(line([run("Pat")]) == "No runs yet")
+        // Two phones: the run still going, not the later one that has ended.
+        let going = run(done: 2, started: 300, heard: 5), over = run(done: 5, started: 60, ended: 50)
+        #expect(line([over, going]) == "Running Monday Mornings · stop 3 of 12")
     }
 
     // MARK: Through crew sync

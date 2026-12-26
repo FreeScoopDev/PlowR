@@ -73,6 +73,93 @@ struct CrewTwoDevicesTests {
         #expect(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context).map(\.total) == [40])
     }
 
+    enum Chosen: CaseIterable { case one, comped, notBilled, onHold, invoiced, visitHere, both }
+
+    /// The client is chosen on the device whose copy is younger: the job has
+    /// them, priced, billed, and held as there, with its photos. The merge takes no
+    /// visit, and makes none: every device merges.
+    /// One chosen on each: the survivor's stays.
+    @Test(arguments: Chosen.allCases)
+    func aClientChosenOnTheYoungerCopyStays(_ chosen: Chosen) async throws {
+        let (phone, tablet) = try await devices()
+        defer { phone.finish(); tablet.finish() }
+        if chosen == .comped {
+            tablet.pat.isComped = true
+            try tablet.harness.context.save()
+        }
+        let due = chosen == .visitHere ? try phone.visit() : nil
+        due?.isRecurring = true
+        try phone.harness.context.save()
+        let report = phone.report { ($0.clientID, $0.clientName) = ("", "Corner Lot") }
+        await phone.arrive([report])
+        await tablet.arrive([report])
+        let there = tablet.fresh(), theirs = try #require(try jobs(there).first)
+        let pat = try #require(try there.fetch(FetchDescriptor<Client>()).first { $0.name == "Pat Doe" })
+        #expect(CrewWork.chooseClient(pat, at: Place.main(of: pat), for: theirs, in: there) == nil)
+        if chosen == .notBilled {
+            theirs.answerAll(bill: false)
+            try there.save()
+        }
+        if chosen == .onHold {
+            theirs.addReviews(["otherHand"])
+            theirs.holdBillingIfNeeded()
+            try there.save()
+            try #require(theirs.isOnHold && !theirs.isBillable)
+        }
+        if chosen == .both {
+            let here = phone.fresh(), dana = Client(name: "Dana", phone: "", address: "1 Elm", operatorID: "op")
+            here.insert(dana)
+            #expect(CrewWork.chooseClient(dana, at: Place.main(of: dana), for: try #require(try jobs(here).first), in: here) == nil)
+        }
+        let context = try join(phone, tablet)
+        for job in try jobs(context) { job.createdAt = Date.now + (job.id == theirs.id ? 5 : 0) }
+        let older = try #require(try jobs(context).first)
+        let photo = StopPhoto(operatorID: "op", clientID: "", routeID: "", isBefore: false, imageData: Data([1]))
+        photo.recordID = older.id.uuidString
+        context.insert(photo)
+        try context.save()
+        try #require(older.id != theirs.id && older.clientID.isEmpty == (chosen != .both))
+        var invoice: Proposal?
+        if chosen == .invoiced {
+            let younger = try #require(try jobs(context).last)
+            let work = WorkBilling.ClientWork(client: try #require(try context.fetch(FetchDescriptor<Client>()).first { $0.name == "Pat Doe" }),
+                                              records: [younger])
+            let made: Proposal = try #require(WorkBilling.invoice(work, operatorID: "op", in: context))
+            // As it comes from the tablet, which didn't have the other copy.
+            older.invoiceID = ""
+            try context.save()
+            try #require(younger.id == theirs.id && younger.invoiceID == made.id.uuidString)
+            invoice = made
+        }
+
+        #expect(ServiceLog.mergeDuplicates(in: context, now: .now + 90_000) == 1)
+        let job = try phone.job()
+        #expect(job.id == older.id && job.crewReportID == report.recordName)
+        guard chosen != .both else {
+            #expect(job.clientName == "Dana")
+            return
+        }
+        #expect(job.clientID == phone.pat.id.uuidString && job.clientName == "Pat Doe" && job.propertyID == theirs.propertyID)
+        #expect(job.lines.map(\.price) == [40] && !job.lines.contains { $0.needsPrice == true })
+        #expect(photo.clientID == job.clientID)
+        #expect(job.isBillable == ![.comped, .notBilled, .onHold].contains(chosen) && job.isOnHold == (chosen == .onHold))
+        #expect(job.crewReviews == (chosen == .onHold ? [.otherHand] : []))
+        #expect(job.visitID.isEmpty)
+        #expect(try phone.visits().map(\.status) == (due == nil ? [] : [.scheduled]))
+        #expect(job.invoiceID == (invoice?.id.uuidString ?? ""))
+        #expect(WorkBilling.unbilledWork(in: nil, operatorID: "op", in: context).map(\.total)
+            == (job.isBillable && invoice == nil ? [40] : []))
+        if let invoice {
+            #expect(invoice.subtotal == 40)
+            return
+        }
+        // What the helper changes next isn't taken for something the owner set.
+        var next = report
+        (next.revision, next.quantities) = (2, ["2"])
+        await phone.arrive([next])
+        #expect(try phone.job().crewReviews.contains(.changed) == false)
+    }
+
     /// One device had the day's visit and the other didn't, so their keys
     /// differ: one job at once, billed once, and one record a day later.
     @Test(arguments: [false, true])

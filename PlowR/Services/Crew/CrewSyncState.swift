@@ -195,12 +195,25 @@ nonisolated struct CrewUnreadRecord: Codable, Equatable {
     var report: String?
     /// It was fetched again, and still couldn't be read.
     var isReadAgain: Bool?
+    /// Who made it and when it was saved, of a report: all there is to say of it.
+    var origin: CrewRecordOrigin?
+    /// A report's version, if it says.
+    var revision: Int?
+
+    /// The owner dismissed this version, and no receipt says so: something was
+    /// made of an earlier one, or one waits here still. Known on this device only,
+    /// and no longer listed here.
+    var isDismissed: Bool?
+
+    /// A report without what every report has, in a format this PlowR knows: a
+    /// newer one won't read it either.
+    var isBrokenReport: Bool { type == CrewRecordType.stopReport.rawValue && reason == .incomplete }
 
     /// Whether to fetch it again in `build`. A picture may copy the next time,
     /// and one that can't be read may have been damaged on its way, once;
     /// anything else reads the same until PlowR is another build.
     func isWorthReading(in build: String) -> Bool {
-        reason == .noPicture || reason == .badPicture && isReadAgain != true || self.build != build
+        isDismissed != true && (reason == .noPicture || reason == .badPicture && isReadAgain != true || self.build != build)
     }
 }
 

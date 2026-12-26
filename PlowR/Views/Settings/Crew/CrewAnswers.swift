@@ -166,6 +166,9 @@ private struct CrewAnswers: ViewModifier {
                 }
                 done(ask)
             }
+        case (.dismiss, .report(let report)):
+            CrewSync.shared.dismiss(report: report.id)
+            done(ask)
         case (_, .job(let job)): answer(ask, on: job)
         default: break
         }
@@ -213,7 +216,7 @@ private struct CrewAnswers: ViewModifier {
     private static func consequence(of ask: CrewAsk) -> String {
         switch ask.look.subject {
         case .job(let job): ServiceRecordDetailView.deleteMessage(for: job)
-        case .report: "It won't be in your Service Log. This can't be undone."
+        case .report: "It won't be in Jobs. This can't be undone."
         default: "This can't be undone."
         }
     }

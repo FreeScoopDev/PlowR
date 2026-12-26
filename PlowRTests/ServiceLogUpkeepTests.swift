@@ -294,6 +294,30 @@ struct ServiceLogUpkeepTests {
         #expect(photo.recordID == older.id.uuidString)
     }
 
+    // The client of a copy is the job's, if the job has none, with its
+    // photos. One the job has is never replaced.
+    @Test(arguments: [false, true])
+    func aClientOnACopyWinsOverNone(_ hasItsOwn: Bool) throws {
+        let h = try Harness(stopCount: 1)
+        let older = copy(h, secondsAfter: 0), newer = copy(h, secondsAfter: 5)
+        if hasItsOwn { (older.clientID, older.clientName, older.propertyID, older.propertyAddress) = ("mine", "Dana", "p1", "1 Elm") }
+        (newer.clientID, newer.clientName, newer.propertyID, newer.propertyAddress) = ("theirs", "Pat", "p2", "2 Oak")
+        let photos = [older, newer].map { record in
+            let photo = StopPhoto(operatorID: "op", clientID: record.clientID, routeID: "", isBefore: false, imageData: Data([1]))
+            photo.recordID = record.id.uuidString
+            return photo
+        }
+        [newer, older].forEach { h.context.insert($0) }
+        photos.forEach { h.context.insert($0) }
+        try h.context.save()
+        #expect(ServiceLog.mergeDuplicates(in: h.context, now: h.clock.addingTimeInterval(aDayLater)) == 1)
+        let job = try #require(try records(h).first)
+        #expect([job.clientID, job.clientName, job.propertyID, job.propertyAddress]
+            == (hasItsOwn ? ["mine", "Dana", "p1", "1 Elm"] : ["theirs", "Pat", "p2", "2 Oak"]))
+        #expect(photos.allSatisfy { $0.recordID == job.id.uuidString })
+        if !hasItsOwn { #expect(photos.map(\.clientID) == ["theirs", "theirs"]) }
+    }
+
     // Before the day is out, a copy may still be written to on its device:
     // it's left for now.
     @Test func aFreshCopyIsLeftForADay() throws {

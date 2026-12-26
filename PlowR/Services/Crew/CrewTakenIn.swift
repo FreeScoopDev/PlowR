@@ -408,6 +408,23 @@ extension ServiceRecord {
         if !isBilled { holdBillingIfNeeded() }
     }
 
+    /// The owner chose a client on the copy (`CrewWork.chooseClient`), and this job
+    /// has none: it is theirs, at that place, at the prices worked out for it
+    /// there, and off the bill if the copy is. Their totals have it already.
+    /// After `takeCrewWork`, which has taken the prices of the lines.
+    func takeClient(from copy: ServiceRecord, isBilled: Bool) {
+        (clientID, clientName, propertyID) = (copy.clientID, copy.clientName, copy.propertyID)
+        if !copy.propertyAddress.isEmpty { propertyAddress = copy.propertyAddress }
+        // At the same prices, or what the helper changes next would be taken for
+        // something the owner had set.
+        if var taken = takenIn, let theirs = copy.takenIn {
+            let known = theirs.lines + theirs.notApplied
+            (taken.lines, taken.notApplied) = (Self.priced(taken.lines, from: known), Self.priced(taken.notApplied, from: known))
+            if taken != takenIn { takenIn = taken }
+        }
+        if !isBilled, !copy.isToBeBilled { answerAll(bill: false) }
+    }
+
     /// The owner's answer on either copy stands for both, and so does a hold.
     /// But a hold says that the job was billable (`dropHold`), so one that is
     /// no charge here doesn't take it.
@@ -437,7 +454,11 @@ extension ServiceRecord {
     /// A line with no price here takes the one the other copy has for it.
     private func takePrices(from known: [Line]) {
         guard lines.contains(where: { $0.needsPrice == true }) else { return }
-        lines = lines.map { line in
+        lines = Self.priced(lines, from: known)
+    }
+
+    private static func priced(_ lines: [Line], from known: [Line]) -> [Line] {
+        lines.map { line in
             guard line.needsPrice == true, let priced = known.first(where: {
                 $0.needsPrice != true && $0.price > 0 && $0.quantity == line.quantity && $0.serviceID == line.serviceID
                     && (!line.serviceID.isEmpty || $0.name == line.name)

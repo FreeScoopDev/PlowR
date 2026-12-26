@@ -117,7 +117,11 @@ nonisolated enum CrewProgress {
         if running.count == 1, let run = running.first {
             return told(run, "They", "have", "are", "were") + " If you both record the same stop, PlowR keeps both jobs and asks which to bill."
         }
-        return running.map { told($0, $0.name, "has", "is", "was") }.joined(separator: " ")
+        let firstUnnamed = running.first { $0.name == CrewImportRules.unnamedHelper }?.id
+        return running.map { run in
+            let isAnother = run.name == CrewImportRules.unnamedHelper && run.id != firstUnnamed
+            return told(run, isAnother ? "Another helper" : run.name, "has", "is", "was")
+        }.joined(separator: " ")
             + " If two of you record the same stop, PlowR keeps both jobs and asks which to bill."
     }
 
@@ -126,7 +130,8 @@ nonisolated enum CrewProgress {
     static func helperLine(_ person: String, _ runs: [CrewHelperRun], kept: CrewLastRun?, job: CrewLastRun?, at now: Date,
                            calendar: Calendar = .current) -> String {
         let theirs = runs.filter { $0.person == person }
-        if let run = latest(theirs).first, run.isRunning(at: now) {
+        // A later one that has ended may be from their other device, as in `running`.
+        if let run = latest(theirs.filter { $0.isRunning(at: now) }).first {
             return "Running \(run.routeName.isEmpty ? "a route" : run.routeName) · \(run.position(at: now))"
         }
         var last = (theirs.map { CrewLastRun($0) } + [kept].compactMap { $0 }).max { $0.startedAt < $1.startedAt }

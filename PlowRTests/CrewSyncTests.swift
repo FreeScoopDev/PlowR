@@ -36,6 +36,9 @@ final class FakeCrewEngine: CrewEngine {
     }
     /// Runs as it is asked.
     var onAccountStatus: (() async -> Void)?
+    /// Which account iCloud says it is, each time it is asked.
+    var accountIDs: () -> String? = { "_owner" }
+    func accountID() async -> String? { accountIDs() }
     func lookForZone() async -> CrewZoneLook {
         looks += 1
         return look

@@ -12,6 +12,9 @@ import Foundation
 protocol CrewEngine: AnyObject {
     /// Whether an iCloud account can use the crew container now.
     func accountStatus() async -> CrewAccountStatus
+    /// Which Apple Account the crew container is used with now, by iCloud's ID
+    /// for it; nil: iCloud can't say.
+    func accountID() async -> String?
     /// Asks iCloud, without changing anything, whether the crew zone is
     /// there and for its `business` record: what a device that doesn't know
     /// the zone asks before it may write (`CrewSync`, "look before writing").
@@ -158,6 +161,8 @@ final class CloudCrewEngine: CrewEngine, CKSyncEngineDelegate {
         let status = try? await container.accountStatus()
         return status == .available ? .available : .unavailable
     }
+
+    func accountID() async -> String? { try? await container.userRecordID().recordName }
 
     func lookForZone() async -> CrewZoneLook {
         let database = container.privateCloudDatabase

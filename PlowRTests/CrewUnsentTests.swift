@@ -858,6 +858,27 @@ struct CrewUnsentTests {
         #expect(text.hasPrefix("This phone came off the crew before it could be sent."))
     }
 
+    /// A crew that ended cleanly, and then an Apple Account change with no room
+    /// to write that down: still nobody's, also in a PlowR opened again. It is
+    /// written once there is room.
+    @Test func anAccountChangeOnAFullPhoneAfterACrewEndedIsKept() async throws {
+        let phone = try await phone(jobs: 1)
+        defer { phone.finish() }
+        await remove(phone)
+        try #require(phone.sync.unsent.map(\.whose) != [.unknown] && !phone.harness.files.areNamesSetAside)
+        phone.isFull = true
+        phone.harness.notices.post(name: .CKAccountChanged, object: nil)
+        await CrewHelperSendTests.until("marked") { phone.sync.unsent.map(\.whose) == [.unknown] }
+        await phone.relaunch()
+        #expect(phone.sync.unsent.map(\.whose) == [.unknown] && phone.harness.files.areNamesSetAside)
+        #expect(CrewUnsentCopy.text(try #require(phone.sync.unsent.first)).hasPrefix("This phone came off the crew"))
+        #expect(phone.harness.files.readNames().count == 1, "what the job is told by is still known")
+        phone.isFull = false
+        phone.sync.appBecameActive()
+        #expect(!phone.harness.files.areNamesSetAside && phone.harness.files.readNames().map(\.memberID) == [nil])
+        #expect(phone.sync.unsent.map(\.whose) == [.unknown])
+    }
+
     /// Said to whoever is here after an Apple Account change: not "you", and
     /// nothing is said to be sent. A route's end by itself isn't theirs.
     @Test(arguments: [true, false])

@@ -627,6 +627,12 @@ struct CrewFeatureTests {
         #expect(!CrewFeature.releaseValue || fits)
     }
 
+    /// Nor may it be below the version that turned crew sharing on: an older
+    /// PlowR has no crew sharing to run a route with.
+    @Test func turnedOnTheMinimumVersionIsTheOneThatTurnedItOn() {
+        #expect(!CrewFeature.releaseValue || CrewFeature.turnedOnInVersion == CrewSync.minimumAppVersion)
+    }
+
     @Test func aDebugBuildReadsItsStoredSetting() throws {
         let suite = "CrewFeatureTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
