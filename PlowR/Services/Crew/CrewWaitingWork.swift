@@ -107,7 +107,7 @@ extension CrewSync {
         }
         // Those that didn't read as a report at all: who sent each, and when.
         waiting.reports += broken.map {
-            CrewWaitingWork.Report(id: $0.name, standing: jobID(ofReport: $0.name) == nil ? .unreadable : .changeUnreadable,
+            CrewWaitingWork.Report(id: $0.name, standing: hasJob(report: $0.name) ? .changeUnreadable : .unreadable,
                                    performer: $0.origin?.createdBy.flatMap { nameOnShare($0) } ?? "",
                                    clientID: clientID(ofReceipt: $0.name) ?? "", at: $0.origin?.savedAt,
                                    mayBeElsewhere: mayBeAJobElsewhere(report: $0.name, revision: $0.revision))

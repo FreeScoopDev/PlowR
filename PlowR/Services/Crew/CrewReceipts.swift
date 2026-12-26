@@ -44,9 +44,8 @@ nonisolated struct CrewKeptReceipt: Codable, Equatable {
     var importedAt: Date { value?.importedAt ?? .distantPast }
     var isRemoved: Bool { value?.isRemoved == true }
     var isUnreadable: Bool { value?.isUnreadable == true }
-    var isChangeUnreadable: Bool { value?.problem == CrewReceipt.changeUnreadable }
-    /// The job made of it; "" for a passed stop, or nothing.
-    var jobID: String { value?.serviceRecordID ?? "" }
+    /// Not of a passed stop, or of nothing.
+    var namesJob: Bool { value?.serviceRecordID.isEmpty == false }
 
     /// How long a receipt is kept once it is written.
     static let keptFor: TimeInterval = 90 * 86_400
@@ -61,49 +60,22 @@ nonisolated extension CrewReceipt {
     /// `problem` of a report that couldn't be read, once the owner has dismissed
     /// it. Nothing was made of it, so its helper doesn't read "received".
     static let unreadable = "unreadable"
-    /// `problem` of a report whose job is in the records, from an earlier version:
-    /// the owner has seen that this one can't be read. The business has the job, so
-    /// its helper reads "received", and a later version changes it as any would.
-    static let changeUnreadable = "changeUnreadable"
-
-    /// Two devices' receipts of one report, at least one of them for a version
-    /// that couldn't be read: what both say together, in either order. nil:
-    /// neither is, and `CrewSyncState.hear` goes by which is later. A delete
-    /// stands. A job taken in from a later version stands, and one from an
-    /// earlier version too, with the change noted: unless `jobStands` is false,
-    /// as when it is in no records here.
-    static func combined(_ one: CrewReceipt, _ other: CrewReceipt, jobStands: Bool) -> CrewReceipt? {
-        let pair = [one, other]
-        guard pair.contains(where: \.isBroken) else { return nil }
-        let revision = max(one.revision, other.revision)
-        // The later of two alike, so that both devices keep the same one.
-        func last(_ fits: (CrewReceipt) -> Bool) -> CrewReceipt? {
-            pair.filter(fits).max { ($0.revision, $0.importedAt, $0.serviceRecordID) < ($1.revision, $1.importedAt, $1.serviceRecordID) }
+    /// Two devices' receipts of one report, in either order. "Couldn't be read" is
+    /// said by a device that knew of nothing made of the report, so whatever else
+    /// the other says stands, of any version. nil: neither says that, and
+    /// `CrewSyncState.hear` goes by which is later.
+    static func combined(_ one: CrewReceipt, _ other: CrewReceipt) -> CrewReceipt? {
+        switch (one.isUnreadable, other.isUnreadable) {
+        case (false, false): nil
+        case (true, false): other
+        case (false, true): one
+        case (true, true): (one.revision, one.importedAt) > (other.revision, other.importedAt) ? one : other
         }
-        let nothing = last(\.isUnreadable), change = last { $0.problem == changeUnreadable }
-        let taken = last { !$0.isRemoved && !$0.isBroken }
-        var result: CrewReceipt
-        if let deleted = last({ $0.problem == removed }) {
-            result = deleted
-        } else if let taken, taken.revision == revision, pair.allSatisfy({ $0 == taken || $0.revision < revision }) {
-            return taken
-        } else if let nothing, !jobStands {
-            result = nothing
-        } else if let named = change ?? taken, !named.serviceRecordID.isEmpty {
-            result = named
-            result.problem = changeUnreadable
-        } else {
-            result = nothing ?? one
-        }
-        result.revision = revision
-        if !pair.contains(result) { result.importedAt = max(one.importedAt, other.importedAt) + 0.001 }
-        return result
     }
 
     /// Nothing is to be made of it, or not any more.
     var isRemoved: Bool { problem == Self.removed || isUnreadable }
     var isUnreadable: Bool { problem == Self.unreadable }
-    private var isBroken: Bool { isUnreadable || problem == Self.changeUnreadable }
 }
 
 /// Something a helper sent that the owner has deleted, or is about to.
@@ -197,9 +169,10 @@ nonisolated extension CrewSyncState {
     /// `report` is in the records, saved, as the record `recordID` ("" for a
     /// passed stop's). Changes nothing if a receipt says so already, or says
     /// the owner deleted it, unless they asked for it (`isAskedFor`).
-    mutating func noteTaken(_ report: CrewStopReport, recordID: String, isAskedFor: Bool, at now: Date) {
+    /// `isHere`: something was made of it, whatever one that couldn't be read says.
+    mutating func noteTaken(_ report: CrewStopReport, recordID: String, isAskedFor: Bool, isHere: Bool, at now: Date) {
         let name = report.recordName
-        if var old = receipts[name], old.isRemoved ? !isAskedFor : old.revision >= report.revision {
+        if var old = receipts[name], old.isRemoved ? !isAskedFor && !(isHere && old.isUnreadable) : old.revision >= report.revision {
             old.clientID = report.clientID
             // Never confirmed by this zone: "sent if missing".
             if old.systemFields == nil { old.isWaiting = true }
@@ -216,16 +189,13 @@ nonisolated extension CrewSyncState {
         receipts[removal.name]?.isAskedFor = nil
     }
 
-    /// The change in `revision` can't be read, and the owner knows. The job stands.
-    mutating func noteChangeUnreadable(_ name: String, revision: Int, jobID: String, at now: Date) {
-        write(name, revision: revision, recordID: jobID, problem: CrewReceipt.changeUnreadable, clientID: "", at: now)
-    }
-
     /// Later than the one before it, even if this device's clock went back.
     private mutating func write(_ name: String, revision: Int, recordID: String, problem: String, clientID: String, at now: Date) {
         let old = receipts[name]
+        // A version that couldn't be read wasn't taken in.
+        let before = problem.isEmpty && old?.isUnreadable == true ? 0 : old?.revision ?? 0
         let receipt = CrewReceipt(reportID: name, importedAt: max(now, old.map { $0.importedAt + 0.001 } ?? now),
-                                  serviceRecordID: recordID, problem: problem, revision: max(revision, old?.revision ?? 0))
+                                  serviceRecordID: recordID, problem: problem, revision: max(revision, before))
         var kept = old ?? CrewKeptReceipt(receipt)
         kept.receipt = CrewStoredRecord(receipt.record)
         kept.isWaiting = true
@@ -239,9 +209,8 @@ nonisolated extension CrewSyncState {
     /// sent. And only one the business's own account wrote last counts: every
     /// helper can write to the zone, and a receipt they wrote would hide a job.
     /// One that doesn't is written again from what is here, if `mayRewrite`.
-    /// Of a version that couldn't be read, each device may know half
-    /// (`CrewReceipt.combined`). `jobIsHere`: in this device's records.
-    mutating func hear(_ theirs: CrewReceipt, systemFields: Data, isOwners: Bool, mayRewrite: Bool, jobIsHere: @autoclosure () -> Bool) {
+    /// One of a report that couldn't be read gives way (`CrewReceipt.combined`).
+    mutating func hear(_ theirs: CrewReceipt, systemFields: Data, isOwners: Bool, mayRewrite: Bool) {
         guard var ours = receipts[theirs.reportID] else {
             if isOwners { receipts[theirs.reportID] = CrewKeptReceipt(fromICloud: theirs, systemFields: systemFields) }
             return
@@ -250,15 +219,13 @@ nonisolated extension CrewSyncState {
         let isSameAnswer = theirs.isRemoved ? ours.isAskedFor != true : !ours.isRemoved
         ours.systemFields = systemFields
         ours.isConfirmed = nil
-        // Once ours has been sent, whoever wrote theirs had seen it: a receipt alone
-        // no longer shows that anyone has the job.
-        if isOwners, let mine = ours.value, let both = CrewReceipt.combined(mine, theirs, jobStands: isUnsent || jobIsHere()) {
-            // Ours goes on top, but not again to say that a job isn't here: another
-            // device may have it, and each would write over the other for good.
-            ours.isWaiting = both != theirs && (isUnsent || !both.isUnreadable)
-            ours.isConfirmed = both == theirs ? true : nil
+        if isOwners, let mine = ours.value, let both = CrewReceipt.combined(mine, theirs) {
+            // Ours goes back on top, or theirs is taken and nothing is sent.
+            let isTheirs = both == theirs
             ours.receipt = CrewStoredRecord(both.record)
-            ours.isAskedFor = nil
+            ours.isWaiting = !isTheirs
+            ours.isConfirmed = isTheirs ? true : nil
+            if isTheirs { ours.isAskedFor = nil }
         } else if isOwners, !isUnsent || theirs.revision > ours.revision || theirs.revision == ours.revision && isSameAnswer {
             ours.receipt = CrewStoredRecord(theirs.record)
             ours.isWaiting = false

@@ -587,121 +587,53 @@ struct CrewReceiptTests {
 
     // MARK: Two receipts of one report
 
-    private enum Kind: String, CaseIterable { case none, taken, older, unreadable, change, removed }
+    private enum Kind: String, CaseIterable { case taken, passed, older, removed, unreadable }
 
-    private func made(_ kind: Kind, _ revision: Int, at offset: TimeInterval, job: String) -> CrewReceipt? {
+    private func made(_ kind: Kind, _ revision: Int, at offset: TimeInterval = 0, job: String = "a") -> CrewReceipt {
         let problem = switch kind {
-        case .none, .taken: ""
+        case .taken, .passed: ""
         case .older: "changed after invoicing"
-        case .unreadable: CrewReceipt.unreadable
-        case .change: CrewReceipt.changeUnreadable
         case .removed: CrewReceipt.removed
+        case .unreadable: CrewReceipt.unreadable
         }
-        let namesJob = [.taken, .older, .change].contains(kind)
-        return kind == .none ? nil : CrewReceipt(reportID: "report-r-s", importedAt: Date(timeIntervalSince1970: 1_800_000_000 + offset),
-                                                 serviceRecordID: namesJob ? job : "", problem: problem, revision: revision)
+        return CrewReceipt(reportID: "report-r-s", importedAt: Date(timeIntervalSince1970: 1_800_000_000 + offset),
+                           serviceRecordID: [.taken, .older].contains(kind) ? job : "", problem: problem, revision: revision)
     }
 
-    /// Every pair of kinds: what comes of them with the first at a lower, the
-    /// same, and a higher revision than the second. nil: neither is of a version
-    /// that couldn't be read, and the one that was sent later stands, as ever.
-    @Test func everyPairOfReceiptsComesToOneAnswer() throws {
-        typealias Row = (one: Kind, other: Kind, jobStands: [Kind]?, noJob: [Kind]?)
-        let table: [Row] = [
-            (.taken, .unreadable, [.change, .change, .taken], [.unreadable, .unreadable, .taken]),
-            (.older, .unreadable, [.change, .change, .older], [.unreadable, .unreadable, .older]),
-            (.taken, .change, [.change, .change, .taken], [.change, .change, .taken]),
-            (.older, .change, [.change, .change, .older], [.change, .change, .older]),
-            (.unreadable, .change, [.change, .change, .change], [.unreadable, .unreadable, .unreadable]),
-            (.unreadable, .unreadable, [.unreadable, .unreadable, .unreadable], [.unreadable, .unreadable, .unreadable]),
-            (.change, .change, [.change, .change, .change], [.change, .change, .change]),
-            (.removed, .unreadable, [.removed, .removed, .removed], [.removed, .removed, .removed]),
-            (.removed, .change, [.removed, .removed, .removed], [.removed, .removed, .removed]),
-            (.taken, .taken, nil, nil), (.taken, .older, nil, nil), (.older, .older, nil, nil),
-            (.taken, .removed, nil, nil), (.older, .removed, nil, nil), (.removed, .removed, nil, nil)
-        ]
-        let kinds = Kind.allCases.filter { $0 != .none }
-        #expect(Set(table.map { Set([$0.one, $0.other]) }).count == table.count && table.count == kinds.count * (kinds.count + 1) / 2)
-        for row in table {
-            for (index, revision) in [1, 2, 3].enumerated() {
-                for (stands, expected) in [(true, row.jobStands), (false, row.noJob)] {
-                    // Whichever was written first.
-                    for offset in [-60.0, 0, 60] {
-                        let one = try #require(made(row.one, revision, at: offset, job: "a")), other = try #require(made(row.other, 2, at: 0, job: "b"))
-                        let what: Comment = "\(row.one.rawValue) \(revision), \(row.other.rawValue) 2, \(stands), \(offset)"
-                        let result = CrewReceipt.combined(one, other, jobStands: stands)
-                        #expect(result == CrewReceipt.combined(other, one, jobStands: stands), what)
-                        #expect(result?.problem == expected.flatMap { made($0[index], 2, at: 0, job: "")?.problem }, what)
-                        guard let result else { continue }
-                        #expect(result.revision == max(revision, 2), what)
-                        #expect(result.serviceRecordID.isEmpty == result.isRemoved, what)
-                        #expect([one, other].map(\.serviceRecordID).contains(result.serviceRecordID), what)
-                        // Heard again, it stays as it is. (nil: neither is broken any more.)
-                        #expect(CrewReceipt.combined(result, one, jobStands: stands) ?? result == result, what)
-                        #expect(CrewReceipt.combined(other, result, jobStands: stands) ?? result == result, what)
+    /// What `mine`, sent before, and `theirs` come to on a device.
+    private func heard(_ theirs: CrewReceipt, over mine: CrewReceipt) throws -> (receipt: CrewReceipt, isWaiting: Bool) {
+        var state = CrewSyncState()
+        for receipt in [mine, theirs] { state.hear(receipt, systemFields: Data([1]), isOwners: true, mayRewrite: false) }
+        let kept = try #require(state.receipts["report-r-s"])
+        return (try CrewReceipt(record: kept.receipt.record), kept.isWaiting)
+    }
+
+    /// "Couldn't be read" gives way to anything else, at any revision and in either
+    /// order. Of two, the higher revision. Without one, the one sent later stands.
+    @Test func oneThatCouldNotBeReadGivesWay() throws {
+        for kind in Kind.allCases {
+            for revision in 1...3 {
+                for offset in [-60.0, 0, 60] {
+                    let one = made(kind, revision, at: offset), unreadable = made(.unreadable, 2)
+                    let what: Comment = "\(kind.rawValue) \(revision), at \(offset)"
+                    let isLater = (revision, offset) > (2, 0)
+                    let winner = kind != .unreadable || isLater ? one : unreadable
+                    #expect(CrewReceipt.combined(one, unreadable) == winner, what)
+                    #expect(CrewReceipt.combined(unreadable, one) == winner, what)
+                    // The device that lost never writes; the other does, if iCloud has the wrong one.
+                    let lost = try heard(winner, over: winner == one ? unreadable : one)
+                    #expect(lost.receipt == winner && !lost.isWaiting, what)
+                    let won = try heard(winner == one ? unreadable : one, over: winner)
+                    #expect(won.receipt == winner && won.isWaiting == (one != unreadable), what)
+                    // Neither: whichever iCloud has by now.
+                    for other in Kind.allCases where kind != .unreadable && other != .unreadable {
+                        let theirs = made(other, 2, job: "b")
+                        #expect(CrewReceipt.combined(one, theirs) == nil && CrewReceipt.combined(theirs, one) == nil, what)
+                        #expect(try heard(theirs, over: one).receipt == theirs, what)
                     }
                 }
             }
         }
-    }
-
-    /// With none here, iCloud's is taken as it is; and a passed stop's names no
-    /// job, so nothing is made up for it.
-    @Test func aReceiptAloneOrOfAPassNamesNoJob() throws {
-        for kind in Kind.allCases {
-            guard let theirs = made(kind, 2, at: 0, job: "a") else { continue }
-            var state = CrewSyncState()
-            state.hear(theirs, systemFields: Data([1]), isOwners: true, mayRewrite: false, jobIsHere: false)
-            #expect(try CrewReceipt(record: try #require(state.receipts["report-r-s"]).receipt.record) == theirs)
-        }
-        let pass = try #require(made(.taken, 1, at: 0, job: "")), broken = try #require(made(.unreadable, 2, at: 0, job: ""))
-        #expect(CrewReceipt.combined(pass, broken, jobStands: true) == broken)
-        // One not sent yet still goes, over a pass or an earlier dismissal.
-        for theirs in [pass, try #require(made(.unreadable, 1, at: 0, job: ""))] {
-            var state = CrewSyncState()
-            state.noteRemoved(CrewRemoval(name: "report-r-s", operatorID: "op", revision: 2), isUnreadable: true, at: broken.importedAt)
-            state.hear(theirs, systemFields: Data([1]), isOwners: true, mayRewrite: false, jobIsHere: false)
-            let kept = try #require(state.receipts["report-r-s"])
-            #expect(kept.isUnreadable && kept.revision == 2 && kept.isWaiting)
-        }
-    }
-
-    /// The device that made the job is lost, and two others have its receipt
-    /// alone: once one of them has said that nothing is there, both do.
-    @Test(arguments: [CrewReceipt.changeUnreadable, ""])
-    func aReceiptAloneIsNotAJob(_ problem: String) async throws {
-        let crew = try await Crew()
-        defer { crew.finish() }
-        let report = crew.report(), name = report.recordName
-        func hear(_ problem: String, _ revision: Int) {
-            fetch([Self.fromOwner(CrewReceipt(reportID: name, importedAt: crew.start, serviceRecordID: problem == "unreadable" ? "" : "lost",
-                                              problem: problem, revision: revision))], crew)
-        }
-        // This one had only the receipt, and hears the other's.
-        hear("", 1)
-        hear(CrewReceipt.unreadable, 2)
-        #expect(kept(name, crew)?.isUnreadable == true && kept(name, crew)?.isWaiting == false)
-        // And this one said so, and hears the other's.
-        hear(problem, problem.isEmpty ? 1 : 2)
-        #expect(kept(name, crew)?.isUnreadable == true && kept(name, crew)?.isWaiting == false)
-    }
-
-    /// Deleted on one device, and a version dismissed on another that hadn't
-    /// heard: it is deleted on both, and a version that reads is asked about.
-    @Test(arguments: [CrewReceipt.changeUnreadable, CrewReceipt.unreadable])
-    func aDeleteIsNotLostToAVersionThatCanNotBeRead(_ problem: String) async throws {
-        let crew = try await Crew()
-        defer { crew.finish() }
-        let stop = UUID(), report = crew.report(stop: stop), name = report.recordName
-        await crew.arrive([report])
-        try await deleteJob(crew)
-        try #require(kept(name, crew)?.isRemoved == true && kept(name, crew)?.isWaiting == true)
-        fetch([Self.fromOwner(CrewReceipt(reportID: name, importedAt: crew.start + 60, serviceRecordID: problem == CrewReceipt.unreadable ? "" : "x",
-                                          problem: problem, revision: 2))], crew)
-        let after = try #require(kept(name, crew))
-        #expect(after.isRemoved && !after.isUnreadable && after.revision == 2 && after.isWaiting)
-        await crew.arrive([crew.report(stop: stop) { $0.revision = 3 }])
-        #expect(try crew.jobs().isEmpty && crew.holds == [.changedAfterDelete])
     }
 
     // MARK: Received, and not here

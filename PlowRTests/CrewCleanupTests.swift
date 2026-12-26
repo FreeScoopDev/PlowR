@@ -108,9 +108,10 @@ struct CrewCleanupTests {
         #expect(try crew.jobs().isEmpty)
     }
 
-    /// The same of a change to a job that is here, or that the owner deleted.
+    /// The same of a change to a job the owner deleted. Of one that is here, the
+    /// change was never taken in, so it stays.
     @Test(arguments: [false, true])
-    func aChangeThatCanNotBeReadGoesAfterAWeekToo(_ isDeleted: Bool) async throws {
+    func aChangeThatCanNotBeReadGoesOnlyIfTheJobIsDeleted(_ isDeleted: Bool) async throws {
         let crew = try await Crew()
         defer { crew.finish() }
         let report = crew.report()
@@ -131,7 +132,7 @@ struct CrewCleanupTests {
         crew.harness.uploadBegan = crew.start + 60
         crew.harness.now = crew.start + 7 * Self.day + 600
         try await cleanUp(crew, iCloudHas: [fromHelper(record, at: crew.start)])
-        #expect(try deleted(crew) == [report.recordName] && crew.jobs().count == (isDeleted ? 0 : 1))
+        #expect(try deleted(crew) == (isDeleted ? [report.recordName] : []) && crew.jobs().count == (isDeleted ? 0 : 1))
     }
 
     /// Everything but one of the conditions: the report stays.

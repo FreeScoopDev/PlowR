@@ -979,7 +979,8 @@ final class CrewSync: CrewEngineHandler {
                 state.receipts[name] = theirs
                 continue
             }
-            guard !mine.isRemoved || theirs.revision > mine.revision,
+            if theirs.isUnreadable, !mine.isUnreadable { continue }
+            guard !mine.isRemoved || mine.isUnreadable && !theirs.isUnreadable || theirs.revision > mine.revision,
                   theirs.isWaiting || theirs.importedAt > mine.importedAt else { continue }
             state.noteRemoved(CrewRemoval(name: name, operatorID: operatorID, revision: theirs.revision,
                                           clientID: theirs.clientID ?? ""), isUnreadable: theirs.isUnreadable, at: theirs.importedAt)
@@ -1347,6 +1348,11 @@ final class CrewSync: CrewEngineHandler {
     /// a missing ID), or whose picture couldn't be copied, is listed in
     /// `unread`; a version of it kept before stays.
     private func receive(_ record: CrewRecord, imageFile: URL?, origin: CrewRecordOrigin) {
+        // Dismissed as it is.
+        if let seen = state.unread[record.name], seen.isDismissed == true, record.whole("revision") ?? 0 <= seen.revision ?? 0 {
+            state.receipts[record.name]?.isReportGone = nil
+            return
+        }
         do {
             switch CrewRecordType(rawValue: record.type) {
             case .run:
@@ -1372,15 +1378,10 @@ final class CrewSync: CrewEngineHandler {
             Self.log.error("A crew record couldn't be read: \(reason.rawValue, privacy: .public)")
             let wasUnread = state.unread[record.name]?.reason.isOfPicture == true
             let isReport = record.type == CrewRecordType.stopReport.rawValue
-            let before = state.unread[record.name]
             state.unread[record.name] = CrewUnreadRecord(type: record.type, name: record.name, reason: reason,
                                                          build: dependencies.build(), report: record.text("reportID"),
                                                          isReadAgain: wasUnread ? true : nil, origin: isReport ? origin : nil,
                                                          revision: isReport ? record.whole("revision") : nil)
-            // The same one again.
-            if let before, before.isDismissed == true, reason == before.reason, record.whole("revision") ?? 0 <= before.revision ?? 0 {
-                state.unread[record.name]?.isDismissed = true
-            }
             dropIfDismissed(record.name)
             return
         }
@@ -1395,8 +1396,8 @@ final class CrewSync: CrewEngineHandler {
     /// A report that can't be read, and that the owner has dismissed as it is,
     /// here or on another of their devices: nothing more to list.
     private func dropIfDismissed(_ name: String) {
-        guard let unread = state.unread[name], unread.isBrokenReport, let kept = state.receipts[name],
-              kept.isRemoved || kept.isChangeUnreadable, unread.revision ?? 0 <= kept.revision else { return }
+        guard let unread = state.unread[name], unread.isBrokenReport, let kept = state.receipts[name], kept.isRemoved,
+              unread.revision ?? 0 <= kept.revision else { return }
         state.unread[name] = nil
     }
 
@@ -1422,8 +1423,7 @@ final class CrewSync: CrewEngineHandler {
         }
         let report = receipt.reportID
         state.hear(receipt, systemFields: CrewCloudRecord.systemFields(of: ck), isOwners: isOwners,
-                   mayRewrite: !isOwners && state.receipts[report] != nil && receiptsRewritten.insert(report).inserted,
-                   jobIsHere: isJobHere(ofReport: report))
+                   mayRewrite: !isOwners && state.receipts[report] != nil && receiptsRewritten.insert(report).inserted)
         // One still waiting is read from here when it goes.
         if state.receipts[report]?.isWaiting != true { receiptsQueued.remove(report) }
         // A photo that couldn't be read, and that another device's owner deleted.
@@ -1444,8 +1444,7 @@ final class CrewSync: CrewEngineHandler {
             let isOwners = CrewRecordOrigin(server).changedBy == CKCurrentUserDefaultName
             let systemFields = CrewCloudRecord.systemFields(of: server)
             if let theirs = try? CrewReceipt(record: record), theirs.reportID == report {
-                state.hear(theirs, systemFields: systemFields, isOwners: isOwners, mayRewrite: true,
-                           jobIsHere: isJobHere(ofReport: report))
+                state.hear(theirs, systemFields: systemFields, isOwners: isOwners, mayRewrite: true)
             } else if isOwners, (try? record.format()).map({ $0 > CrewFormat.current }) ?? true {
                 // The business's own, from a newer PlowR: not written over.
                 receiptsRefused.insert(report)
@@ -1557,75 +1556,85 @@ final class CrewSync: CrewEngineHandler {
         state.importFailures[name] = nil
         askedFor.remove(name)
         receiptsQueued.remove(name)
-        saveState()
-        sendReceipts()
         settleDismissed()
-    }
-
-    /// Dismiss, of a report that can't be read (`waitingWork`). An earlier version
-    /// that waits here for something else stays, and so does its question.
-    func dismiss(report name: String) {
-        let isBroken = state.unread[name]?.isBrokenReport == true, isUnusable = holds[name] == .unusable
-        guard isBroken || isUnusable else { return }
-        if state.inbox[name] != nil && !isUnusable {
-            state.unread[name]?.isDismissed = true
-        } else {
-            noteDismissed(name)
-        }
         saveState()
         sendReceipts()
     }
 
-    /// Its receipt says so to the owner's other devices, and to the cleanup: that
-    /// nothing was made of it, or, of a job here, only that this change can't be
-    /// read. A version from a newer PlowR isn't what was dismissed. With the zone
-    /// gone there is nobody to tell, and it can't come again.
-    private func noteDismissed(_ name: String) {
-        let item = state.inbox[name], broken = state.unread[name].flatMap { $0.isBrokenReport ? $0 : nil }
-        if knowsZone {
-            let revision = max(item?.record.whole("revision") ?? 0, broken?.revision ?? 0)
-            if let job = jobID(ofReport: name) {
-                state.noteChangeUnreadable(name, revision: revision, jobID: job, at: dependencies.now())
-            } else {
+    /// Dismiss, of a report that can't be read (`waitingWork`). With nothing made
+    /// of the report, its receipt says so to the owner's other devices, and to the
+    /// cleanup. Else only this device notes it: the receipt stays as it is, and an
+    /// earlier version that waits here stays too, with its question.
+    func dismiss(report name: String) {
+        let isUnusable = holds[name] == .unusable, item = isUnusable ? state.inbox[name] : nil
+        var seen = state.unread[name].flatMap { $0.isBrokenReport ? $0 : nil }
+        guard isUnusable || seen != nil else { return }
+        if let item {
+            let revision = max(item.record.whole("revision") ?? 0, seen?.revision ?? 0)
+            seen = CrewUnreadRecord(type: item.stored.type, name: name, reason: .incomplete, build: dependencies.build(),
+                                    origin: item.origin, revision: revision)
+            state.inbox[name] = nil
+            state.importFailures[name] = nil
+            askedFor.remove(name)
+        }
+        seen?.isDismissed = true
+        // One that only a newer PlowR reads isn't what was dismissed.
+        let newer = state.unread[name].flatMap { $0.isBrokenReport ? nil : $0 }
+        state.unread[name] = seen
+        settleDismissed(clientIDs: [name: item?.record.text("clientID") ?? ""])
+        if let newer { state.unread[name] = newer }
+        saveState()
+        sendReceipts()
+    }
+
+    /// Writes the receipt of each dismissed report that nothing was made of, once no
+    /// version of it waits here. With the zone gone there is nobody to tell, and it
+    /// can't come again. Whether there were any.
+    @discardableResult
+    private func settleDismissed(clientIDs: [String: String] = [:]) -> Bool {
+        var isAny = false
+        for (name, seen) in state.unread where seen.isDismissed == true && state.inbox[name] == nil && !isTaken(report: name) {
+            if knowsZone {
                 // Of a job the owner deleted, that is still what is true of it.
                 let kept = state.receipts[name], isDeleted = kept?.isRemoved == true && kept?.isUnreadable != true
-                state.noteRemoved(CrewRemoval(name: name, operatorID: operatorID, revision: revision,
-                                              clientID: item?.record.text("clientID") ?? ""), isUnreadable: !isDeleted, at: dependencies.now())
+                state.noteRemoved(CrewRemoval(name: name, operatorID: operatorID, revision: seen.revision ?? 0,
+                                              clientID: clientIDs[name] ?? ""),
+                                  isUnreadable: !isDeleted, at: dependencies.now())
+                noteSavedHere(name)
+                receiptsQueued.remove(name)
             }
-            noteSavedHere(name)
-            receiptsQueued.remove(name)
+            state.unread[name] = nil
+            isAny = true
         }
-        state.inbox[name] = nil
-        if broken != nil { state.unread[name] = nil }
-        state.importFailures[name] = nil
-        askedFor.remove(name)
+        return isAny
     }
 
-    /// Those dismissed while an earlier version waited, once that one has gone.
-    private func settleDismissed() {
-        let names = state.unread.filter { $0.value.isDismissed == true && state.inbox[$0.key] == nil }.keys
-        guard !names.isEmpty else { return }
-        for name in names { noteDismissed(name) }
-        saveState()
-        sendReceipts()
+    private func home(ofReport name: String) -> CrewPasses.Successor? {
+        context.flatMap { try? CrewPhotos.home(ofReport: name, in: $0) }
     }
 
-    /// The job the business has of a report: here, or by its receipt on its way
-    /// from another device. nil: none, or the owner deleted it, or it was a pass.
-    func jobID(ofReport name: String) -> String? {
-        let kept = state.receipts[name]
-        guard kept?.isRemoved != true else { return nil }
-        switch context.flatMap({ try? CrewPhotos.home(ofReport: name, in: $0) }) {
-        case .job(let job): return job.id.uuidString
-        case .pass: return nil
-        case nil:
-            guard let job = kept?.jobID, !job.isEmpty, !missingReports.contains(name) else { return nil }
-            return job
+    /// Something was made of the report, here or by its receipt, that the owner
+    /// hasn't deleted.
+    private func isTaken(report name: String) -> Bool {
+        guard let kept = state.receipts[name] else { return home(ofReport: name) != nil }
+        return kept.isUnreadable ? home(ofReport: name) != nil : !kept.isRemoved
+    }
+
+    /// The same, of a job: here, or on its way from another device.
+    func hasJob(report name: String) -> Bool {
+        guard isTaken(report: name) else { return false }
+        switch home(ofReport: name) {
+        case .job: return true
+        case .pass: return false
+        case nil: return state.receipts[name]?.namesJob == true && !missingReports.contains(name)
         }
     }
 
-    private func isJobHere(ofReport name: String) -> Bool {
-        if case .job = context.flatMap({ try? CrewPhotos.home(ofReport: name, in: $0) }) { true } else { false }
+    /// What an import is told: one that couldn't be read says nothing against
+    /// what is in the records.
+    private func receiptState(of name: String) -> CrewImportRules.Receipt {
+        if askedFor.contains(name) { return .none }
+        return isDismissed(report: name) && home(ofReport: name) != nil ? .taken : state.receiptState(of: name)
     }
 
     /// A version after the first of a report that no receipt here tells of: the
@@ -1639,7 +1648,7 @@ final class CrewSync: CrewEngineHandler {
     var mayLackReceipts: Bool { state.isFetchPartial }
 
     /// All iCloud has of the report is a change the owner knows can't be read.
-    func canNotBeAdded(report name: String) -> Bool { state.receipts[name]?.isChangeUnreadable == true && state.inbox[name] == nil }
+    func canNotBeAdded(report name: String) -> Bool { state.unread[name]?.isDismissed == true && state.inbox[name] == nil }
 
     /// Whether the owner dismissed an earlier version of it.
     func isDismissed(report name: String) -> Bool { state.receipts[name]?.isUnreadable == true }
@@ -1884,7 +1893,7 @@ final class CrewSync: CrewEngineHandler {
                                         clientsAreHere: dependencies.ownImportSucceeded(),
                                         // No zone: nothing more is coming.
                                         runsAreHere: hasFetched || !knowsZone,
-                                        names: state.names, receipt: askedFor.contains(name) ? .none : state.receiptState(of: name),
+                                        names: state.names, receipt: receiptState(of: name),
                                         receiptsAreHere: !state.isFetchPartial || askedFor.contains(name),
                                         save: dependencies.saveJob)
             let report = try? CrewStopReport(record: item.record)
@@ -1903,7 +1912,10 @@ final class CrewSync: CrewEngineHandler {
             // A storm's worth of stops doesn't hold up the screen.
             await Task.yield()
         }
-        settleDismissed()
+        if settleDismissed() {
+            saveState()
+            sendReceipts()
+        }
         return true
     }
 
@@ -1916,7 +1928,8 @@ final class CrewSync: CrewEngineHandler {
             let recordID = try importer.recordID(ofReport: name)
             guard recordID != nil || importer.receipt != .none else { return false }
             if knowsZone {
-                state.noteTaken(report, recordID: recordID ?? "", isAskedFor: askedFor.contains(name), at: dependencies.now())
+                state.noteTaken(report, recordID: recordID ?? "", isAskedFor: askedFor.contains(name),
+                                isHere: recordID != nil, at: dependencies.now())
                 noteSavedHere(name)
             } else if askedFor.contains(name) {
                 state.receipts[name] = nil

@@ -200,9 +200,9 @@ nonisolated struct CrewUnreadRecord: Codable, Equatable {
     /// A report's version, if it says.
     var revision: Int?
 
-    /// The owner dismissed it while an earlier version of the report waits here
-    /// for something else: no longer listed, and its receipt is written once
-    /// that one has gone, or the receipt would answer for it too.
+    /// The owner dismissed this version, and no receipt says so: something was
+    /// made of an earlier one, or one waits here still. Known on this device only,
+    /// and no longer listed here.
     var isDismissed: Bool?
 
     /// A report without what every report has, in a format this PlowR knows: a
@@ -213,7 +213,7 @@ nonisolated struct CrewUnreadRecord: Codable, Equatable {
     /// and one that can't be read may have been damaged on its way, once;
     /// anything else reads the same until PlowR is another build.
     func isWorthReading(in build: String) -> Bool {
-        reason == .noPicture || reason == .badPicture && isReadAgain != true || self.build != build
+        isDismissed != true && (reason == .noPicture || reason == .badPicture && isReadAgain != true || self.build != build)
     }
 }
 

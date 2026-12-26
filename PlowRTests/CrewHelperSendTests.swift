@@ -986,22 +986,27 @@ struct CrewHelperSendTests {
         #expect(phone.status("report-r-s") == .received && phone.outbox.entry(named: "photo-p") == photo)
     }
 
-    /// The owner dismissed a version that couldn't be read. Of a job the
-    /// business has, that is received; with nothing made of it, only sent.
-    @Test(arguments: [CrewReceipt.changeUnreadable, CrewReceipt.unreadable])
-    func aVersionThatCouldNotBeReadIsReceivedOnlyIfTheJobIs(_ problem: String) async throws {
+    /// A device that knew of no job dismissed a later version it couldn't read: that
+    /// is only sent. The receipt of the version the business has stands over that,
+    /// whichever is heard first.
+    @Test(arguments: [true, false])
+    func aDismissedVersionIsNeverReceived(_ jobIsHeardFirst: Bool) async throws {
         let phone = try await Phone()
         defer { phone.finish() }
         phone.engine.sends = .saves
         try phone.outbox.save(phone.report(), by: Self.me)
         #expect(await phone.sync.sendNow() == .allSent)
-        let hasJob = problem == CrewReceipt.changeUnreadable
-        phone.engine.handler?.handle(Sync.fetched([
-            CrewReceipt(reportID: "report-r-s", importedAt: phone.harness.now, serviceRecordID: hasJob ? "x" : "", problem: problem,
-                        revision: 1).record
-        ]))
-        #expect(phone.status("report-r-s") == (hasJob ? .received : .sent))
-        #expect(phone.outbox.entry(named: "report-r-s")?.isWithBusiness == hasJob)
+        func hear(_ problem: String, _ revision: Int) {
+            phone.engine.handler?.handle(Sync.fetched([
+                CrewReceipt(reportID: "report-r-s", importedAt: phone.harness.now, serviceRecordID: problem.isEmpty ? "x" : "",
+                            problem: problem, revision: revision).record
+            ]))
+        }
+        if jobIsHeardFirst { hear("", 1) }
+        hear(CrewReceipt.unreadable, 2)
+        #expect(phone.status("report-r-s") == (jobIsHeardFirst ? .received : .sent))
+        hear("", 1)
+        #expect(phone.status("report-r-s") == .received && phone.outbox.entry(named: "report-r-s")?.isWithBusiness == true)
     }
 
     /// The zone lost a report the business hasn't said it has: this phone's copy

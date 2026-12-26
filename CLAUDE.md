@@ -561,8 +561,10 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   (`CrewSync.missingReports`, `addToLog`, `dontAdd`: Needs a Look), nor is
   anything made while a fetch is cut short, whose receipts come last. A report that
   can't be read is listed too, and Dismiss (`CrewSync.dismiss`) writes `problem`
-  `unreadable`: as `removed`, but its helper never reads "received". Of a
-  report that is a job already it writes `changeUnreadable`, and the job stands. So **new code
+  `unreadable`: as `removed`, but its helper never reads "received". Any
+  other receipt beats it, whatever the revisions (`CrewReceipt.combined`). A broken
+  later version of a report the business has is dismissed on this device alone
+  (`CrewUnreadRecord.isDismissed`), and nothing is written to iCloud. So **new code
   in which the owner deletes a job, check, missed stop, or photo calls
   `CrewRemovals.note`** (many at once: `tell`, once), or a helper's comes back; a merge must not. A deleted
   photo has a receipt too, under its own name. **What is deleted from the zone is

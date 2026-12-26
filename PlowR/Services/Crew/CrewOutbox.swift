@@ -1360,11 +1360,12 @@ final class CrewOutbox {
     /// it is: the name is that one report's. The report here reads as
     /// received only if it is that version or an older one, whatever the
     /// clocks say: `importedAt`, the business's own time, is only kept.
-    /// `wasNotRead`: it only says that the business couldn't read it. A later
-    /// word that it has the same version after all stands.
+    /// `wasNotRead`: it only says that the business couldn't read it, by a device
+    /// that knew of nothing made of it. That it has any version stands over that.
     func markReceived(report name: String, in zone: CrewZoneIdentity, revision: Int, importedAt: Date, wasNotRead: Bool = false) throws {
         guard var entry = try files.readWork(named: name), entry.report != nil, entry.zone == zone,
-              revision > entry.receivedRevision ?? -1 || (entry.wasNotRead && !wasNotRead && revision == entry.receivedRevision) else { return }
+              entry.receivedRevision == nil || (entry.wasNotRead == wasNotRead ? revision > entry.receivedRevision ?? -1 : !wasNotRead)
+        else { return }
         entry.wasNotRead = wasNotRead
         entry.receivedRevision = revision
         entry.receivedAt = importedAt
