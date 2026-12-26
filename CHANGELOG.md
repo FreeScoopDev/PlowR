@@ -7,6 +7,342 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 New entries go in `changelog.d/` (see its README) and are gathered here when a version is cut.
 
+## [2.2.0] - 2026-12-26
+
+### Fixed
+- Settings can be opened on an iPad held upright. The tab bar shares the top row with a tab's buttons there, so only two of them fit and the rest move into the "…" menu; that menu lists a button by its title, and Settings, Help, and + had a picture and no title, so they were left out (on Home the menu had nothing in it and didn't open). They have titles now, and the menu shows them. Nothing changes on an iPhone or on an iPad held sideways, where every button fits.
+- A route in progress is left alone when PlowR's database can't be read for a moment, instead of losing its stops as if they had been deleted.
+- The message that a request link can't be opened yet (nobody is signed in, for one) stays until OK is tapped. At launch it could close by itself when setup or the sign-in screen replaced the loading screen, and it was not said again.
+
+### Internal
+- The Production CloudKit schema export (`cloudkit/production-schema.ckdb`) is refreshed after a deploy on 2026-12-19 that added one field, `CD_sharedWithCrew` on `CD_PlowRoute`, ahead of the code that uses it. Releases already out ignore the field.
+- The QA pre-pass no longer fails a check now and then with "Scoops.PlowR
+  crashed", or leaves a crash report after its last check. Ending a route
+  kept its Live Activity up for 30 seconds; when they were up and the app
+  wasn't running, iOS launched it in the background with none of the test's
+  arguments, and the unsigned test build opened iCloud and was ended. In an
+  offline demo launch (Debug builds only: the UI tests and the pre-pass) the
+  Live Activity is now dismissed at once. Nothing changes in a release
+  build, which keeps the 30 seconds.
+- Debug builds: Set Up iCloud Schema no longer stops the app a few seconds after it finishes. It removed its throwaway store while iCloud's background import was still saving into it; it now keeps that store until the app quits and deletes old ones at the next run. The schema was always set up before the stop. Release builds never had this tool.
+- Website only: the Support page's "How do I delete my data?" answer now points at Back Up to a File First, the one copy PlowR can load back (2.1.1), and the privacy policy lists what 2.1 keeps: emailed payment reminders, photo labels, and each job's route date, with a line on offer codes. The pages had fallen behind the versions on the App Store.
+- `TabToolbarTests` (UI) opens Settings from every tab, upright and sideways, and on an iPad held upright opens Help from every tab and + on Clients and Schedule, from the bar or the "…" menu, whichever holds them. Search from the menu was checked by hand. The iPad test is skipped on an iPhone, which is what `scripts/test.sh --ui` uses: run it on an iPad with `PLOWR_UI_TEST_SIM`.
+- The Production CloudKit schema export (`cloudkit/production-schema.ckdb`) is refreshed after a deploy on 2026-12-26 that added the record type `CD_MissedStop` and the crew work fields on `CD_ServiceRecord`, `CD_TriggerCheck`, and `CD_StopPhoto`, ahead of the release that uses them. Releases already out ignore them.
+- The route in progress (`ActiveRouteStore`) no longer writes the business's records itself: it keeps where the run is, and a `RouteRecorder` writes the work down. `BusinessRecorder` is the same code as before, moved: a business's routes, Undo, Siri, Control Center, the Live Activity, the widget, and job-site times work as they did, and a route in progress carries on through the update. It is the groundwork for a helper's phone running a shared route, whose database has no clients or prices to write to.
+- A route store now has its own preference keys, and `RouteStores` says which store is live. Only the live one touches the Live Activity, the widget, and the job-site areas, because an idle store clears them and would wipe out the other's run; and a route can't start while the other store has one. The app still has only the business's store, which is always live.
+- A recorder can refuse a stop it couldn't store: the stop isn't marked done, and Siri says so. The business's never refuses.
+- The Service Log records a finished stop from a plain value (`StopWork`: which run and stop, whose place, which route and day, and the times) instead of from the route stop itself. A business's own routes, Record Services, Undo, and the recap find and fill the same records and complete the same visits as before. It is the groundwork for adding a helper's finished stops to the Service Log: by the time their work arrives, the stop, its route, or the client may have been deleted, and it still has to find the same record and the same visit, or a job could be billed twice.
+- **Crew sharing is in this version and switched off.** `CrewFeature.releaseValue` is false, so a release build has no crew screen, setting, help topic, or sync. All it does with crew sharing is answer a tapped crew invite, which nobody can send yet, with an "Update PlowR" message. The entries that follow are the work on it, oldest first. Where one says what an owner, a business, or a helper sees, it means with crew sharing on, which today only a Debug build can do.
+- Crew sharing (still off in every release build, behind one gate, `CrewFeature`): the rules for whose crew zone it is and who may make it. The zone is now made only by the owner's own tap, never by the Debug switch, a reinstall, or a new phone, so a zone deleted on one device can't come back from another. A device that doesn't know the zone asks iCloud first: it adopts its own business's zone, and stops, sending and deleting nothing, when the iCloud account's zone holds another business. The business record carries a business ID (a digest, never the sign-in ID) so that can be told.
+- A device that hears the crew zone was deleted keeps the work helpers already sent, and the way back is the owner starting sharing again. Records in the zone that a device never sent are counted, never deleted by themselves: removing data from someone else's phone waits for the owner to confirm it.
+- Routes gain a stored "Shared with Crew" value, on by default, which crew sync follows; Duplicate Route and backups carry it, and an older backup restores as shared. Nothing shows it yet. This adds one field to the iCloud schema, to deploy to Production before the release that carries it.
+- A version comparison (2.10.0 is above 2.9.0) and a test that stops crew sharing being turned on with a minimum helper version above the app's own.
+- Crew sharing (still off in every release build, behind `CrewFeature`): the owner's Crew screen under Settings > Your Business. It shows where sharing stands (not set up, on, paused when PlowR Pro has ended, turned off on another device, another business on this iCloud account, iCloud sync off, signed out of iCloud), lists who is invited or joined against the limit of five, and holds each route's Shared with Crew switch, the status line, and Stop Sharing. A lapsed owner still gets in, so removing a helper and stopping are never behind the paywall.
+- Inviting goes through What Helpers See every time, so the owner reads that notes are visible to helpers (gate codes, and a price if one was typed into a note) before anything is made or sent. Continue is the tap that starts sharing: the zone, then the share (named people only, no logo), then the system's sharing sheet. Past five helpers the screen says so and removes nobody.
+- Nothing leaves a helper's phone without the owner's answer: removing a helper, cancelling an invitation, Stop Sharing, switching a shared route off or deleting it while anyone is invited, and removing old shared items each ask first, naming what is removed and from whom; Delete Everything says crew sharing ends too. Everyday edits sync without a question. The rule sits in one place (`CrewModel`), and tests fail if a question acts before it is answered.
+- A Debug launch argument (`-PlowRDemoCrew`) shows the Crew screen from sample data with a stand-in engine, so it can be checked in a simulator without iCloud.
+- Crew screen polish: the questions asked before crew data leaves a helper's phone are alerts with both answers on screen (on an iPhone the earlier dialog showed the destructive button alone, hid the "Keep Invitation" wording, and could sit over the screen's title). Invite a Helper is drawn grey when the limit is reached, so it no longer looks like a button that does nothing.
+- The Crew screen says "No helpers yet." only once iCloud's list was read and is empty. Until then it says it is checking, or that it could not check: an unread list is empty too, and an owner with helpers and no signal was told nobody was invited. The line under it now states the rule, "Your routes are shared only with people you invite."
+- Crew sharing, the helper's side (still off in every release build, behind `CrewFeature`; nothing here asks iCloud or shows a screen yet): where a helper's phone will keep its copy of a crew's routes. One folder, `Application Support/CrewHelper/`, protected and left out of device backups every time it is made, so a backup restored after an owner removed someone can't bring the clients' details back. It holds `membership.json` and a store of its own that mirrors to nothing and holds only routes, stops, and services, apart from the business's own data on the same phone.
+- `CrewMaterializer` turns the owner's shared records into that copy: every price is 0 and every row is marked as the crew's, a stop keeps its own list of services (there is no client on a helper's phone to ask), a later update never touches what a run records on the stop, a stop that arrives before its route waits for it, a record of a newer format asks for an update instead of being guessed at, and a fetch from nothing replaces the copy only once it has finished, so a failed fetch never empties the screen.
+- Delete Account & Data covers the new folder from the start: both Delete Everything and Remove from This Device remove it whole, through the same crew step as the owner's crew sharing state. A store left with no readable membership is deleted at launch, since nothing could ever end it.
+- Crew sharing, the helper's side (still off in every release build, behind `CrewFeature`; no screen yet, only rows under Settings > Developer in a Debug build): a phone can now join a crew from an invite and read the owner's shared routes. `CrewHelperSync` is a type of its own, apart from the owner's `CrewSync`, and everything it asks of iCloud goes through `CrewHelperEngine`, which has no way to save or delete a route: a helper's phone writes only its own joining and leaving. Nothing is accepted or stored before the person taps Join.
+- Hearing from iCloud that a crew is gone never wipes a helper's copy by itself, because iCloud also reports old deletions to a phone that has just joined again. PlowR asks iCloud directly first; no answer keeps the copy and asks again later, also after a relaunch.
+- A crew that hasn't been read yet is never taken for one with no routes: the copy counts as read only once iCloud says the crew's own fetch ended without error, and a copy that couldn't be refreshed says how old it is.
+- An invite that starts PlowR from closed is now received, not only one tapped while it runs.
+- Delete Account & Data stops a helper's sync before it removes the folder, so a read still under way can't write it back.
+- Crew sharing, the helper's screens (still off in every release build, behind `CrewFeature`): a tapped invite opens a join screen in a window of its own, over whatever is on screen, saying what the helper will and won't see. Nothing is accepted or stored until Join is tapped, and Join accepts only the invite its screen shows, with what was kept when that invite was tapped: a second link tapped meanwhile replaces the screen, never the invite behind its Join button. A phone with its own business is told that business is untouched, and that its reminders, Siri shortcuts, and weather alerts pause while it shows the crew's routes; it can join and stay in the business. An invite for the owner's own crew, for a crew the phone is already on, or one PlowR didn't make each get their own answer, and a phone on another crew first checks whether that crew has ended.
+- Joining sets a new role, crew mode: two tabs, the business's shared routes and Settings (which keeps only the Debug rows until the next part of crew sharing). Routes say when they are still being fetched or couldn't be fetched, and say "hasn't shared any routes" only after a fetch has finished, so an unread list never looks empty. A copy that couldn't be refreshed says how old it is; a business whose PlowR Pro ended, a newer PlowR needed, and iCloud signed out each have their own line. A route shows its stops in order; a stop shows its address with Open in Maps, Call (where the device can place a call), and Message (where it can send a text), its notes, and its services, and never a price. A route or stop the owner stops sharing closes with a message. Crew mode's screens read only the helper's own store, never the business's.
+- A stored crew role with no crew behind it (the crew ended, or crew sharing is off) falls back to the business and writes that role, so reminders, Siri, and links, which check for exactly the business, agree. A crew file that still can't be read once the phone is unlocked falls back the same way, writing the business role but removing nothing, instead of a spinner that never ends. A helper's copy that can't be opened says so, with Try Again, rather than a spinner with no read behind it.
+- A build with crew sharing off, release builds included, answers a tapped crew invite with an "Update PlowR" message that opens the App Store, and does nothing else with the invite. Until now such a build opened and did nothing.
+- Debug: `-PlowRDemoHelper <state>` (with `-PlowRDemo YES -PlowRDemoOffline YES -crewSyncDebugOn YES`) shows each join answer and each state of crew mode's Routes from sample data, with no iCloud.
+- Crew sharing, the helper's Settings and endings (still off in every release build, behind `CrewFeature`). Crew mode's Settings shows the crew with its phone and Call the Office, how fresh its routes are, Switch to My Business (or Use PlowR for My Own Business when no business is signed in), Leave Crew, Contact Support, the helper's own Delete Account & Data, and Legal. No PlowR Pro, Business Profile, Tools, Data & Backup, or Help Guide.
+- Leave Crew asks iCloud first and only then removes the crew's routes from the phone: with no connection the helper has not left, and nothing is removed. Leaving puts the person back to invited on the owner's list rather than taking them off it, so the question and the message say the same invite link brings them back until the owner removes them. A helper who was already removed is told so, and their copy goes.
+- When a crew ends (the owner removed the helper or stopped sharing, the helper left, or the iCloud account changed), the phone stops, removes the crew's routes, notes the ending in `ended.json`, removes its membership, and goes back to the business (or the sign-in screen). The message is shown once, even if the ending was heard just before PlowR closed, and the iCloud-account case says so in its own words. An invite for a new crew that finds the old one had ended says that first.
+- A phone with its own business: Settings > Account has a row to the crew's routes, with a footer saying the business's reminders, Siri shortcuts, and weather alerts pause in crew mode; switching is refused while a business route runs. Every switch either way, by any path (joining included), runs reminders, the weather alert, and import pins again at once, so reminders go on the way into crew mode and come back on the way out. A request link tapped in crew mode, with the business signed in, says to switch first. The sign-in screen offers a way back to the crew, which also helps a helper whose crew file couldn't be read.
+- Delete Account & Data: the helper's version (Leave Crew & Delete) leaves the crew and removes its copy, membership, and role, and says a business on the phone is not deleted. Delete Everything on a phone that is on a crew leaves it first. A leave iCloud couldn't confirm is kept in `leave-owed.json` (each crew's zone identity, nothing else), the one thing every erase path leaves, and each is tried again at each launch and each return to the app until iCloud answers for it. A leave is not tried while an invite for that crew is waiting, since the person is coming back, and an invite read before such a leave went through is accepted again at Join. When the Apple Account changes, a leave still owed is marked as the other account's: asking as the new account would hear "not there" and wrongly count it done, so it is never tried and only joining that crew again or Delete Everything clears it. Joining that crew again clears any. Both business choices say what they do to the crew.
+- A leave that iCloud answered, or that timed out and may still go through, marks the membership as left first, so if the copy then can't be wiped, the crew later reads as gone because the person left, not because the owner removed them.
+- No question to iCloud from the helper's side waits for ever: reads, checks, accepting, leaving, and waiting for a stopped engine each give up after a set time, and a read that hangs stops its engine so what it brings late goes nowhere.
+- Debug: `-PlowRDemoHelper` gains `ended`, `business`, `leave`, `cantleave`, `delete`, and `signin`.
+- Crew sharing (still off in every release build): two crew tests no longer fail now and then on CI. They brought the app to the front once to start a second try at a leave still owed, and when that landed a moment before the first try had ended, the app rightly ignored it and the test waited for nothing. They now keep bringing the app to the front until the leave clears. Tests only: the app is unchanged.
+- Crew sharing, running a shared route on a helper's phone, the local half (still off in every release build, behind `CrewFeature`; no screen for it, and nothing is sent). Crew mode has its own route store on the helper's database, and `CrewRecorder` writes a report for each stop and the run itself to an outbox in the helper's folder (`CrewOutbox`), one protected file per record, left out of backups. It opens no business database and has no price in it. A stop whose report can't be written isn't marked done.
+- Work a helper recorded that iCloud hasn't confirmed is kept when the crew ends or the Apple Account changes, because that phone has the only copy, and it can only ever be sent for the crew and the person it was made as. Undo, or erasing the phone's data, is what removes it.
+- A run saved by an earlier launch and not brought back yet now counts as a run, so the phone's other store can't start a second. A saved run whose route is gone is ended for its recorder. A business's own routes work as before.
+- Four fields added to the crew records while no release uses them: a run's route name and stop count, a report's quantities, and where a photo's time came from. Older records without them are still read. The schema file has them; iCloud's Development schema still needs the import.
+- Debug builds: `-PlowRCrewAnyVersion YES` ignores the business's minimum PlowR version, and Settings' Developer rows start, complete, undo, and end a crew route and count the outbox.
+- Crew sharing, still in no release build: a helper's phone now sends the work it recorded to the crew's zone. Runs and stop reports go before photos, and a report goes once its Undo is over. A job reads as sent only when iCloud hands back the saved record, so a job is never shown as safe while the phone has the only copy. Whatever iCloud answers, the job stays on the phone and is tried again: a full iCloud, no permission, or a crew that isn't there doesn't lose it. A read that hangs on a bad connection doesn't stop later work from going. Only a helper's own runs, reports, and photos can leave the phone, and nothing on it can delete a record, since iCloud itself would let a crew member change the business's routes.
+- The helper's phone asks iCloud who the person is, so each job says who did it. A route in progress comes back after a relaunch only for the person who started it: after an Apple Account change it would otherwise have gone on under someone else's name. It asks again after joining and whenever it starts reading from nothing, and sends nothing until iCloud answers.
+- A receipt from the business marks its job as received, and the crew's other open runs are kept, for the coming warning that someone is already on a route.
+- A run whose last write failed (a full phone) is written later instead of staying open for good. A stop done after the business was told it couldn't be serviced is reported as done, with none of the earlier report's times left in iCloud, and a note added on a second visit is neither lost nor repeated.
+- Settings > Developer can send now and shows how far each job, run, and photo has got (Debug builds).
+- Crew sharing, still in no release build: a helper can run a shared route. Start Route says why when it can't start, and asks first when someone else is already on the route, so two people don't do the same stops unknowingly. Before a helper's first route, a sheet says what the business sees, and only then does iOS ask about location. The run screen has Done, Record Job, Can't Service, Below Trigger, Undo, and End Route.
+- The recap and Sent Work say where each job has got to, counted from the jobs on the phone, never from what a send answered: "All jobs sent" shows only when iCloud has confirmed every one.
+- A stop that couldn't be saved is now said to be, on the business's route screen too, instead of nothing seeming to happen. Its Undo, note, and Below Trigger check stay as they were. The business's own recording never refuses a stop, so nothing changes there today.
+- What Record Job was told is kept on the phone until Done, so a relaunch doesn't lose quantities or anything typed in. Done on a second visit to a stop uses what was entered there, once: a change made to the job since then is never undone by a later visit.
+- A job entered at a stop the business then takes off the route can't be finished. The route-changed message, End Route, and the recap now say it won't be sent, instead of calling it saved. So they do when Record Job is saved just after its stop was taken off, or was marked done by Siri or Control Center. When the route itself is unshared or deleted with Record Job open, the message names that stop too, and End Route and that message call only the jobs at finished stops saved.
+- A photo needs its job's report, a job takes at most six, and pictures are made smaller before they are kept. A photo that is uploading can't be taken off, since iCloud may already have it.
+- Sending goes on with the current connection to iCloud when a slow read replaced it partway, and a helper's name is asked for again if iCloud couldn't give it the first time.
+- Crew sharing, still in no release build: a helper can add before and after photos in Record Job, taken or picked, with the labels the business uses, six for each job. They are kept on the phone until the stop is done, so a relaunch doesn't lose them, and then go with that stop's job. Each is made smaller first, and carries no location.
+- Photos chosen for a job that won't be sent are named with it, by count, in every message that says so, and their files are removed with the run, on leaving or being removed from the crew, on an account change, and by an erase.
+- A photo that can't be sent is now said to be, on its job in the recap and Sent Work, and only a row that said so lets it be tidied away. A job stays in Sent Work while a photo of it waits or can't go. Photos still waiting once every job is sent are said too, with Send Now.
+- A photo that was uploading when PlowR was ended still can't be taken off afterward, since iCloud may have it. The mark used to be in memory only.
+- Services and notes entered at a stop are kept with the rest of Record Job, so a stop the business takes off the route and puts back still has them. Undo on a second visit with no room on the phone takes back all of it or none.
+- A job changed from the recap is no longer said to have lost its last changes.
+- A photo taken off after PlowR was ended in the middle of marking a stop done is no longer sent with that stop, or left on the phone when the route ends. A photo that can never be sent no longer keeps its job on the phone after leaving the crew.
+- A photo that came too late is no longer counted with a job that can still be finished; it is named by itself. Cancel in Record Job asks before losing anything entered, not photos alone.
+- Crew sharing, still in no release build: a helper's route works from the Live Activity, the widget, Siri, and Control Center. Siri's or Control Center's Done saves what Record Job, open at that stop, says first, because the report used to leave it out. Siri's Notify opens an empty text to the client at the current stop. When the route changed, Siri no longer says it was "on another device", because it is the business that changes it.
+- Crew sharing: jobs still on the phone when the crew ends, or recorded before the phone's Apple Account changed, are asked about at each launch: share a summary, delete them, or later. Back on the same crew, with the same account, they are sent. Leave Crew is refused during a route, and with jobs waiting it tries to send them and then asks. A job the business has goes with the crew when it ends, and so does any photo of it not sent yet: Leave, the deletes, and the message about the ending name that photo and its client, because nothing goes unsaid. Every delete tries to send first, and says how many jobs go.
+- Crew sharing: what was entered and not done is kept through an Apple Account change, with its route, for the person who started it. When a route goes while PlowR is closed, or with no crew screen up, what went with it is said the next time PlowR opens, because it was dropped with no word.
+- Crew sharing: switching to the phone's own business is refused while a crew route runs, and a crew route waiting on this phone no longer stops the business starting one. The business's route store no longer clears a helper's Live Activity at launch.
+- Crew sharing: one photo that won't load can be given up on without losing the rest of the job, and photos waiting to send say why when it isn't the connection.
+- The app's own alerts (a crew that ended, a request link that can't open here) are marked read only by OK, and stay up while the first screen changes under them. One shown at launch closed by itself when setup or sign-in replaced the loading screen, and was never said again.
+- Crew sharing: joining a crew over an ending nobody had read no longer throws away the list of what was lost with it, because that was its only record. On a full phone, entered jobs and their photos stay until what names them could be written down.
+- Crew sharing: a photo not sent, of a job that was, is counted and named as a photo, because the business has the job. Work that may be another person's is never said to be what "you" entered or recorded.
+- OK on one of the app's own alerts is about the alert that was read, not about whatever there is to say by then.
+- Crew sharing: opening an invite takes the app's own crew message off the screen, unread, because joining can make it untrue. Still owed, it comes back after, and lost work is said once.
+- Crew sharing: after an Apple Account change, a route's end is no longer said to the next person, and nothing is said to be sent, because those jobs aren't theirs and don't go.
+- Crew sharing: on a full phone, the business's copy stays until the names of the services on unsent jobs are written down, because without them a summary couldn't say what was done. A run with no unsent job goes with the crew, because nobody was ever asked about it.
+- Crew sharing: a change to a job the business has is said to be a change that wasn't sent, not a job that never arrived. A photo iCloud hasn't answered for "may not have been sent". A photo is not said to be gone while it is kept, and a change the phone had no room for is no longer said to have come too late.
+- Crew sharing (still off in every release build): work kept from before a sign-in change is said to be recorded earlier and still on this phone, because "another Apple Account" wasn't true for someone who signed back in. Sending it says to open the invite link again, or ask for a new one, because signing in alone sends nothing.
+- Crew sharing, a helper's phone when things go wrong (still off in every release build, behind `CrewFeature`). A crew that ended while the phone was out of space stays ended: until now the next opening showed its routes again, with "Couldn't check for changes". The ending is marked on the membership, crew mode says why the routes are still to be removed, and each launch and each return to the app tries again, then says once that the crew is over.
+- A change of Apple Account is remembered on a full phone too, so the first person's routes never open for the second. That holds for a crew that had ended too, and while its routes are still to be removed, nothing about them says "you" to the second person. Joining keeps 64 KB aside for this mark and the one above; with no room even then, the membership's file is renamed, which needs none.
+- A helper's copy that can't be opened for a moment is no longer taken for one with no services: what unsent jobs are told by is read again later, and the copy stays, shut, until it is. The same names are kept before a copy with a damaged membership is cleaned up, and work open on screen as the Apple Account changes is saved before they are looked up, so it is told in full.
+- Nothing says "never sent" or "didn't reach" when a photo may have gone: Delete Them, the shared summary, and the title over jobs and photos together say that it may not have been sent. "You haven't left their crew yet" goes once the person has joined again. A change to a job already sent counts as a job change on the Routes screen, in Settings, and in the recap, not as a job. Leave Crew & Delete says that jobs already sent stay with the business.
+- At a stop whose job the business has, Record Job opens to look at only, and Continue Route takes the place of Done. Before, services and notes could be entered there and were dropped with no word. What was entered before the business got the job is named as too late, whichever way the route moves on, and after an Undo too.
+- Crew sharing, still in no release build: a helper's job carries a version number, and so does the business's receipt. A job reads as received only when the receipt is for that version or a newer one. Until now the two were told apart by time, and with two phones' clocks involved, a receipt for "below trigger" could have been taken for the done job that replaced it. The number goes up with every change, Undo included, and never down; a phone that lost count goes above iCloud's. Files already on a phone still read, and a change waiting in one goes above iCloud's older copy.
+- A departure time still to go, on a job the business has, counts as a change to that job even when iCloud no longer has the record, so the job is never said to be unsent.
+- When the crew's zone is deleted, the list of records that couldn't be read goes with it: there is nothing left to fetch them from. What was read stays.
+- The time a helper left a stop is no longer lost when the business's receipt comes first, which is the usual order: PlowR notes it after Done. It is the one thing a received job still takes.
+- A job keeps the names of its services beside their IDs, so one the business has since deleted from its list can still be named.
+- The business's phone keeps who made each record, who changed it last, and when, as iCloud says it and not as the record's own fields do. A record it can't read (from a newer PlowR, or with a picture that couldn't be copied) used to be dropped for good, since iCloud doesn't offer it twice. It is now listed and fetched again: a picture each time PlowR comes to the front, anything else once PlowR is updated. A picture kept before stays when a later copy of it fails.
+- `cloudkit/crew-schema.ckdb` gains three fields: `revision` on `CrewStopReport` and `CrewReceipt`, and `serviceNames` on `CrewStopReport`.
+- Crew sharing, still in no release build: when a crew ended and the phone's Apple Account changed before the message was read, the message told the new person "You left" or "You're no longer on" a crew that was somebody else's. It now says that this phone is no longer on that crew, and that its routes are off the phone. A person who left before iCloud had said who they are still reads "You left", and an ending caused by the account change says so while it waits.
+- Crew sharing (in no release build yet): a helper's done report becomes a job
+  in the business's Service Log, by the same rules as the business's own Done,
+  so the day's visit is completed, its series goes on, and an invoice made
+  ahead takes the job. One report is one job however often it arrives, because
+  the job keeps the report's ID, and what the owner corrected on it stays.
+- A helper's report never carries a price, so its services are kept on the job
+  with none and the job can't be billed yet: a $0 line must never go out as if
+  it had been priced. Saving the job's page keeps those lines.
+- A job, a Below Trigger check, and a job photo can say which helper they came
+  from. The name goes by iCloud's ID for whoever made the report, never by what
+  the phone wrote about itself. Backups carry the new fields.
+- Nothing a helper sent is dropped. A job that couldn't be saved leaves its
+  report on the phone to be tried again, with nothing half made, and a report
+  that can't be a job yet (its client or run isn't here, or it doesn't say
+  which stop or when) is kept with the reason.
+- Two people's jobs for one visit, which two devices can make, are no longer
+  folded into one as if they were copies.
+- Work at a client's main place always finds that place's visit, whichever way
+  the place was written, and a visit kept for a deleted client is completed
+  without booking the next one.
+- Crew sharing (in no release build yet): a helper's job is priced as it comes
+  in, from the business's own catalog and the place's measured area, so it is
+  ready to bill like the business's own. A service priced by the unit is
+  charged for the amount entered. Contracts, discounts, and tax are untouched.
+- A service the catalog can't price (nothing measured, an amount that can't be
+  read, or something the helper typed) needs a price from the owner. Until it
+  has one the job is on no bill and in no total, and Bill Unbilled Work lists
+  it apart: a $0 line must never go out as if it had been priced. Bill for This
+  Work is no longer turned off behind the owner's back for it, and pricing
+  every line is all it takes.
+- A helper's service shows on the job's page as the catalog's own service,
+  ticked, with its amount, not as a second row beside one still to tick.
+- One report taken in on two of the owner's devices is one job at once, even
+  when only one of them had the day's visit, so it can't be billed twice. When
+  the copies are merged, a service only the report still had is pointed out,
+  a price set on either copy is kept, and the job stays its visit's.
+- The business's own job and a helper's under one visit are each billed as
+  their own. They were taken for copies of one job, so neither was offered.
+- Crew sharing (in no release build yet): when a helper changes a job after it
+  came in, only what they changed is written to the job, and only where the
+  owner hasn't changed it since. A service, an amount, or a time the job didn't
+  take is kept with it and pointed out. An invoice never changes, nor the
+  services, times, or billing of a job on one.
+- A done job a helper later marks below trigger or couldn't service stays in
+  the log and off every bill until the owner has answered. Done again, it is
+  billable again.
+- Two people's jobs at one place on one day are both kept, and one of them is
+  off every bill until the owner has chosen. That holds too when each came from
+  a device that hadn't heard of the other, and an older PlowR shows the job as
+  no charge. Two such jobs no longer share a visit. Two devices that each held
+  another of the two agree on one, an answer is for both, and a hold goes when
+  the other job is deleted, also when there is work there the day before or
+  after. A hold keeps the day it was placed by, so devices in different time
+  zones don't undo each other's.
+- Saving a job's page that was open while a helper's change came in no longer
+  puts the older version back, and an answer to a hold is kept by the merge of
+  two devices' copies. That merge takes in a helper's later version as an
+  import does, and Bill for This Work turned off stays off.
+- Crew sharing (in no release build yet): a stop a helper marked below trigger
+  comes in as a check, listed in the Service Report as the business's own is. One
+  they couldn't service comes in as a missed stop with the reason, a record of its
+  own because writing it on the route's stop would mark a route the owner may be
+  running. Neither is billed, counts as a visit, or completes the day's visit, and
+  both are on the client's timeline with the helper's name.
+- A stop passed and then done after all becomes a job in the same save that takes
+  the check or missed stop away, so there is never both or neither, and its
+  photos move to the job. Two devices that each took in a report agree on one.
+- A check and a missed stop keep the version of the report they came from, so an
+  earlier version still waiting on another device never replaces a later one or
+  makes a job of a stop since passed. A job on one device that hadn't heard of a
+  later pass on another goes on hold, as it does when the pass comes in itself.
+- New fields for CloudKit: `CD_TriggerCheck.CD_crewReportRevision` and
+  `CD_MissedStop.CD_crewReportRevision` (Int(64)), the second with the new record
+  type `CD_MissedStop`.
+- Backups, Delete Account & Data, deleting a client with their records, and Undo
+  This Import cover missed stops.
+- Crew sharing (in no release build yet): when two devices' copies of a helper's
+  job are merged, one that says the stop was done after all no longer bills a job
+  the owner had said not to bill. As when that report comes in itself, the job
+  stays off the bill and says that it changed.
+- A job on hold whose other copy is on an invoice is billable again once that
+  invoice is voided, where it had read No Charge though nobody chose that.
+- A job that lost what it had of its report goes on hold when another device says
+  the stop was passed, where the pass was dropped without a word.
+- When such a merge drops the owner's Don't Bill and the job is on an invoice, the
+  job says that it changed. The invoice stays as it is.
+- A helper's photos come in with their job, any number of them, or with the check
+  or missed stop of a stop they passed. One that comes before its report waits,
+  and one that comes later is added, to an invoiced job too, whose bill stays as
+  it is. Each is stored no larger than the business's own and without a location.
+- A photo is stored once, also when two devices each take it in, and one the
+  owner deletes doesn't come back on that device. The devices tell the two copies
+  apart by the time it was saved, which each sets for itself within the same
+  minute; without that each could delete the copy the other keeps.
+- A picture that can't be read is fetched from iCloud once more. If that is no
+  better the job's page says "1 photo couldn't be read.", and iCloud's copy stays.
+  It doesn't say so of a photo another device could read. A picture cut short
+  counts as one that can't be read.
+- A picture left behind when the app stopped partway is deleted at the next import,
+  but none is while the file that lists them can't be read.
+- Crew sharing (in no release build yet): once a helper's job, below-trigger check,
+  or missed stop is saved in the business's records, PlowR writes a receipt to
+  iCloud, and the helper's phone says it was received. Never before the save, and a
+  receipt that a stop in between kept from going is written at the next start. A
+  receipt counts only if the business's own account wrote it last.
+- A job, check, missed stop, or photo the owner deletes doesn't come back when
+  iCloud brings its report or picture again: on this device, on another of the
+  business's, or on a new phone. The receipt says it was deleted, and the helper still
+  reads "received", for the week their phone keeps the job; until then the job's delete
+  question says so, once the receipt has gone. A deleted photo has a receipt even when
+  its report has left iCloud. A job the helper changes after
+  that is held for the owner to decide.
+- A report the business has received, but whose job isn't on this device, waits for
+  it instead of making a second one. After three days it can be added by hand.
+- A late photo of a deleted job goes to the client's gallery, as the job's other
+  photos did.
+- Nothing is made of a report while the fetch that brought it is cut short: the
+  receipt that says its job was deleted may be in the part still to come.
+- Crew sharing's state file is set aside, not written over, when it can't be read
+  and sharing is started again. The pictures it named stay. One that couldn't be read
+  only for a moment is read again and kept, with the receipts and deletes waiting in it,
+  what the owner deleted since, and what crew sent since. A delete written in one set
+  aside still counts if it can be read later.
+- Stop Sharing right after such a moment no longer says sharing was turned off elsewhere.
+- A receipt iCloud refuses over a copy that can't be read as one goes on top of that
+  copy, instead of being refused without end. The business's own from a newer PlowR is
+  left as it is, and this one waits.
+- Crew sharing (in no release build yet): a helper's report and its photos are deleted
+  from the shared iCloud space a week after the business has them, so they don't use
+  its storage twice and every helper's phone doesn't download them for good. Only when
+  iCloud has the business's own receipt for them, this device has the job, check, or
+  missed stop in that version, or the owner deleted it, and an upload of PlowR's own
+  records that began after the save has worked: losing the phone right after an import
+  loses nothing. Anything not known means it stays.
+- A run goes a week after it ended, once its reports have gone, or a month after its
+  last change. A receipt outlives its report and goes after 90 days.
+- iCloud is asked first whether it still has the same: a change a helper made since, or
+  a receipt written over, keeps the record there. Its answer is good for two minutes,
+  whatever the phone's clock is set to: a
+  delete that waited longer for a connection is dropped, and iCloud is asked again after
+  the next fetch. A delete that iCloud refuses isn't asked for again until the next
+  launch.
+- If a helper's report is gone from the shared space and the business hasn't said it has
+  that version, their phone sends it again, once each time PlowR is opened. A phone that
+  was away for over a week keeps the report until it has read the shared space, and one
+  whose receipt has been deleted too isn't sent again: the business had it. What it
+  heard is kept if PlowR is ended or a slow read is cut short, and the read goes on from
+  where it was. If the crew ends or the Apple Account changes first, the report is kept
+  and named with the other jobs that weren't sent.
+- An old receipt stays while its report, or a photo of it, waits here or may still come.
+- A report that comes after its run was deleted still counts for the run's day, and has
+  the route's name from then.
+- A Debug build can shorten the week for device checks (`-PlowRCrewCleanupMinutes 5`).
+- PlowR keeps when the last upload that worked began, not only when it ended. One that
+  was running at the save never counts for it, even if the phone's clock went back.
+- A report waiting on this device stays listed when another device cleans up its copy
+  in iCloud.
+- Stop Sharing no longer says sharing was turned off elsewhere when crew sharing's
+  state file could be read only while iCloud was deleting the shared space.
+- Crew sharing (in no release build yet): a report iCloud lost that was recorded with
+  another Apple Account waits again as theirs and is asked about, instead of being tidied
+  a week later unsaid. One lost twice while PlowR is open is remembered, and sent again
+  the next time PlowR is opened. The delete screens count a report heard to be gone and
+  not yet decided, and Remove from This Device always tries to send first.
+- Crew sharing (in no release build yet): Stop Sharing first fetches what helpers sent
+  and saves it to the business's records, as the shared copy may hold work this phone
+  hasn't seen. If iCloud can't be reached nothing is stopped, and if something can't be
+  saved PlowR says how many items would be deleted, with Stop Anyway and Keep Sharing. If sharing
+  turns out to have been turned off elsewhere, what already came is still saved and no
+  error is shown.
+- Crew sharing (in no release build yet): Crew Work, in Settings > Crew, shows what
+  helpers did in the last 30 days, and Needs a Look above it: each job that needs the
+  owner, why, and the buttons that settle it. Home says how many jobs need a look.
+  Until now a held job said so only on its own page, and work that wasn't in the
+  records couldn't be seen at all.
+- A job from a stop with no client can be given one: Choose Client prices it for that
+  place, puts it on their page and in their totals, and it can be billed. It takes the
+  day's visit as any helper's job does: the visit is done, and an invoice already made
+  for it is the job's. A stop the helper has since passed leaves the visit due until
+  the job is billed after all, which takes that visit and no other. Done in Past Due
+  doesn't take such a job for the visit's work, and records the work as its own.
+- Photos that came without a job can be saved to a client's gallery, or deleted.
+- A job's page says who did it, and shows what the helper changed after the owner did.
+- A job with a service that has no price, or one on hold, says so everywhere a job's
+  billing shows, and is in Not Billed. A price that isn't known is not $0, and adds
+  nothing to the Work Log's value. A job on hold isn't in the value under Not Billed.
+- One copy of a job priced and the other not yet, on two devices, no longer keeps it
+  off the bill until they are merged.
+- Record Services keeps what a helper changed while its form was open, and points it out.
+  If the job was put on hold meanwhile, it saves the work, makes no invoice, and says why.
+- A job on hold for another at the same place that day stays on hold when the clocks
+  change.
+- The owner's jobs export has a Done By column once a helper has done a job. Nothing a
+  client gets has a helper's name.
+- Crew sharing (in no release build yet): a shared route's row and page say where its
+  helpers are, such as "Mike · stop 4 of 12". A position over an hour old says from when
+  it is, and one with no news for 12 hours isn't shown: it would be a guess. It is only
+  shown. Nothing of a helper's run is written to the route or its stops, so the owner's
+  own next run is as it was.
+- Starting a route a helper is running asks first, from the route's page, Start From Here,
+  and the Schedule, as both would do the same stops. The ask alone starts nothing. A
+  position over an hour old is asked about as it was, with its time. It also asks when
+  this phone doesn't have the person on the crew, as its list can be out of date.
+- Helpers, in Settings > Crew, shows the route each person is on, or their last run. That
+  is kept when the run itself is deleted from iCloud a week after it ends, so someone who
+  was out this month doesn't read as "No runs yet". A job whose time can't be right (dated
+  ahead, or from a phone whose clock is in doubt) is no last run.
+- A helper who leaves is named once on the Crew screen. One the owner removed isn't,
+  also when it was done in the system's sharing sheet and the list couldn't be read after,
+  or an older list arrives late.
+- With iCloud full, Home also says that helpers' work can't come in, and that it is safe on
+  their phones. Until now only the Crew screen knew when just the crew's space was refused.
+  When the app's own uploads fail for another reason, Home goes on saying that.
+- Delete Everything, or another Apple Account, while an invite waits for iCloud no longer
+  writes the helpers' names back.
+- Help for crew sharing (still off in every release build, behind `CrewFeature`): a "Working with a crew" section and two questions for the business, crew wording in four existing answers, and an "On a crew" section for helpers. Today's Help reads exactly as before: topics about crew sharing are marked in `HelpGuide.json`, an edited answer keeps its present text beside the crew form, and `HelpGuide.shown(to:)` picks by who is reading and whether crew sharing is available. A helper's Settings gains a Help Guide row with the helper topics alone, without the web links and opening line, which are about running a business.
+- `scripts/help_guide_pin.py` moves the website's Help to a new release, in place of copying the JSON by hand: it leaves the crew topics out until the release that has crew sharing (`--crew`), so the website never describes something the App Store's version doesn't do. A test fails a copy that still carries the marks.
+- The owner's Crew screen says, while anyone is Invited, that they can join with their link until removed and that they count toward the limit. A helper who left goes back to Invited, and nothing on the screen said that their link still works.
+- Crew sharing (still off in every release build, behind `CrewFeature`): fixes that had to land before it is switched on.
+- A helper's report that can't be read is listed under Needs a Look, and counted on Home, with who sent it and when. Before, nothing showed it, or Crew Work asked for a newer PlowR that would not have read it either. Dismiss makes no job of it, and its receipt says so (`problem` is `unreadable`): it stays dismissed on the owner's other devices, is deleted from the shared space a week later like any other, and the helper reads "Sent", never "Received". If the helper changes it later, the owner is asked about it. When the job is already in Jobs from an earlier version, the row says that only the change couldn't be read. Dismiss then hides the row on that device alone and sends nothing: the job and its receipt stay as they are, the helper reads "Sent" for that change, and a later version that reads changes the job as usual. A job taken in, or deleted, on one device is never undone by a dismissal on another. A dismissal answers only for versions that can't be read: one that reads, and waits on another device or arrives there later, is still taken in or asked about, and is never deleted from the shared space for it. A later version of a report this device knows no job of says to check Jobs first.
+- Stop Sharing stops nothing if the Apple Account changed while it was fetching, and says so. Until now it could go on to stop the new account's sharing.
+- When two devices' copies of one job become one, a client the owner chose on the newer copy is kept if the older has none: with the place, the prices, the photos, and whether it is billed. A client the job already has is never replaced.
+- After a crew ended and the phone's Apple Account changed with no space left, the next opening told the new person that the first one's unsent jobs were theirs. The file those are told by is renamed instead, which needs no space, and is written once there is room.
+- The helpers list shows a route still running, not a later one that ended. The question before starting a route two unnamed helpers are on no longer reads as if they were one. Crew Work says "Jobs", as Home and Help do. What Helpers See and Help say to update PlowR on every device before sharing.
+- `CrewFeature.turnedOnInVersion`: a test fails a build with crew sharing on unless it is set and is `CrewSync.minimumAppVersion`.
+
 ## [2.1.1] - 2026-12-17
 
 ### Changed

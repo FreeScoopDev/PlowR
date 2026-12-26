@@ -9,6 +9,17 @@
   ],
   "releases": [
     {
+      "version": "2.2.0",
+      "status": "held",
+      "date": null,
+      "headline": "Three fixes, and work behind the scenes",
+      "bullets": [
+        "Fixed: Settings opens on an iPad held upright. When the buttons don't all fit at the top, the \"\u2026\" menu now lists Settings, Help, and +.",
+        "Fixed: a route in progress stays as it is if PlowR can't read its data for a moment. It could lose its stops.",
+        "Fixed: when a request link can't be opened yet, the message that says so stays up until you tap OK."
+      ]
+    },
+    {
       "version": "2.1.1",
       "status": "held",
       "date": null,
