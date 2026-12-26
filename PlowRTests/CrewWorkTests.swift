@@ -930,14 +930,123 @@ struct CrewWorkTests {
         tablet.sync.handle(.fetched(records: [CrewReceiptTests.fromOwner(receipt)], deletions: []))
         await tablet.arrive([])
         #expect(try looks(tablet).isEmpty && tablet.jobs().isEmpty && tablet.reportsHere.isEmpty && tablet.sync.unread.isEmpty)
+        // Changed, and still nothing can be made of it: the same row, not one that offers to add it.
+        record.fields["revision"] = .whole(2)
+        await arrive(crew, record)
+        #expect(looks(crew).flatMap(\.reasons).map(\.kind) == [.unreadable])
+        crew.sync.dismiss(report: report.recordName)
+        #expect(looks(crew).isEmpty)
         // Put right by the helper since: asked, as the owner may have added it.
-        await crew.arrive([crew.report(stop: UUID(uuidString: report.stopID) ?? UUID()) { $0.revision = 2 }])
         guard broken != .badStop else { return }
+        await crew.arrive([crew.report(stop: UUID(uuidString: report.stopID) ?? UUID()) { $0.revision = 3 }])
         #expect(looks(crew).flatMap(\.reasons) == [.init(kind: .changedAfterDismiss, text: "Mike changed a report you dismissed.",
                                                          actions: [.addToLog, .dontAdd])])
         #expect(await crew.sync.addToLog(report: report.recordName))
         #expect(try crew.jobs().count == 1 && looks(crew).isEmpty)
         #expect(crew.harness.saved().receipts[report.recordName]?.isRemoved == false)
+    }
+
+    /// `report` as version `revision`, without its outcome: nothing reads it.
+    private func arriveBroken(_ report: CrewStopReport, _ revision: Int, format: Int? = nil, _ crew: Crew) async {
+        var record = report.record
+        record.fields["outcome"] = nil
+        record.fields["revision"] = .whole(revision)
+        if let format { record.fields[CrewFormat.field] = .whole(format) }
+        crew.sync.handle(.fetched(records: [CrewCloudRecordTests.Saved.make(record, by: "_mike", changedBy: "_mike", at: crew.start + 700)],
+                                  deletions: []))
+        await crew.arrive([])
+    }
+    private func hearMike(_ crew: Crew) {
+        crew.sync.hearShare([CrewParticipant(id: "p-mike", acceptance: .accepted, name: "Mike", userRecordID: "_mike")])
+    }
+    private func receipt(_ report: CrewStopReport, _ crew: Crew) throws -> CrewReceipt {
+        try CrewReceipt(record: try #require(crew.harness.saved().receipts[report.recordName]).receipt.record)
+    }
+
+    /// Dismissed while a version only a newer PlowR reads waits too: that one
+    /// wasn't dismissed, and is asked about once it can be read.
+    @Test func dismissingDoesNotAnswerForANewerFormat() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report()
+        var broken = report
+        (broken.startedAt, broken.finishedAt) = (nil, nil)
+        await crew.arrive([broken])
+        await arriveBroken(report, 2, format: 99, crew)
+        #expect(looks(crew).flatMap(\.reasons).map(\.kind) == [.unreadable, .needsNewerPlowR])
+        crew.sync.dismiss(report: report.recordName)
+        #expect(try receipt(report, crew).revision == 1)
+        #expect(looks(crew).flatMap(\.reasons).map(\.kind) == [.needsNewerPlowR])
+        // As an updated PlowR reads it.
+        await crew.arrive([crew.report(stop: UUID(uuidString: report.stopID) ?? UUID()) { $0.revision = 2 }])
+        #expect(looks(crew).flatMap(\.reasons).map(\.kind) == [.changedAfterDismiss])
+        #expect(await crew.sync.addToLog(report: report.recordName))
+        #expect(try crew.jobs().count == 1)
+    }
+
+    /// A later version of a job in Jobs that can't be read: the job stays, and
+    /// the helper is told nothing less than that the business has it.
+    @Test func aChangeThatCanNotBeReadLeavesTheJob() async throws {
+        let crew = try await Crew(), tablet = try await Crew()
+        defer { crew.finish(); tablet.finish() }
+        hearMike(crew)
+        let report = crew.report(), name = report.recordName
+        await crew.arrive([report])
+        let job = try crew.job().id
+        await arriveBroken(report, 2, crew)
+        let look = try #require(looks(crew).first)
+        #expect(looks(crew).count == 1 && look.title == "Pat Doe" && look.reasons == [.init(kind: .changeUnreadable, text:
+            "Mike changed this job, but the change couldn't be read. Jobs has it as they first sent it. Ask Mike what changed.",
+                                                                                         actions: [.dismiss])])
+        crew.sync.dismiss(report: name)
+        await crew.relaunch()
+        await arriveBroken(report, 2, crew)
+        #expect(try looks(crew).isEmpty && crew.sync.unread.isEmpty && crew.job().id == job)
+        let kept = try receipt(report, crew)
+        #expect(!kept.isRemoved && !kept.isUnreadable && kept.revision == 2 && kept.serviceRecordID == job.uuidString)
+        // The owner's other device, with the job from iCloud still on its way.
+        await arriveBroken(report, 2, tablet)
+        tablet.sync.handle(.fetched(records: [CrewReceiptTests.fromOwner(kept)], deletions: []))
+        await tablet.arrive([])
+        #expect(try looks(tablet).isEmpty && tablet.jobs().isEmpty)
+        // Broken again is said again; one that reads changes the job as any would.
+        await arriveBroken(report, 3, crew)
+        #expect(looks(crew).flatMap(\.reasons).map(\.kind) == [.changeUnreadable])
+        var next = report
+        (next.revision, next.finishedAt, next.minutes) = (4, crew.start + 1_200, 20)
+        await crew.arrive([next])
+        #expect(try looks(crew).isEmpty && crew.job().id == job && crew.job().takenIn?.revision == 4 && crew.job().minutes == 20)
+        #expect(try receipt(report, crew).problem.isEmpty && receipt(report, crew).revision == 4)
+    }
+
+    /// An earlier version waits with a question of its own: two rows, and
+    /// Dismiss answers only for the one that can't be read.
+    @Test(arguments: [true, false])
+    func dismissingLeavesTheVersionThatWaits(_ adds: Bool) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report(), name = report.recordName
+        await crew.arrive([report])
+        await crew.arrive([pass(report)])
+        try tap(.deleteJob, .becamePass, crew)
+        var again = report
+        again.revision = 3
+        await crew.arrive([again])
+        await arriveBroken(report, 4, crew)
+        #expect(Set(looks(crew).flatMap(\.reasons).map(\.kind)) == [.changedAfterDelete, .unreadable])
+        #expect(Set(looks(crew).map(\.id)).count == 2)
+        crew.sync.dismiss(report: name)
+        for time in ["at once", "after a relaunch and a refetch"] {
+            if time != "at once" {
+                await crew.relaunch()
+                await arriveBroken(report, 4, crew)
+            }
+            #expect(looks(crew).flatMap(\.reasons).map(\.kind) == [.changedAfterDelete], "\(time)")
+        }
+        if adds { #expect(await crew.sync.addToLog(report: name)) } else { crew.sync.dontAdd(report: name) }
+        #expect(try looks(crew).isEmpty && crew.jobs().count == (adds ? 1 : 0) && crew.sync.unread.isEmpty)
+        // Now its receipt can answer for both.
+        #expect(try receipt(report, crew).revision == 4 && receipt(report, crew).isRemoved == !adds)
     }
 
     @Test func aReportFromNobodyKnownSaysYourHelper() async throws {
@@ -947,6 +1056,9 @@ struct CrewWorkTests {
             let waiting = CrewWaitingWork(reports: [.init(id: "r", standing: .unreadable, performer: performer)])
             #expect(CrewWork.needsALook(operatorID: "op", waiting: waiting, in: crew.fresh()).flatMap(\.reasons).map(\.text)
                 == ["This report couldn't be read. Ask your helper what they did, and add the job yourself."])
+            let change = CrewWaitingWork(reports: [.init(id: "r", standing: .changeUnreadable, performer: performer)])
+            #expect(CrewWork.needsALook(operatorID: "op", waiting: change, in: crew.fresh()).flatMap(\.reasons).map(\.text)
+                == ["Your helper changed this job, but the change couldn't be read. Jobs has it as they first sent it. Ask them what changed."])
         }
     }
 

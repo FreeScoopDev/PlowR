@@ -556,7 +556,7 @@ final class CrewSync: CrewEngineHandler {
     /// photos here that wait for it.
     private var workNotSaved: Set<String> {
         let missing = missingReports
-        var names = Set(state.unread.values.filter { $0.type != CrewRecordType.photo.rawValue }.map(\.name))
+        var names = Set(state.unread.values.filter { $0.type != CrewRecordType.photo.rawValue && $0.isDismissed != true }.map(\.name))
         for (name, item) in state.inbox {
             switch CrewRecordType(rawValue: item.stored.type) {
             case .photo:
@@ -1372,10 +1372,15 @@ final class CrewSync: CrewEngineHandler {
             Self.log.error("A crew record couldn't be read: \(reason.rawValue, privacy: .public)")
             let wasUnread = state.unread[record.name]?.reason.isOfPicture == true
             let isReport = record.type == CrewRecordType.stopReport.rawValue
+            let before = state.unread[record.name]
             state.unread[record.name] = CrewUnreadRecord(type: record.type, name: record.name, reason: reason,
                                                          build: dependencies.build(), report: record.text("reportID"),
                                                          isReadAgain: wasUnread ? true : nil, origin: isReport ? origin : nil,
                                                          revision: isReport ? record.whole("revision") : nil)
+            // The same one again.
+            if let before, before.isDismissed == true, reason == before.reason, record.whole("revision") ?? 0 <= before.revision ?? 0 {
+                state.unread[record.name]?.isDismissed = true
+            }
             dropIfDismissed(record.name)
             return
         }
@@ -1390,8 +1395,8 @@ final class CrewSync: CrewEngineHandler {
     /// A report that can't be read, and that the owner has dismissed as it is,
     /// here or on another of their devices: nothing more to list.
     private func dropIfDismissed(_ name: String) {
-        guard let unread = state.unread[name], unread.isBrokenReport, let kept = state.receipts[name], kept.isRemoved,
-              unread.revision ?? 0 <= kept.revision else { return }
+        guard let unread = state.unread[name], unread.isBrokenReport, let kept = state.receipts[name],
+              kept.isRemoved || kept.isChangeUnreadable, unread.revision ?? 0 <= kept.revision else { return }
         state.unread[name] = nil
     }
 
@@ -1552,27 +1557,67 @@ final class CrewSync: CrewEngineHandler {
         receiptsQueued.remove(name)
         saveState()
         sendReceipts()
+        settleDismissed()
     }
 
-    /// Dismiss, of a report that can't be read: nothing is made of it, and its
-    /// receipt says so to the owner's other devices, and to the cleanup. With the
-    /// zone gone there is nobody to tell, and it can't come again.
+    /// Dismiss, of a report that can't be read (`waitingWork`). An earlier version
+    /// that waits here for something else stays, and so does its question.
     func dismiss(report name: String) {
-        let item = state.inbox[name], unread = state.unread[name]
-        guard item?.stored.type == CrewRecordType.stopReport.rawValue || unread?.isBrokenReport == true else { return }
+        let isBroken = state.unread[name]?.isBrokenReport == true, isUnusable = holds[name] == .unusable
+        guard isBroken || isUnusable else { return }
+        if state.inbox[name] != nil && !isUnusable {
+            state.unread[name]?.isDismissed = true
+        } else {
+            noteDismissed(name)
+        }
+        saveState()
+        sendReceipts()
+    }
+
+    /// Its receipt says so to the owner's other devices, and to the cleanup: that
+    /// nothing was made of it, or, of a job here, only that this change can't be
+    /// read. A version from a newer PlowR isn't what was dismissed. With the zone
+    /// gone there is nobody to tell, and it can't come again.
+    private func noteDismissed(_ name: String) {
+        let item = state.inbox[name], broken = state.unread[name].flatMap { $0.isBrokenReport ? $0 : nil }
         if knowsZone {
-            let revision = max(item?.record.whole("revision") ?? 0, unread?.revision ?? 0)
-            state.noteRemoved(CrewRemoval(name: name, operatorID: operatorID, revision: revision, clientID: item?.record.text("clientID") ?? ""),
-                              isUnreadable: true, at: dependencies.now())
+            let revision = max(item?.record.whole("revision") ?? 0, broken?.revision ?? 0)
+            if let job = jobID(ofReport: name) {
+                state.noteChangeUnreadable(name, revision: revision, jobID: job, at: dependencies.now())
+            } else {
+                state.noteRemoved(CrewRemoval(name: name, operatorID: operatorID, revision: revision,
+                                              clientID: item?.record.text("clientID") ?? ""), isUnreadable: true, at: dependencies.now())
+            }
             noteSavedHere(name)
             receiptsQueued.remove(name)
         }
         state.inbox[name] = nil
-        if unread?.isBrokenReport == true { state.unread[name] = nil }
+        if broken != nil { state.unread[name] = nil }
         state.importFailures[name] = nil
         askedFor.remove(name)
+    }
+
+    /// Those dismissed while an earlier version waited, once that one has gone.
+    private func settleDismissed() {
+        let names = state.unread.filter { $0.value.isDismissed == true && state.inbox[$0.key] == nil }.keys
+        guard !names.isEmpty else { return }
+        for name in names { noteDismissed(name) }
         saveState()
         sendReceipts()
+    }
+
+    /// The job the business has of a report: here, or by its receipt on its way
+    /// from another device. nil: none, or the owner deleted it, or it was a pass.
+    func jobID(ofReport name: String) -> String? {
+        let kept = state.receipts[name]
+        guard kept?.isRemoved != true else { return nil }
+        switch context.flatMap({ try? CrewPhotos.home(ofReport: name, in: $0) }) {
+        case .job(let job): return job.id.uuidString
+        case .pass: return nil
+        case nil:
+            guard let job = kept?.jobID, !job.isEmpty, !missingReports.contains(name) else { return nil }
+            return job
+        }
     }
 
     /// Whether the owner dismissed an earlier version of it.
@@ -1837,6 +1882,7 @@ final class CrewSync: CrewEngineHandler {
             // A storm's worth of stops doesn't hold up the screen.
             await Task.yield()
         }
+        settleDismissed()
         return true
     }
 

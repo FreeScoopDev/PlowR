@@ -6,7 +6,7 @@ import SwiftData
 struct CrewLookReason: Equatable, Identifiable {
     enum Kind: Hashable {
         case noClient, twoPeople, becamePass, otherHand, needsPrice, alreadyTicked, changed, changedAfterInvoice, clock
-        case changedAfterDelete, changedAfterDismiss, unreadable, notHere, photosWithNoJob
+        case changedAfterDelete, changedAfterDismiss, unreadable, changeUnreadable, notHere, photosWithNoJob
         case needsNewerPlowR, notSaving
     }
 
@@ -233,6 +233,7 @@ enum CrewWork {
     private static func waitingLooks(_ waiting: CrewWaitingWork, facts: Facts, now: Date) -> [CrewLook] {
         var looks: [CrewLook] = waiting.reports.compactMap { report in
             let reason: CrewLookReason
+            let isNamed = !report.performer.isEmpty && report.performer != CrewImportRules.unnamedHelper
             switch report.standing {
             case .listed: return nil
             case .changedAfterDelete:
@@ -242,16 +243,21 @@ enum CrewWork {
                 let who = report.performer.isEmpty ? CrewImportRules.unnamedHelper : report.performer
                 reason = .init(kind: .changedAfterDismiss, text: "\(who) changed a report you dismissed.", actions: [.addToLog, .dontAdd])
             case .unreadable:
-                let isNamed = !report.performer.isEmpty && report.performer != CrewImportRules.unnamedHelper
                 reason = .init(kind: .unreadable, text: "This report couldn't be read. Ask \(isNamed ? report.performer : "your helper") "
                     + "what they did, and add the job yourself.", actions: [.dismiss])
+            case .changeUnreadable:
+                reason = .init(kind: .changeUnreadable, text: "\(isNamed ? report.performer : "Your helper") changed this job, "
+                    + "but the change couldn't be read. Jobs has it as they first sent it. "
+                    + "Ask \(isNamed ? report.performer : "them") what changed.", actions: [.dismiss])
             case .missing:
                 reason = .init(kind: .notHere, text: "This job was received on another of your devices, but it isn't in Jobs.",
                                actions: [.addToLog, .dontAdd])
             }
             let name = facts.clients[report.clientID] ?? report.clientName
             let detail = [report.performer, report.at.map { moment($0, now: now) } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-            return CrewLook(id: "report-\(report.id)", subject: .report(report), title: name.isEmpty ? "Crew Job" : name,
+            // An earlier version of the same report may have a row of its own.
+            let isBroken = report.standing == .unreadable || report.standing == .changeUnreadable
+            return CrewLook(id: "report-\(report.id)" + (isBroken ? "-unreadable" : ""), subject: .report(report), title: name.isEmpty ? "Crew Job" : name,
                             detail: detail, performer: report.performer, reasons: [reason])
         }
         looks += waiting.photos.map { photos in

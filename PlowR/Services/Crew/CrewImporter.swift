@@ -80,6 +80,12 @@ enum CrewImportRules {
         return report.clientID.isEmpty && report.saysNothing ? .hold(.nothingEntered) : .makeJob
     }
 
+    /// Nothing can be made of it: it doesn't say which stop, or when.
+    static func isUnusable(_ report: CrewStopReport) -> Bool {
+        UUID(uuidString: report.runID) == nil || UUID(uuidString: report.stopID) == nil || report.finishedAt == nil
+            || report.outcome == .done && report.startedAt == nil
+    }
+
     /// The performer's name when nobody's is known.
     nonisolated static let unnamedHelper = "A helper"
 
@@ -211,6 +217,8 @@ struct CrewImporter {
             if case .removed(let revision) = receipt, item.record.whole("revision") ?? 0 <= revision { return nil }
             return .unusable
         }
+        // Nor can one that changed since be added, so that isn't asked.
+        if case .removed(let revision) = receipt, report.revision > revision, CrewImportRules.isUnusable(report) { return .unusable }
         let context = ModelContext(container)
         context.autosaveEnabled = false
         do {

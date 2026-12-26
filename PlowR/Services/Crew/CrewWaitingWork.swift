@@ -11,6 +11,8 @@ struct CrewWaitingWork: Equatable {
         case changedAfterDismiss
         /// It says too little to make a job of, and no PlowR will read more in it.
         case unreadable
+        /// The same of a later version of one that is a job already.
+        case changeUnreadable
         /// Another of the business's devices took it in, and it isn't here.
         case missing
         /// A stop with no client that was passed, or done with nothing
@@ -73,18 +75,32 @@ extension CrewSync {
             return made
         }
         let held = heldReports
-        waiting.reports = missingReports.map { report($0, .missing) } + held.compactMap {
+        let holds = Dictionary(held.map { ($0.name, $0.hold) }, uniquingKeysWith: { first, _ in first })
+        // Not while an earlier version is about to be a job: this is then a change to it.
+        let broken = unread.filter { one in
+            guard one.isBrokenReport, one.isDismissed != true else { return false }
+            guard received[one.name] != nil else { return true }
+            return switch holds[one.name] {
+            case .unusable, .receivedElsewhere, .changedAfterDelete, .passed, .nothingEntered: true
+            default: false
+            }
+        }
+        let brokenNames = Set(broken.map(\.name))
+        // One that iCloud has only as it can't be read can't be added.
+        let missing = missingReports.filter { !brokenNames.contains($0) || received[$0] != nil }
+        waiting.reports = missing.map { report($0, .missing) } + held.compactMap {
             switch $0.hold {
             case .changedAfterDelete: report($0.name, isDismissed(report: $0.name) ? .changedAfterDismiss : .changedAfterDelete)
-            case .unusable: report($0.name, .unreadable)
+            case .unusable: brokenNames.contains($0.name) ? nil : report($0.name, .unreadable)
             case .passed, .nothingEntered: report($0.name, .listed)
             default: nil
             }
         }
         // Those that didn't read as a report at all: who sent each, and when.
-        waiting.reports += unread.filter(\.isBrokenReport).map {
-            CrewWaitingWork.Report(id: $0.name, standing: .unreadable, performer: $0.origin?.createdBy.flatMap { nameOnShare($0) } ?? "",
-                                   at: $0.origin?.savedAt)
+        waiting.reports += broken.map {
+            CrewWaitingWork.Report(id: $0.name, standing: jobID(ofReport: $0.name) == nil ? .unreadable : .changeUnreadable,
+                                   performer: $0.origin?.createdBy.flatMap { nameOnShare($0) } ?? "",
+                                   clientID: clientID(ofReceipt: $0.name) ?? "", at: $0.origin?.savedAt)
         }
         let photos = heldPhotos, now = now
         waiting.photos = Dictionary(grouping: photos.filter { $0.hasNoJob(at: now) }, by: \.report).map { report, photos in

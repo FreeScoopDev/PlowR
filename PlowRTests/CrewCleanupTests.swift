@@ -108,6 +108,25 @@ struct CrewCleanupTests {
         #expect(try crew.jobs().isEmpty)
     }
 
+    /// The same of a change to a job that is here.
+    @Test func aChangeThatCanNotBeReadGoesAfterAWeekToo() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report()
+        crew.harness.now = crew.start
+        await crew.arrive([report])
+        var record = report.record
+        record.fields["outcome"] = nil
+        record.fields["revision"] = .whole(2)
+        await fetch(crew, bringing: [fromHelper(record, at: crew.start)])
+        crew.sync.dismiss(report: report.recordName)
+        iCloudSaves(crew)
+        crew.harness.uploadBegan = crew.start + 60
+        crew.harness.now = crew.start + 7 * Self.day + 600
+        try await cleanUp(crew, iCloudHas: [fromHelper(record, at: crew.start)])
+        #expect(try deleted(crew) == [report.recordName] && crew.jobs().count == 1)
+    }
+
     /// Everything but one of the conditions: the report stays.
     @Test(arguments: Missing.allCases)
     func aReportGoesOnlyWithEveryCondition(_ missing: Missing) async throws {

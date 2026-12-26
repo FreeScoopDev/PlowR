@@ -44,6 +44,9 @@ nonisolated struct CrewKeptReceipt: Codable, Equatable {
     var importedAt: Date { value?.importedAt ?? .distantPast }
     var isRemoved: Bool { value?.isRemoved == true }
     var isUnreadable: Bool { value?.isUnreadable == true }
+    var isChangeUnreadable: Bool { value?.problem == CrewReceipt.changeUnreadable }
+    /// The job made of it; "" for a passed stop, or nothing.
+    var jobID: String { value?.serviceRecordID ?? "" }
 
     /// How long a receipt is kept once it is written.
     static let keptFor: TimeInterval = 90 * 86_400
@@ -58,6 +61,10 @@ nonisolated extension CrewReceipt {
     /// `problem` of a report that couldn't be read, once the owner has dismissed
     /// it. Nothing was made of it, so its helper doesn't read "received".
     static let unreadable = "unreadable"
+    /// `problem` of a report whose job is in the records, from an earlier version:
+    /// the owner has seen that this one can't be read. The business has the job, so
+    /// its helper reads "received", and a later version changes it as any would.
+    static let changeUnreadable = "changeUnreadable"
 
     /// Nothing is to be made of it, or not any more.
     var isRemoved: Bool { problem == Self.removed || isUnreadable }
@@ -172,6 +179,11 @@ nonisolated extension CrewSyncState {
         write(removal.name, revision: removal.revision, recordID: "",
               problem: isUnreadable ? CrewReceipt.unreadable : CrewReceipt.removed, clientID: removal.clientID, at: now)
         receipts[removal.name]?.isAskedFor = nil
+    }
+
+    /// The change in `revision` can't be read, and the owner knows. The job stands.
+    mutating func noteChangeUnreadable(_ name: String, revision: Int, jobID: String, at now: Date) {
+        write(name, revision: revision, recordID: jobID, problem: CrewReceipt.changeUnreadable, clientID: "", at: now)
     }
 
     /// Later than the one before it, even if this device's clock went back.

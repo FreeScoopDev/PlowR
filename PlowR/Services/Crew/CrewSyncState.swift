@@ -200,6 +200,11 @@ nonisolated struct CrewUnreadRecord: Codable, Equatable {
     /// A report's version, if it says.
     var revision: Int?
 
+    /// The owner dismissed it while an earlier version of the report waits here
+    /// for something else: no longer listed, and its receipt is written once
+    /// that one has gone, or the receipt would answer for it too.
+    var isDismissed: Bool?
+
     /// A report without what every report has, in a format this PlowR knows: a
     /// newer one won't read it either.
     var isBrokenReport: Bool { type == CrewRecordType.stopReport.rawValue && reason == .incomplete }

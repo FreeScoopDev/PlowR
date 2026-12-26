@@ -1353,10 +1353,10 @@ enum ServiceLog {
             if takesClient { survivor.takeClient(from: record, isBilled: isBilled) }
             for photo in photos(of: record, in: context) { photo.recordID = survivor.id.uuidString }
             context.delete(record)
+            // Their visit was taken where they were chosen, and came with its ID above.
+            // Never here: every device merges, and each would add the next of a series.
             if takesClient {
                 for photo in photos(of: survivor, in: context) where photo.clientID != survivor.clientID { photo.clientID = survivor.clientID }
-                // A visit the copy's device didn't have when the client was chosen.
-                if !isBilled, survivor.visitID.isEmpty, survivor.visitLeftDue == nil { takeVisit(for: [survivor], in: context) }
             }
             merged += 1
         }
