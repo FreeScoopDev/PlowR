@@ -6,7 +6,7 @@ import SwiftData
 struct CrewLookReason: Equatable, Identifiable {
     enum Kind: Hashable {
         case noClient, twoPeople, becamePass, otherHand, needsPrice, alreadyTicked, changed, changedAfterInvoice, clock
-        case changedAfterDelete, notHere, photosWithNoJob
+        case changedAfterDelete, changedAfterDismiss, unreadable, notHere, photosWithNoJob
         case needsNewerPlowR, notSaving
     }
 
@@ -40,7 +40,7 @@ struct CrewLookReason: Equatable, Identifiable {
         case .dontBillIt: "Don't Bill It"
         case .deleteJob: "Delete Job"
         case .isRight: "It's Right"
-        case .addToLog: "Add to Service Log"
+        case .addToLog: "Add to Jobs"
         case .dontAdd: "Don't Add"
         case .savePhotos: "Save to Client's Photos"
         case .deletePhotos: "Delete"
@@ -238,8 +238,15 @@ enum CrewWork {
             case .changedAfterDelete:
                 let who = report.performer.isEmpty ? CrewImportRules.unnamedHelper : report.performer
                 reason = .init(kind: .changedAfterDelete, text: "\(who) changed a job you deleted.", actions: [.addToLog, .dontAdd])
+            case .changedAfterDismiss:
+                let who = report.performer.isEmpty ? CrewImportRules.unnamedHelper : report.performer
+                reason = .init(kind: .changedAfterDismiss, text: "\(who) changed a report you dismissed.", actions: [.addToLog, .dontAdd])
+            case .unreadable:
+                let isNamed = !report.performer.isEmpty && report.performer != CrewImportRules.unnamedHelper
+                reason = .init(kind: .unreadable, text: "This report couldn't be read. Ask \(isNamed ? report.performer : "your helper") "
+                    + "what they did, and add the job yourself.", actions: [.dismiss])
             case .missing:
-                reason = .init(kind: .notHere, text: "This job was received on another of your devices, but it isn't in your Service Log.",
+                reason = .init(kind: .notHere, text: "This job was received on another of your devices, but it isn't in Jobs.",
                                actions: [.addToLog, .dontAdd])
             }
             let name = facts.clients[report.clientID] ?? report.clientName

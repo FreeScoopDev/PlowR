@@ -195,6 +195,14 @@ nonisolated struct CrewUnreadRecord: Codable, Equatable {
     var report: String?
     /// It was fetched again, and still couldn't be read.
     var isReadAgain: Bool?
+    /// Who made it and when it was saved, of a report: all there is to say of it.
+    var origin: CrewRecordOrigin?
+    /// A report's version, if it says.
+    var revision: Int?
+
+    /// A report without what every report has, in a format this PlowR knows: a
+    /// newer one won't read it either.
+    var isBrokenReport: Bool { type == CrewRecordType.stopReport.rawValue && reason == .incomplete }
 
     /// Whether to fetch it again in `build`. A picture may copy the next time,
     /// and one that can't be read may have been damaged on its way, once;

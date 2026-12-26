@@ -559,7 +559,9 @@ key `todayRoute`, read by the widget). Views are grouped by feature under
   it means another device has the job, or the owner deleted it (`problem` is
   `removed`): neither is made again unless the owner asks
   (`CrewSync.missingReports`, `addToLog`, `dontAdd`: Needs a Look), nor is
-  anything made while a fetch is cut short, whose receipts come last. So **new code
+  anything made while a fetch is cut short, whose receipts come last. A report that
+  can't be read is listed too, and Dismiss (`CrewSync.dismiss`) writes `problem`
+  `unreadable`: as `removed`, but its helper never reads "received". So **new code
   in which the owner deletes a job, check, missed stop, or photo calls
   `CrewRemovals.note`** (many at once: `tell`, once), or a helper's comes back; a merge must not. A deleted
   photo has a receipt too, under its own name. **What is deleted from the zone is

@@ -14,6 +14,9 @@ import Foundation
 enum CrewFeature {
     /// What a release build answers.
     static let releaseValue = false
+    /// The version that turned crew sharing on, set with `releaseValue` and never
+    /// after: `CrewSync.minimumAppVersion` is this one. nil while it is off.
+    static let turnedOnInVersion: String? = nil
     /// The Debug setting, in standard preferences.
     static let switchKey = "crewSyncDebugOn"
 

@@ -23,6 +23,7 @@ struct WhatHelpersSeeView: View {
     ]
 
     static let goodToKnow = [
+        "Update PlowR on all your devices before you share.",
         "Invite only people you trust with your clients' details.",
         "Removing a helper takes your routes off their phone the next time it connects to the internet. A phone that stays offline keeps its copy until then.",
         "Photos helpers take use your iCloud storage."

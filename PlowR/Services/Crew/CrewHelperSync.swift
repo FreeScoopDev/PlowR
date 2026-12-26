@@ -511,6 +511,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
         // Left when what they were couldn't be written down, and PlowR was ended.
         if routeStore.savedRunID == nil { outbox.forgetLeftDrafts() }
         _ = keepOwedNames()
+        if dependencies.files.areNamesSetAside { try? dependencies.files.forgetWhoseWork() }
         outbox.dropNames()
     }
 
@@ -1643,7 +1644,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
                     // A name no phone gives its work is refused: not one of these.
                     do {
                         try outbox.markReceived(report: receipt.reportID, in: membership.zone, revision: receipt.revision,
-                                                importedAt: receipt.importedAt)
+                                                importedAt: receipt.importedAt, wasNotRead: receipt.isUnreadable)
                     } catch CrewOutboxRefusal.badName {}
                 }
                 guard CrewHelperOutgoing.types.contains(type) else { continue }
@@ -2021,14 +2022,7 @@ final class CrewHelperSync: CrewHelperEngineHandler {
             membership?.accountChanged = true
             saveMark()
         }
-        let names = dependencies.files.readNames()
-        guard names.contains(where: { $0.memberID != nil }) else { return }
-        let unknown = names.map { crew in
-            var crew = crew
-            crew.memberID = nil
-            return crew
-        }
-        do { try dependencies.files.save(unknown) } catch { Self.log.error("Whose a crew's jobs are couldn't be changed") }
+        do { try dependencies.files.forgetWhoseWork() } catch { Self.log.error("Whose a crew's jobs are couldn't be changed") }
     }
 
     /// The Apple Account on this phone changed: a leave owed now would be

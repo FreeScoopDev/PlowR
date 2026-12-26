@@ -206,7 +206,11 @@ struct CrewImporter {
 
     /// nil: what it makes is in the records, saved, and the report isn't needed here any more.
     func take(_ item: CrewInboxRecord, run: CrewRun?) -> CrewReportHold? {
-        guard let report = try? CrewStopReport(record: item.record) else { return .unusable }
+        guard let report = try? CrewStopReport(record: item.record) else {
+            // Dismissed by the owner, here or on another of their devices.
+            if case .removed(let revision) = receipt, item.record.whole("revision") ?? 0 <= revision { return nil }
+            return .unusable
+        }
         let context = ModelContext(container)
         context.autosaveEnabled = false
         do {

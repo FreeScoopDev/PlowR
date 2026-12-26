@@ -24,7 +24,7 @@ struct CrewWorkView: View {
                     ContentUnavailableView {
                         Label("No crew work yet", systemImage: PlowRSymbol.workLog.name)
                     } description: {
-                        Text("Jobs your helpers record show up here and in the Service Log.")
+                        Text("Jobs your helpers record show up here and in Jobs.")
                     }
                     .listRowBackground(Color.clear)   // the empty state sits on the page
                 }

@@ -840,7 +840,7 @@ struct CrewWorkTests {
         let more = CrewWork.needsALook(operatorID: "op", waiting: waiting, in: crew.fresh())
         #expect(CrewWork.jobCount(more) == 1 && more.count(where: \.asks) == 2)
         #expect(more.flatMap(\.reasons).map(\.text) == [
-            "This job was received on another of your devices, but it isn't in your Service Log.",
+            "This job was received on another of your devices, but it isn't in Jobs.",
             "2 photos from Mike arrived without a job.",
             "2 items from your crew need a newer PlowR. Update PlowR to see them.",
             "Some crew work couldn't be saved on this device. Check that it has free space. PlowR keeps trying."
@@ -885,6 +885,69 @@ struct CrewWorkTests {
         #expect(look.reasons == [.init(kind: .changedAfterDelete, text: "Mike changed a job you deleted.", actions: [.addToLog, .dontAdd])])
         if adds { #expect(await crew.sync.addToLog(report: report.recordName)) } else { crew.sync.dontAdd(report: report.recordName) }
         #expect(try looks(crew).isEmpty && crew.jobs().count == (adds ? 1 : 0))
+    }
+
+    enum Broken: CaseIterable { case noTimes, badStop, notAReport }
+
+    /// A report that nothing can be made of is a row, with what is known of
+    /// it, until dismissed: after a relaunch and a refetch too, and on the
+    /// owner's other device. It makes no job.
+    @Test(arguments: Broken.allCases)
+    func aReportThatCanNotBeReadIsListedUntilDismissed(_ broken: Broken) async throws {
+        let crew = try await Crew(), tablet = try await Crew()
+        defer { crew.finish(); tablet.finish() }
+        for device in [crew, tablet] {
+            device.sync.hearShare([CrewParticipant(id: "p-mike", acceptance: .accepted, name: "Mike", userRecordID: "_mike")])
+        }
+        let report = crew.report {
+            if broken == .noTimes { ($0.startedAt, $0.finishedAt) = (nil, nil); $0.leftAt = crew.start + 60 }
+            if broken == .badStop { $0.stopID = "corner" }
+        }
+        var record = report.record
+        if broken == .notAReport { record.fields["outcome"] = nil }
+        func arrive(_ device: Crew, _ record: CrewRecord) async {
+            device.sync.handle(.fetched(records: [CrewCloudRecordTests.Saved.make(record, by: "_mike", changedBy: "_mike", at: crew.start + 700)],
+                                        deletions: []))
+            await device.arrive([])
+        }
+        for device in [crew, tablet] { await arrive(device, record) }
+        for time in ["at once", "after a relaunch"] {
+            if time != "at once" { await crew.relaunch() }
+            let look = try #require(looks(crew).first)
+            #expect(looks(crew).count == 1 && CrewWork.jobCount(looks(crew)) == 1 && look.isJob, "\(time)")
+            #expect(look.reasons == [.init(kind: .unreadable, text: "This report couldn't be read. Ask Mike what they did, and add the job yourself.",
+                                           actions: [.dismiss])])
+            #expect(look.title == (broken == .notAReport ? "Crew Job" : "Pat Doe") && look.detail.hasPrefix("Mike · "), "\(look.detail)")
+        }
+        crew.sync.dismiss(report: report.recordName)
+        #expect(looks(crew).isEmpty && crew.sync.waitingWork.unread == 0)
+        await crew.relaunch()
+        await arrive(crew, record)
+        #expect(try looks(crew).isEmpty && crew.jobs().isEmpty && crew.reportsHere.isEmpty && crew.sync.unread.isEmpty)
+        let receipt = try CrewReceipt(record: try #require(crew.harness.saved().receipts[report.recordName]).receipt.record)
+        #expect(receipt.problem == "unreadable" && receipt.revision == 1 && receipt.serviceRecordID.isEmpty)
+        // The owner's other device hears it from the receipt.
+        tablet.sync.handle(.fetched(records: [CrewReceiptTests.fromOwner(receipt)], deletions: []))
+        await tablet.arrive([])
+        #expect(try looks(tablet).isEmpty && tablet.jobs().isEmpty && tablet.reportsHere.isEmpty && tablet.sync.unread.isEmpty)
+        // Put right by the helper since: asked, as the owner may have added it.
+        await crew.arrive([crew.report(stop: UUID(uuidString: report.stopID) ?? UUID()) { $0.revision = 2 }])
+        guard broken != .badStop else { return }
+        #expect(looks(crew).flatMap(\.reasons) == [.init(kind: .changedAfterDismiss, text: "Mike changed a report you dismissed.",
+                                                         actions: [.addToLog, .dontAdd])])
+        #expect(await crew.sync.addToLog(report: report.recordName))
+        #expect(try crew.jobs().count == 1 && looks(crew).isEmpty)
+        #expect(crew.harness.saved().receipts[report.recordName]?.isRemoved == false)
+    }
+
+    @Test func aReportFromNobodyKnownSaysYourHelper() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        for performer in ["", CrewImportRules.unnamedHelper] {
+            let waiting = CrewWaitingWork(reports: [.init(id: "r", standing: .unreadable, performer: performer)])
+            #expect(CrewWork.needsALook(operatorID: "op", waiting: waiting, in: crew.fresh()).flatMap(\.reasons).map(\.text)
+                == ["This report couldn't be read. Ask your helper what they did, and add the job yourself."])
+        }
     }
 
     private func strayPhotos(_ crew: Crew, readable: Bool = true) async throws -> [CrewPhoto] {

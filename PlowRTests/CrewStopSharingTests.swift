@@ -259,7 +259,8 @@ struct CrewStopSharingTests {
 
     /// The zone went while it was asked about, or another's is there: there is
     /// nothing of this business's to delete, and no failure to tell of, though the
-    /// fetch was cancelled. What was here is still made a job.
+    /// fetch was cancelled. What was here is still made a job. Only a change of
+    /// Apple Account is told: Stop Sharing can be tapped again for the one here now.
     @Test(arguments: Gone.allCases)
     func aZoneGoneMeanwhileIsNotDeleted(_ gone: Gone) async throws {
         let crew = try await Crew()
@@ -282,7 +283,8 @@ struct CrewStopSharingTests {
         if gone == .notFound { engine.fetchNowError = CKError(.zoneNotFound) }
         await confirmStop(model)
         #expect(crew.harness.engines.allSatisfy { $0.deleteZoneCalls == 0 } && engine.stops == 1)
-        #expect(model.question == nil && model.problem == nil && !model.knowsZone)
+        #expect(model.question == nil && !model.knowsZone)
+        #expect(model.problem == (gone == .switchedAccounts ? CrewCopy.accountChanged : nil))
         if gone == .deleted || gone == .notFound {
             #expect(crew.sync.status == .problem(.zoneDeleted))
             #expect(try crew.jobs().count == 1 && crew.reportsHere.isEmpty)
@@ -303,7 +305,8 @@ struct CrewStopSharingTests {
     enum Replacement: CaseIterable { case fetches, fails, replacedToo }
 
     /// Another Apple Account, with a zone of this business's too, came in the middle
-    /// of a fetch that then ended well: the new engine has fetched nothing by that.
+    /// of a fetch that then ended well: that zone isn't the one the owner said to stop,
+    /// whatever its own engine would fetch.
     @Test(arguments: Replacement.allCases)
     func aFetchCountsOnlyForItsOwnEngine(_ replacement: Replacement) async throws {
         let crew = try await Crew()
@@ -325,27 +328,49 @@ struct CrewStopSharingTests {
             case .replacedToo: engine.onFetchNow = replace
             }
         }
-        var jobsBefore: Int?
-        crew.harness.onZoneDelete = { [weak crew] in jobsBefore = try? crew?.jobs().count }
         await confirmStop(model)
-        let engines = crew.harness.engines
-        #expect(first.deleteZoneCalls == 0 && first.fetchesNow == 1 && model.question == nil)
-        switch replacement {
-        case .fetches:
-            #expect(engines.count == 2 && engines[1].fetchesNow == 1 && engines[1].deleteZoneCalls == 1)
-            #expect(jobsBefore == 1 && model.problem == nil)
-        case .fails, .replacedToo:
-            #expect(engines.count == (replacement == .fails ? 2 : 4) && engines.allSatisfy { $0.deleteZoneCalls == 0 })
-            #expect(model.problem == CrewCopy.couldNotStop && crew.sync.knowsZone)
+        #expect(first.fetchesNow == 1 && model.question == nil)
+        #expect(crew.harness.engines.count == 2 && crew.harness.engines.allSatisfy { $0.deleteZoneCalls == 0 })
+        #expect(model.problem == CrewCopy.accountChanged && crew.sync.knowsZone)
+        // Tapped again, it is about the zone here now.
+        guard replacement == .fetches else { return }
+        model.problem = nil
+        await confirmStop(model)
+        #expect(crew.harness.engines.map(\.deleteZoneCalls) == [0, 1] && model.problem == nil)
+        #expect(try crew.jobs().count == 1)
+    }
+
+    enum Account: CaseIterable { case isAnother, isNotKnownAfter, isNeverKnown }
+
+    /// iCloud already says it is another account, or can't say, and the engine has
+    /// told of nothing yet.
+    @Test(arguments: Account.allCases)
+    func anotherAccountByICloudsWordStopsNothing(_ account: Account) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let model = model(crew), engine = try engine(crew)
+        let work = records([crew.theRun.record, crew.report().record], crew)
+        if account == .isNeverKnown { engine.accountIDs = { nil } }
+        engine.onFetchNow = { [weak crew, weak engine] in
+            crew?.sync.handle(.fetched(records: work, deletions: []))
+            if account != .isNeverKnown { engine?.accountIDs = { account == .isAnother ? "_somebodyElse" : nil } }
         }
+        await confirmStop(model)
+        #expect(engine.deleteZoneCalls == 0 && model.question == nil && crew.sync.knowsZone)
+        #expect(model.problem == (account == .isAnother ? CrewCopy.accountChanged : CrewCopy.couldNotStop))
+        engine.accountIDs = { "_owner" }
+        engine.onFetchNow = nil
+        model.problem = nil
+        await confirmStop(model)
+        #expect(engine.deleteZoneCalls == 1 && model.problem == nil)
     }
 
     enum OldEngine: CaseIterable { case replacedInImport, findsNoZone, isCancelled }
 
     /// The engine is replaced as its work is made jobs of, or its fetch ends badly once
-    /// it has been: neither says anything of the new engine's zone, which is fetched first.
+    /// it has been, by a change of Apple Account: the new one's zone isn't stopped.
     @Test(arguments: OldEngine.allCases)
-    func theNewEngineIsAskedForItself(_ old: OldEngine) async throws {
+    func aNewAccountsZoneIsNotStopped(_ old: OldEngine) async throws {
         let crew = try await Crew()
         defer { crew.finish() }
         let model = model(crew), first = try engine(crew)
@@ -374,14 +399,9 @@ struct CrewStopSharingTests {
                 await crew?.sync.publishNow()
             }
         }
-        var jobsBefore: Int?
-        crew.harness.onZoneDelete = { [weak crew] in jobsBefore = try? crew?.jobs().count }
         await confirmStop(model)
-        let engines = crew.harness.engines
-        try #require(engines.count == 2)
-        #expect(first.fetchesNow == 1 && first.deleteZoneCalls == 0)
-        #expect(engines[1].fetchesNow == 1 && engines[1].deleteZoneCalls == 1)
-        #expect(jobsBefore == (old == .replacedInImport ? 2 : 1) && model.problem == nil && model.question == nil)
+        #expect(first.fetchesNow == 1 && crew.harness.engines.allSatisfy { $0.deleteZoneCalls == 0 })
+        #expect(model.problem == CrewCopy.accountChanged && model.question == nil)
     }
 
     /// Held here with nothing entered, then filled in by the helper, while what is changed

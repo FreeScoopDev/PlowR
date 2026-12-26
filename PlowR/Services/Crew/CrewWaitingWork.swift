@@ -6,6 +6,11 @@ struct CrewWaitingWork: Equatable {
     enum Standing: Equatable {
         /// The owner deleted its job, and the helper has changed it since.
         case changedAfterDelete
+        /// The owner dismissed it, as it couldn't be read, and the helper has
+        /// changed it since.
+        case changedAfterDismiss
+        /// It says too little to make a job of, and no PlowR will read more in it.
+        case unreadable
         /// Another of the business's devices took it in, and it isn't here.
         case missing
         /// A stop with no client that was passed, or done with nothing
@@ -41,7 +46,7 @@ struct CrewWaitingWork: Equatable {
     var reports: [Report] = []
     var photos: [Photos] = []
     /// Records only a newer PlowR can read. Not pictures that can't be read,
-    /// which no PlowR will.
+    /// which no PlowR will, nor reports (`Standing.unreadable`).
     var unread = 0
     /// Something couldn't be saved here, time after time.
     var isNotSaving = false
@@ -61,23 +66,32 @@ extension CrewSync {
             made.performer = performerName(ofReport: report)
             (made.clientName, made.clientID) = (report.clientName.isEmpty ? report.address : report.clientName, report.clientID)
             (made.at, made.minutes) = (report.finishedAt, max(0, report.minutes))
+            if standing == .unreadable {
+                made.at = report.finishedAt ?? report.leftAt ?? report.startedAt ?? report.arrivedAt ?? origin(of: name)?.savedAt
+            }
             (made.outcome, made.reason) = (report.outcome, report.cantServiceReason)
             return made
         }
         let held = heldReports
         waiting.reports = missingReports.map { report($0, .missing) } + held.compactMap {
             switch $0.hold {
-            case .changedAfterDelete: report($0.name, .changedAfterDelete)
+            case .changedAfterDelete: report($0.name, isDismissed(report: $0.name) ? .changedAfterDismiss : .changedAfterDelete)
+            case .unusable: report($0.name, .unreadable)
             case .passed, .nothingEntered: report($0.name, .listed)
             default: nil
             }
+        }
+        // Those that didn't read as a report at all: who sent each, and when.
+        waiting.reports += unread.filter(\.isBrokenReport).map {
+            CrewWaitingWork.Report(id: $0.name, standing: .unreadable, performer: $0.origin?.createdBy.flatMap { nameOnShare($0) } ?? "",
+                                   at: $0.origin?.savedAt)
         }
         let photos = heldPhotos, now = now
         waiting.photos = Dictionary(grouping: photos.filter { $0.hasNoJob(at: now) }, by: \.report).map { report, photos in
             CrewWaitingWork.Photos(id: report, names: photos.map(\.name),
                                    performer: photos.lazy.compactMap { self.name(ofMaker: $0.name) }.first ?? "")
         }.sorted { $0.id < $1.id }
-        waiting.unread = unread.count { !$0.reason.isOfPicture }
+        waiting.unread = unread.count { !$0.reason.isOfPicture && !$0.isBrokenReport }
         waiting.isNotSaving = held.contains { $0.hold == .notSaved && $0.failures >= CrewWaitingWork.failuresTold }
             || photos.contains { $0.hold == .notSaved && $0.failures >= CrewWaitingWork.failuresTold }
         return waiting

@@ -188,6 +188,8 @@ final class CrewSync: CrewEngineHandler {
     @ObservationIgnored private var passWaiters: [CheckedContinuation<Void, Never>] = []
     /// How many events the engine has handed over: a fetch that goes on is heard.
     @ObservationIgnored private var eventCount = 0
+    /// How many times the engine has said that the Apple Account went or changed.
+    @ObservationIgnored private var accountChanges = 0
     /// Erased (Delete Account & Data): nothing more until the next launch or
     /// the switch is turned on again, so a save during the erase can't bring
     /// the zone back.
@@ -395,13 +397,16 @@ final class CrewSync: CrewEngineHandler {
         case notReached
         /// iCloud answered, and more was on its way each time.
         case stillArriving
+        /// Another Apple Account's zone may be the one here now: the owner's yes
+        /// wasn't about that one.
+        case accountChanged
     }
 
     /// Stop Sharing, after the owner confirmed it (`CrewModel.confirm`): first
     /// takes in what iCloud has of the crew's work, and stops nothing if that
-    /// failed, or if something would be lost that isn't in `accepted`, what the
-    /// owner was told of and answered Stop Anyway to. Then it
-    /// deletes the zone in iCloud, which takes the routes off every
+    /// failed, if the Apple Account changed meanwhile, or if something would
+    /// be lost that isn't in `accepted`, what the owner was told of and
+    /// answered Stop Anyway to. Then it deletes the zone in iCloud, which takes the routes off every
     /// helper's phone and ends the share. This device then forgets the zone
     /// and is "not set up", as if it had never shared; the owner's other
     /// devices hear of the deletion and say "turned off elsewhere". What
@@ -461,6 +466,9 @@ final class CrewSync: CrewEngineHandler {
         var hasZone: Bool { business == operatorID && knowsZone && !erased }
         // The last fetch brought all there was, to the engine that is here still.
         var isAllHere = false
+        // By the engine's word, and by iCloud's, which may know of a change first.
+        let changesBefore = accountChanges
+        var account: String?, accountNow: String?
         readsAgain = true
         // Again when a picture was fetched again, more came meanwhile, or another
         // engine took the place of the one that fetched: what one was brought says
@@ -470,6 +478,7 @@ final class CrewSync: CrewEngineHandler {
             await passToItsEnd()
             let asked = engineStarted ? engine : nil
             var end = FetchEnd.failed
+            if let asked, account == nil { account = await answer { await asked.accountID() } ?? nil }
             if hasZone, let asked { end = await fetchAll(from: asked) }
             let isReplaced = asked != nil && asked !== engine
             if end == .zoneGone, hasZone, !isReplaced {
@@ -482,13 +491,18 @@ final class CrewSync: CrewEngineHandler {
             try? context?.save()
             importIsDue = true
             await passToItsEnd()
+            guard accountChanges == changesBefore else { throw CouldNotCheck.accountChanged }
             guard hasZone else { return false }
             guard end == .all || isReplaced else { throw CouldNotCheck.notReached }
             if let readingAgain { await answer { await readingAgain.value } }
+            if let asked { accountNow = await answer { await asked.accountID() } ?? nil }
             isAllHere = end == .all && asked === engine
             if isAllHere, !importIsDue, !isFetching { break }
         }
+        guard accountChanges == changesBefore else { throw CouldNotCheck.accountChanged }
         guard hasZone else { return false }
+        guard let account, let accountNow else { throw CouldNotCheck.notReached }
+        guard account == accountNow else { throw CouldNotCheck.accountChanged }
         // Part of a fetch still open is work arriving, not iCloud unreached.
         guard isAllHere, engineStarted, !zoneFetchFailed, isFetching || !state.isFetchPartial else { throw CouldNotCheck.notReached }
         guard !isFetching else { throw CouldNotCheck.stillArriving }
@@ -968,7 +982,7 @@ final class CrewSync: CrewEngineHandler {
             guard !mine.isRemoved || theirs.revision > mine.revision,
                   theirs.isWaiting || theirs.importedAt > mine.importedAt else { continue }
             state.noteRemoved(CrewRemoval(name: name, operatorID: operatorID, revision: theirs.revision,
-                                          clientID: theirs.clientID ?? ""), at: theirs.importedAt)
+                                          clientID: theirs.clientID ?? ""), isUnreadable: theirs.isUnreadable, at: theirs.importedAt)
         }
     }
 
@@ -1024,6 +1038,7 @@ final class CrewSync: CrewEngineHandler {
             scheduleSync()
             return
         case .signedOut, .switchedAccounts:
+            accountChanges += 1
             // What was sent went to the other account's zone: start afresh.
             // That zone still has its photos, so those taken are still known,
             // as is what the owner deleted.
@@ -1356,9 +1371,12 @@ final class CrewSync: CrewEngineHandler {
             let reason = CrewUnreadRecord.Reason(error)
             Self.log.error("A crew record couldn't be read: \(reason.rawValue, privacy: .public)")
             let wasUnread = state.unread[record.name]?.reason.isOfPicture == true
+            let isReport = record.type == CrewRecordType.stopReport.rawValue
             state.unread[record.name] = CrewUnreadRecord(type: record.type, name: record.name, reason: reason,
                                                          build: dependencies.build(), report: record.text("reportID"),
-                                                         isReadAgain: wasUnread ? true : nil)
+                                                         isReadAgain: wasUnread ? true : nil, origin: isReport ? origin : nil,
+                                                         revision: isReport ? record.whole("revision") : nil)
+            dropIfDismissed(record.name)
             return
         }
         // Until this picture has been looked at (`setAside`).
@@ -1367,6 +1385,14 @@ final class CrewSync: CrewEngineHandler {
         // Worked out for the version before; the next import looks at this one.
         holds[record.name] = nil
         photoHolds[record.name] = nil
+    }
+
+    /// A report that can't be read, and that the owner has dismissed as it is,
+    /// here or on another of their devices: nothing more to list.
+    private func dropIfDismissed(_ name: String) {
+        guard let unread = state.unread[name], unread.isBrokenReport, let kept = state.receipts[name], kept.isRemoved,
+              unread.revision ?? 0 <= kept.revision else { return }
+        state.unread[name] = nil
     }
 
     // MARK: Receipts
@@ -1396,6 +1422,7 @@ final class CrewSync: CrewEngineHandler {
         if state.receipts[report]?.isWaiting != true { receiptsQueued.remove(report) }
         // A photo that couldn't be read, and that another device's owner deleted.
         if CrewRecordType.photo.id(fromName: report) != nil, state.receipts[report]?.isRemoved == true { state.unread[report] = nil }
+        dropIfDismissed(report)
     }
 
     private func receiptWasRefused(_ report: String, _ failure: CrewFailedSave) {
@@ -1501,7 +1528,7 @@ final class CrewSync: CrewEngineHandler {
         }.keys.sorted()
     }
 
-    /// Add to Service Log, of a missing report or one changed after its job was
+    /// Add to Jobs, of a missing report or one changed after its job was
     /// deleted. False: it isn't in the records, or not yet, and stays listed.
     func addToLog(report name: String) async -> Bool {
         guard mayUseICloud, state.receipts[name] != nil, await bring(name) else { return false }
@@ -1517,7 +1544,7 @@ final class CrewSync: CrewEngineHandler {
         guard let kept = state.receipts[name] else { return }
         let report = state.inbox[name].flatMap { try? CrewStopReport(record: $0.record) }
         state.noteRemoved(CrewRemoval(name: name, operatorID: operatorID, revision: report?.revision ?? kept.revision,
-                                      clientID: report?.clientID ?? ""), at: dependencies.now())
+                                      clientID: report?.clientID ?? ""), isUnreadable: kept.isUnreadable, at: dependencies.now())
         noteSavedHere(name)
         state.inbox[name] = nil
         state.importFailures[name] = nil
@@ -1526,6 +1553,30 @@ final class CrewSync: CrewEngineHandler {
         saveState()
         sendReceipts()
     }
+
+    /// Dismiss, of a report that can't be read: nothing is made of it, and its
+    /// receipt says so to the owner's other devices, and to the cleanup. With the
+    /// zone gone there is nobody to tell, and it can't come again.
+    func dismiss(report name: String) {
+        let item = state.inbox[name], unread = state.unread[name]
+        guard item?.stored.type == CrewRecordType.stopReport.rawValue || unread?.isBrokenReport == true else { return }
+        if knowsZone {
+            let revision = max(item?.record.whole("revision") ?? 0, unread?.revision ?? 0)
+            state.noteRemoved(CrewRemoval(name: name, operatorID: operatorID, revision: revision, clientID: item?.record.text("clientID") ?? ""),
+                              isUnreadable: true, at: dependencies.now())
+            noteSavedHere(name)
+            receiptsQueued.remove(name)
+        }
+        state.inbox[name] = nil
+        if unread?.isBrokenReport == true { state.unread[name] = nil }
+        state.importFailures[name] = nil
+        askedFor.remove(name)
+        saveState()
+        sendReceipts()
+    }
+
+    /// Whether the owner dismissed an earlier version of it.
+    func isDismissed(report name: String) -> Bool { state.receipts[name]?.isUnreadable == true }
 
     /// Save to Client's Photos, of photos with no job (`CrewHeldPhoto.hasNoJob`):
     /// each goes to `client`'s gallery, or with its job if that has come since.
@@ -2071,7 +2122,10 @@ final class CrewSync: CrewEngineHandler {
     }
 
     /// Who a kept photo is from, if iCloud says and they were on the share.
-    func name(ofMaker name: String) -> String? { origin(of: name)?.createdBy.flatMap { state.names[$0] } }
+    func name(ofMaker name: String) -> String? { origin(of: name)?.createdBy.flatMap { nameOnShare($0) } }
+
+    /// The name last seen on the share for someone's iCloud ID.
+    func nameOnShare(_ id: String) -> String? { state.names[id] }
 
     var now: Date { dependencies.now() }
 

@@ -67,6 +67,33 @@ struct CrewVersionTests {
         #expect(status(h) == .received)
     }
 
+    /// A receipt that says the business couldn't read it: never "received", and
+    /// not sent again. Changed, it goes and is received as any other.
+    @Test(arguments: [true, false])
+    func aReportTheBusinessCouldNotReadIsOnlySent(_ comesFirst: Bool) throws {
+        let h = Harness()
+        defer { h.finish() }
+        func couldNotRead(_ revision: Int) throws {
+            try h.outbox.markReceived(report: Self.name, in: h.writer.zone, revision: revision, importedAt: h.now, wasNotRead: true)
+        }
+        try h.outbox.save(h.report(), by: h.writer)
+        if comesFirst { try couldNotRead(1) }
+        try h.confirm(Self.name)
+        if !comesFirst { try couldNotRead(1) }
+        let entry = try #require(h.outbox.entry(named: Self.name))
+        #expect(status(h) == .sent && entry.isCovered && !entry.isWithBusiness && !h.outbox.isDoneWithBusiness(Self.name))
+        var changed = h.report()
+        changed.notes = "Gate open"
+        try h.outbox.save(changed, by: h.writer)
+        try h.confirm(Self.name)
+        #expect(revision(h) == 2 && status(h) == .sent)
+        try receipt(h, 2, clock: 0)
+        #expect(status(h) == .received && h.outbox.isDoneWithBusiness(Self.name))
+        // The same version, taken in after all, stands over an older word.
+        try couldNotRead(2)
+        #expect(status(h) == .received)
+    }
+
     /// The receipt can come before iCloud's own answer to the save.
     @Test func aReceiptBeforeTheSavesAnswerCountsOnceItIsSent() throws {
         let h = Harness()

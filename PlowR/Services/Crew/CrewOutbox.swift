@@ -47,6 +47,9 @@ nonisolated struct CrewOutboxEntry: Codable, Equatable {
     /// when it did. Only that one or an older one reads as received.
     var receivedRevision: Int?
     var receivedAt: Date?
+    /// That receipt says the business couldn't read it and made nothing of it: it
+    /// isn't sent again, and reads as sent, never as received.
+    var wasNotRead = false
     /// iCloud's own bookkeeping for the record, once it was saved: needed to
     /// save it again (`CrewCloudRecord.systemFields`).
     var systemFields: Data?
@@ -101,9 +104,10 @@ nonisolated struct CrewOutboxEntry: Codable, Equatable {
 
     /// The business has it, a change made here since or not: its office
     /// changes it from now on. Not a done job whose receipt was for a pass.
-    var isWithBusiness: Bool { receivedRevision.map { $0 > passRevision ?? -1 } ?? false }
+    var isWithBusiness: Bool { !wasNotRead && receivedRevision.map { $0 > passRevision ?? -1 } ?? false }
 
-    /// The business has this very version, or a newer one.
+    /// The business has this very version, or a newer one, or has said that it
+    /// couldn't read it.
     var isCovered: Bool {
         guard let receivedRevision, let report else { return false }
         return receivedRevision >= report.revision
@@ -187,6 +191,7 @@ nonisolated extension CrewOutboxEntry {
         replacesPass = try container.decodeIfPresent(Bool.self, forKey: .replacesPass) ?? false
         isToldNotSent = try container.decodeIfPresent(Bool.self, forKey: .isToldNotSent) ?? false
         isHandedOver = try container.decodeIfPresent(Bool.self, forKey: .isHandedOver) ?? false
+        wasNotRead = try container.decodeIfPresent(Bool.self, forKey: .wasNotRead) ?? false
         if record.type == CrewRecordType.stopReport.rawValue, record.fields["revision"] == nil {
             let old = try decoder.container(keyedBy: OldKeys.self)
             countVersions(passWasReceived: try old.decodeIfPresent(Date.self, forKey: .passReceivedAt) != nil)
@@ -1042,6 +1047,7 @@ final class CrewOutbox {
         entry.passRevision = passed ? before?.report?.revision : before?.passRevision
         entry.receivedRevision = before?.receivedRevision
         entry.receivedAt = before?.receivedAt
+        entry.wasNotRead = before?.wasNotRead == true
         try write(entry)
         return before
     }
@@ -1193,6 +1199,7 @@ final class CrewOutbox {
         if var before {
             before.systemFields = current?.systemFields ?? before.systemFields
             before.receivedAt = current?.receivedAt ?? before.receivedAt
+            before.wasNotRead = current?.wasNotRead ?? before.wasNotRead
             before.receivedRevision = [current?.receivedRevision, before.receivedRevision].compactMap { $0 }.max()
             if var report = before.report {
                 report.revision = max(report.revision, current?.report?.revision ?? 0) + 1
@@ -1244,7 +1251,7 @@ final class CrewOutbox {
         entry.isHandedOver = false
         if !entry.record.record.saysTheSame(as: saved) { entry.number(above: saved) }
         if entry.needsSending, !entry.isHeld(at: now()), entry.record.record.saysTheSame(as: saved) {
-            entry.state = entry.isCovered ? .received : .sent
+            entry.state = entry.isCovered && !entry.wasNotRead ? .received : .sent
             entry.isRenumbered = !entry.isCovered && entry.record.record.whole("revision") != saved.whole("revision")
             entry.heldUntil = nil
             entry.sentAt = now()
@@ -1353,15 +1360,18 @@ final class CrewOutbox {
     /// it is: the name is that one report's. The report here reads as
     /// received only if it is that version or an older one, whatever the
     /// clocks say: `importedAt`, the business's own time, is only kept.
-    func markReceived(report name: String, in zone: CrewZoneIdentity, revision: Int, importedAt: Date) throws {
+    /// `wasNotRead`: it only says that the business couldn't read it. A later
+    /// word that it has the same version after all stands.
+    func markReceived(report name: String, in zone: CrewZoneIdentity, revision: Int, importedAt: Date, wasNotRead: Bool = false) throws {
         guard var entry = try files.readWork(named: name), entry.report != nil, entry.zone == zone,
-              revision > entry.receivedRevision ?? -1 else { return }
+              revision > entry.receivedRevision ?? -1 || (entry.wasNotRead && !wasNotRead && revision == entry.receivedRevision) else { return }
+        entry.wasNotRead = wasNotRead
         entry.receivedRevision = revision
         entry.receivedAt = importedAt
         // First: once the receipt is on file it isn't looked at again.
         if entry.isWithBusiness, entry.report?.outcome == .done { try noteTooLate(name) }
         if entry.state == .sent, entry.isCovered {
-            entry.state = .received
+            if !wasNotRead { entry.state = .received }
             entry.isRenumbered = false
         }
         try write(entry)

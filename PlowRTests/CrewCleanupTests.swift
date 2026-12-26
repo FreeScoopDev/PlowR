@@ -84,6 +84,30 @@ struct CrewCleanupTests {
         case aSavedState, aReadableState
     }
 
+    /// Dismissed by the owner because it couldn't be read: it goes a week later
+    /// as any other, and a later version of it stays.
+    @Test(arguments: [true, false], [1, 2])
+    func aDismissedReportGoesAfterAWeek(_ parses: Bool, _ inICloud: Int) async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report { ($0.startedAt, $0.finishedAt) = (nil, nil) }
+        var record = report.record
+        if !parses { record.fields["outcome"] = nil }
+        crew.harness.now = crew.start
+        await fetch(crew, bringing: [fromHelper(record, at: crew.start)])
+        crew.sync.dismiss(report: report.recordName)
+        iCloudSaves(crew)
+        crew.harness.uploadBegan = crew.start + 60
+        record.fields["revision"] = .whole(inICloud)
+        crew.harness.now = crew.start + 7 * Self.day - 1
+        try await cleanUp(crew, iCloudHas: [fromHelper(record, at: crew.start)])
+        #expect(deleted(crew).isEmpty)
+        crew.harness.now = crew.start + 7 * Self.day + 600
+        try await cleanUp(crew, iCloudHas: [fromHelper(record, at: crew.start)])
+        #expect(deleted(crew) == (inICloud == 1 ? [report.recordName] : []))
+        #expect(try crew.jobs().isEmpty)
+    }
+
     /// Everything but one of the conditions: the report stays.
     @Test(arguments: Missing.allCases)
     func aReportGoesOnlyWithEveryCondition(_ missing: Missing) async throws {

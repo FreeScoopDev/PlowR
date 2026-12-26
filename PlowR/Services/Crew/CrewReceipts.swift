@@ -43,6 +43,7 @@ nonisolated struct CrewKeptReceipt: Codable, Equatable {
     var revision: Int { value?.revision ?? 0 }
     var importedAt: Date { value?.importedAt ?? .distantPast }
     var isRemoved: Bool { value?.isRemoved == true }
+    var isUnreadable: Bool { value?.isUnreadable == true }
 
     /// How long a receipt is kept once it is written.
     static let keptFor: TimeInterval = 90 * 86_400
@@ -54,8 +55,13 @@ nonisolated extension CrewReceipt {
     /// `problem` of a report whose job, check, or missed stop the owner has
     /// deleted, and of a photo they have. Its helper still reads "received".
     static let removed = "removed"
+    /// `problem` of a report that couldn't be read, once the owner has dismissed
+    /// it. Nothing was made of it, so its helper doesn't read "received".
+    static let unreadable = "unreadable"
 
-    var isRemoved: Bool { problem == Self.removed }
+    /// Nothing is to be made of it, or not any more.
+    var isRemoved: Bool { problem == Self.removed || isUnreadable }
+    var isUnreadable: Bool { problem == Self.unreadable }
 }
 
 /// Something a helper sent that the owner has deleted, or is about to.
@@ -162,8 +168,9 @@ nonisolated extension CrewSyncState {
         if isAskedFor { receipts[name]?.isAskedFor = true }
     }
 
-    mutating func noteRemoved(_ removal: CrewRemoval, at now: Date) {
-        write(removal.name, revision: removal.revision, recordID: "", problem: CrewReceipt.removed, clientID: removal.clientID, at: now)
+    mutating func noteRemoved(_ removal: CrewRemoval, isUnreadable: Bool = false, at now: Date) {
+        write(removal.name, revision: removal.revision, recordID: "",
+              problem: isUnreadable ? CrewReceipt.unreadable : CrewReceipt.removed, clientID: removal.clientID, at: now)
         receipts[removal.name]?.isAskedFor = nil
     }
 

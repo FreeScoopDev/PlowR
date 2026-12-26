@@ -29,15 +29,43 @@ nonisolated extension CrewHelperFiles {
     static let namesName = "crew-names.json"
     var namesFile: URL { root.appending(path: Self.namesName) }
 
+    /// The same file from before the Apple Account changed, on a phone with no
+    /// room to say so in it: whose the jobs are isn't known (`forgetWhoseWork`).
+    private var namesSetAsideFile: URL { root.appending(path: "crew-names-other-account.json") }
+    var areNamesSetAside: Bool {
+        !fileManager.fileExists(atPath: namesFile.path) && fileManager.fileExists(atPath: namesSetAsideFile.path)
+    }
+
     func readNames() -> [CrewWorkNames] {
-        guard fileManager.fileExists(atPath: namesFile.path), let data = try? readData(namesFile) else { return [] }
-        return (try? JSONDecoder().decode([CrewWorkNames].self, from: data)) ?? []
+        let isSetAside = areNamesSetAside, file = isSetAside ? namesSetAsideFile : namesFile
+        guard fileManager.fileExists(atPath: file.path), let data = try? readData(file) else { return [] }
+        let names = (try? JSONDecoder().decode([CrewWorkNames].self, from: data)) ?? []
+        return isSetAside ? names.ofNobodyKnown : names
     }
 
     func save(_ names: [CrewWorkNames]) throws {
-        guard !names.isEmpty else { return try removeIfPresent(namesFile) }
-        try prepare()
-        try writeWork(JSONEncoder().encode(names), namesFile)
+        if names.isEmpty {
+            try removeIfPresent(namesFile)
+        } else {
+            try prepare()
+            try writeWork(JSONEncoder().encode(names), namesFile)
+        }
+        // It says what theirs did, and more.
+        try removeIfPresent(namesSetAsideFile)
+    }
+
+    /// The Apple Account changed: nobody here may be told that the jobs are
+    /// theirs, in a PlowR opened again either. With no room to write that down,
+    /// the file gets a name that says it, which needs none, as a membership does
+    /// (`saveMark`). Called again, it is written once there is room.
+    func forgetWhoseWork() throws {
+        let names = readNames()
+        guard areNamesSetAside || names.contains(where: { $0.memberID != nil }) else { return }
+        do { try save(names.ofNobodyKnown) } catch {
+            guard !areNamesSetAside else { return }
+            try removeIfPresent(namesSetAsideFile)
+            try fileManager.moveItem(at: namesFile, to: namesSetAsideFile)
+        }
     }
 
     /// Adds what is known of a crew now. What was known before and isn't any
@@ -46,6 +74,15 @@ nonisolated extension CrewHelperFiles {
 }
 
 nonisolated extension [CrewWorkNames] {
+    /// Without who came off each crew.
+    var ofNobodyKnown: [CrewWorkNames] {
+        map { crew in
+            var crew = crew
+            crew.memberID = nil
+            return crew
+        }
+    }
+
     /// With `names`, and what was known before of the same crew.
     func adding(_ names: CrewWorkNames) -> [CrewWorkNames] {
         var all = self

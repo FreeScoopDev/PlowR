@@ -303,6 +303,8 @@ private final class DemoCrewEngine: CrewEngine {
 
     func accountStatus() async -> CrewAccountStatus { state == .signedout ? .unavailable : .available }
 
+    func accountID() async -> String? { "_demo" }
+
     func lookForZone() async -> CrewZoneLook {
         guard state == .other else { return .noZone }
         let record = CKRecord(recordType: CrewRecordType.business.rawValue,
