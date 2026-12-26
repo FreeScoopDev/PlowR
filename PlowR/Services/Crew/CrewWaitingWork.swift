@@ -32,6 +32,8 @@ struct CrewWaitingWork: Equatable {
         var clientID = ""
         var at: Date?
         var minutes = 0
+        /// Whether Add to Jobs can work.
+        var canBeAdded = true
         var outcome = CrewStopReport.Outcome.done
         var reason = ""
     }
@@ -78,7 +80,7 @@ extension CrewSync {
         let holds = Dictionary(held.map { ($0.name, $0.hold) }, uniquingKeysWith: { first, _ in first })
         // Not while an earlier version is about to be a job: this is then a change to it.
         let broken = unread.filter { one in
-            guard one.isBrokenReport, one.isDismissed != true else { return false }
+            guard one.isBrokenReport, one.isDismissed != true, !mayLackReceipts else { return false }
             guard received[one.name] != nil else { return true }
             return switch holds[one.name] {
             case .unusable, .receivedElsewhere, .changedAfterDelete, .passed, .nothingEntered: true
@@ -88,10 +90,14 @@ extension CrewSync {
         let brokenNames = Set(broken.map(\.name))
         // One that iCloud has only as it can't be read can't be added.
         let missing = missingReports.filter { !brokenNames.contains($0) || received[$0] != nil }
-        waiting.reports = missing.map { report($0, .missing) } + held.compactMap {
+        waiting.reports = missing.map {
+            var made = report($0, .missing)
+            made.canBeAdded = !canNotBeAdded(report: $0)
+            return made
+        } + held.compactMap {
             switch $0.hold {
             case .changedAfterDelete: report($0.name, isDismissed(report: $0.name) ? .changedAfterDismiss : .changedAfterDelete)
-            case .unusable: brokenNames.contains($0.name) ? nil : report($0.name, .unreadable)
+            case .unusable: brokenNames.contains($0.name) || mayLackReceipts ? nil : report($0.name, .unreadable)
             case .passed, .nothingEntered: report($0.name, .listed)
             default: nil
             }

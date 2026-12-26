@@ -1585,8 +1585,10 @@ final class CrewSync: CrewEngineHandler {
             if let job = jobID(ofReport: name) {
                 state.noteChangeUnreadable(name, revision: revision, jobID: job, at: dependencies.now())
             } else {
+                // Of a job the owner deleted, that is still what is true of it.
+                let kept = state.receipts[name], isDeleted = kept?.isRemoved == true && kept?.isUnreadable != true
                 state.noteRemoved(CrewRemoval(name: name, operatorID: operatorID, revision: revision,
-                                              clientID: item?.record.text("clientID") ?? ""), isUnreadable: true, at: dependencies.now())
+                                              clientID: item?.record.text("clientID") ?? ""), isUnreadable: !isDeleted, at: dependencies.now())
             }
             noteSavedHere(name)
             receiptsQueued.remove(name)
@@ -1619,6 +1621,13 @@ final class CrewSync: CrewEngineHandler {
             return job
         }
     }
+
+    /// Whether iCloud may have no receipts here yet for the reports that came:
+    /// another device may have made a job of one.
+    var mayLackReceipts: Bool { state.isFetchPartial }
+
+    /// All iCloud has of the report is a change the owner knows can't be read.
+    func canNotBeAdded(report name: String) -> Bool { state.receipts[name]?.isChangeUnreadable == true && state.inbox[name] == nil }
 
     /// Whether the owner dismissed an earlier version of it.
     func isDismissed(report name: String) -> Bool { state.receipts[name]?.isUnreadable == true }

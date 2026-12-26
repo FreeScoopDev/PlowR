@@ -104,7 +104,7 @@ struct CrewCleanup {
             guard let record = theirs[name].flatMap({ CrewCloudRecord.crewRecord(from: $0)?.record }) else { return false }
             if let kept = state.receipts[name] {
                 // One that can't be read has at most its number.
-                let revision = (try? CrewStopReport(record: record))?.revision ?? (kept.isUnreadable || kept.isChangeUnreadable ? record.whole("revision") ?? 0 : nil)
+                let revision = (try? CrewStopReport(record: record))?.revision ?? (kept.isRemoved || kept.isChangeUnreadable ? record.whole("revision") ?? 0 : nil)
                 return revision.map { $0 <= kept.revision } ?? false
             }
             return state.inbox[name]?.record.matchesServerCopy(record) ?? false

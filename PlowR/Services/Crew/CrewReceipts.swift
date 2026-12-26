@@ -39,7 +39,7 @@ nonisolated struct CrewKeptReceipt: Codable, Equatable {
         isConfirmed = true
     }
 
-    private var value: CrewReceipt? { try? CrewReceipt(record: receipt.record) }
+    fileprivate var value: CrewReceipt? { try? CrewReceipt(record: receipt.record) }
     var revision: Int { value?.revision ?? 0 }
     var importedAt: Date { value?.importedAt ?? .distantPast }
     var isRemoved: Bool { value?.isRemoved == true }
@@ -65,6 +65,16 @@ nonisolated extension CrewReceipt {
     /// the owner has seen that this one can't be read. The business has the job, so
     /// its helper reads "received", and a later version changes it as any would.
     static let changeUnreadable = "changeUnreadable"
+
+    /// `job` names the job, and `broken` is of a later version that a device
+    /// without that job couldn't read. nil: they aren't those two.
+    fileprivate init?(broken: CrewReceipt?, job: CrewReceipt?) {
+        guard let broken, let job, broken.isUnreadable, !job.isRemoved, !job.serviceRecordID.isEmpty,
+              job.revision <= broken.revision else { return nil }
+        self = job
+        (problem, revision) = (Self.changeUnreadable, broken.revision)
+        importedAt = max(job.importedAt, broken.importedAt) + 0.001
+    }
 
     /// Nothing is to be made of it, or not any more.
     var isRemoved: Bool { problem == Self.removed || isUnreadable }
@@ -204,6 +214,8 @@ nonisolated extension CrewSyncState {
     /// sent. And only one the business's own account wrote last counts: every
     /// helper can write to the zone, and a receipt they wrote would hide a job.
     /// One that doesn't is written again from what is here, if `mayRewrite`.
+    /// Where one says a version couldn't be read and the other names the job,
+    /// each device knew half of it (`changeUnreadable`).
     mutating func hear(_ theirs: CrewReceipt, systemFields: Data, isOwners: Bool, mayRewrite: Bool) {
         guard var ours = receipts[theirs.reportID] else {
             if isOwners { receipts[theirs.reportID] = CrewKeptReceipt(fromICloud: theirs, systemFields: systemFields) }
@@ -213,7 +225,10 @@ nonisolated extension CrewSyncState {
         let isSameAnswer = theirs.isRemoved ? ours.isAskedFor != true : !ours.isRemoved
         ours.systemFields = systemFields
         ours.isConfirmed = nil
-        if isOwners, !isUnsent || theirs.revision > ours.revision || theirs.revision == ours.revision && isSameAnswer {
+        if isOwners, let both = CrewReceipt(broken: ours.value, job: theirs) ?? CrewReceipt(broken: theirs, job: ours.value) {
+            ours.receipt = CrewStoredRecord(both.record)
+            ours.isWaiting = true
+        } else if isOwners, !isUnsent || theirs.revision > ours.revision || theirs.revision == ours.revision && isSameAnswer {
             ours.receipt = CrewStoredRecord(theirs.record)
             ours.isWaiting = false
             ours.isConfirmed = true

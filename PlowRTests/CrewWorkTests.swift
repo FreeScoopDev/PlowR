@@ -996,7 +996,7 @@ struct CrewWorkTests {
         await arriveBroken(report, 2, crew)
         let look = try #require(looks(crew).first)
         #expect(looks(crew).count == 1 && look.title == "Pat Doe" && look.reasons == [.init(kind: .changeUnreadable, text:
-            "Mike changed this job, but the change couldn't be read. Jobs has it as they first sent it. Ask Mike what changed.",
+            "Mike changed this job, but the change couldn't be read. Your job hasn't changed. Ask Mike what changed.",
                                                                                          actions: [.dismiss])])
         crew.sync.dismiss(report: name)
         await crew.relaunch()
@@ -1049,6 +1049,113 @@ struct CrewWorkTests {
         #expect(try receipt(report, crew).revision == 4 && receipt(report, crew).isRemoved == !adds)
     }
 
+    /// The phone has the job. The tablet has neither it nor its receipt, only a
+    /// later version it can't read: nothing is said until a whole fetch, and if
+    /// it is dismissed even so, the job and its receipt stand, whichever hears
+    /// of the other first.
+    @Test(arguments: [true, false])
+    func aDeviceWithoutTheJobDoesNotUndoItsReceipt(_ tabletHearsFirst: Bool) async throws {
+        let phone = try await Crew(), tablet = try await Crew()
+        defer { phone.finish(); tablet.finish() }
+        let report = phone.report(), name = report.recordName
+        await phone.arrive([report])
+        let job = try phone.job().id, taken = try receipt(report, phone)
+        var broken = report.record
+        broken.fields["outcome"] = nil
+        broken.fields["revision"] = .whole(2)
+        let record = CrewCloudRecordTests.Saved.make(broken, by: "_mike", changedBy: "_mike", at: phone.start + 700)
+        // Cut short.
+        tablet.sync.handle(.willFetch)
+        tablet.sync.handle(.fetched(records: [record], deletions: []))
+        tablet.sync.handle(.zoneFetchEnded(zoneName: CrewSync.zoneName, failed: true))
+        tablet.sync.handle(.didFetch)
+        await tablet.sync.publishNow()
+        #expect(looks(tablet).isEmpty && tablet.sync.unread.count == 1)
+        // The phone was offline: whole, and still without the phone's receipt.
+        await tablet.arrive([])
+        #expect(looks(tablet).flatMap(\.reasons).map(\.kind) == [.unreadable])
+        tablet.sync.dismiss(report: name)
+        let dismissed = try receipt(report, tablet)
+        try #require(dismissed.isUnreadable && dismissed.revision == 2)
+
+        let (first, second) = tabletHearsFirst ? (tablet, phone) : (phone, tablet)
+        first.sync.handle(.fetched(records: [CrewReceiptTests.fromOwner(tabletHearsFirst ? taken : dismissed)], deletions: []))
+        let both = try CrewReceipt(record: try #require(first.sync.record(named: "receipt-" + name)
+            .flatMap { CrewCloudRecord.crewRecord(from: $0)?.record }))
+        #expect(both.problem == CrewReceipt.changeUnreadable && both.revision == 2 && both.serviceRecordID == job.uuidString)
+        #expect(first.harness.saved().receipts[name]?.isWaiting == true)
+        second.sync.handle(.fetched(records: [CrewReceiptTests.fromOwner(both)], deletions: []))
+        for device in [phone, tablet] { #expect(try receipt(report, device).problem == CrewReceipt.changeUnreadable) }
+
+        await phone.arrive([])
+        #expect(looks(phone).isEmpty)
+        var next = report
+        (next.revision, next.finishedAt, next.minutes) = (3, phone.start + 1_200, 20)
+        await phone.arrive([next])
+        #expect(try looks(phone).isEmpty && phone.job().id == job && phone.job().minutes == 20)
+    }
+
+    /// The job never comes, and iCloud has only the change that can't be read:
+    /// adding it isn't offered. Once a version that reads is here, it is.
+    @Test func whatCanNotBeAddedIsNotOffered() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report(), name = report.recordName
+        let theirs = CrewReceipt(reportID: name, importedAt: crew.start, serviceRecordID: "x", problem: CrewReceipt.changeUnreadable, revision: 2)
+        crew.sync.handle(.fetched(records: [CrewReceiptTests.fromOwner(theirs)], deletions: []))
+        await arriveBroken(report, 2, crew)
+        crew.harness.now = crew.start + 4 * 86_400
+        crew.sync.ownImportSucceeded()
+        #expect(looks(crew).flatMap(\.reasons).map(\.actions) == [[.dontAdd]])
+        await crew.arrive([crew.report(stop: UUID(uuidString: report.stopID) ?? UUID()) { $0.revision = 3 }])
+        #expect(looks(crew).flatMap(\.reasons).map(\.actions) == [[.addToLog, .dontAdd]])
+    }
+
+    /// Of a job the owner deleted, a change that can't be read leaves it deleted.
+    @Test func dismissingAChangeToADeletedJobKeepsItDeleted() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report()
+        await crew.arrive([report])
+        await crew.arrive([pass(report)])
+        try tap(.deleteJob, .becamePass, crew)
+        await arriveBroken(report, 3, crew)
+        crew.sync.dismiss(report: report.recordName)
+        #expect(try receipt(report, crew).problem == CrewReceipt.removed && receipt(report, crew).revision == 3 && looks(crew).isEmpty)
+    }
+
+    /// After a change that couldn't be read, one that can still doesn't replace
+    /// what the owner edited.
+    @Test func aLaterChangeStillKeepsTheOwnersEdit() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report()
+        await crew.arrive([report])
+        try edit(crew) { $0.minutes = 45 }
+        await arriveBroken(report, 2, crew)
+        crew.sync.dismiss(report: report.recordName)
+        var next = report
+        (next.revision, next.minutes) = (3, 30)
+        await crew.arrive([next])
+        #expect(try crew.job().minutes == 45 && crew.job().takenIn?.revision == 3)
+        #expect(looks(crew).flatMap(\.reasons).map(\.kind) == [.changed])
+    }
+
+    /// Another device has the job, which is on its way here, as is this version.
+    @Test func dismissingAChangeWhileTheJobIsOnItsWay() async throws {
+        let crew = try await Crew()
+        defer { crew.finish() }
+        let report = crew.report(), name = report.recordName
+        let theirs = CrewReceipt(reportID: name, importedAt: crew.start, serviceRecordID: "x", revision: 1)
+        crew.sync.handle(.fetched(records: [CrewReceiptTests.fromOwner(theirs)], deletions: []))
+        await crew.arrive([report])
+        try #require(crew.holds == [.receivedElsewhere])
+        await arriveBroken(report, 2, crew)
+        #expect(looks(crew).flatMap(\.reasons).map(\.kind) == [.changeUnreadable])
+        crew.sync.dismiss(report: name)
+        #expect(try looks(crew).isEmpty && crew.holds == [.receivedElsewhere] && receipt(report, crew).problem.isEmpty)
+    }
+
     @Test func aReportFromNobodyKnownSaysYourHelper() async throws {
         let crew = try await Crew()
         defer { crew.finish() }
@@ -1058,7 +1165,7 @@ struct CrewWorkTests {
                 == ["This report couldn't be read. Ask your helper what they did, and add the job yourself."])
             let change = CrewWaitingWork(reports: [.init(id: "r", standing: .changeUnreadable, performer: performer)])
             #expect(CrewWork.needsALook(operatorID: "op", waiting: change, in: crew.fresh()).flatMap(\.reasons).map(\.text)
-                == ["Your helper changed this job, but the change couldn't be read. Jobs has it as they first sent it. Ask them what changed."])
+                == ["Your helper changed this job, but the change couldn't be read. Your job hasn't changed. Ask them what changed."])
         }
     }
 

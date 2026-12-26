@@ -247,11 +247,11 @@ enum CrewWork {
                     + "what they did, and add the job yourself.", actions: [.dismiss])
             case .changeUnreadable:
                 reason = .init(kind: .changeUnreadable, text: "\(isNamed ? report.performer : "Your helper") changed this job, "
-                    + "but the change couldn't be read. Jobs has it as they first sent it. "
+                    + "but the change couldn't be read. Your job hasn't changed. "
                     + "Ask \(isNamed ? report.performer : "them") what changed.", actions: [.dismiss])
             case .missing:
                 reason = .init(kind: .notHere, text: "This job was received on another of your devices, but it isn't in Jobs.",
-                               actions: [.addToLog, .dontAdd])
+                               actions: report.canBeAdded ? [.addToLog, .dontAdd] : [.dontAdd])
             }
             let name = facts.clients[report.clientID] ?? report.clientName
             let detail = [report.performer, report.at.map { moment($0, now: now) } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")

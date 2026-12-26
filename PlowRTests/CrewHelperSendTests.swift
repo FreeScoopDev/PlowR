@@ -986,6 +986,24 @@ struct CrewHelperSendTests {
         #expect(phone.status("report-r-s") == .received && phone.outbox.entry(named: "photo-p") == photo)
     }
 
+    /// The owner dismissed a version that couldn't be read. Of a job the
+    /// business has, that is received; with nothing made of it, only sent.
+    @Test(arguments: [CrewReceipt.changeUnreadable, CrewReceipt.unreadable])
+    func aVersionThatCouldNotBeReadIsReceivedOnlyIfTheJobIs(_ problem: String) async throws {
+        let phone = try await Phone()
+        defer { phone.finish() }
+        phone.engine.sends = .saves
+        try phone.outbox.save(phone.report(), by: Self.me)
+        #expect(await phone.sync.sendNow() == .allSent)
+        let hasJob = problem == CrewReceipt.changeUnreadable
+        phone.engine.handler?.handle(Sync.fetched([
+            CrewReceipt(reportID: "report-r-s", importedAt: phone.harness.now, serviceRecordID: hasJob ? "x" : "", problem: problem,
+                        revision: 1).record
+        ]))
+        #expect(phone.status("report-r-s") == (hasJob ? .received : .sent))
+        #expect(phone.outbox.entry(named: "report-r-s")?.isWithBusiness == hasJob)
+    }
+
     /// The zone lost a report the business hasn't said it has: this phone's copy
     /// goes again, by itself, and once only.
     @Test func aReportGoneWithNoReceiptIsSentAgain() async throws {
