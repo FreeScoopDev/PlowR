@@ -876,7 +876,7 @@
         {
           "id": "find-in-settings",
           "title": "Where is everything in Settings?",
-          "summary": "Tap the gear at the top of any tab. **Your Business** has your profile, service catalog, payment methods and Request Link; **Tools** has Import from Spreadsheet, Export Data, Back Up to a File and Restore from a File, followed by **Calendar** and **Data & Backup** (iCloud) in their own sections; then **Help**, **Account** and **Legal**. **Delete Account & Data** is last, on its own.",
+          "summary": "Tap the gear at the top of any tab. On an iPad held upright, if you don't see it, tap the \"…\" menu at the top and choose **Settings**. **Your Business** has your profile, service catalog, payment methods and Request Link; **Tools** has Import from Spreadsheet, Export Data, Back Up to a File and Restore from a File, followed by **Calendar** and **Data & Backup** (iCloud) in their own sections; then **Help**, **Account** and **Legal**. **Delete Account & Data** is last, on its own.",
           "screens": [
             "settings"
           ]

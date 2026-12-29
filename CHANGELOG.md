@@ -11,6 +11,7 @@ New entries go in `changelog.d/` (see its README) and are gathered here when a v
 
 ### Fixed
 - Settings can be opened on an iPad held upright. The tab bar shares the top row with a tab's buttons there, so only two of them fit and the rest move into the "…" menu; that menu lists a button by its title, and Settings, Help, and + had a picture and no title, so they were left out (on Home the menu had nothing in it and didn't open). They have titles now, and the menu shows them. Nothing changes on an iPhone or on an iPad held sideways, where every button fits.
+- Help's "Where is everything in Settings?" covers the "…" menu on an iPad held upright. It said only to tap the gear at the top of any tab, and the gear can be in that menu there.
 - A route in progress is left alone when PlowR's database can't be read for a moment, instead of losing its stops as if they had been deleted.
 - The message that a request link can't be opened yet (nobody is signed in, for one) stays until OK is tapped. At launch it could close by itself when setup or the sign-in screen replaced the loading screen, and it was not said again.
 
