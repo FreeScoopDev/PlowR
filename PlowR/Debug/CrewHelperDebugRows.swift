@@ -58,6 +58,7 @@ struct CrewHelperDebugRows: View {
         if case .ended = sync.status {
             Button("Clear Ended Message") { sync.dismissEnding() }
         }
+        CrewIdentityCheckRow()
     }
 
     /// The helper's run, standing in for its screen.

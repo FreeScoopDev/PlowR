@@ -1,0 +1,2 @@
+### Internal
+- A Debug-only row, Identity Check (Settings > Developer), that checks which iCloud account CloudKit records on shared crew work. Whose a helper's report is goes by the account that created it, and whether a receipt counts goes by the account that last changed it: only real devices can show that iCloud names the ones expected. It shows both accounts' answers for each (Same, Different, Yes, No, or Can't tell and why), never an account's ID, only reads, and runs only when tapped. No release build contains it.
