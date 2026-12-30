@@ -10,10 +10,9 @@ import SwiftUI
 nonisolated enum CrewIdentityCheck {
     enum Answer: Equatable {
         case same, different, yes, no
-        /// Nothing to compare, or a read that failed, with iCloud's code for why.
-        case cantTell(code: Int?)
-
-        static let nothingToCompare = Answer.cantTell(code: nil)
+        /// Yes, for this many.
+        case count(Int)
+        case cantTell(Reason)
 
         var text: String {
             switch self {
@@ -21,7 +20,29 @@ nonisolated enum CrewIdentityCheck {
             case .different: "Different"
             case .yes: "Yes"
             case .no: "No"
-            case .cantTell(let code): code.map { "Can't tell (\($0))" } ?? "Can't tell"
+            case .count(let count): "Yes, \(count)"
+            case .cantTell(let reason): "Can't tell: \(reason.text)"
+            }
+        }
+    }
+
+    enum Reason: Equatable {
+        case noReportMatches, nothingSentFromHere, noReceipt
+        case helperHasNoAccount, helperReadsAsThisAccount
+        case noAuthor, noLastChange
+        /// iCloud's code only: its description can name the record and the zone.
+        case readFailed(code: Int)
+
+        var text: String {
+            switch self {
+            case .noReportMatches: "no report matches this helper yet"
+            case .nothingSentFromHere: "no report sent from this phone yet"
+            case .noReceipt: "no receipt yet"
+            case .helperHasNoAccount: "this helper's row has no account"
+            case .helperReadsAsThisAccount: "this helper's row reads as this account"
+            case .noAuthor: "iCloud doesn't say who created it"
+            case .noLastChange: "iCloud doesn't say who last changed it"
+            case .readFailed(let code): "read failed (code \(code))"
             }
         }
     }
@@ -31,53 +52,115 @@ nonisolated enum CrewIdentityCheck {
         var answer: Answer
     }
 
-    /// A stop report as the business's device reads it: whose the phone that
+    /// What the check needs of a record in the crew zone: whose the phone that
     /// wrote it says it is, and whose iCloud says.
-    struct Report {
+    struct Stamp: Equatable {
+        var type: String
         var claimedBy: String?
         var creator: String?
-        var createdAt: Date
+        var changer: String?
+        var createdAt: Date?
     }
 
     // MARK: The comparisons
 
-    /// Is the account iCloud names as a report's creator the one on the
-    /// helper's row? The stand-in for "this account" is nobody's ID: a helper's
-    /// row should never have it, so nothing is compared with one that does.
-    static func isSameAccount(creator: String?, helper: String?) -> Answer {
-        guard let creator, !creator.isEmpty, let helper, !helper.isEmpty, helper != CKCurrentUserDefaultName else {
-            return .nothingToCompare
+    /// Is the account iCloud names (`person`) the one on the helper's row? The
+    /// stand-in for "this account" is nobody's ID: a helper's row should never
+    /// have it, so nothing is compared with one that does.
+    static func isSameAccount(_ person: String?, helper: String?, unnamed: Reason) -> Answer {
+        guard let helper, !helper.isEmpty else { return .cantTell(.helperHasNoAccount) }
+        guard helper != CKCurrentUserDefaultName else { return .cantTell(.helperReadsAsThisAccount) }
+        guard let person, !person.isEmpty else { return .cantTell(unnamed) }
+        return person == helper ? .same : .different
+    }
+
+    /// Does iCloud name whoever is signed in here? Only by the stand-in name,
+    /// which is what the crew code goes by: the account's own ID in its place
+    /// is a No.
+    static func isThisAccount(_ person: String?, unnamed: Reason) -> Answer {
+        guard let person, !person.isEmpty else { return .cantTell(unnamed) }
+        return person == CKCurrentUserDefaultName ? .yes : .no
+    }
+
+    static func failed(_ error: any Error) -> Answer { .cantTell(.readFailed(code: (error as NSError).code)) }
+
+    // MARK: Which record
+
+    static func newestReceipt(in stamps: [Stamp]) -> Stamp? {
+        newest(stamps.filter { $0.type == CrewRecordType.receipt.rawValue })
+    }
+
+    /// Found by what the phone that wrote it says (`claimedBy`), never by its
+    /// author, which would only compare the author with itself.
+    static func newestReport(of helper: String?, in stamps: [Stamp]) -> Stamp? {
+        guard let helper, !helper.isEmpty else { return nil }
+        return newest(stamps.filter { $0.type == CrewRecordType.stopReport.rawValue && $0.claimedBy == helper })
+    }
+
+    private static func newest(_ stamps: [Stamp]) -> Stamp? {
+        stamps.max { $0.createdAt ?? .distantPast < $1.createdAt ?? .distantPast }
+    }
+
+    /// The newest report made on this phone, for this crew and as this person,
+    /// that iCloud has taken (in an older version, perhaps).
+    static func newestSentReport(in entries: [CrewOutboxEntry], for membership: CrewMembership) -> CrewOutboxEntry? {
+        entries.filter {
+            $0.report != nil && $0.zone == membership.zone && $0.memberID == membership.memberID
+                && ($0.isConfirmed || $0.systemFields != nil)
         }
-        return creator == helper ? .same : .different
+        .max { $0.madeAt < $1.madeAt }
     }
 
-    /// Does iCloud name a record's creator as whoever is signed in here? Only by
-    /// the stand-in name, which is what the crew code goes by: the account's own
-    /// ID in its place is a No.
-    static func isThisAccount(creator: String?) -> Answer {
-        guard let creator, !creator.isEmpty else { return .nothingToCompare }
-        return creator == CKCurrentUserDefaultName ? .yes : .no
-    }
+    // MARK: The lines
 
-    /// A line for each helper who joined, about their newest report, and one for
-    /// reports that are nobody's on the list. A report is found by what its
-    /// phone says (`claimedBy`), never by its creator, which would only compare
-    /// the creator with itself.
-    static func helperLines(_ members: [CrewMember], reports: [Report]) -> [Line] {
+    /// For each helper who joined, their newest report: who created it, which
+    /// says whose it is (`CrewImportRules.performer`), then who last changed it,
+    /// which only has a job looked at if it was someone else (`isByAnotherHand`).
+    /// Then how many reports are nobody's on the list: a helper's newest may be
+    /// among them, and an older one compared above.
+    static func helperLines(_ members: [CrewMember], stamps: [Stamp]) -> [Line] {
         let joined = members.filter(\.hasJoined)
-        let lines = joined.map { member in
-            let theirs = reports.filter { $0.claimedBy != nil && $0.claimedBy == member.userRecordID }
-            let newest = theirs.max { $0.createdAt < $1.createdAt }
-            return Line(question: "\(member.name): newest report's author and their row in Helpers",
-                        answer: isSameAccount(creator: newest?.creator, helper: member.userRecordID))
+        let lines = joined.flatMap { member in
+            let helper = member.userRecordID
+            let report = newestReport(of: helper, in: stamps)
+            return [Line(question: "\(member.name): newest matching report created by the account on their row",
+                         answer: isSameAccount(report?.creator, helper: helper, unnamed: report == nil ? .noReportMatches : .noAuthor)),
+                    Line(question: "\(member.name): that report last changed by the account on their row",
+                         answer: isSameAccount(report?.changer, helper: helper, unnamed: report == nil ? .noReportMatches : .noLastChange))]
         }
         let known = Set(joined.compactMap(\.userRecordID))
-        let isAnyNobodys = reports.contains { report in report.claimedBy.map { !known.contains($0) } ?? true }
-        return lines + [Line(question: "Reports that match no helper", answer: isAnyNobodys ? .yes : .no)]
+        let nobodys = stamps.filter { stamp in
+            stamp.type == CrewRecordType.stopReport.rawValue && stamp.claimedBy.map { !known.contains($0) } ?? true
+        }
+        return lines + [Line(question: "Reports that match no helper", answer: nobodys.isEmpty ? .no : .count(nobodys.count))]
     }
 
-    /// Only iCloud's code: its description can name the record and the zone.
-    static func failed(_ error: any Error) -> Answer { .cantTell(code: (error as NSError).code) }
+    /// Who last changed it comes first: a receipt counts only if that was the
+    /// business's own account (`CrewSync`, `CrewCleanup`), whoever created it.
+    static func receiptLines(_ stamps: [Stamp]) -> [Line] {
+        let receipt = newestReceipt(in: stamps)
+        return receiptLines(changed: isThisAccount(receipt?.changer, unnamed: receipt == nil ? .noReceipt : .noLastChange),
+                            created: isThisAccount(receipt?.creator, unnamed: receipt == nil ? .noReceipt : .noAuthor))
+    }
+
+    static func receiptLines(changed: Answer, created: Answer) -> [Line] {
+        [Line(question: "Newest receipt in the crew zone: last changed by this account", answer: changed),
+         Line(question: "Newest receipt in the crew zone: created by this account", answer: created)]
+    }
+
+    /// As the business reads it: who created a report says whose it is.
+    static func ownReportLines(created: Answer, changed: Answer) -> [Line] {
+        [Line(question: "Newest report sent from this phone: created by this account", answer: created),
+         Line(question: "Newest report sent from this phone: last changed by this account", answer: changed)]
+    }
+}
+
+nonisolated extension CrewIdentityCheck.Stamp {
+    init(_ ck: CKRecord) {
+        let origin = CrewRecordOrigin(ck)
+        self.init(type: ck.recordType, claimedBy: ck["memberID"] as? String, creator: origin.createdBy,
+                  changer: origin.changedBy, createdAt: ck.creationDate)
+    }
 }
 
 /// What the check reads from iCloud: it only ever fetches.
@@ -105,45 +188,37 @@ enum CrewIdentityReader {
     // MARK: The business's device
 
     private static func businessLines(_ container: CKContainer) async -> [CrewIdentityCheck.Line] {
-        let receiptQuestion = "Newest receipt in the crew zone: iCloud names this account as its author"
-        let records: [CKRecord]
+        let helpers = "Helpers' newest reports and the accounts on their rows"
+        let stamps: [Check.Stamp]
         do {
-            records = try await zoneRecords(container.privateCloudDatabase)
+            stamps = try await zoneStamps(container.privateCloudDatabase)
         } catch {
-            return [Check.Line(question: "Newest reports' authors and the Helpers list", answer: Check.failed(error)),
-                    Check.Line(question: receiptQuestion, answer: Check.failed(error))]
+            let failed = Check.failed(error)
+            return [Check.Line(question: helpers, answer: failed)] + Check.receiptLines(changed: failed, created: failed)
         }
-        let reports = records.filter { $0.recordType == CrewRecordType.stopReport.rawValue }.map {
-            Check.Report(claimedBy: $0["memberID"] as? String, creator: $0.creatorUserRecordID?.recordName,
-                         createdAt: $0.creationDate ?? .distantPast)
-        }
-        let receipt = records.filter { $0.recordType == CrewRecordType.receipt.rawValue }
-            .max { $0.creationDate ?? .distantPast < $1.creationDate ?? .distantPast }
-        let receiptLine = Check.Line(question: receiptQuestion,
-                                     answer: Check.isThisAccount(creator: receipt?.creatorUserRecordID?.recordName))
         do {
             let people = try await CloudCrewShareStore().fetch()?.participants ?? []
-            return Check.helperLines(CrewMembers.list(from: people), reports: reports) + [receiptLine]
+            return Check.helperLines(CrewMembers.list(from: people), stamps: stamps) + Check.receiptLines(stamps)
         } catch {
-            return [Check.Line(question: "Newest reports' authors and the Helpers list", answer: Check.failed(error)), receiptLine]
+            return [Check.Line(question: helpers, answer: Check.failed(error))] + Check.receiptLines(stamps)
         }
     }
 
     /// Everything in the crew zone, apart from the sync engine and what it has
     /// fetched: the one field asked for leaves the photos' pictures in iCloud.
     /// A record that can't be read fails it all, as it may be the newest.
-    private static func zoneRecords(_ database: CKDatabase) async throws -> [CKRecord] {
+    private static func zoneStamps(_ database: CKDatabase) async throws -> [CrewIdentityCheck.Stamp] {
         let zone = CKRecordZone.ID(zoneName: CrewSync.zoneName, ownerName: CKCurrentUserDefaultName)
-        var records: [CKRecord] = []
+        var stamps: [Check.Stamp] = []
         var token: CKServerChangeToken?
         var isMore = true
         while isMore {
             let page = try await database.recordZoneChanges(inZoneWith: zone, since: token, desiredKeys: ["memberID"])
-            for result in page.modificationResultsByID.values { records.append(try result.get().record) }
+            for result in page.modificationResultsByID.values { stamps.append(Check.Stamp(try result.get().record)) }
             token = page.changeToken
             isMore = page.moreComing
         }
-        return records
+        return stamps
     }
 
     // MARK: A helper's device
@@ -151,20 +226,15 @@ enum CrewIdentityReader {
     private static func helperLines(_ membership: CrewMembership, _ container: CKContainer) async -> [CrewIdentityCheck.Line] {
         let database = container.sharedCloudDatabase
         let zone = membership.zone.zoneID
-        // Saved from this phone, as this person, and taken by iCloud.
-        let newest = CrewHelperSync.shared.outbox.entries()
-            .filter {
-                $0.report != nil && $0.zone == membership.zone && $0.memberID == membership.memberID
-                    && ($0.isConfirmed || $0.systemFields != nil)
-            }
-            .max { $0.sentAt ?? $0.madeAt < $1.sentAt ?? $1.madeAt }
-        var author = CrewIdentityCheck.Answer.nothingToCompare
-        if let newest {
+        var created = CrewIdentityCheck.Answer.cantTell(.nothingSentFromHere), changed = created
+        if let newest = Check.newestSentReport(in: CrewHelperSync.shared.outbox.entries(), for: membership) {
             do {
-                let record = try await database.record(for: CKRecord.ID(recordName: newest.name, zoneID: zone))
-                author = Check.isThisAccount(creator: record.creatorUserRecordID?.recordName)
+                let stamp = Check.Stamp(try await database.record(for: CKRecord.ID(recordName: newest.name, zoneID: zone)))
+                created = Check.isThisAccount(stamp.creator, unnamed: .noAuthor)
+                changed = Check.isThisAccount(stamp.changer, unnamed: .noLastChange)
             } catch {
-                author = Check.failed(error)
+                created = Check.failed(error)
+                changed = created
             }
         }
         var share: CrewIdentityCheck.Answer
@@ -176,8 +246,8 @@ enum CrewIdentityReader {
         } catch {
             share = Check.failed(error)
         }
-        return [Check.Line(question: "Newest report from this phone: iCloud names this account as its author", answer: author),
-                Check.Line(question: "This phone can fetch the crew's share record", answer: share)]
+        return Check.ownReportLines(created: created, changed: changed)
+            + [Check.Line(question: "This phone can fetch the crew's share record", answer: share)]
     }
 }
 
