@@ -9,9 +9,9 @@
   ],
   "releases": [
     {
-      "version": "2.2.0",
-      "status": "held",
-      "date": null,
+      "version": "2.2",
+      "status": "live",
+      "date": "2026-12-29",
       "headline": "Three fixes, and work behind the scenes",
       "bullets": [
         "Fixed: Settings opens on an iPad held upright. When the buttons don't all fit at the top, the \"…\" menu now lists Settings, Help, and +.",
